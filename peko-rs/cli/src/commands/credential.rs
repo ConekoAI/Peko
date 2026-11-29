@@ -245,7 +245,7 @@ async fn chatgpt_login_cmd(vault: &Vault, name: &str, no_browser: bool) -> Resul
     notify_daemon_reload().await;
 
     let models = peko_providers::chatgpt::list_models(
-        &reqwest::Client::new(),
+        &chatgpt_plan::http(),
         tokens.access_token.expose_secret(),
     )
     .await;

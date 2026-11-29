@@ -29,6 +29,13 @@ All notable changes to Peko.
 ### Fixed
 
 - GPT Plan sign-in on Windows now uses the proxy configured in Windows Settings.
+- **A refused ChatGPT sign-in says why.** When OpenAI turns the sign-in
+  away, the error now carries its reason: the error code and message OpenAI
+  sent, or for a block page only the status and Cloudflare's `cf-ray`, and
+  for a 403 a sentence saying OpenAI refused this network (a region it does
+  not serve, or a blocked VPN or proxy address). The same goes for renewals
+  and the plan's model list. Requests for a ChatGPT plan now name themselves
+  `Peko/<version>` as their user agent.
 
 ## [0.8.2] - 2026-11-29
 

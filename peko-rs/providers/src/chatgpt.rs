@@ -31,6 +31,8 @@ pub const ISSUER: &str = "https://auth.openai.com";
 pub const API_BASE_URL: &str = "https://api.openai.com/v1";
 /// The scope that lets this app use the person's ChatGPT plan.
 pub const SHARING_SCOPE: &str = "chatgpt.tokens.use.direct";
+/// The user agent requests to OpenAI for a ChatGPT plan send.
+pub const USER_AGENT: &str = concat!("Peko/", env!("CARGO_PKG_VERSION"));
 /// A token with less than this left is renewed before use, in ms.
 pub const RENEW_MARGIN_MS: i64 = 60_000;
 
@@ -61,18 +63,122 @@ pub struct Endpoints {
 
 /// Fetch OpenAI's endpoints, refusing any not served from the issuer.
 pub async fn discover(http: &reqwest::Client) -> Result<Endpoints> {
-    let endpoints: Endpoints = http
+    let response = http
         .get(DISCOVERY_URL)
         .send()
         .await
-        .context("could not reach ChatGPT sign-in")?
-        .error_for_status()
-        .context("ChatGPT sign-in is unavailable")?
+        .context("could not reach ChatGPT sign-in")?;
+    if !response.status().is_success() {
+        bail!(
+            "ChatGPT sign-in is unavailable: {}",
+            refusal_of(response).await
+        );
+    }
+    let endpoints: Endpoints = response
         .json()
         .await
         .context("ChatGPT sign-in returned an unreadable configuration")?;
     verify_endpoints(&endpoints)?;
     Ok(endpoints)
+}
+
+/// The longest quoted text a refusal reason carries.
+const REASON_MAX_CHARS: usize = 200;
+
+/// Read why a non-success reply was refused (see [`refusal_reason`]).
+async fn refusal_of(response: reqwest::Response) -> String {
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response.bytes().await.unwrap_or_default();
+    refusal_reason(status, &headers, &body)
+}
+
+/// Why OpenAI refused a request, short, on one line and safe to show:
+/// the status, the OAuth/OpenAI error a JSON body names (`error` as a
+/// string with its `error_description`, or `error.code` /
+/// `error.message`), and otherwise only that the network was refused,
+/// with Cloudflare's `cf-ray` / `cf-mitigated` headers when present. An
+/// HTML or other body is never quoted. A 403 adds what usually causes
+/// it.
+#[must_use]
+pub fn refusal_reason(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    body: &[u8],
+) -> String {
+    let mut reason = format!("HTTP {status}");
+    if let Some(error) = json_error(body) {
+        reason.push_str(": ");
+        reason.push_str(&error);
+    } else {
+        if status.is_client_error() {
+            reason.push_str(", the network was refused");
+        }
+        let header = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| one_line(v, 64))
+                .filter(|v| !v.is_empty())
+        };
+        let cloudflare: Vec<String> = [
+            header("cf-ray").map(|v| format!("cf-ray {v}")),
+            header("cf-mitigated").map(|v| format!("cf-mitigated: {v}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !cloudflare.is_empty() {
+            reason.push_str(&format!(" ({})", cloudflare.join(", ")));
+        }
+    }
+    if status == reqwest::StatusCode::FORBIDDEN {
+        reason.push_str(
+            ". OpenAI refused this network; it may not serve this region, \
+             or a VPN or proxy address is blocked.",
+        );
+    }
+    reason
+}
+
+/// The error a JSON error body names, if it names one.
+fn json_error(body: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    fn text(v: Option<&serde_json::Value>) -> Option<&str> {
+        v.and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+    let error = value.get("error")?;
+    let parts: Vec<&str> = match error {
+        serde_json::Value::String(_) => [Some(error), value.get("error_description")]
+            .into_iter()
+            .filter_map(text)
+            .collect(),
+        serde_json::Value::Object(_) => [error.get("code"), error.get("message")]
+            .into_iter()
+            .filter_map(text)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let joined = parts.join(": ");
+    (!joined.is_empty()).then(|| one_line(&joined, REASON_MAX_CHARS))
+}
+
+/// `text` on one line (control characters and runs of whitespace become
+/// one space), cut to `max` characters with an ellipsis.
+fn one_line(text: &str, max: usize) -> String {
+    let flat = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let mut cut: String = flat.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
 }
 
 fn verify_endpoints(endpoints: &Endpoints) -> Result<()> {
@@ -506,14 +612,19 @@ async fn list_models_at(
     base_url: &str,
     access_token: &str,
 ) -> Result<Vec<PlanModel>> {
-    let body: serde_json::Value = http
+    let response = http
         .get(format!("{base_url}/models"))
         .bearer_auth(access_token)
         .send()
         .await
-        .context("could not list the plan's models")?
-        .error_for_status()
-        .context("could not list the plan's models")?
+        .context("could not list the plan's models")?;
+    if !response.status().is_success() {
+        bail!(
+            "could not list the plan's models: {}",
+            refusal_of(response).await
+        );
+    }
+    let body: serde_json::Value = response
         .json()
         .await
         .context("the plan's model list was unreadable")?;
@@ -549,6 +660,7 @@ async fn post_form(
         .context("ChatGPT sign-in is unavailable")?;
     let ok = response.status().is_success();
     let status = response.status();
+    let headers = response.headers().clone();
     let body = response
         .bytes()
         .await
@@ -560,7 +672,9 @@ async fn post_form(
     }
     Ok(Err(serde_json::from_slice::<OAuthError>(&body)
         .map(|e| e.error)
-        .unwrap_or_else(|_| format!("HTTP {status}"))))
+        .unwrap_or_else(|_| {
+            refusal_reason(status, &headers, &body)
+        })))
 }
 
 fn session_from(tokens: TokenResponse, now: i64, base: PlanSession) -> Result<PlanTokens> {
@@ -682,6 +796,56 @@ mod tests {
             token_endpoint: String::new(),
             revocation_endpoint: None,
         }
+    }
+
+    #[test]
+    fn a_json_refusal_names_openais_error() {
+        let headers = reqwest::header::HeaderMap::new();
+        let body = br#"{"error":{"code":"unsupported_country_region_territory","message":"Country, region, or territory not supported","type":"request_forbidden"}}"#;
+        assert_eq!(
+            refusal_reason(reqwest::StatusCode::FORBIDDEN, &headers, body),
+            "HTTP 403 Forbidden: unsupported_country_region_territory: Country, region, or \
+             territory not supported. OpenAI refused this network; it may not serve this \
+             region, or a VPN or proxy address is blocked."
+        );
+        let oauth = br#"{"error":"invalid_request","error_description":"bad\n  thing"}"#;
+        assert_eq!(
+            refusal_reason(reqwest::StatusCode::BAD_REQUEST, &headers, oauth),
+            "HTTP 400 Bad Request: invalid_request: bad thing"
+        );
+        let long = format!(r#"{{"error":"{}"}}"#, "x".repeat(500));
+        let reason = refusal_reason(reqwest::StatusCode::BAD_REQUEST, &headers, long.as_bytes());
+        assert_eq!(reason.chars().count(), "HTTP 400 Bad Request: ".len() + 200);
+        assert!(reason.ends_with('…'));
+    }
+
+    #[test]
+    fn an_html_block_page_is_not_quoted_but_its_ray_is() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("cf-ray", "8f1a2b3c4d5e6f70-FRA".parse().unwrap());
+        headers.insert("cf-mitigated", "challenge".parse().unwrap());
+        let body = b"<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>";
+        let reason = refusal_reason(reqwest::StatusCode::FORBIDDEN, &headers, body);
+        assert_eq!(
+            reason,
+            "HTTP 403 Forbidden, the network was refused (cf-ray 8f1a2b3c4d5e6f70-FRA, \
+             cf-mitigated: challenge). OpenAI refused this network; it may not serve this \
+             region, or a VPN or proxy address is blocked."
+        );
+        assert!(!reason.contains("html"));
+    }
+
+    #[test]
+    fn an_empty_refusal_says_the_status() {
+        let headers = reqwest::header::HeaderMap::new();
+        assert_eq!(
+            refusal_reason(reqwest::StatusCode::SERVICE_UNAVAILABLE, &headers, b""),
+            "HTTP 503 Service Unavailable"
+        );
+        assert_eq!(
+            refusal_reason(reqwest::StatusCode::TOO_MANY_REQUESTS, &headers, b"{}"),
+            "HTTP 429 Too Many Requests, the network was refused"
+        );
     }
 
     #[test]
