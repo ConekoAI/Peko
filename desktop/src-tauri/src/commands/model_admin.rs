@@ -621,6 +621,116 @@ fn project_models_discovered(value: &serde_json::Value) -> Option<Vec<Discovered
     )
 }
 
+/// One provider the runtime names (runtime `ProviderInfo`, ADR-132):
+/// where it is and how it is paid for, never which models it has.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
+pub struct ProviderInfo {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    /// `openai_completions`, `openai_responses`, or `anthropic_messages`.
+    pub api_format: String,
+    /// `key`, `plan`, `none`.
+    #[serde(default)]
+    pub auth: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_url: Option<String>,
+    #[serde(default)]
+    pub has_balance: bool,
+    /// `bundled` or `models_dev`.
+    #[serde(default)]
+    pub source: String,
+}
+
+/// `None` when the reply has no `providers` (a runtime from before
+/// ADR-132 answers with an error, caught earlier).
+fn project_providers(value: &serde_json::Value) -> Option<Vec<ProviderInfo>> {
+    Some(
+        value
+            .get("providers")?
+            .as_array()?
+            .iter()
+            .filter_map(|p| serde_json::from_value(p.clone()).ok())
+            .collect(),
+    )
+}
+
+/// The providers the runtime names, so the endpoint is picked rather
+/// than copied from a provider's docs. With `search`, providers from
+/// models.dev are offered too. A runtime from before the list answers
+/// with none, and the form is filled in by hand as before.
+#[tauri::command]
+pub async fn provider_list(search: Option<String>) -> Result<Vec<ProviderInfo>, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let search = search.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let value = client
+        .provider_list(search)
+        .await
+        .map_err(|e| format!("provider_list failed: {e}"))?;
+    if check_runtime_error(&value).is_err() {
+        return Ok(Vec::new());
+    }
+    Ok(project_providers(&value).unwrap_or_default())
+}
+
+/// What a provider says is left on an account.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ModelBalance {
+    pub remaining: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+}
+
+/// The rate limits a model's last reply reported.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
+pub struct ModelLimits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests_remaining: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests_limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_remaining: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_limit: Option<u64>,
+    #[serde(default)]
+    pub seen_at: String,
+}
+
+/// What is left on a configured model's account (runtime
+/// `ModelBalanceResult`). Every part is absent when nothing is known.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
+pub struct ModelLeft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<ModelBalance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<ModelLimits>,
+}
+
+/// What is left on a configured model's account: the provider's balance
+/// where it has one to ask, and the rate limits its last reply
+/// reported. Nothing known (or an older runtime) is an empty answer.
+#[tauri::command]
+pub async fn model_balance(id: String) -> Result<ModelLeft, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .model_balance(&id)
+        .await
+        .map_err(|e| format!("model_balance failed: {e}"))?;
+    if check_runtime_error(&value).is_err() {
+        return Ok(ModelLeft::default());
+    }
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
 /// Re-read the model catalog and credential vault from disk.
 #[tauri::command]
 pub async fn model_reload() -> Result<(usize, usize), String> {
@@ -817,6 +927,50 @@ mod tests {
 
     /// ADR-088: the add and edit forms set which inputs a model takes;
     /// the spec reaches the runtime in its snake_case shape.
+    #[test]
+    fn providers_are_projected_to_camel_case() {
+        let reply = serde_json::json!({
+            "type": "provider_list_result", "request_id": 1,
+            "providers": [
+                {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com",
+                 "api_format": "openai_completions", "auth": ["key"],
+                 "key_url": "https://platform.deepseek.com/api_keys", "has_balance": true,
+                 "source": "bundled"},
+                {"id": "acme", "name": "Acme", "base_url": "https://api.acme.example/v1",
+                 "api_format": "anthropic_messages", "auth": ["key"], "source": "models_dev"},
+            ]
+        });
+        let providers = project_providers(&reply).unwrap();
+        assert_eq!(providers.len(), 2);
+        let wire = serde_json::to_value(&providers).unwrap();
+        assert_eq!(wire[0]["baseUrl"], "https://api.deepseek.com");
+        assert_eq!(wire[0]["apiFormat"], "openai_completions");
+        assert_eq!(wire[0]["keyUrl"], "https://platform.deepseek.com/api_keys");
+        assert_eq!(wire[0]["hasBalance"], true);
+        assert!(wire[1].get("keyUrl").is_none());
+        assert_eq!(wire[1]["hasBalance"], false);
+        assert!(project_providers(&serde_json::json!({"type": "error"})).is_none());
+    }
+
+    #[test]
+    fn what_is_left_is_projected_and_may_be_empty() {
+        let reply = serde_json::json!({
+            "type": "model_balance_result", "request_id": 1, "id": "m",
+            "balance": {"remaining": 20.75, "currency": "USD"},
+            "limits": {"requests_remaining": 499, "seen_at": "2026-11-29T00:00:00+00:00"}
+        });
+        let left: ModelLeft = serde_json::from_value(reply).unwrap();
+        let wire = serde_json::to_value(&left).unwrap();
+        assert_eq!(wire["balance"]["remaining"], 20.75);
+        assert_eq!(wire["limits"]["requestsRemaining"], 499);
+        assert_eq!(wire["limits"]["seenAt"], "2026-11-29T00:00:00+00:00");
+        let empty: ModelLeft = serde_json::from_value(serde_json::json!({
+            "type": "model_balance_result", "request_id": 1, "id": "m"
+        }))
+        .unwrap();
+        assert_eq!(empty, ModelLeft::default());
+    }
+
     #[test]
     fn model_args_carry_the_spec() {
         let spec = ModelSpec {

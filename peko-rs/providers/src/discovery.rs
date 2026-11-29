@@ -356,6 +356,11 @@ pub struct Suggestions {
 struct SuggestedProvider {
     /// `host/path` of its API, lowercase, no scheme or trailing `/`.
     api: Option<String>,
+    /// Its API as written, without a trailing `/`.
+    api_url: Option<String>,
+    name: Option<String>,
+    /// The SDK package models.dev names for it; says its API format.
+    npm: Option<String>,
     /// Keyed by lowercase model id.
     models: BTreeMap<String, SuggestedModel>,
 }
@@ -370,6 +375,10 @@ struct SuggestedModel {
 struct DevProvider {
     #[serde(default)]
     api: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    npm: Option<String>,
     #[serde(default)]
     models: BTreeMap<String, Value>,
 }
@@ -504,6 +513,13 @@ impl Suggestions {
                 id.to_ascii_lowercase(),
                 SuggestedProvider {
                     api: p.api.as_deref().map(normalize_url),
+                    api_url: p
+                        .api
+                        .as_deref()
+                        .map(|u| u.trim().trim_end_matches('/').to_string())
+                        .filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+                    name: p.name,
+                    npm: p.npm,
                     models,
                 },
             );
@@ -517,6 +533,37 @@ impl Suggestions {
             providers,
             pointed_at,
         })
+    }
+
+    /// The providers models.dev names a base URL for (ADR-132 D2), as
+    /// suggestions: where each is, and the API format its SDK package
+    /// implies (Anthropic Messages for `@ai-sdk/anthropic`, else OpenAI
+    /// Chat Completions). Nothing says how to get a key or a balance.
+    #[must_use]
+    pub fn listed_providers(&self) -> Vec<crate::provider_list::ListedProvider> {
+        use crate::provider_list::{Auth, ListedProvider, Source};
+        self.providers
+            .iter()
+            .filter_map(|(id, p)| {
+                let base_url = p.api_url.clone()?;
+                let api_format = match p.npm.as_deref() {
+                    Some(npm) if npm.ends_with("/anthropic") => {
+                        crate::catalog::ApiFormat::AnthropicMessages
+                    }
+                    _ => crate::catalog::ApiFormat::OpenaiCompletions,
+                };
+                Some(ListedProvider {
+                    id: id.clone(),
+                    name: p.name.clone().unwrap_or_else(|| id.clone()),
+                    base_url,
+                    api_format,
+                    auth: vec![Auth::Key],
+                    key_url: None,
+                    balance: None,
+                    source: Source::ModelsDev,
+                })
+            })
+            .collect()
     }
 
     /// What models.dev says about `model_id` served at `base_url`:

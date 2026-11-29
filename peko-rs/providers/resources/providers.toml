@@ -1,0 +1,198 @@
+# The providers Peko names (ADR-132 D1).
+#
+# An entry says where a provider is and how it is paid for. It carries
+# no model ids, limits or prices: those are read from the endpoint and
+# from models.dev when a model is chosen. A saved model keeps no
+# reference to its entry.
+#
+# Fields: id, name, base_url, api_format (openai_completions |
+# openai_responses | anthropic_messages), auth (key | plan | none),
+# and optionally key_url (where a person gets a key) and balance (a GET
+# under base_url that says what is left). Any other field fails the
+# build's test.
+
+[[provider]]
+id = "openai"
+name = "OpenAI"
+base_url = "https://api.openai.com/v1"
+api_format = "openai_responses"
+auth = ["key", "plan"]
+key_url = "https://platform.openai.com/api-keys"
+
+[[provider]]
+id = "anthropic"
+name = "Anthropic"
+base_url = "https://api.anthropic.com"
+api_format = "anthropic_messages"
+auth = ["key"]
+key_url = "https://console.anthropic.com/settings/keys"
+
+[[provider]]
+id = "google"
+name = "Google Gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://aistudio.google.com/apikey"
+
+[[provider]]
+id = "xai"
+name = "xAI"
+base_url = "https://api.x.ai/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://console.x.ai"
+
+[[provider]]
+id = "deepseek"
+name = "DeepSeek"
+base_url = "https://api.deepseek.com"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://platform.deepseek.com/api_keys"
+balance = { path = "/user/balance", remaining = "balance_infos.0.total_balance", currency_field = "balance_infos.0.currency" }
+
+[[provider]]
+id = "mistral"
+name = "Mistral"
+base_url = "https://api.mistral.ai/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://console.mistral.ai/api-keys"
+
+[[provider]]
+id = "groq"
+name = "Groq"
+base_url = "https://api.groq.com/openai/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://console.groq.com/keys"
+
+[[provider]]
+id = "openrouter"
+name = "OpenRouter"
+base_url = "https://openrouter.ai/api/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://openrouter.ai/keys"
+balance = { path = "/credits", total = "data.total_credits", used = "data.total_usage", currency = "USD" }
+
+[[provider]]
+id = "moonshot"
+name = "Moonshot AI (Kimi)"
+base_url = "https://api.moonshot.ai/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://platform.moonshot.ai/console/api-keys"
+balance = { path = "/users/me/balance", remaining = "data.available_balance", currency = "USD" }
+
+[[provider]]
+id = "moonshot-cn"
+name = "Moonshot AI (Kimi, China)"
+base_url = "https://api.moonshot.cn/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://platform.moonshot.cn/console/api-keys"
+balance = { path = "/users/me/balance", remaining = "data.available_balance", currency = "CNY" }
+
+[[provider]]
+id = "zai"
+name = "Z.AI (GLM)"
+base_url = "https://api.z.ai/api/paas/v4"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://z.ai/manage-apikey/apikey-list"
+
+[[provider]]
+id = "zai-coding-plan"
+name = "Z.AI (GLM) coding plan"
+base_url = "https://api.z.ai/api/coding/paas/v4"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://z.ai/manage-apikey/apikey-list"
+
+[[provider]]
+id = "zhipu"
+name = "Zhipu AI (GLM, China)"
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://open.bigmodel.cn/usercenter/apikeys"
+
+[[provider]]
+id = "zhipu-coding-plan"
+name = "Zhipu AI (GLM, China) coding plan"
+base_url = "https://open.bigmodel.cn/api/coding/paas/v4"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://open.bigmodel.cn/usercenter/apikeys"
+
+[[provider]]
+id = "minimax"
+name = "MiniMax"
+base_url = "https://api.minimax.io/anthropic"
+api_format = "anthropic_messages"
+auth = ["key"]
+key_url = "https://platform.minimax.io/user-center/basic-information/interface-key"
+
+[[provider]]
+id = "minimax-cn"
+name = "MiniMax (China)"
+base_url = "https://api.minimaxi.com/anthropic"
+api_format = "anthropic_messages"
+auth = ["key"]
+key_url = "https://platform.minimaxi.com/user-center/basic-information/interface-key"
+
+[[provider]]
+id = "alibaba"
+name = "Alibaba Cloud (Qwen)"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://bailian.console.alibabacloud.com/?tab=model#/api-key"
+
+[[provider]]
+id = "alibaba-cn"
+name = "Alibaba Cloud (Qwen, China)"
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://bailian.console.aliyun.com/?tab=model#/api-key"
+
+[[provider]]
+id = "together"
+name = "Together AI"
+base_url = "https://api.together.xyz/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://api.together.ai/settings/api-keys"
+
+[[provider]]
+id = "fireworks"
+name = "Fireworks AI"
+base_url = "https://api.fireworks.ai/inference/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://app.fireworks.ai/settings/users/api-keys"
+
+[[provider]]
+id = "cerebras"
+name = "Cerebras"
+base_url = "https://api.cerebras.ai/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://cloud.cerebras.ai"
+
+[[provider]]
+id = "ollama"
+name = "Ollama (this computer)"
+base_url = "http://localhost:11434/v1"
+api_format = "openai_completions"
+auth = ["none"]
+
+[[provider]]
+id = "lmstudio"
+name = "LM Studio (this computer)"
+base_url = "http://localhost:1234/v1"
+api_format = "openai_completions"
+auth = ["none"]

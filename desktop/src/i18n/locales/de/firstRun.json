@@ -16,7 +16,7 @@
   "addAnother": "Stattdessen ein anderes Modell hinzufügen",
   "continue": "Weiter",
   "noAnswer": "Das Modell hat nicht geantwortet.",
-  "addModelIntro": "Ein Modell ist der Verstand eines Pekos. Gib die Basis-URL aus der Dokumentation deines Anbieters ein (meist steht dort „OpenAI-kompatibel“, das heißt Chat Completions) und deinen Schlüssel; Peko listet dann die angebotenen Modelle auf.",
+  "addModelIntro": "Ein Modell ist der Verstand eines Pekos. Wähle deinen Anbieter und füge deinen Schlüssel ein; Peko listet dann die angebotenen Modelle auf.",
   "unreachable": "Das Modell ist nicht erreichbar.",
   "continueAnyway": "Trotzdem fortfahren",
   "adding": "Wird hinzugefügt…",

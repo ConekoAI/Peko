@@ -641,6 +641,31 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
           };
     case "chatgpt_sign_in_cancel":
       return null;
+    case "provider_list": {
+      const bundled = [
+        { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", apiFormat: "openai_responses", auth: ["key", "plan"], keyUrl: "https://platform.openai.com/api-keys", hasBalance: false, source: "bundled" },
+        { id: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com", apiFormat: "anthropic_messages", auth: ["key"], keyUrl: "https://console.anthropic.com/settings/keys", hasBalance: false, source: "bundled" },
+        { id: "google", name: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", apiFormat: "openai_completions", auth: ["key"], keyUrl: "https://aistudio.google.com/apikey", hasBalance: false, source: "bundled" },
+        { id: "deepseek", name: "DeepSeek", baseUrl: "https://api.deepseek.com", apiFormat: "openai_completions", auth: ["key"], keyUrl: "https://platform.deepseek.com/api_keys", hasBalance: true, source: "bundled" },
+        { id: "openrouter", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiFormat: "openai_completions", auth: ["key"], keyUrl: "https://openrouter.ai/keys", hasBalance: true, source: "bundled" },
+        { id: "zai-coding-plan", name: "Z.AI (GLM) coding plan", baseUrl: "https://api.z.ai/api/coding/paas/v4", apiFormat: "openai_completions", auth: ["key"], hasBalance: false, source: "bundled" },
+        { id: "ollama", name: "Ollama (this computer)", baseUrl: "http://localhost:11434/v1", apiFormat: "openai_completions", auth: ["none"], hasBalance: false, source: "bundled" },
+      ];
+      const search = String((args as { search?: string | null }).search ?? "").toLowerCase();
+      if (!search) return bundled;
+      // A search adds what models.dev knows.
+      const more = [
+        { id: "xiaomi", name: "Xiaomi MiMo", baseUrl: "https://api.xiaomimimo.com/v1", apiFormat: "openai_completions", auth: ["key"], hasBalance: false, source: "models_dev" },
+        { id: "nebius", name: "Nebius AI Studio", baseUrl: "https://api.studio.nebius.ai/v1", apiFormat: "openai_completions", auth: ["key"], hasBalance: false, source: "models_dev" },
+      ];
+      return [...bundled, ...more].filter(
+        (p) => p.name.toLowerCase().includes(search) || p.id.includes(search) || p.baseUrl.includes(search),
+      );
+    }
+    case "model_balance":
+      return String((args as { id?: string }).id ?? "").includes("deepseek")
+        ? { balance: { remaining: 18.4, currency: "USD" } }
+        : { limits: { requestsRemaining: 4980, tokensRemaining: 1960000, seenAt: new Date().toISOString() } };
     case "model_discover":
       // One model the endpoint describes, one models.dev knows, one neither.
       return [

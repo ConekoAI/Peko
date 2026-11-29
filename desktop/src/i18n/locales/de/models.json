@@ -49,6 +49,25 @@
     "storedCredential": "Stattdessen gespeicherte Zugangsdaten verwenden",
     "pasteNewKey": "— Neuen Schlüssel einfügen —"
   },
+  "provider": {
+    "label": "Anbieter",
+    "searchPlaceholder": "Anbieter suchen",
+    "more": "Weitere von models.dev – Adressen, die Peko nicht geprüft hat",
+    "searching": "models.dev wird durchsucht…",
+    "none": "Kein Anbieter passt zu „{{search}}“. Nutze unten einen eigenen Endpunkt.",
+    "custom": "Eigener Endpunkt",
+    "customHint": "Jede OpenAI- oder Anthropic-kompatible Adresse oder ein lokaler Server.",
+    "editAddress": "Adresse bearbeiten",
+    "change": "Ändern",
+    "back": "Stattdessen einen Anbieter wählen",
+    "usePlan": "Stattdessen mit deinem ChatGPT-Abo anmelden",
+    "getKey": "Schlüssel bei {{name}} holen"
+  },
+  "left": {
+    "balance": "Guthaben: {{amount}}",
+    "requests": "Verbleibende Anfragen: {{left}}",
+    "tokens": "Verbleibende Tokens: {{left}}"
+  },
   "inputs": {
     "legend": "Versteht",
     "text": "Text",
@@ -69,7 +88,7 @@
   },
   "add": {
     "title": "Modell hinzufügen",
-    "intro": "Verwende die Basis-URL, das API-Format und den Modellnamen aus der Dokumentation deines Anbieters. Anbieter, die „OpenAI-kompatibel“ angeben, nutzen Chat Completions.",
+    "intro": "Wähle deinen Anbieter oder nutze einen eigenen Endpunkt für jede OpenAI- oder Anthropic-kompatible Adresse. Peko listet dann die angebotenen Modelle auf.",
     "conflict": "Ein Modell namens <name/> gibt es schon – lege unter „Erweitert“ einen anderen Namen fest.",
     "adding": "Wird hinzugefügt…",
     "fromProvider": "Aus der Modellliste des Anbieters übernommen.",

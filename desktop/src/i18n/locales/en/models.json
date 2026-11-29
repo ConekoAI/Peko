@@ -49,6 +49,25 @@
     "storedCredential": "Use a stored credential instead",
     "pasteNewKey": "— Paste a new key —"
   },
+  "provider": {
+    "label": "Provider",
+    "searchPlaceholder": "Search providers",
+    "more": "More from models.dev — addresses Peko hasn't checked",
+    "searching": "Searching models.dev…",
+    "none": "No provider matches “{{search}}”. Use a custom endpoint below.",
+    "custom": "Custom endpoint",
+    "customHint": "Any OpenAI- or Anthropic-compatible address, or a local server.",
+    "editAddress": "Edit address",
+    "change": "Change",
+    "back": "Choose a provider instead",
+    "usePlan": "Sign in with your ChatGPT plan instead",
+    "getKey": "Get a key from {{name}}"
+  },
+  "left": {
+    "balance": "Balance: {{amount}}",
+    "requests": "Requests left: {{left}}",
+    "tokens": "Tokens left: {{left}}"
+  },
   "inputs": {
     "legend": "Understands",
     "text": "Text",
@@ -69,7 +88,7 @@
   },
   "add": {
     "title": "Add a model",
-    "intro": "Use the base URL, API format, and model name from your provider's docs. Providers that say \"OpenAI-compatible\" use Chat Completions.",
+    "intro": "Choose your provider, or use a custom endpoint for any OpenAI- or Anthropic-compatible address. Peko then lists the models it offers.",
     "conflict": "A model named <name/> already exists — set another name under Advanced.",
     "adding": "Adding…",
     "fromProvider": "Filled in from the provider's model list.",

@@ -45,6 +45,16 @@ pub enum ModelCommands {
     /// Retired preset discovery; prints migration guidance.
     #[command(hide = true)]
     Templates,
+    /// List the providers Peko knows the address of, to use with
+    /// `peko model add --provider <id>`. With a search, providers from
+    /// the public models.dev catalog are listed too.
+    Providers {
+        /// Part of a provider's name, id or address.
+        search: Option<String>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show one configured model in detail.
     Show {
         /// Configured model id to show.
@@ -161,6 +171,10 @@ pub struct AddArgs {
     /// Retired: supply --api-format and --base-url explicitly.
     #[arg(long, hide = true, conflicts_with = "custom")]
     template: Option<String>,
+    /// A provider from `peko model providers`: fills in --base-url and
+    /// --api-format (either may still be given to replace it).
+    #[arg(long, value_name = "PROVIDER_ID")]
+    provider: Option<String>,
     /// Configured model id. Defaults to the wire model id.
     #[arg(long)]
     id: Option<String>,
@@ -293,6 +307,7 @@ pub async fn execute(cmd: ModelCommands, paths: &GlobalPaths) -> Result<()> {
     match cmd {
         ModelCommands::List { detailed, json } => list_cmd(paths, detailed, json).await,
         ModelCommands::Templates => templates_cmd().await,
+        ModelCommands::Providers { search, json } => providers_cmd(search.as_deref(), json).await,
         ModelCommands::Show {
             id,
             json,
@@ -433,6 +448,69 @@ async fn templates_cmd() -> Result<()> {
     anyhow::bail!("model templates have been retired; use peko model add --api-format <fmt> --base-url <url> --model <wire-id>")
 }
 
+/// `peko model providers [search]`: the bundled list, and with a search
+/// the models.dev entries that name an address.
+async fn providers_cmd(search: Option<&str>, json: bool) -> Result<()> {
+    use peko_providers::provider_list;
+    let query = search.unwrap_or_default().trim();
+    let more = match peko_providers::discovery::suggestions_source() {
+        Some(source) if !query.is_empty() && !cfg!(test) => {
+            peko_providers::discovery::suggestions(&source).await
+        }
+        _ => None,
+    };
+    let found = provider_list::search(query, more.as_deref());
+    if json {
+        let rows: Vec<serde_json::Value> = found
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "baseUrl": p.base_url,
+                    "apiFormat": p.api_format.as_str(),
+                    "auth": p.auth.iter().map(|a| a.as_str()).collect::<Vec<_>>(),
+                    "keyUrl": p.key_url,
+                    "hasBalance": p.balance.is_some(),
+                    "source": p.source.as_str(),
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    if found.is_empty() {
+        println!("No provider matches '{query}'. Any endpoint can still be added with --base-url and --api-format.");
+        return Ok(());
+    }
+    let (bundled, suggested): (Vec<_>, Vec<_>) = found
+        .iter()
+        .partition(|p| p.source == provider_list::Source::Bundled);
+    let width = found.iter().map(|p| p.id.len()).max().unwrap_or(0);
+    for p in &bundled {
+        println!("  {:width$}  {}", p.id, p.name);
+        println!(
+            "  {:width$}  {}  ({})",
+            "",
+            p.base_url,
+            p.api_format.as_str()
+        );
+        if let Some(url) = &p.key_url {
+            println!("  {:width$}  key: {url}", "");
+        }
+    }
+    if !suggested.is_empty() {
+        println!("\nFrom models.dev (add with --base-url and --api-format):");
+        for p in &suggested {
+            println!("  {}  {}  ({})", p.name, p.base_url, p.api_format.as_str());
+        }
+    }
+    if !bundled.is_empty() {
+        println!("\nAdd one with: peko model add --provider <id> --key <key>");
+    }
+    Ok(())
+}
+
 /// The model to add when `--model` is left out: the endpoint's only
 /// chat model, or else an error that lists them.
 fn listed_model(models: Result<Vec<DiscoveredModel>, String>) -> Result<DiscoveredModel> {
@@ -528,11 +606,28 @@ async fn add_cmd(args: AddArgs, paths: &GlobalPaths) -> Result<()> {
     if args.template.is_some() {
         anyhow::bail!("model templates have been retired; supply --api-format, --base-url, and --model explicitly");
     }
+    let mut args = args;
+    if let Some(id) = args.provider.clone() {
+        let provider = peko_providers::provider_list::find(&id)
+            .with_context(|| format!("no provider '{id}'; `peko model providers` lists them"))?;
+        if args.base_url.is_none() {
+            args.base_url = Some(provider.base_url.clone());
+        }
+        if args.api_format.is_none() {
+            args.api_format = Some(provider.api_format.as_str().to_string());
+        }
+        if provider.auth == [peko_providers::provider_list::Auth::None]
+            && args.key.is_none()
+            && args.credential_id.is_none()
+        {
+            args.no_key = true;
+        }
+    }
     if args.api_format.is_none() && args.base_url.is_none() && args.model.is_none() {
         anyhow::bail!(
-            "give the endpoint from your provider's docs: peko model add --api-format <fmt> \
-             --base-url <url> --key <key> [--model <wire-id>]. Without --model, the models \
-             the endpoint offers are listed"
+            "name a provider (peko model providers lists them): peko model add --provider <id> \
+             --key <key> [--model <wire-id>], or give any endpoint: --api-format <fmt> \
+             --base-url <url>. Without --model, the models the endpoint offers are listed"
         );
     }
     let format = args.api_format.as_deref().context(
@@ -1636,6 +1731,7 @@ mod tests {
             spec: None,
             compat: None,
             template: None,
+            provider: None,
             id: Some("anthropic-claude-3-5-haiku-latest".into()),
             model: Some("claude-3-5-haiku-latest".into()),
             display_name: None,
@@ -1696,6 +1792,7 @@ mod tests {
             spec: None,
             compat: None,
             template: None,
+            provider: None,
             id: None,
             model: None,
             display_name: None,
@@ -1734,6 +1831,7 @@ mod tests {
             spec: None,
             compat: None,
             template: None,
+            provider: None,
             id: Some("ollama-llama3.1".into()),
             model: Some("llama3.1".into()),
             display_name: None,
@@ -1770,6 +1868,7 @@ mod tests {
             spec: None,
             compat: None,
             template: None,
+            provider: None,
             id: Some("anthropic-claude-3-5-haiku-latest".into()),
             model: Some("claude-3-5-haiku-latest".into()),
             display_name: None,
@@ -1810,6 +1909,7 @@ mod tests {
             AddArgs {
                 no_key: false, headers: vec![], spec: Some(r#"{"image_input":true,"tool_support":"function_calling","thinking":"optional"}"#.into()), compat: None,
                 template: None,
+                provider: None,
                 id: Some("anthropic-claude-sonnet-4-5".into()),
                 model: Some("claude-sonnet-4-5".into()),
                 display_name: None,
@@ -1838,6 +1938,7 @@ mod tests {
                 spec: None,
                 compat: None,
                 template: None,
+                provider: None,
                 id: Some("ollama-llama3.1".into()),
                 model: Some("llama3.1".into()),
                 display_name: None,
@@ -1923,6 +2024,7 @@ mod tests {
                 spec: None,
                 compat: None,
                 template: None,
+                provider: None,
                 id: Some("anthropic-claude-3-5-haiku-latest".into()),
                 model: Some("claude-3-5-haiku-latest".into()),
                 display_name: None,
@@ -1980,6 +2082,7 @@ mod tests {
                 spec: None,
                 compat: None,
                 template: None,
+                provider: None,
                 id: Some(id.into()),
                 model: Some(id.into()),
                 display_name: None,
@@ -2053,6 +2156,7 @@ mod tests {
                 spec: None,
                 compat: None,
                 template: None,
+                provider: None,
                 id: Some("anthropic-claude-3-5-haiku-latest".into()),
                 model: Some("claude-3-5-haiku-latest".into()),
                 display_name: None,
@@ -2112,6 +2216,7 @@ mod tests {
                 spec: None,
                 compat: None,
                 template: None,
+                provider: None,
                 id: Some("anthropic-claude-3-5-haiku-latest".into()),
                 model: Some("claude-3-5-haiku-latest".into()),
                 display_name: None,
@@ -2381,6 +2486,7 @@ mod tests {
             AddArgs {
                 no_key: false, headers: vec![], spec: Some(r#"{"image_input":true,"tool_support":"function_calling","thinking":"optional"}"#.into()), compat: None,
                 template: None,
+                provider: None,
                 id: Some("anthropic-claude-sonnet-4-5".into()),
                 model: Some("claude-sonnet-4-5".into()),
                 display_name: None,
@@ -2511,6 +2617,63 @@ mod tests {
             open_catalog(&paths).await.unwrap().list_all().await.len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn a_provider_fills_in_the_endpoint() {
+        let paths = fresh_paths();
+        let args = AddArgs {
+            provider: Some("deepseek".into()),
+            model: Some("deepseek-chat".into()),
+            key: Some("sk-test".into()),
+            context_window: Some(64_000),
+            max_output_tokens: Some(8_000),
+            ..Default::default()
+        };
+        add_cmd(args, &paths).await.unwrap();
+        let models = open_catalog(&paths).await.unwrap().list_all().await;
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].base_url, "https://api.deepseek.com");
+        assert_eq!(models[0].api_format, ApiFormat::OpenaiCompletions);
+        // The saved model keeps no reference to the list entry.
+        assert!(models[0].template_id.is_none());
+
+        // A given address replaces the entry's; a local server needs no key.
+        let args = AddArgs {
+            provider: Some("ollama".into()),
+            base_url: Some("http://localhost:9999/v1".into()),
+            model: Some("llama3.2".into()),
+            context_window: Some(8_000),
+            max_output_tokens: Some(2_000),
+            ..Default::default()
+        };
+        add_cmd(args, &paths).await.unwrap();
+        let models = open_catalog(&paths).await.unwrap().list_all().await;
+        let local = models.iter().find(|m| m.id == "llama3.2").unwrap();
+        assert_eq!(local.base_url, "http://localhost:9999/v1");
+        assert!(!local.requires_key);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_provider_is_refused() {
+        let paths = fresh_paths();
+        let args = AddArgs {
+            provider: Some("nobody".into()),
+            model: Some("m".into()),
+            ..Default::default()
+        };
+        let err = add_cmd(args, &paths).await.unwrap_err().to_string();
+        assert!(err.contains("peko model providers"), "{err}");
+        assert!(!catalog_path(&paths).exists());
+    }
+
+    #[tokio::test]
+    async fn providers_are_listed() {
+        providers_cmd(None, false).await.unwrap();
+        providers_cmd(Some("glm"), true).await.unwrap();
+        providers_cmd(Some("no-such-provider"), false)
+            .await
+            .unwrap();
     }
 
     /// A one-shot `GET /models` endpoint on localhost.

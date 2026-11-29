@@ -16,7 +16,7 @@
   "addAnother": "別のモデルを追加する",
   "continue": "続ける",
   "noAnswer": "モデルから応答がありませんでした。",
-  "addModelIntro": "モデルは peko の頭脳です。プロバイダーのドキュメントにある Base URL（多くは「OpenAI 互換」と書かれており、Chat Completions のことです）とキーを入力してください。Peko が提供されているモデルを一覧表示します。",
+  "addModelIntro": "モデルは peko の頭脳です。プロバイダーを選んでキーを貼り付けてください。Peko が提供されているモデルを一覧表示します。",
   "unreachable": "モデルに接続できませんでした。",
   "continueAnyway": "このまま続ける",
   "adding": "追加中…",

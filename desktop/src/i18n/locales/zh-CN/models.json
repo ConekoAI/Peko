@@ -48,6 +48,25 @@
     "storedCredential": "改用已保存的凭据",
     "pasteNewKey": "— 粘贴新密钥 —"
   },
+  "provider": {
+    "label": "服务商",
+    "searchPlaceholder": "搜索服务商",
+    "more": "来自 models.dev 的更多服务商 — Peko 未核实这些地址",
+    "searching": "正在搜索 models.dev…",
+    "none": "没有与“{{search}}”匹配的服务商。请使用下方的自定义端点。",
+    "custom": "自定义端点",
+    "customHint": "任何兼容 OpenAI 或 Anthropic 的地址，或本地服务器。",
+    "editAddress": "编辑地址",
+    "change": "更换",
+    "back": "改为选择服务商",
+    "usePlan": "改用你的 ChatGPT 套餐登录",
+    "getKey": "前往 {{name}} 获取密钥"
+  },
+  "left": {
+    "balance": "余额：{{amount}}",
+    "requests": "剩余请求数：{{left}}",
+    "tokens": "剩余 token 数：{{left}}"
+  },
   "inputs": {
     "legend": "可理解",
     "text": "文本",
@@ -68,7 +87,7 @@
   },
   "add": {
     "title": "添加模型",
-    "intro": "请使用服务商文档里的 Base URL、API 格式和模型名称。写着“OpenAI 兼容”的服务商使用 Chat Completions。",
+    "intro": "选择你的服务商，或为任何兼容 OpenAI 或 Anthropic 的地址使用自定义端点。Peko 随后会列出它提供的模型。",
     "conflict": "已存在名为 <name/> 的模型——请在“高级”中设置其他名称。",
     "adding": "正在添加…",
     "fromProvider": "已根据服务商的模型列表填写。",

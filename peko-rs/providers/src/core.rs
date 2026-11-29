@@ -225,6 +225,14 @@ impl Provider {
                 client = client.with_rate_limit_parser(parser);
             }
 
+            // ADR-132 D4: keep what successful replies say is left.
+            if !options.default_model_id.is_empty() {
+                client = client.with_limits_key(crate::limits::key(
+                    adapter.base_url(),
+                    &options.default_model_id,
+                ));
+            }
+
             client
         };
 

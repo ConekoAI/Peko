@@ -36,19 +36,23 @@ import {
 
 /**
  * Add a configured model: an endpoint (base URL, API format, model id)
- * and its credential (ADR-068). The runtime has no vendor presets; any
- * OpenAI-compatible, Anthropic-compatible, or OpenAI Responses endpoint
- * is configured the same way. A new key goes to the vault; an existing
+ * and its credential (ADR-068). The form starts from the providers the
+ * runtime names (ADR-132) or a custom endpoint; any OpenAI-compatible,
+ * Anthropic-compatible, or OpenAI Responses endpoint is configured the
+ * same way. A new key goes to the vault; an existing
  * vault credential can be reused instead.
  */
 export default function AddModelModal({
   open,
   onClose,
   onSuccess,
+  onUsePlan,
 }: {
   open: boolean;
   onClose: () => void;
   onSuccess?: (modelId: string) => void;
+  /** Sign in to a provider's plan instead of adding a key. */
+  onUsePlan?: () => void;
 }) {
   const { t } = useTranslation();
   const { data: credentials } = useGenericCredentialList();
@@ -63,6 +67,8 @@ export default function AddModelModal({
   const [effort, setEffort] = useState<EffortLevel | "">("");
   /** What was last filled in from the picked model's list entry. */
   const [prefill, setPrefill] = useState<Prefill>(EMPTY_PREFILL);
+  /** The provider list is showing; the model's details wait for a choice. */
+  const [picking, setPicking] = useState(false);
   const pricing = pricingFromDraft(price);
   const contextTokens = tokensFromText(contextWindow);
   const outputTokens = tokensFromText(maxOutput);
@@ -187,9 +193,13 @@ export default function AddModelModal({
             value={draft}
             onChange={setDraft}
             onPicked={picked}
+            onUsePlan={onUsePlan}
+            onPicking={setPicking}
             credentialOptions={credentialOptions}
             disabled={addMut.isPending}
           />
+          {!picking && (
+          <>
           {shownSources.length > 0 && (
             <div data-testid="add-model-sources" className="space-y-0.5 text-[11px] text-fg-subtle">
               {shownSources.includes("provider") && <p>{t("models.add.fromProvider")}</p>}
@@ -243,6 +253,8 @@ export default function AddModelModal({
             invalid={pricing === null}
             disabled={addMut.isPending}
           />
+          </>
+          )}
           {conflict && (
             <p className="text-xs text-warn" data-testid="add-model-conflict">
               <Trans

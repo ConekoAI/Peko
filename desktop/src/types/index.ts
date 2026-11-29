@@ -553,6 +553,39 @@ export interface DiscoveredModel {
   suggested?: ModelFacts;
 }
 
+/**
+ * A provider the runtime names (ADR-132): where it is and how it is
+ * paid for. It never says which models the provider has; those are
+ * read from the endpoint.
+ */
+export interface ProviderInfo {
+  id: string;
+  name: string;
+  baseUrl: string;
+  /** `openai_completions`, `openai_responses` or `anthropic_messages`. */
+  apiFormat: string;
+  /** `key`, `plan` (a sign-in Peko has for it), `none` (a local server). */
+  auth: string[];
+  /** Where a person gets a key. */
+  keyUrl?: string;
+  hasBalance: boolean;
+  /** `bundled` with Peko, or a `models_dev` suggestion. */
+  source: string;
+}
+
+/** What is left on a configured model's account; every part may be absent. */
+export interface ModelLeft {
+  balance?: { remaining: number; currency?: string };
+  balanceError?: string;
+  limits?: {
+    requestsRemaining?: number;
+    requestsLimit?: number;
+    tokensRemaining?: number;
+    tokensLimit?: number;
+    seenAt: string;
+  };
+}
+
 /** Where a ChatGPT sign-in stands. */
 export type PlanSignInState =
   | { state: "waiting" }

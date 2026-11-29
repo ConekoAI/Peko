@@ -4,6 +4,28 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **Choose a provider instead of copying its address from the docs.** Peko
+  now ships a short list of providers (OpenAI, Anthropic, Google Gemini,
+  xAI, DeepSeek, Mistral, Groq, OpenRouter, Moonshot, Z.AI and Zhipu with
+  their coding plans, MiniMax, Alibaba Cloud, Together, Fireworks, Cerebras,
+  Ollama and LM Studio): where each is, which API it speaks and where to get
+  a key. In Peko Desktop, adding a model (first-run setup and Settings)
+  starts with a search over that list; typing also searches the public
+  models.dev catalog, and **Custom endpoint** still takes any address. On
+  the command line, `peko model providers [search]` lists them and
+  `peko model add --provider <id> --key <key>` fills in the address. The
+  list carries no model ids, limits or prices, which are still read from the
+  endpoint and models.dev when a model is chosen, and a saved model keeps no
+  link to the entry it was filled from (ADR-132, amending ADR-068). IPC
+  `provider_list`.
+- **A model's card shows what is left, where the provider says.** The rate
+  limits a provider reports on its replies are kept from the last one, and
+  DeepSeek, OpenRouter and Moonshot are asked for the account's balance with
+  the model's own key when the card is shown (the balance endpoints are not
+  yet checked against live accounts). IPC `model_balance`.
+
 ## [0.8.2] - 2026-11-29
 
 ### Added

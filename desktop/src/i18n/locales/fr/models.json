@@ -50,6 +50,25 @@
     "storedCredential": "Utiliser plutôt un identifiant enregistré",
     "pasteNewKey": "— Coller une nouvelle clé —"
   },
+  "provider": {
+    "label": "Fournisseur",
+    "searchPlaceholder": "Rechercher un fournisseur",
+    "more": "Autres fournisseurs de models.dev — adresses que Peko n'a pas vérifiées",
+    "searching": "Recherche sur models.dev…",
+    "none": "Aucun fournisseur ne correspond à « {{search}} ». Utilisez un point de terminaison personnalisé ci-dessous.",
+    "custom": "Point de terminaison personnalisé",
+    "customHint": "Toute adresse compatible OpenAI ou Anthropic, ou un serveur local.",
+    "editAddress": "Modifier l'adresse",
+    "change": "Changer",
+    "back": "Choisir plutôt un fournisseur",
+    "usePlan": "Se connecter plutôt avec votre abonnement ChatGPT",
+    "getKey": "Obtenir une clé chez {{name}}"
+  },
+  "left": {
+    "balance": "Solde : {{amount}}",
+    "requests": "Requêtes restantes : {{left}}",
+    "tokens": "Tokens restants : {{left}}"
+  },
   "inputs": {
     "legend": "Comprend",
     "text": "Texte",
@@ -70,7 +89,7 @@
   },
   "add": {
     "title": "Ajouter un modèle",
-    "intro": "Utilisez l'URL de base, le format d'API et le nom du modèle indiqués dans la documentation de votre fournisseur. Les fournisseurs « compatibles OpenAI » utilisent Chat Completions.",
+    "intro": "Choisissez votre fournisseur, ou utilisez un point de terminaison personnalisé pour toute adresse compatible OpenAI ou Anthropic. Peko affichera ensuite les modèles proposés.",
     "conflict": "Un modèle nommé <name/> existe déjà : indiquez un autre nom dans Avancé.",
     "adding": "Ajout…",
     "fromProvider": "Rempli d'après la liste de modèles du fournisseur.",

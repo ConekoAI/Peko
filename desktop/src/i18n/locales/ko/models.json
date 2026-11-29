@@ -48,6 +48,25 @@
     "storedCredential": "대신 저장된 자격 증명 사용",
     "pasteNewKey": "— 새 키 붙여넣기 —"
   },
+  "provider": {
+    "label": "제공업체",
+    "searchPlaceholder": "제공업체 검색",
+    "more": "models.dev의 다른 제공업체 — Peko가 확인하지 않은 주소입니다",
+    "searching": "models.dev 검색 중…",
+    "none": "\"{{search}}\"와 일치하는 제공업체가 없습니다. 아래의 사용자 지정 엔드포인트를 사용하세요.",
+    "custom": "사용자 지정 엔드포인트",
+    "customHint": "OpenAI 또는 Anthropic 호환 주소, 또는 로컬 서버.",
+    "editAddress": "주소 편집",
+    "change": "변경",
+    "back": "제공업체에서 선택",
+    "usePlan": "대신 ChatGPT 요금제로 로그인",
+    "getKey": "{{name}}에서 키 받기"
+  },
+  "left": {
+    "balance": "잔액: {{amount}}",
+    "requests": "남은 요청: {{left}}",
+    "tokens": "남은 토큰: {{left}}"
+  },
   "inputs": {
     "legend": "이해하는 입력",
     "text": "텍스트",
@@ -68,7 +87,7 @@
   },
   "add": {
     "title": "모델 추가",
-    "intro": "제공업체 문서에 있는 Base URL, API 형식, 모델 이름을 사용하세요. \"OpenAI 호환\"이라고 하는 제공업체는 Chat Completions를 사용합니다.",
+    "intro": "제공업체를 선택하거나, OpenAI 또는 Anthropic 호환 주소라면 사용자 지정 엔드포인트를 사용하세요. 그러면 Peko가 제공되는 모델을 나열합니다.",
     "conflict": "<name/>(이)라는 모델이 이미 있습니다. '고급'에서 다른 이름을 지정하세요.",
     "adding": "추가하는 중…",
     "fromProvider": "공급자의 모델 목록에서 채웠습니다.",

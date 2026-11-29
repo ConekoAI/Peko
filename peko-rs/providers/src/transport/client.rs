@@ -134,6 +134,9 @@ pub struct HttpClient {
     /// `RateLimitSnapshot` instead of string-parsing. Wrapped in
     /// `Arc` so the `Clone` impl is cheap.
     last_snapshot: Arc<Mutex<Option<peko_provider_api::RateLimitSnapshot>>>,
+    /// ADR-132 D4: where the rate limits a successful reply reports
+    /// are kept ([`crate::limits`]). `None` keeps nothing.
+    limits_key: Option<String>,
 }
 
 impl HttpClient {
@@ -164,6 +167,7 @@ impl HttpClient {
             shared_budget: None,
             rate_limit_parser: None,
             last_snapshot: Arc::new(Mutex::new(None)),
+            limits_key: None,
         })
     }
 
@@ -194,6 +198,7 @@ impl HttpClient {
             shared_budget: None,
             rate_limit_parser: None,
             last_snapshot: Arc::new(Mutex::new(None)),
+            limits_key: None,
         })
     }
 
@@ -239,6 +244,20 @@ impl HttpClient {
     ) -> Self {
         self.rate_limit_parser = Some(parser);
         self
+    }
+
+    /// Keep the rate limits successful replies report under `key`
+    /// ([`crate::limits::key`]), for `model_balance` to show.
+    #[must_use]
+    pub fn with_limits_key(mut self, key: String) -> Self {
+        self.limits_key = Some(key);
+        self
+    }
+
+    fn note_limits(&self, response: &reqwest::Response) {
+        if let Some(key) = &self.limits_key {
+            crate::limits::note(key, response.headers());
+        }
     }
 
     /// F40a accessor: clone the most-recent rate-limit snapshot.
@@ -387,6 +406,7 @@ impl HttpClient {
             if !status.is_success() {
                 return Err(self.process_failed_response(response).await);
             }
+            self.note_limits(&response);
 
             let result: R = response.json().await?;
             Ok(result)
@@ -439,6 +459,7 @@ impl HttpClient {
             if !status.is_success() {
                 return Err(self.process_failed_response(response).await);
             }
+            self.note_limits(&response);
 
             Ok(response)
         };

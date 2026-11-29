@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { usePrincipals } from "../hooks/usePrincipals";
 import { useAddModel, useModels, useTestModel } from "../hooks/useModels";
 import NewPekoForm, { PrimaryButton } from "./peko/NewPekoForm";
+import ChatgptPlanModal from "./modals/ChatgptPlanModal";
 import EndpointForm, {
   EMPTY_ENDPOINT,
   endpointArgs,
@@ -18,8 +19,8 @@ import EndpointForm, {
  * First-run onboarding: from a fresh install to talking with a peko in
  * three steps.
  *
- *   1. Connect a model — the base URL and API format from the
- *      provider's docs and a key (ADR-068 has no vendor presets); the
+ *   1. Connect a model — a provider from the engine's list (ADR-132) or
+ *      a custom endpoint (base URL and API format), and a key; the
  *      model is then picked from the list the endpoint itself offers.
  *      With models already set up, pick one of those instead. The model is added and
  *      tested; its name and keyless/stored-credential options sit under
@@ -234,8 +235,8 @@ export function ModelStep({ onNext }: { onNext: (modelId: string) => void }) {
 }
 
 /**
- * The endpoint from your provider's docs — base URL, API format, model
- * id, key (ADR-068: no vendor presets). The model is added and tested;
+ * A provider from the engine's list, or any endpoint: base URL, API
+ * format, model id, key (ADR-068, ADR-132). The model is added and tested;
  * a failed test shows the provider's message and can be passed.
  */
 function AddModel({ onAdded }: { onAdded: (modelId: string) => void }) {
@@ -245,6 +246,7 @@ function AddModel({ onAdded }: { onAdded: (modelId: string) => void }) {
   const [draft, setDraft] = useState<EndpointDraft>(EMPTY_ENDPOINT);
   const [addedId, setAddedId] = useState<string | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const [showPlan, setShowPlan] = useState(false);
 
   const busy = addMut.isPending || testMut.isPending;
   const ready = isEndpointValid(draft) && !busy;
@@ -278,8 +280,11 @@ function AddModel({ onAdded }: { onAdded: (modelId: string) => void }) {
           setDraft(next);
           setTestError(null);
         }}
+        onUsePlan={() => setShowPlan(true)}
         disabled={busy}
       />
+      {/* Models added from a plan appear in the step's own list. */}
+      <ChatgptPlanModal open={showPlan} onClose={() => setShowPlan(false)} />
 
       {failureText && (
         <div

@@ -236,7 +236,7 @@ fn is_chat_model(id: &str) -> bool {
 /// The `HttpClient` a ping or a model list goes out on: the adapter's
 /// auth and headers, the entry's own headers on top, and no retries.
 /// Errors are one line, safe to show as is.
-fn client_for(
+pub(crate) fn client_for(
     config: &ModelConfig,
     api_key: Option<&SecretString>,
     timeout_secs: u64,
@@ -281,6 +281,14 @@ fn client_for(
     // dial (the Anthropic adapter cuts a pasted `/v1` back to the root).
     HttpClient::with_headers(adapter.base_url(), auth, timeout_secs, extra_headers)
         .map_err(|e| format!("Failed to construct HTTP client: {e}"))
+}
+
+/// The key a configured model's rate-limit readings are kept under
+/// ([`crate::limits`]): the URL its adapter dials and its wire id, as
+/// `Provider::new` computes it.
+#[must_use]
+pub fn limits_key(config: &ModelConfig) -> String {
+    crate::limits::key(build_adapter(config).base_url(), &config.model_id)
 }
 
 /// Build an `AnyAdapter` for its `auth_config` / `extra_headers` and its

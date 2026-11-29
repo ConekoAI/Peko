@@ -48,6 +48,25 @@
     "storedCredential": "保存済みの資格情報を使う",
     "pasteNewKey": "— 新しいキーを貼り付け —"
   },
+  "provider": {
+    "label": "プロバイダー",
+    "searchPlaceholder": "プロバイダーを検索",
+    "more": "models.dev のその他のプロバイダー — Peko が確認していないアドレスです",
+    "searching": "models.dev を検索中…",
+    "none": "「{{search}}」に一致するプロバイダーはありません。下のカスタムエンドポイントを使ってください。",
+    "custom": "カスタムエンドポイント",
+    "customHint": "OpenAI 互換または Anthropic 互換の任意のアドレス、またはローカルサーバー。",
+    "editAddress": "アドレスを編集",
+    "change": "変更",
+    "back": "プロバイダーから選ぶ",
+    "usePlan": "代わりに ChatGPT プランでサインイン",
+    "getKey": "{{name}} でキーを取得"
+  },
+  "left": {
+    "balance": "残高: {{amount}}",
+    "requests": "残りリクエスト数: {{left}}",
+    "tokens": "残りトークン数: {{left}}"
+  },
   "inputs": {
     "legend": "理解できる入力",
     "text": "テキスト",
@@ -68,7 +87,7 @@
   },
   "add": {
     "title": "モデルを追加",
-    "intro": "プロバイダーのドキュメントにある Base URL、API 形式、モデル名を使ってください。「OpenAI 互換」と書かれたプロバイダーは Chat Completions を使います。",
+    "intro": "プロバイダーを選ぶか、OpenAI 互換または Anthropic 互換の任意のアドレスにカスタムエンドポイントを使ってください。Peko が提供されているモデルを一覧表示します。",
     "conflict": "<name/> という名前のモデルはすでにあります。「詳細設定」で別の名前を指定してください。",
     "adding": "追加中…",
     "fromProvider": "プロバイダーのモデル一覧から入力しました。",
