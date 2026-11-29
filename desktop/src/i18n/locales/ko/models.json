@@ -59,7 +59,8 @@
     "editAddress": "주소 편집",
     "change": "변경",
     "back": "제공업체에서 선택",
-    "getKey": "{{name}}에서 키 받기"
+    "getKey": "{{name}}에서 키 받기",
+    "unavailable": "제공업체 목록을 불러오지 못했습니다. 엔드포인트를 직접 입력하거나 다시 시도하세요."
   },
   "left": {
     "balance": "잔액: {{amount}}",

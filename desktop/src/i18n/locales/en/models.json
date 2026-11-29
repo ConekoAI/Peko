@@ -60,7 +60,8 @@
     "editAddress": "Edit address",
     "change": "Change",
     "back": "Choose a provider instead",
-    "getKey": "Get a key from {{name}}"
+    "getKey": "Get a key from {{name}}",
+    "unavailable": "Couldn't load the list of providers. Enter the endpoint yourself, or try again."
   },
   "left": {
     "balance": "Balance: {{amount}}",

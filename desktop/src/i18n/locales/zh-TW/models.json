@@ -59,7 +59,8 @@
     "editAddress": "編輯位址",
     "change": "更換",
     "back": "改為選擇供應商",
-    "getKey": "前往 {{name}} 取得金鑰"
+    "getKey": "前往 {{name}} 取得金鑰",
+    "unavailable": "無法載入供應商清單。請自行填寫端點，或重試。"
   },
   "left": {
     "balance": "餘額：{{amount}}",

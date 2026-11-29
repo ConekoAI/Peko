@@ -60,7 +60,8 @@
     "editAddress": "Adresse bearbeiten",
     "change": "Ändern",
     "back": "Stattdessen einen Anbieter wählen",
-    "getKey": "Schlüssel bei {{name}} holen"
+    "getKey": "Schlüssel bei {{name}} holen",
+    "unavailable": "Die Anbieterliste konnte nicht geladen werden. Gib den Endpunkt selbst ein oder versuche es erneut."
   },
   "left": {
     "balance": "Guthaben: {{amount}}",

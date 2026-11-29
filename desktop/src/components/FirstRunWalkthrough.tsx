@@ -33,13 +33,9 @@ import EndpointForm, {
  *
  * A new install goes through these three steps inside the first-run setup
  * (`setup/SetupWizard.tsx`), which reuses the step components below and
- * marks onboarding seen. This overlay is for a profile with no pekos that
- * did not come through setup (an older install, a window reloaded midway)
- * and for "Replay onboarding".
- *
- * It shows on a profile with no pekos unless dismissed before
- * (`localStorage[ONBOARDING_KEY] === "1"`); Skip dismisses it. Settings →
- * About → "Replay onboarding" dispatches REPLAY_EVENT to show it again.
+ * marks onboarding seen. This overlay never appears by itself: it is
+ * shown only when Settings → About → "Replay onboarding" dispatches
+ * REPLAY_EVENT. Closing it marks `localStorage[ONBOARDING_KEY]`.
  * PekoHub sign-in is not part of first run; it lives in the profile menu.
  */
 export const ONBOARDING_KEY = "peko.onboarding.seen";
@@ -53,23 +49,13 @@ const STEPS: Step[] = [1, 2, 3];
 const FIRST_MESSAGES = ["hello", "stretch", "plan"] as const;
 
 export default function FirstRunWalkthrough() {
-  const { data: principals, isLoading: principalsLoading } = usePrincipals();
-  const [dismissed, setDismissed] = useState(false);
+  const { data: principals } = usePrincipals();
   const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (principalsLoading || dismissed) return;
-    if (localStorage.getItem(ONBOARDING_KEY) === "1") return;
-    if (!principals || principals.length > 0) return;
-    setVisible(true);
-  }, [principals, principalsLoading, dismissed]);
 
   // Settings → About → "Replay onboarding".
   useEffect(() => {
     if (typeof window === "undefined") return;
     function handle() {
-      setDismissed(false);
       setVisible(true);
     }
     window.addEventListener(REPLAY_EVENT, handle);
@@ -78,7 +64,6 @@ export default function FirstRunWalkthrough() {
 
   function close() {
     if (typeof window !== "undefined") localStorage.setItem(ONBOARDING_KEY, "1");
-    setDismissed(true);
     setVisible(false);
   }
 

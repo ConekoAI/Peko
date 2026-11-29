@@ -4,6 +4,28 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows: replies over 4 KB reach the app whole.** The Windows pipe hands
+  a reply over in pieces of at most 4 KB, and the app, the command line and
+  the engine each read only the first piece, so a larger packet arrived cut
+  off and was dropped. That is why 0.8.3 on Windows showed no provider list
+  when adding a model (its reply is about 7 KB). Every side now reads until
+  the packet is whole. Long model lists, logs and long messages sent to the
+  engine on Windows are covered by the same fix.
+- **The add-model form says when it could not load the provider list**, with
+  a retry, instead of quietly showing the fields for a custom endpoint.
+
+### Changed
+
+- **Peko Desktop asks about privacy and walks through the first model and
+  peko only in first-run setup.** The separate privacy dialog and the
+  walkthrough that could appear on a later launch are gone; Settings → About
+  → Replay onboarding still opens the walkthrough. On a computer that never
+  went through setup, nothing is sent and Settings → Privacy shows both
+  switches off until one is turned on.
+- **The About page shows the Peko mark** instead of a dot.
+
 ## [0.8.3] - 2026-11-29
 
 ### Added

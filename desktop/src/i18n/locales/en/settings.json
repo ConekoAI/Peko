@@ -129,7 +129,6 @@
   },
   "privacy": {
     "title": "Privacy",
-    "noticeTitle": "What Peko sends us",
     "noticeBody": "Peko can send us two things to help fix and improve it. Neither includes your messages, names, files or keys.",
     "crash": {
       "title": "Send crash reports",
@@ -139,8 +138,7 @@
       "title": "Send usage counts",
       "hint": "Which features are used, as counts. Never what you or your pekos write."
     },
-    "changeLater": "You can change this any time in Settings.",
-    "continue": "Continue"
+    "changeLater": "You can change this any time in Settings."
   },
   "network": {
     "title": "Network",

@@ -129,7 +129,6 @@
   },
   "privacy": {
     "title": "Privacidade",
-    "noticeTitle": "O que o Peko nos envia",
     "noticeBody": "O Peko pode nos enviar duas coisas para ajudar a corrigi-lo e melhorá-lo. Nenhuma inclui suas mensagens, nomes, arquivos ou chaves.",
     "crash": {
       "title": "Enviar relatórios de falhas",
@@ -139,8 +138,7 @@
       "title": "Enviar contagens de uso",
       "hint": "Quais recursos são usados, apenas como contagens. Nunca o que você ou seus pekos escrevem."
     },
-    "changeLater": "Você pode mudar isso quando quiser nos Ajustes.",
-    "continue": "Continuar"
+    "changeLater": "Você pode mudar isso quando quiser nos Ajustes."
   },
   "network": {
     "title": "Rede",

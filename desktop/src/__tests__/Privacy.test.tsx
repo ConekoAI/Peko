@@ -21,7 +21,6 @@ vi.mock("../hooks/usePrivacy", () => ({
   useSetPrivacy: () => ({ mutate, isPending: false, error: null }),
 }));
 
-import PrivacyNotice from "../components/PrivacyNotice";
 import PrivacySettings from "../components/PrivacySettings";
 import {
   describeError,
@@ -36,17 +35,15 @@ beforeEach(() => {
   resetReportCount();
 });
 
-describe("PrivacyNotice", () => {
-  it("shows once, with both switches on, and saves what was picked on Continue", () => {
+describe("PrivacySettings", () => {
+  it("shows both off on an install that was never asked, and a switch turned on is a choice made", () => {
+    // Nothing is sent before the choice is seen, so off is what is true.
     privacy.data = { acknowledged: false, crashReports: true, usageEvents: true };
-    render(<PrivacyNotice />);
+    render(<PrivacySettings />);
     const crash = screen.getByTestId("privacy-crash-toggle") as HTMLInputElement;
     const usage = screen.getByTestId("privacy-usage-toggle") as HTMLInputElement;
-    expect(crash.checked && usage.checked).toBe(true);
-
-    fireEvent.click(usage);
-    expect(mutate).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("privacy-notice-continue"));
+    expect(crash.checked || usage.checked).toBe(false);
+    fireEvent.click(crash);
     expect(mutate.mock.calls[0][0]).toEqual({
       acknowledged: true,
       crashReports: true,
@@ -54,18 +51,6 @@ describe("PrivacyNotice", () => {
     });
   });
 
-  it("stays away once passed, and while the choices are not yet read", () => {
-    privacy.data = { acknowledged: true, crashReports: true, usageEvents: true };
-    const { unmount } = render(<PrivacyNotice />);
-    expect(screen.queryByTestId("privacy-notice")).toBeNull();
-    unmount();
-    privacy.data = undefined;
-    render(<PrivacyNotice />);
-    expect(screen.queryByTestId("privacy-notice")).toBeNull();
-  });
-});
-
-describe("PrivacySettings", () => {
   it("saves a switch as soon as it is turned", () => {
     privacy.data = { acknowledged: true, crashReports: true, usageEvents: true };
     render(<PrivacySettings />);

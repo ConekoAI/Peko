@@ -1,7 +1,7 @@
 // First-run onboarding: connect a model → name your peko → say hello.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const principalsSignal: { value: unknown } = { value: [] };
@@ -38,13 +38,22 @@ vi.mock("@tanstack/react-router", async () => {
 import FirstRunWalkthrough, { ONBOARDING_KEY, REPLAY_EVENT } from "../components/FirstRunWalkthrough";
 
 
-function renderWalkthrough() {
+function mount() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <FirstRunWalkthrough />
     </QueryClientProvider>,
   );
+}
+
+/** Mounted and asked for, as Settings → About → "Replay onboarding" does. */
+function renderWalkthrough() {
+  const view = mount();
+  act(() => {
+    window.dispatchEvent(new Event(REPLAY_EVENT));
+  });
+  return view;
 }
 
 beforeEach(() => {
@@ -57,30 +66,21 @@ beforeEach(() => {
 });
 
 describe("visibility", () => {
-  it("shows on a fresh profile with no pekos", () => {
-    renderWalkthrough();
-    expect(screen.getByTestId("first-run-walkthrough")).toBeInTheDocument();
+  it("never appears by itself, even on a fresh profile with no pekos", () => {
+    mount();
+    expect(screen.queryByTestId("first-run-walkthrough")).toBeNull();
+  });
+
+  it("shows when replay is asked for, and Skip closes it", async () => {
+    mount();
+    act(() => {
+      window.dispatchEvent(new Event(REPLAY_EVENT));
+    });
+    expect(await screen.findByTestId("first-run-walkthrough")).toBeInTheDocument();
     expect(screen.getAllByTestId(/^onboarding-step-/)).toHaveLength(3);
-  });
-
-  it("stays hidden once dismissed, or when pekos exist", () => {
-    localStorage.setItem(ONBOARDING_KEY, "1");
-    const { unmount } = renderWalkthrough();
-    expect(screen.queryByTestId("first-run-walkthrough")).toBeNull();
-    unmount();
-    localStorage.clear();
-    principalsSignal.value = [{ name: "alice" }];
-    renderWalkthrough();
-    expect(screen.queryByTestId("first-run-walkthrough")).toBeNull();
-  });
-
-  it("Skip dismisses it for good; the replay event brings it back", async () => {
-    renderWalkthrough();
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     expect(screen.queryByTestId("first-run-walkthrough")).toBeNull();
     expect(localStorage.getItem(ONBOARDING_KEY)).toBe("1");
-    window.dispatchEvent(new Event(REPLAY_EVENT));
-    expect(await screen.findByTestId("first-run-walkthrough")).toBeInTheDocument();
   });
 });
 
