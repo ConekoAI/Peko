@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-11-29
+
 ### Added
 
 - **Peko Desktop sets itself up on first start, and you choose where Peko
