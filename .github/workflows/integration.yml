@@ -302,6 +302,13 @@ jobs:
           # Save the build even when tests fail: without it a red run
           # leaves no Windows cache, and the next run compiles cold again.
           cache-on-failure: true
+      - name: Check Windows daemon proxy support
+        run: |
+          $features = cargo tree --locked -p peko-daemon --edges normal --prefix none --format '{p} {f}' --color never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($features -match '^reqwest v0\.12\.[0-9]+ .*\bsystem-proxy\b')) {
+            throw 'The Windows daemon must include reqwest system proxy support.'
+          }
       - name: Run unit tests
         # Windows runner images don't ship GNU make, so call cargo
         # directly instead of `make test`.
