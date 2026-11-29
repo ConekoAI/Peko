@@ -59,9 +59,7 @@
     "editAddress": "주소 편집",
     "change": "변경",
     "back": "제공업체에서 선택",
-    "usePlan": "대신 ChatGPT 요금제로 로그인",
-    "getKey": "{{name}}에서 키 받기",
-    "planTag": "또는 ChatGPT 요금제"
+    "getKey": "{{name}}에서 키 받기"
   },
   "left": {
     "balance": "잔액: {{amount}}",

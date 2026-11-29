@@ -16,8 +16,16 @@ id = "openai"
 name = "OpenAI"
 base_url = "https://api.openai.com/v1"
 api_format = "openai_responses"
-auth = ["key", "plan"]
+auth = ["key"]
 key_url = "https://platform.openai.com/api-keys"
+
+# The same address, paid for by a ChatGPT plan: a sign-in, not a key.
+[[provider]]
+id = "openai-chatgpt-plan"
+name = "OpenAI (ChatGPT plan)"
+base_url = "https://api.openai.com/v1"
+api_format = "openai_responses"
+auth = ["plan"]
 
 [[provider]]
 id = "anthropic"

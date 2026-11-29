@@ -60,9 +60,7 @@
     "editAddress": "Adresse bearbeiten",
     "change": "Ändern",
     "back": "Stattdessen einen Anbieter wählen",
-    "usePlan": "Stattdessen mit deinem ChatGPT-Abo anmelden",
-    "getKey": "Schlüssel bei {{name}} holen",
-    "planTag": "oder ChatGPT-Abo"
+    "getKey": "Schlüssel bei {{name}} holen"
   },
   "left": {
     "balance": "Guthaben: {{amount}}",

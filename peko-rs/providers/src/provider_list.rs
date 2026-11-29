@@ -23,9 +23,6 @@ const BALANCE_TIMEOUT_SECS: u64 = 10;
 /// How many models.dev entries one search returns.
 const MORE_LIMIT: usize = 30;
 
-/// What a search for a plan sign-in may type (ADR-115's is ChatGPT's).
-const PLAN_WORDS: &str = "chatgpt plan";
-
 /// How a provider is paid for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,6 +33,14 @@ pub enum Auth {
     Plan,
     /// Nothing: a server on this computer.
     None,
+}
+
+impl ListedProvider {
+    /// Paid for only by a sign-in: there is no key to give it.
+    #[must_use]
+    pub fn plan_only(&self) -> bool {
+        self.auth == [Auth::Plan]
+    }
 }
 
 impl Auth {
@@ -201,19 +206,25 @@ fn normalize(url: &str) -> String {
     url.trim().trim_end_matches('/').to_ascii_lowercase()
 }
 
-/// The bundled provider at this base URL, if any.
+/// The bundled provider at this base URL, if any. Where a plan shares
+/// its provider's address, this is the provider's own (keyed) entry.
 #[must_use]
 pub fn at_base_url(base_url: &str) -> Option<&'static ListedProvider> {
     let wanted = normalize(base_url);
-    bundled().iter().find(|p| normalize(&p.base_url) == wanted)
+    let mut here = bundled()
+        .iter()
+        .filter(|p| normalize(&p.base_url) == wanted);
+    let first = here.next()?;
+    if first.plan_only() {
+        return Some(here.find(|p| !p.plan_only()).unwrap_or(first));
+    }
+    Some(first)
 }
 
 fn matches(provider: &ListedProvider, needle: &str) -> bool {
     provider.id.contains(needle)
         || provider.name.to_ascii_lowercase().contains(needle)
         || provider.base_url.to_ascii_lowercase().contains(needle)
-        // A provider with a plan sign-in is found by the plan's name too.
-        || (provider.auth.contains(&Auth::Plan) && PLAN_WORDS.contains(needle))
 }
 
 /// The providers matching `query`: the bundled ones first, then, from
@@ -332,14 +343,14 @@ mod tests {
         let parsed = parse(BUNDLED).expect("providers.toml");
         assert!(parsed.len() >= 15);
         assert_eq!(bundled(), parsed.as_slice());
-        assert!(find("openai").unwrap().auth.contains(&Auth::Plan));
+        assert_eq!(find("openai").unwrap().auth, vec![Auth::Key]);
         assert_eq!(find("ollama").unwrap().auth, vec![Auth::None]);
     }
 
     #[test]
-    fn no_two_entries_share_a_base_url() {
+    fn no_two_entries_share_a_base_url_unless_one_is_a_plan() {
         let mut seen = std::collections::BTreeSet::new();
-        for p in bundled() {
+        for p in bundled().iter().filter(|p| !p.plan_only()) {
             assert!(
                 seen.insert(normalize(&p.base_url)),
                 "{} repeats a URL",
@@ -349,14 +360,19 @@ mod tests {
     }
 
     #[test]
-    fn only_openai_has_a_plan_sign_in() {
+    fn the_chatgpt_plan_is_the_only_sign_in_and_has_its_own_entry() {
         // `plan` is code, not data (D3): an entry gains it with its sign-in.
         let with_plan: Vec<&str> = bundled()
             .iter()
             .filter(|p| p.auth.contains(&Auth::Plan))
             .map(|p| p.id.as_str())
             .collect();
-        assert_eq!(with_plan, ["openai"]);
+        assert_eq!(with_plan, ["openai-chatgpt-plan"]);
+        let plan = find("openai-chatgpt-plan").unwrap();
+        assert!(plan.plan_only() && plan.key_url.is_none());
+        // It is on OpenAI's address, which still finds the keyed entry.
+        assert_eq!(plan.base_url, find("openai").unwrap().base_url);
+        assert_eq!(at_base_url(&plan.base_url).unwrap().id, "openai");
     }
 
     fn entry(extra: &str) -> String {
@@ -411,10 +427,13 @@ mod tests {
         let glm: Vec<String> = search("glm", None).into_iter().map(|p| p.id).collect();
         assert!(glm.contains(&"zai".to_string()) && glm.contains(&"zhipu-coding-plan".to_string()));
         assert_eq!(search("bigmodel", None).len(), 2);
-        // The plan sign-in is on the provider's own entry.
-        for typed in ["chatgpt", "plan", "ChatGPT plan"] {
+        // The plan is an entry of its own, found by its name.
+        for typed in ["chatgpt", "ChatGPT plan", "openai"] {
             let found: Vec<String> = search(typed, None).into_iter().map(|p| p.id).collect();
-            assert!(found.contains(&"openai".to_string()), "{typed}: {found:?}");
+            assert!(
+                found.contains(&"openai-chatgpt-plan".to_string()),
+                "{typed}: {found:?}"
+            );
         }
 
         let catalog = Suggestions::parse(

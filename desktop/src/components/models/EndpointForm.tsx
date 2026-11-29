@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, ExternalLink, Loader2, Sparkles } from "lucide-react";
+import { ChevronRight, ExternalLink, Loader2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTranslation } from "react-i18next";
 
 import { useEndpointModels } from "../../hooks/useEndpointModels";
-import { useProviders } from "../../hooks/useProviders";
+import { isPlanOnly, useProviders } from "../../hooks/useProviders";
 import ProviderPicker, { providerFormat } from "./ProviderPicker";
 import { API_FORMATS, apiFormatHint, apiFormatLabel, type ApiFormat } from "../../lib/apiFormats";
 import type { DiscoveredModel, ModelAddArgs, ProviderInfo } from "../../types";
@@ -102,7 +102,7 @@ export default function EndpointForm({
   onChange: (next: EndpointDraft) => void;
   /** The listed model the model id names, or `null`; told on change. */
   onPicked?: (model: DiscoveredModel | null) => void;
-  /** Offered on a provider Peko can sign in to instead of taking a key. */
+  /** Opens the sign-in when a plan is chosen; without it, plans are not listed. */
   onUsePlan?: () => void;
   /** Told whether the provider list is showing instead of the fields. */
   onPicking?: (picking: boolean) => void;
@@ -125,6 +125,11 @@ export default function EndpointForm({
   }, [picking]);
 
   function choose(next: ProviderInfo) {
+    // A plan is signed in to; there is no key or address to fill in.
+    if (isPlanOnly(next)) {
+      onUsePlan?.();
+      return;
+    }
     setChosen(next);
     const keyless = next.auth.length > 0 && next.auth.every((a) => a === "none");
     onChange({
@@ -170,7 +175,11 @@ export default function EndpointForm({
   if (picking) {
     return (
       <fieldset disabled={disabled}>
-        <ProviderPicker onChoose={choose} onCustom={() => setChosen("custom")} />
+        <ProviderPicker
+          onChoose={choose}
+          onCustom={() => setChosen("custom")}
+          plans={!!onUsePlan}
+        />
       </fieldset>
     );
   }
@@ -214,17 +223,6 @@ export default function EndpointForm({
           className="text-xs font-medium text-brand-text hover:underline"
         >
           {t("models.provider.back")}
-        </button>
-      )}
-      {provider && onUsePlan && provider.auth.includes("plan") && (
-        <button
-          type="button"
-          data-testid="provider-use-plan"
-          onClick={onUsePlan}
-          className="btn-secondary btn-sm w-full justify-center"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          {t("models.provider.usePlan")}
         </button>
       )}
 

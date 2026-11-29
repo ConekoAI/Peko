@@ -59,9 +59,7 @@
     "editAddress": "編輯位址",
     "change": "更換",
     "back": "改為選擇供應商",
-    "usePlan": "改用你的 ChatGPT 方案登入",
-    "getKey": "前往 {{name}} 取得金鑰",
-    "planTag": "或 ChatGPT 方案"
+    "getKey": "前往 {{name}} 取得金鑰"
   },
   "left": {
     "balance": "餘額：{{amount}}",

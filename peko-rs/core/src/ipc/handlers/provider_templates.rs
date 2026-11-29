@@ -181,7 +181,14 @@ mod tests {
         let openai = providers.iter().find(|p| p["id"] == "openai").unwrap();
         assert_eq!(openai["base_url"], "https://api.openai.com/v1");
         assert_eq!(openai["api_format"], "openai_responses");
-        assert_eq!(openai["auth"], serde_json::json!(["key", "plan"]));
+        assert_eq!(openai["auth"], serde_json::json!(["key"]));
+        let plan = providers
+            .iter()
+            .find(|p| p["id"] == "openai-chatgpt-plan")
+            .unwrap();
+        assert_eq!(plan["auth"], serde_json::json!(["plan"]));
+        assert_eq!(plan["base_url"], openai["base_url"]);
+        assert!(plan.get("key_url").is_none());
         assert_eq!(openai["source"], "bundled");
         assert_eq!(openai["has_balance"], false);
         let deepseek = providers.iter().find(|p| p["id"] == "deepseek").unwrap();

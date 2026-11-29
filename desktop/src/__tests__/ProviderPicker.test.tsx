@@ -21,8 +21,14 @@ const BUNDLED: ProviderInfo[] = [
     name: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
     apiFormat: "openai_responses",
-    auth: ["key", "plan"],
     keyUrl: "https://platform.openai.com/api-keys",
+  }),
+  provider({
+    id: "openai-chatgpt-plan",
+    name: "OpenAI (ChatGPT plan)",
+    baseUrl: "https://api.openai.com/v1",
+    apiFormat: "openai_responses",
+    auth: ["plan"],
   }),
   provider({
     id: "anthropic",
@@ -108,14 +114,31 @@ describe("choosing a provider", () => {
     expect(latest.baseUrl).toBe("https://api.acme.example/v1");
   });
 
-  it("marks the provider with a plan sign-in and finds it by the plan's name", async () => {
+  it("lists a plan as a row of its own, found by its name, that opens the sign-in", async () => {
     renderForm();
     const search = await screen.findByTestId("provider-search");
-    expect(screen.getByTestId("provider-plan-openai")).toBeTruthy();
-    expect(screen.queryByTestId("provider-plan-anthropic")).toBeNull();
     fireEvent.change(search, { target: { value: "chatgpt" } });
-    expect(screen.getByTestId("provider-openai")).toBeTruthy();
-    expect(screen.queryByTestId("provider-deepseek")).toBeNull();
+    expect(screen.queryByTestId("provider-openai")).toBeNull();
+    fireEvent.click(screen.getByTestId("provider-openai-chatgpt-plan"));
+    expect(usePlan).toHaveBeenCalled();
+    // Nothing is filled in: a plan has no key and adds its own models.
+    expect(latest).toEqual(EMPTY_ENDPOINT);
+    expect(screen.getByTestId("provider-picker")).toBeTruthy();
+  });
+
+  it("leaves plans out where no sign-in can be opened", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Bare() {
+      const [draft, setDraft] = useState<EndpointDraft>(EMPTY_ENDPOINT);
+      return <EndpointForm value={draft} onChange={setDraft} />;
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <Bare />
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId("provider-openai");
+    expect(screen.queryByTestId("provider-openai-chatgpt-plan")).toBeNull();
   });
 
   it("says when nothing matches and still offers a custom endpoint", async () => {
@@ -161,15 +184,13 @@ describe("choosing a provider", () => {
     expect(screen.queryByLabelText(/api key/i)).toBeNull();
   });
 
-  it("offers the plan sign-in only where Peko has one", async () => {
+  it("takes OpenAI's own row as a key", async () => {
     renderForm();
-    fireEvent.click(await screen.findByTestId("provider-deepseek"));
-    expect(screen.queryByTestId("provider-use-plan")).toBeNull();
-    fireEvent.click(screen.getByTestId("provider-change"));
     fireEvent.click(await screen.findByTestId("provider-openai"));
     expect(latest.apiFormat).toBe("responses");
-    fireEvent.click(screen.getByTestId("provider-use-plan"));
-    expect(usePlan).toHaveBeenCalled();
+    expect(latest.needsKey).toBe(true);
+    expect(usePlan).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(/api key/i)).toBeTruthy();
   });
 
   it("lets a chosen provider's address be edited, or another be chosen", async () => {

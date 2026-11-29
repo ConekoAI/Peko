@@ -498,6 +498,9 @@ async fn providers_cmd(search: Option<&str>, json: bool) -> Result<()> {
         if let Some(url) = &p.key_url {
             println!("  {:width$}  key: {url}", "");
         }
+        if p.plan_only() {
+            println!("  {:width$}  sign in: peko credential login chatgpt", "");
+        }
     }
     if !suggested.is_empty() {
         println!("\nFrom models.dev (add with --base-url and --api-format):");
@@ -610,6 +613,13 @@ async fn add_cmd(args: AddArgs, paths: &GlobalPaths) -> Result<()> {
     if let Some(id) = args.provider.clone() {
         let provider = peko_providers::provider_list::find(&id)
             .with_context(|| format!("no provider '{id}'; `peko model providers` lists them"))?;
+        if provider.plan_only() && args.credential_id.is_none() {
+            anyhow::bail!(
+                "{} is a sign-in, not a key: run `peko credential login chatgpt`, which \
+                 lists the plan's models and the command that adds each",
+                provider.name
+            );
+        }
         if args.base_url.is_none() {
             args.base_url = Some(provider.base_url.clone());
         }
@@ -2664,6 +2674,20 @@ mod tests {
         };
         let err = add_cmd(args, &paths).await.unwrap_err().to_string();
         assert!(err.contains("peko model providers"), "{err}");
+        assert!(!catalog_path(&paths).exists());
+    }
+
+    #[tokio::test]
+    async fn a_plan_is_signed_in_to_not_given_a_key() {
+        let paths = fresh_paths();
+        let args = AddArgs {
+            provider: Some("openai-chatgpt-plan".into()),
+            model: Some("gpt-5".into()),
+            key: Some("sk-not-a-plan".into()),
+            ..Default::default()
+        };
+        let err = add_cmd(args, &paths).await.unwrap_err().to_string();
+        assert!(err.contains("peko credential login chatgpt"), "{err}");
         assert!(!catalog_path(&paths).exists());
     }
 

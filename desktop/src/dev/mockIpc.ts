@@ -643,7 +643,8 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return null;
     case "provider_list": {
       const bundled = [
-        { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", apiFormat: "openai_responses", auth: ["key", "plan"], keyUrl: "https://platform.openai.com/api-keys", hasBalance: false, source: "bundled" },
+        { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", apiFormat: "openai_responses", auth: ["key"], keyUrl: "https://platform.openai.com/api-keys", hasBalance: false, source: "bundled" },
+        { id: "openai-chatgpt-plan", name: "OpenAI (ChatGPT plan)", baseUrl: "https://api.openai.com/v1", apiFormat: "openai_responses", auth: ["plan"], hasBalance: false, source: "bundled" },
         { id: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com", apiFormat: "anthropic_messages", auth: ["key"], keyUrl: "https://console.anthropic.com/settings/keys", hasBalance: false, source: "bundled" },
         { id: "google", name: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", apiFormat: "openai_completions", auth: ["key"], keyUrl: "https://aistudio.google.com/apikey", hasBalance: false, source: "bundled" },
         { id: "deepseek", name: "DeepSeek", baseUrl: "https://api.deepseek.com", apiFormat: "openai_completions", auth: ["key"], keyUrl: "https://platform.deepseek.com/api_keys", hasBalance: true, source: "bundled" },
@@ -662,8 +663,7 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         (p) =>
           p.name.toLowerCase().includes(search) ||
           p.id.includes(search) ||
-          p.baseUrl.includes(search) ||
-          (p.auth.includes("plan") && "chatgpt plan".includes(search)),
+          p.baseUrl.includes(search),
       );
     }
     case "model_balance":

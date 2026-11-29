@@ -62,9 +62,7 @@
     "editAddress": "Изменить адрес",
     "change": "Сменить",
     "back": "Выбрать поставщика",
-    "usePlan": "Войти через подписку ChatGPT",
-    "getKey": "Получить ключ у {{name}}",
-    "planTag": "или подписка ChatGPT"
+    "getKey": "Получить ключ у {{name}}"
   },
   "left": {
     "balance": "Баланс: {{amount}}",

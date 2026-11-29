@@ -61,9 +61,7 @@
     "editAddress": "Modifier l'adresse",
     "change": "Changer",
     "back": "Choisir plutôt un fournisseur",
-    "usePlan": "Se connecter plutôt avec votre abonnement ChatGPT",
-    "getKey": "Obtenir une clé chez {{name}}",
-    "planTag": "ou abonnement ChatGPT"
+    "getKey": "Obtenir une clé chez {{name}}"
   },
   "left": {
     "balance": "Solde : {{amount}}",

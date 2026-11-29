@@ -61,9 +61,7 @@
     "editAddress": "Editar endereço",
     "change": "Trocar",
     "back": "Escolher um provedor",
-    "usePlan": "Entrar com seu plano do ChatGPT",
-    "getKey": "Obter uma chave em {{name}}",
-    "planTag": "ou plano do ChatGPT"
+    "getKey": "Obter uma chave em {{name}}"
   },
   "left": {
     "balance": "Saldo: {{amount}}",

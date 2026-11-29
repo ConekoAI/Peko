@@ -13,7 +13,8 @@ All notable changes to Peko.
   Ollama and LM Studio): where each is, which API it speaks and where to get
   a key. In Peko Desktop, adding a model (first-run setup and Settings)
   starts with a search over that list; typing also searches the public
-  models.dev catalog, and **Custom endpoint** still takes any address. On
+  models.dev catalog, **Custom endpoint** still takes any address, and the ChatGPT plan is a
+  row of its own that opens the sign-in. On
   the command line, `peko model providers [search]` lists them and
   `peko model add --provider <id> --key <key>` fills in the address. The
   list carries no model ids, limits or prices, which are still read from the

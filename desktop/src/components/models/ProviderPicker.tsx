@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight, Loader2, Search, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { useProviders } from "../../hooks/useProviders";
+import { isPlanOnly, useProviders } from "../../hooks/useProviders";
 import type { ApiFormat } from "../../lib/apiFormats";
 import type { ProviderInfo } from "../../types";
 
@@ -25,7 +25,6 @@ function Row({
   provider: ProviderInfo;
   onChoose: (provider: ProviderInfo) => void;
 }) {
-  const { t } = useTranslation();
   return (
     <li>
       <button
@@ -35,17 +34,7 @@ function Row({
         className="group flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken"
       >
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="truncate text-sm text-fg">{provider.name}</span>
-            {provider.auth.includes("plan") && (
-              <span
-                data-testid={`provider-plan-${provider.id}`}
-                className="shrink-0 rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand-text"
-              >
-                {t("models.provider.planTag")}
-              </span>
-            )}
-          </span>
+          <span className="block truncate text-sm text-fg">{provider.name}</span>
           <span className="block truncate font-mono text-[11px] text-fg-subtle">
             {shortUrl(provider.baseUrl)}
           </span>
@@ -60,18 +49,24 @@ function Row({
  * Choose where a model is: search the providers Peko names (runtime
  * ADR-132), or take "Custom endpoint" and type any address. Typing two
  * letters or more also searches models.dev; what it adds is listed
- * apart, since Peko has not checked those addresses.
+ * apart, since Peko has not checked those addresses. A plan (a
+ * provider paid for by a sign-in) is a row of its own.
  */
 export default function ProviderPicker({
   onChoose,
   onCustom,
+  plans,
 }: {
   onChoose: (provider: ProviderInfo) => void;
   onCustom: () => void;
+  /** Whether a plan sign-in can be opened from here; without it, plans are not listed. */
+  plans: boolean;
 }) {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
-  const { bundled, more, searching } = useProviders(search);
+  const found = useProviders(search);
+  const { more, searching } = found;
+  const bundled = plans ? found.bundled : found.bundled.filter((p) => !isPlanOnly(p));
   const nothing = bundled.length === 0 && more.length === 0 && !searching;
 
   return (

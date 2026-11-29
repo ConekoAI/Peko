@@ -60,9 +60,7 @@
     "editAddress": "Edit address",
     "change": "Change",
     "back": "Choose a provider instead",
-    "usePlan": "Sign in with your ChatGPT plan instead",
-    "getKey": "Get a key from {{name}}",
-    "planTag": "or ChatGPT plan"
+    "getKey": "Get a key from {{name}}"
   },
   "left": {
     "balance": "Balance: {{amount}}",
