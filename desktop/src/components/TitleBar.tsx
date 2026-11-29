@@ -3,6 +3,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, Square, X, Maximize2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import PekoMark from "./PekoMark";
+import UpdateButton from "./AppUpdate";
+import WhatsNewButton from "./WhatsNew";
 
 /**
  * macOS draws its own window buttons over the top-left of the page
@@ -49,7 +51,7 @@ export default function TitleBar() {
     if (e.button !== 0) return;
     // Ignore if clicking on interactive elements
     const target = e.target as HTMLElement;
-    if (target.closest("button")) return;
+    if (target.closest("button, [data-no-drag]")) return;
 
     const win = getCurrentWindow();
     if (e.detail === 2) {
@@ -81,6 +83,13 @@ export default function TitleBar() {
 
       {/* Center — empty, draggable */}
       <div className="flex-1" />
+
+      {/* What's new after an update, and the update itself when one is
+          waiting. Each renders nothing otherwise. */}
+      <div className="flex items-center gap-1 px-2">
+        <WhatsNewButton />
+        <UpdateButton />
+      </div>
 
       {/* Right: window controls (macOS has its own) */}
       {!IS_MAC && (

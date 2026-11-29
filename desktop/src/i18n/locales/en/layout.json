@@ -60,7 +60,11 @@
     "installing": "Installing…",
     "failed": "The update didn't go through. Get the new version from the download page.",
     "downloadPage": "Open the download page",
-    "dismiss": "Dismiss"
+    "label": "Peko Desktop {{version}} is available"
+  },
+  "whatsNew": {
+    "button": "What's new",
+    "title": "What's new in Peko {{version}}"
   },
   "deviceList": {
     "notOn": "This computer isn't on your account's devices yet, so what it sends as you waits.",

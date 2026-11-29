@@ -77,7 +77,8 @@
     "checking": "Vérification…",
     "upToDate": "Vous avez la version la plus récente.",
     "updateAvailable": "La version {{version}} est disponible.",
-    "checkFailed": "Impossible de rechercher des mises à jour. Vérifiez votre connexion et réessayez."
+    "checkFailed": "Impossible de rechercher des mises à jour. Vérifiez votre connexion et réessayez.",
+    "whatsNew": "Nouveautés de cette version"
   },
   "language": {
     "title": "Langue",

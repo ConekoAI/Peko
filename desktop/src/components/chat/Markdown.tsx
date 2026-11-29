@@ -28,11 +28,14 @@ import { attachmentOpen } from "../../lib/api";
  */
 // Inline code is a tinted span: the typography plugin's backticks around
 // it are turned off (they showed as literal characters).
-export default function Markdown({ children }: { children: string }) {
+// `wrapped` is for text hard-wrapped at a fixed width (the changelog):
+// its single newlines join lines of one paragraph, as markdown means them,
+// instead of breaking the line as they do in a chat reply.
+export default function Markdown({ children, wrapped = false }: { children: string; wrapped?: boolean }) {
   return (
     <div className="prose prose-sm max-w-none break-words leading-relaxed [--tw-prose-body:var(--fg-soft)] [--tw-prose-headings:var(--fg)] [--tw-prose-bold:var(--fg)] [--tw-prose-links:var(--brand-text)] [--tw-prose-counters:var(--fg-subtle)] [--tw-prose-bullets:var(--line-strong)] [--tw-prose-hr:var(--line)] [--tw-prose-quotes:var(--fg-muted)] [--tw-prose-quote-borders:var(--line-strong)] [--tw-prose-code:var(--fg)] [--tw-prose-th-borders:var(--line-strong)] [--tw-prose-td-borders:var(--line)] [--tw-prose-captions:var(--fg-subtle)] prose-pre:my-2 prose-pre:bg-transparent prose-pre:p-0 prose-code:font-normal prose-code:before:content-none prose-code:after:content-none [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-surface-sunken [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-[0.85em]">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkEmbeds, remarkLineBreaks]}
+        remarkPlugins={wrapped ? [remarkGfm, remarkEmbeds] : [remarkGfm, remarkEmbeds, remarkLineBreaks]}
         rehypePlugins={[[rehypeSanitize, SCHEMA], [rehypeHighlight, { detect: false }]]}
         urlTransform={urlTransform}
         components={{

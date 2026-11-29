@@ -60,7 +60,11 @@
     "installing": "Wird installiert…",
     "failed": "Die Aktualisierung wurde nicht abgeschlossen. Hol dir die neue Version von der Download-Seite.",
     "downloadPage": "Download-Seite öffnen",
-    "dismiss": "Schließen"
+    "label": "Peko Desktop {{version}} ist verfügbar"
+  },
+  "whatsNew": {
+    "button": "Neuigkeiten",
+    "title": "Neu in Peko {{version}}"
   },
   "deviceList": {
     "notOn": "Dieser Computer gehört noch nicht zu den Geräten deines Kontos. Was er in deinem Namen sendet, wartet.",

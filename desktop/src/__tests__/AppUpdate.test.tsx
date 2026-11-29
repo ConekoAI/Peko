@@ -1,5 +1,5 @@
-// In-app updates: a quiet banner when a newer Peko Desktop exists, and a
-// row under Settings → About to ask for one.
+// In-app updates: a download icon in the title bar while a newer Peko
+// Desktop exists, and a row under Settings → About to ask for one.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
@@ -26,7 +26,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }));
 
-import UpdateBanner, { UpdateRow } from "../components/UpdateBanner";
+import UpdateButton, { UpdateRow } from "../components/AppUpdate";
 
 function wrap(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -35,6 +35,12 @@ function wrap(node: ReactNode) {
 
 const offer = (over: Partial<Status> = {}) =>
   checkMock.mockResolvedValue({ current: "0.1.5", available: "0.1.6", canInstall: true, ...over });
+
+/** Open the card behind the title bar's download icon. */
+async function openCard() {
+  fireEvent.click(await screen.findByTestId("update-button"));
+  return screen.getByTestId("update-card");
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -46,38 +52,44 @@ beforeEach(() => {
   progress = null;
 });
 
-describe("UpdateBanner", () => {
+describe("UpdateButton (title bar)", () => {
   it("shows nothing when this is the newest version", async () => {
-    wrap(<UpdateBanner />);
+    wrap(<UpdateButton />);
     await waitFor(() => expect(checkMock).toHaveBeenCalled());
-    expect(screen.queryByTestId("update-banner")).toBeNull();
+    expect(screen.queryByTestId("update-button")).toBeNull();
   });
 
   it("shows nothing when the check fails", async () => {
     checkMock.mockRejectedValue(new Error("Couldn't check for updates: offline"));
-    wrap(<UpdateBanner />);
+    wrap(<UpdateButton />);
     await waitFor(() => expect(checkMock).toHaveBeenCalled());
-    expect(screen.queryByTestId("update-banner")).toBeNull();
+    expect(screen.queryByTestId("update-button")).toBeNull();
   });
 
-  it("offers a newer version, without naming the engine", async () => {
+  it("offers a newer version behind the icon, without naming the engine", async () => {
     offer();
-    wrap(<UpdateBanner />);
-    const banner = await screen.findByTestId("update-banner");
-    expect(banner).toHaveTextContent("Peko Desktop 0.1.6 is available");
-    expect(banner.textContent).not.toMatch(/runtime|daemon|engine|sidecar/i);
+    wrap(<UpdateButton />);
+    expect(await screen.findByTestId("update-button")).toHaveAccessibleName(
+      "Peko Desktop 0.1.6 is available",
+    );
+    expect(screen.queryByTestId("update-card")).toBeNull();
+    const card = await openCard();
+    expect(card).toHaveTextContent("Peko Desktop 0.1.6 is available");
+    expect(card.textContent).not.toMatch(/runtime|daemon|engine|sidecar/i);
     expect(screen.getByRole("button", { name: "Update and restart" })).toBeEnabled();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("update-card")).toBeNull();
   });
 
   it("downloads with progress, then installs", async () => {
     offer();
-    wrap(<UpdateBanner />);
-    fireEvent.click(await screen.findByRole("button", { name: "Update and restart" }));
+    wrap(<UpdateButton />);
+    await openCard();
+    fireEvent.click(screen.getByRole("button", { name: "Update and restart" }));
     expect(installMock).toHaveBeenCalledTimes(1);
     const button = await screen.findByRole("button", { name: "Downloading…" });
     expect(button).toBeDisabled();
-    // No way to dismiss while it is under way.
-    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
 
     await waitFor(() => expect(progress).not.toBeNull());
     act(() => progress?.({ payload: { downloaded: 250, total: 1000 } }));
@@ -89,8 +101,9 @@ describe("UpdateBanner", () => {
   it("points to the download page when the update doesn't go through", async () => {
     offer();
     installMock.mockRejectedValue(new Error("The update couldn't be installed"));
-    wrap(<UpdateBanner />);
-    fireEvent.click(await screen.findByRole("button", { name: "Update and restart" }));
+    wrap(<UpdateButton />);
+    await openCard();
+    fireEvent.click(screen.getByRole("button", { name: "Update and restart" }));
     expect(await screen.findByText(/didn't go through/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Open the download page/ }));
     expect(openUrlMock).toHaveBeenCalledWith("https://pekohub.ai/download");
@@ -98,28 +111,12 @@ describe("UpdateBanner", () => {
 
   it("links the download page where the app can't replace itself", async () => {
     offer({ canInstall: false });
-    wrap(<UpdateBanner />);
-    await screen.findByTestId("update-banner");
+    wrap(<UpdateButton />);
+    await openCard();
     expect(screen.queryByRole("button", { name: "Update and restart" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Open the download page/ }));
     expect(openUrlMock).toHaveBeenCalledWith("https://pekohub.ai/download");
     expect(installMock).not.toHaveBeenCalled();
-  });
-
-  it("stays dismissed for that version and comes back for the next", async () => {
-    offer();
-    const first = wrap(<UpdateBanner />);
-    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByTestId("update-banner")).toBeNull();
-    first.unmount();
-
-    wrap(<UpdateBanner />);
-    await waitFor(() => expect(checkMock).toHaveBeenCalledTimes(2));
-    expect(screen.queryByTestId("update-banner")).toBeNull();
-
-    offer({ available: "0.1.7" });
-    wrap(<UpdateBanner />);
-    expect(await screen.findByTestId("update-banner")).toHaveTextContent("0.1.7");
   });
 });
 

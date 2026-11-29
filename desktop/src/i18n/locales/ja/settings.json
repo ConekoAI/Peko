@@ -77,7 +77,8 @@
     "checking": "確認中…",
     "upToDate": "最新バージョンです。",
     "updateAvailable": "バージョン {{version}} を利用できます。",
-    "checkFailed": "アップデートを確認できませんでした。接続を確認して、もう一度お試しください。"
+    "checkFailed": "アップデートを確認できませんでした。接続を確認して、もう一度お試しください。",
+    "whatsNew": "このバージョンの新機能"
   },
   "language": {
     "title": "言語",

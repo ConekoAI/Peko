@@ -77,7 +77,8 @@
     "checking": "Wird geprüft…",
     "upToDate": "Du hast die neueste Version.",
     "updateAvailable": "Version {{version}} ist verfügbar.",
-    "checkFailed": "Es konnte nicht nach Updates gesucht werden. Prüfe deine Verbindung und versuche es erneut."
+    "checkFailed": "Es konnte nicht nach Updates gesucht werden. Prüfe deine Verbindung und versuche es erneut.",
+    "whatsNew": "Neu in dieser Version"
   },
   "language": {
     "title": "Sprache",

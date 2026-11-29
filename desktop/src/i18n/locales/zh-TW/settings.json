@@ -77,7 +77,8 @@
     "checking": "正在檢查…",
     "upToDate": "已是最新版本。",
     "updateAvailable": "版本 {{version}} 已可使用。",
-    "checkFailed": "無法檢查更新。請檢查網路連線後再試一次。"
+    "checkFailed": "無法檢查更新。請檢查網路連線後再試一次。",
+    "whatsNew": "此版本的新功能"
   },
   "language": {
     "title": "語言",

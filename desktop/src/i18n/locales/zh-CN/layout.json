@@ -59,7 +59,11 @@
     "installing": "正在安装…",
     "failed": "更新没有完成。请从下载页面获取新版本。",
     "downloadPage": "打开下载页面",
-    "dismiss": "关闭"
+    "label": "Peko Desktop {{version}} 已可用"
+  },
+  "whatsNew": {
+    "button": "新功能",
+    "title": "Peko {{version}} 新功能"
   },
   "deviceList": {
     "notOn": "这台电脑还不在你账户的设备中，所以它以你的身份发送的内容会先等待。",
