@@ -9,7 +9,6 @@ import VersionMismatchBanner from "./VersionMismatchBanner";
 import UpdateBanner from "./UpdateBanner";
 import DeviceListBanner from "./DeviceListBanner";
 import FirstRunWalkthrough from "./FirstRunWalkthrough";
-import PrivacyNotice from "./PrivacyNotice";
 import CreatePrincipalModal from "./modals/CreatePrincipalModal";
 import AddRemotePrincipalModal from "./modals/AddRemotePrincipalModal";
 import ImportPekoModal from "./modals/ImportPekoModal";
@@ -268,14 +267,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         }
       />
 
-      {/* T-105: first-run walkthrough. Auto-appears when there are
-          zero principals and the dismiss flag is unset. Renders its
-          own `fixed inset-0 z-50` overlay when active, so it sits
-          above everything else in the layout. */}
+      {/* The onboarding steps again, only when asked for (Settings →
+          About → Replay onboarding). First-run setup shows them, and the
+          privacy choice, once; nothing here appears by itself. */}
       <FirstRunWalkthrough />
-      {/* Shown once, above everything else, before anything is sent
-          (pekohub ADR-014). */}
-      <PrivacyNotice />
     </div>
   );
 }

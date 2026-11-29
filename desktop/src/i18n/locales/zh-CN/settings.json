@@ -129,7 +129,6 @@
   },
   "privacy": {
     "title": "隐私",
-    "noticeTitle": "Peko 会向我们发送什么",
     "noticeBody": "Peko 可以向我们发送两类信息，帮助我们修复和改进它。两者都不包含你的消息、名称、文件或密钥。",
     "crash": {
       "title": "发送崩溃报告",
@@ -139,8 +138,7 @@
       "title": "发送使用统计",
       "hint": "哪些功能被使用，仅为次数。绝不包含你或你的 peko 写下的内容。"
     },
-    "changeLater": "你可以随时在设置中更改。",
-    "continue": "继续"
+    "changeLater": "你可以随时在设置中更改。"
   },
   "network": {
     "title": "网络",

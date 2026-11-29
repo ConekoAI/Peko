@@ -59,7 +59,8 @@
     "editAddress": "编辑地址",
     "change": "更换",
     "back": "改为选择服务商",
-    "getKey": "前往 {{name}} 获取密钥"
+    "getKey": "前往 {{name}} 获取密钥",
+    "unavailable": "无法加载服务商列表。请自行填写端点，或重试。"
   },
   "left": {
     "balance": "余额：{{amount}}",

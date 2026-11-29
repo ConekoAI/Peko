@@ -61,7 +61,8 @@
     "editAddress": "Modifier l'adresse",
     "change": "Changer",
     "back": "Choisir plutôt un fournisseur",
-    "getKey": "Obtenir une clé chez {{name}}"
+    "getKey": "Obtenir une clé chez {{name}}",
+    "unavailable": "Impossible de charger la liste des fournisseurs. Saisissez le point de terminaison vous-même ou réessayez."
   },
   "left": {
     "balance": "Solde : {{amount}}",

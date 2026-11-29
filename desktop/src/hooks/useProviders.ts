@@ -63,6 +63,9 @@ export function useProviders(search = "") {
     bundled: all.filter((p) => providerMatches(p, search)),
     more: wanted && settled === wanted ? (searched.data ?? NONE).filter((p) => p.source !== "bundled") : NONE,
     searching: !!wanted && (settled !== wanted || searched.isFetching),
+    /** The list could not be asked for at all (the engine did not answer). */
+    failed: bundled.isError,
+    retry: () => void bundled.refetch(),
   };
 }
 

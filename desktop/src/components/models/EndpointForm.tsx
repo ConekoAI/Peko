@@ -112,7 +112,7 @@ export default function EndpointForm({
   const { t } = useTranslation();
   const [advanced, setAdvanced] = useState(false);
   const [chosen, setChosen] = useState<Chosen>(null);
-  const { all: providers } = useProviders();
+  const { all: providers, failed: listFailed, retry: retryList } = useProviders();
   const set = (patch: Partial<EndpointDraft>) => onChange({ ...value, ...patch });
   // The picker shows until something is chosen. An address already in
   // the draft (typed, or filled in by the parent) is a choice made.
@@ -214,6 +214,14 @@ export default function EndpointForm({
             {t("models.provider.change")}
           </button>
         </div>
+      )}
+      {listFailed && providers.length === 0 && (
+        <p data-testid="provider-list-failed" className="note-warn text-xs">
+          {t("models.provider.unavailable")}{" "}
+          <button type="button" onClick={retryList} className="font-medium underline">
+            {t("common.retry")}
+          </button>
+        </p>
       )}
       {!provider && providers.length > 0 && (
         <button

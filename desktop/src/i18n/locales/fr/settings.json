@@ -129,7 +129,6 @@
   },
   "privacy": {
     "title": "Confidentialité",
-    "noticeTitle": "Ce que Peko nous envoie",
     "noticeBody": "Peko peut nous envoyer deux choses pour nous aider à le corriger et à l'améliorer. Aucune ne contient vos messages, noms, fichiers ou clés.",
     "crash": {
       "title": "Envoyer les rapports de plantage",
@@ -139,8 +138,7 @@
       "title": "Envoyer les compteurs d'utilisation",
       "hint": "Quelles fonctions sont utilisées, sous forme de compteurs. Jamais ce que vous ou vos pekos écrivez."
     },
-    "changeLater": "Vous pouvez changer cela à tout moment dans les Réglages.",
-    "continue": "Continuer"
+    "changeLater": "Vous pouvez changer cela à tout moment dans les Réglages."
   },
   "network": {
     "title": "Réseau",

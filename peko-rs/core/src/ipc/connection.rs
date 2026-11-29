@@ -113,9 +113,10 @@ impl ConnectionHandle {
             Self::Unix { socket, .. } => socket.recv(buf).await?,
             #[cfg(windows)]
             Self::NamedPipe { reader, .. } => {
-                use tokio::io::AsyncReadExt;
+                // One `read` is not one packet: a reply over 4 KiB
+                // arrives in pieces (`ipc::pipe_read`).
                 let mut g = reader.lock().await;
-                g.read(buf).await?
+                super::pipe_read::read_packet(&mut *g, buf).await?
             }
         };
         Ok(len)

@@ -5,7 +5,8 @@
 //!   to the path it came from.
 //! - **Windows**: the daemon's named pipe (runtime ADR-038), `PEKO_DAEMON_PIPE`
 //!   or `\\.\pipe\peko-{user}`. Each `send` opens a fresh connection for one
-//!   request; `recv` reads that request's responses one message at a time.
+//!   request; `recv` reads that request's responses one packet at a time.
+//!   A packet over 4 KiB arrives from the pipe in pieces ([`read_packet`]).
 //!   The pipe's DACL admits only the user the daemon runs as.
 
 use super::{IpcError, Result};
@@ -91,19 +92,56 @@ impl Transport {
         }
         #[cfg(windows)]
         {
-            use tokio::io::AsyncReadExt;
-
             let mut pipe = self.pipe.lock().await;
             let client = pipe.as_mut().ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotConnected, "no request sent")
             })?;
-            match client.read(buf).await? {
+            match read_packet(client, buf).await? {
                 0 => Err(std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
                     "the daemon closed the connection",
                 )),
                 len => Ok(len),
             }
+        }
+    }
+}
+
+/// Whether `bytes` is one whole JSON value, or something more reading
+/// will not mend (not JSON at all), as opposed to JSON cut short.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_whole_packet(bytes: &[u8]) -> bool {
+    match serde_json::from_slice::<serde::de::IgnoredAny>(bytes) {
+        Ok(_) => true,
+        Err(e) => !e.is_eof(),
+    }
+}
+
+/// Read one packet into `buf`, however many pieces it arrives in.
+///
+/// The pipe is in message mode, but the async reader underneath (mio)
+/// reads it with a buffer of its own, 4 KiB at first, so a larger packet
+/// comes back from one `read` cut mid-JSON, and the rest on the next.
+/// A piece never runs past the end of its message, so reading until the
+/// bytes are one whole JSON value gives exactly one packet. Returns `0`
+/// when the engine closed the connection before sending anything, and
+/// stops at a full `buf`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) async fn read_packet<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    buf: &mut [u8],
+) -> std::io::Result<usize> {
+    use tokio::io::AsyncReadExt;
+
+    let mut filled = 0;
+    loop {
+        let n = reader.read(&mut buf[filled..]).await?;
+        if n == 0 {
+            return Ok(filled);
+        }
+        filled += n;
+        if filled == buf.len() || is_whole_packet(&buf[..filled]) {
+            return Ok(filled);
         }
     }
 }
@@ -230,6 +268,39 @@ mod tests {
         assert!(transport.recv(&mut buf).await.is_err());
     }
 
+    /// A reply larger than the reader's 4 KiB piece comes back whole, and
+    /// the reply after it is not mixed into it.
+    #[tokio::test]
+    async fn a_reply_over_four_kib_comes_back_whole() {
+        let name = format!(r"\\.\pipe\peko-desktop-test-big-{}", std::process::id());
+        let mut server = ServerOptions::new()
+            .pipe_mode(PipeMode::Message)
+            .first_pipe_instance(true)
+            .create(&name)
+            .unwrap();
+        let big = super::packet_tests::big_packet();
+        let sent = big.clone();
+        let daemon = tokio::spawn(async move {
+            let mut buf = [0u8; 64];
+            server.connect().await.unwrap();
+            let n = server.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], b"list");
+            server.write_all(&sent).await.unwrap();
+            server.write_all(br#"{"type":"pong"}"#).await.unwrap();
+            // Hold the connection until the client has read both.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        });
+
+        let transport = Transport::with_pipe_name(name);
+        let mut buf = vec![0u8; 65536];
+        transport.send(b"list").await.unwrap();
+        let n = transport.recv(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], big.as_slice());
+        let n = transport.recv(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], br#"{"type":"pong"}"#);
+        daemon.await.unwrap();
+    }
+
     #[tokio::test]
     async fn no_daemon_is_a_send_error() {
         let transport =
@@ -238,5 +309,62 @@ mod tests {
             transport.send(b"ping").await,
             Err(IpcError::SendFailed(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod packet_tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn json_cut_short_is_not_a_whole_packet() {
+        assert!(is_whole_packet(br#"{"type":"pong","request_id":1}"#));
+        assert!(!is_whole_packet(
+            br#"{"type":"provider_list_result","providers":[{"id":"ope"#
+        ));
+        assert!(!is_whole_packet(b""));
+        // Not JSON: more reading would not help, so it is handed back.
+        assert!(is_whole_packet(b"pong"));
+    }
+
+    /// The provider list is about 7 KB: on Windows it came back cut at
+    /// 4 KiB, failed to parse, and the form showed no providers.
+    #[tokio::test]
+    async fn a_packet_that_arrives_in_pieces_is_read_whole() {
+        let packet = big_packet();
+        let (mut tx, mut rx) = tokio::io::duplex(4096);
+        let sent = packet.clone();
+        let writer = tokio::spawn(async move {
+            tx.write_all(&sent).await.unwrap();
+            // The connection stays open, as the engine's does.
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        });
+        let mut buf = vec![0u8; 65536];
+        let len = read_packet(&mut rx, &mut buf).await.unwrap();
+        assert_eq!(&buf[..len], packet.as_slice());
+        writer.await.unwrap();
+    }
+
+    pub(super) fn big_packet() -> Vec<u8> {
+        let providers: Vec<serde_json::Value> = (0..40)
+            .map(|i| {
+                serde_json::json!({
+                    "id": format!("provider-{i}"),
+                    "name": format!("Provider {i}"),
+                    "base_url": format!("https://api.provider-{i}.example/v1"),
+                    "api_format": "openai_completions",
+                    "auth": ["key"],
+                    "source": "bundled",
+                })
+            })
+            .collect();
+        let packet = serde_json::json!({
+            "type": "provider_list_result", "request_id": 1, "providers": providers,
+        })
+        .to_string()
+        .into_bytes();
+        assert!(packet.len() > 4096, "{}", packet.len());
+        packet
     }
 }

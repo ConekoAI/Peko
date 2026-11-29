@@ -61,7 +61,8 @@
     "editAddress": "Editar dirección",
     "change": "Cambiar",
     "back": "Elegir un proveedor",
-    "getKey": "Consigue una clave de {{name}}"
+    "getKey": "Consigue una clave de {{name}}",
+    "unavailable": "No se pudo cargar la lista de proveedores. Introduce el endpoint tú mismo o inténtalo de nuevo."
   },
   "left": {
     "balance": "Saldo: {{amount}}",

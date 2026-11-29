@@ -129,7 +129,6 @@
   },
   "privacy": {
     "title": "隱私",
-    "noticeTitle": "Peko 會向我們傳送什麼",
     "noticeBody": "Peko 可以向我們傳送兩類資訊，協助我們修復和改進它。兩者都不包含你的訊息、名稱、檔案或金鑰。",
     "crash": {
       "title": "傳送當機報告",
@@ -139,8 +138,7 @@
       "title": "傳送使用統計",
       "hint": "哪些功能被使用，僅為次數。絕不包含你或你的 peko 寫下的內容。"
     },
-    "changeLater": "你可以隨時在設定中變更。",
-    "continue": "繼續"
+    "changeLater": "你可以隨時在設定中變更。"
   },
   "network": {
     "title": "網路",

@@ -59,7 +59,8 @@
     "editAddress": "アドレスを編集",
     "change": "変更",
     "back": "プロバイダーから選ぶ",
-    "getKey": "{{name}} でキーを取得"
+    "getKey": "{{name}} でキーを取得",
+    "unavailable": "プロバイダーの一覧を読み込めませんでした。エンドポイントを自分で入力するか、もう一度お試しください。"
   },
   "left": {
     "balance": "残高: {{amount}}",

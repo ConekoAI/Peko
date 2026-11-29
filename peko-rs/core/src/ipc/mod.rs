@@ -30,6 +30,7 @@ pub mod errors;
 pub(crate) mod handlers;
 pub mod http;
 pub mod packet;
+pub(crate) mod pipe_read;
 pub mod pipe_security;
 pub mod response_sink;
 pub mod run_tokens;

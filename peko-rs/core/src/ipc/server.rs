@@ -965,11 +965,10 @@ impl IpcServer {
         state: &AppState,
         buf: &mut [u8],
     ) -> bool {
-        use tokio::io::AsyncReadExt;
-
-        // With `PipeMode::Message` (set in `bind_named_pipe`), `read`
-        // returns one full message at a time, capped at 64KB.
-        let len = match server.read(buf).await {
+        // The pipe is in message mode (`bind_named_pipe`), but one `read`
+        // is not one message: a request over 4 KiB arrives in pieces
+        // (`ipc::pipe_read`). Capped at `buf`, 64KB.
+        let len = match super::pipe_read::read_packet(server, buf).await {
             Ok(0) => return false, // client closed the connection
             Ok(n) => n,
             // ERROR_BROKEN_PIPE / ERROR_PIPE_NOT_CONNECTED: the client

@@ -129,7 +129,6 @@
   },
   "privacy": {
     "title": "Datenschutz",
-    "noticeTitle": "Was Peko an uns sendet",
     "noticeBody": "Peko kann uns zwei Dinge senden, damit wir es reparieren und verbessern können. Keines enthält deine Nachrichten, Namen, Dateien oder Schlüssel.",
     "crash": {
       "title": "Absturzberichte senden",
@@ -139,8 +138,7 @@
       "title": "Nutzungszahlen senden",
       "hint": "Welche Funktionen genutzt werden, nur als Zahlen. Nie, was du oder deine Pekos schreiben."
     },
-    "changeLater": "Du kannst das jederzeit in den Einstellungen ändern.",
-    "continue": "Weiter"
+    "changeLater": "Du kannst das jederzeit in den Einstellungen ändern."
   },
   "network": {
     "title": "Netzwerk",

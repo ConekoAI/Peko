@@ -24,6 +24,7 @@ import {
 } from "../i18n";
 import { ONBOARDING_KEY, REPLAY_EVENT } from "../components/FirstRunWalkthrough";
 import AddModelModal from "../components/modals/AddModelModal";
+import PekoMark from "../components/PekoMark";
 import ChatgptPlanModal from "../components/modals/ChatgptPlanModal";
 import ModelGalleryCard from "../components/models/ModelGalleryCard";
 import BlockedPeople from "../components/BlockedPeople";
@@ -520,9 +521,7 @@ function AboutSection() {
     <div className="space-y-4">
       <div className={CARD}>
         <div className="mb-4 flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand shadow-sm">
-            <span className="h-3 w-3 rounded-full bg-white" />
-          </div>
+          <PekoMark className="h-11 w-11" />
           <h3 className="text-lg font-semibold tracking-tight text-fg">Peko</h3>
         </div>
         <dl className="rows text-sm [&>div]:px-4 [&>div]:py-2.5">
