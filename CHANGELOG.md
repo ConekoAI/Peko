@@ -6,6 +6,7 @@ All notable changes to Peko.
 
 ### Fixed
 
+- GPT Plan sign-in on Windows now uses the proxy configured in Windows Settings.
 - **A refused ChatGPT sign-in says why.** When OpenAI turns the sign-in
   away, the error now carries its reason: the error code and message OpenAI
   sent, or for a block page only the status and Cloudflare's `cf-ray`, and
