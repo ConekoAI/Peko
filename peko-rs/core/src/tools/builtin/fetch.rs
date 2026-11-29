@@ -221,6 +221,8 @@ impl FetchTool {
         for _ in 0..=MAX_REDIRECTS {
             let checked = self.check(&url).await?;
             let mut builder = reqwest::Client::builder()
+                // The connection must use the address checked above, even when a proxy is configured.
+                .no_proxy()
                 .user_agent(USER_AGENT)
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(CONNECT_TIMEOUT);

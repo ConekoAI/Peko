@@ -26,6 +26,10 @@ All notable changes to Peko.
   the model's own key when the card is shown (the balance endpoints are not
   yet checked against live accounts). IPC `model_balance`.
 
+### Fixed
+
+- GPT Plan sign-in on Windows now uses the proxy configured in Windows Settings.
+
 ## [0.8.2] - 2026-11-29
 
 ### Added
