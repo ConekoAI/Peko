@@ -16,6 +16,18 @@ All notable changes to Peko.
 - **The add-model form says when it could not load the provider list**, with
   a retry, instead of quietly showing the fields for a custom endpoint.
 
+### Added
+
+- **Peko Desktop's title bar shows a download icon when a newer version is
+  ready**, in place of the banner above the page. It opens a short card
+  saying the pekos pause while the app restarts, with one button that
+  updates and restarts (or the download page, where the app can't replace
+  itself). It isn't there when there is nothing newer.
+- **"What's new" after an update.** The title bar offers this version's
+  notes from the changelog until they have been opened once; Settings →
+  About → What's new in this version opens them again. A new install
+  starts without it.
+
 ### Changed
 
 - **Peko Desktop asks about privacy and walks through the first model and

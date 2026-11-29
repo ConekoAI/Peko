@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import SetupWizard from "./SetupWizard";
 import { appSetupStatus } from "../../lib/api";
+import { markWhatsNewRead } from "../WhatsNew";
 
 const KEY = ["app-setup"];
 
@@ -27,6 +28,8 @@ export default function SetupGate({ children }: { children: React.ReactNode }) {
       <SetupWizard
         status={status}
         onDone={() => {
+          // A new install has nothing new to tell yet.
+          markWhatsNewRead();
           qc.setQueryData(KEY, { ...status, needed: false, reason: null });
           void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== KEY[0] });
         }}

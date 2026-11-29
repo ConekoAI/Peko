@@ -325,6 +325,9 @@ function mockFolderCheck(path: string) {
 
 function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
   switch (cmd) {
+    // A newer version on offer, so the title bar's download icon shows.
+    case "update_check":
+      return { current: "0.8.3", available: "0.8.4", canInstall: true };
     case "setup_status":
       return {
         needed: setupHeld,

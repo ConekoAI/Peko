@@ -14,7 +14,8 @@ import { useModels } from "../hooks/useModels";
 import { useEngineStatus } from "../hooks/useEngine";
 import { getTheme, setTheme } from "../lib/theme";
 import { pekoHomeDir } from "../lib/api";
-import { UpdateRow } from "../components/UpdateBanner";
+import { UpdateRow } from "../components/AppUpdate";
+import { HAS_WHATS_NEW, WhatsNewDialog } from "../components/WhatsNew";
 import {
   LANGUAGES,
   currentLocale,
@@ -511,6 +512,7 @@ function AboutSection() {
   const { data: appVersion } = useQuery({ queryKey: ["app-version"], queryFn: getVersion });
   const { data: engine } = useEngineStatus();
   const engineVersion = engine?.kind === "running" ? engine.version : null;
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
 
   function handleReplayOnboarding() {
     localStorage.removeItem(ONBOARDING_KEY);
@@ -544,6 +546,11 @@ function AboutSection() {
       <div className={CARD}>
         <h3 className="h-section mb-2">{t("settings.about.help")}</h3>
         <div className="flex flex-col items-start gap-1">
+          {HAS_WHATS_NEW && (
+            <button type="button" onClick={() => setWhatsNewOpen(true)} className="link text-sm">
+              {t("settings.about.whatsNew")}
+            </button>
+          )}
           {LINKS.map((link) => (
             <button
               key={link.url}
@@ -571,6 +578,7 @@ function AboutSection() {
           {t("settings.about.replay")}
         </button>
       </div>
+      {whatsNewOpen && <WhatsNewDialog onClose={() => setWhatsNewOpen(false)} />}
     </div>
   );
 }
