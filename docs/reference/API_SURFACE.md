@@ -1056,6 +1056,16 @@ six-hour per-process cache, `add_suggestions`, `suggestions_source()` from
 `PEKO_MODEL_SUGGESTIONS`). `peko model add` and IPC `ModelDiscover` use it;
 `chatgpt::PlanModel::details` carries the same for a ChatGPT plan.
 
+`peko_providers::provider_list` (ADR-132) is the list of providers Peko
+names: `bundled()`, `find(id)`, `at_base_url(url)`, `search(query,
+Option<&Suggestions>)` (bundled matches, then models.dev entries with a base
+URL from `Suggestions::listed_providers`), `parse(text)` for the TOML, and
+`read_balance(config, key)` / `balance_from(source, body)` for an entry's
+`BalanceSource`. `peko_providers::limits` keeps the rate limits successful
+replies report (`read`, `note`, `last`, `key`; `HttpClient::with_limits_key`
+turns it on for a provider's client, `validator::limits_key(config)` names a
+configured model's key).
+
 `peko_provider_api::ThinkingEffort` serializes as its lowercase wire name
 (`none`, `low`, `medium`, `high`, `xhigh`, `max`, `adaptive`;
 `as_wire` / `from_wire`, `LEVELS` the five a model can be set to).

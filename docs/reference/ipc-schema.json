@@ -1264,6 +1264,54 @@
           "type": "object"
         },
         {
+          "description": "The providers Peko names (ADR-132): where each is and how it is\npaid for. Without `search`, the list shipped with the runtime;\nwith it, the bundled entries that match, then matching\nmodels.dev entries that name a base URL.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "search": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "provider_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What is left on a configured model's account (ADR-132 D4): the\nrate limits its last reply reported, and the provider's balance\nwhere its entry names one. Nothing is stored.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "model_balance",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Add a model using explicit endpoint settings and optional metadata.\nOptionally stores a key in the vault in the same round trip.",
           "properties": {
             "args": {
@@ -5486,6 +5534,26 @@
       },
       "type": "object"
     },
+    "ModelBalanceWire": {
+      "description": "What a provider says is left on an account (`ModelBalanceResult`).",
+      "properties": {
+        "currency": {
+          "description": "`USD`, `CNY`, … when the provider or its entry says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remaining": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "remaining"
+      ],
+      "type": "object"
+    },
     "ModelDiscoverArgs": {
       "description": "Arguments for `RequestPacket::ModelDiscover`: the endpoint, as for\n`ModelAdd`, and the key to list with.",
       "properties": {
@@ -5577,6 +5645,51 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ModelLimitsWire": {
+      "description": "The rate limits a model's last reply reported\n(`ModelBalanceResult`). Providers report different ones.",
+      "properties": {
+        "requests_limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "requests_remaining": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seen_at": {
+          "description": "When the reply arrived, RFC 3339.",
+          "type": "string"
+        },
+        "tokens_limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tokens_remaining": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "seen_at"
+      ],
       "type": "object"
     },
     "ModelPresetInfo": {
@@ -6628,6 +6741,56 @@
       ],
       "type": "object"
     },
+    "ProviderInfo": {
+      "description": "One provider Peko names (`ProviderListResult`, ADR-132). It says\nwhere the provider is and how it is paid for, never which models it\nhas or what they cost.",
+      "properties": {
+        "api_format": {
+          "description": "`openai_completions`, `openai_responses`, or `anthropic_messages`.",
+          "type": "string"
+        },
+        "auth": {
+          "description": "How it is paid for: `key`, `plan` (a sign-in the runtime has\nfor this provider), `none` (a server on this computer).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "base_url": {
+          "type": "string"
+        },
+        "has_balance": {
+          "default": false,
+          "description": "Whether `model_balance` can ask this provider what is left.",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key_url": {
+          "description": "Where a person gets a key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "description": "`bundled` (shipped with the runtime) or `models_dev` (a\nsuggestion from the public catalog).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "base_url",
+        "api_format",
+        "auth",
+        "source"
+      ],
+      "type": "object"
+    },
     "Question": {
       "description": "One question on an [`Ask`] card.",
       "properties": {
@@ -7672,6 +7835,56 @@
             "type",
             "request_id",
             "args"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "The providers Peko names (ADR-132): where each is and how it is\npaid for. Without `search`, the list shipped with the runtime;\nwith it, the bundled entries that match, then matching\nmodels.dev entries that name a base URL.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "search": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "provider_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "What is left on a configured model's account (ADR-132 D4): the\nrate limits its last reply reported, and the provider's balance\nwhere its entry names one. Nothing is stored.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "model_balance",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "id"
           ],
           "type": "object",
           "x-stability": "internal"
@@ -12878,6 +13091,86 @@
             "type",
             "request_id",
             "models"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Result of `ProviderList`, bundled entries first.",
+          "properties": {
+            "providers": {
+              "items": {
+                "$ref": "#/$defs/ProviderInfo"
+              },
+              "type": "array"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "provider_list_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "providers"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Result of `ModelBalance`. Every part is absent when nothing is\nknown: an endpoint that reports no limits, a provider with no\nbalance to ask.",
+          "properties": {
+            "balance": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelBalanceWire"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the provider says is left on the account."
+            },
+            "balance_error": {
+              "description": "Why the balance could not be read, when it was asked.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "limits": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelLimitsWire"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The rate limits the model's last reply reported."
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "model_balance_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "id"
           ],
           "type": "object",
           "x-stability": "internal"

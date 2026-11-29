@@ -3454,6 +3454,46 @@ impl crate::ipc::handlers::provider_edit::ModelEditHost for AppState {
         }
         Ok(outcome)
     }
+
+    async fn model_balance(
+        &self,
+        id: &str,
+    ) -> anyhow::Result<crate::ipc::handlers::provider_edit::ModelLeft> {
+        use peko_providers::provider_list;
+        let entry = self
+            .resolver
+            .catalog()
+            .get(id)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("model not found in catalog: {id}"))?;
+        let mut left = crate::ipc::handlers::provider_edit::ModelLeft {
+            limits: peko_providers::limits::last(&peko_providers::validator::limits_key(&entry)),
+            ..Default::default()
+        };
+        // A balance is asked only of a bundled provider that names one,
+        // and only with an ordinary key: a plan's token is not a key
+        // for the provider's account API.
+        let has_balance =
+            provider_list::at_base_url(&entry.base_url).is_some_and(|p| p.balance.is_some());
+        if !has_balance {
+            return Ok(left);
+        }
+        let credential = entry
+            .credential_id
+            .as_ref()
+            .and_then(|cid| self.vault.get_credential(cid));
+        let Some(credential) = credential else {
+            return Ok(left);
+        };
+        if crate::common::chatgpt_plan::is_plan_credential(&credential) {
+            return Ok(left);
+        }
+        match provider_list::read_balance(&entry, Some(&credential.material)).await {
+            Ok(balance) => left.balance = balance,
+            Err(message) => left.balance_error = Some(message),
+        }
+        Ok(left)
+    }
 }
 
 /// ADR-046 trust+audit: the port the `audit` IPC domain handler

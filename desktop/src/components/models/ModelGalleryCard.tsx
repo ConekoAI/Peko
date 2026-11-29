@@ -18,6 +18,7 @@ import {
 
 import EditModelModal from "../modals/EditModelModal";
 import { useGenericCredentialList } from "../../hooks/useSettings";
+import { useModelLeft } from "../../hooks/useProviders";
 import {
   useRemoveModel,
   useTestModel,
@@ -49,6 +50,29 @@ export default function ModelGalleryCard({ model }: ModelGalleryCardProps) {
   const updateModel = useUpdateModel();
   const removeModel = useRemoveModel();
   const testModel = useTestModel();
+
+  // What the provider says is left (runtime ADR-132 D4); often nothing.
+  const { data: left } = useModelLeft(model.id, model.enabled);
+  const number = new Intl.NumberFormat(currentLocale());
+  let balanceText: string | null = null;
+  if (left?.balance) {
+    const { remaining, currency } = left.balance;
+    try {
+      balanceText = currency
+        ? new Intl.NumberFormat(currentLocale(), { style: "currency", currency }).format(remaining)
+        : number.format(remaining);
+    } catch {
+      // A currency code the platform does not know.
+      balanceText = `${number.format(remaining)} ${currency ?? ""}`.trim();
+    }
+  }
+  const leftLines = [
+    balanceText && t("models.left.balance", { amount: balanceText }),
+    left?.limits?.requestsRemaining !== undefined &&
+      t("models.left.requests", { left: number.format(left.limits.requestsRemaining) }),
+    left?.limits?.tokensRemaining !== undefined &&
+      t("models.left.tokens", { left: number.format(left.limits.tokensRemaining) }),
+  ].filter((line): line is string => !!line);
 
   const spec = resolveSpec(model);
   const badges = specBadgeList(spec);
@@ -189,6 +213,12 @@ export default function ModelGalleryCard({ model }: ModelGalleryCardProps) {
           {feedback.ok ? "✓ " : "✗ "}
           {feedback.text}
         </div>
+      )}
+
+      {leftLines.length > 0 && (
+        <p data-testid={`model-card-left-${model.id}`} className="text-[11px] text-fg-muted">
+          {leftLines.join(" · ")}
+        </p>
       )}
 
       {/* Actions */}

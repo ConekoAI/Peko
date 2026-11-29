@@ -48,6 +48,24 @@
     "storedCredential": "改用已儲存的憑證",
     "pasteNewKey": "— 貼上新金鑰 —"
   },
+  "provider": {
+    "label": "供應商",
+    "searchPlaceholder": "搜尋供應商",
+    "more": "來自 models.dev 的更多供應商 — Peko 未核實這些位址",
+    "searching": "正在搜尋 models.dev…",
+    "none": "沒有與「{{search}}」相符的供應商。請使用下方的自訂端點。",
+    "custom": "自訂端點",
+    "customHint": "任何相容 OpenAI 或 Anthropic 的位址，或本機伺服器。",
+    "editAddress": "編輯位址",
+    "change": "更換",
+    "back": "改為選擇供應商",
+    "getKey": "前往 {{name}} 取得金鑰"
+  },
+  "left": {
+    "balance": "餘額：{{amount}}",
+    "requests": "剩餘請求數：{{left}}",
+    "tokens": "剩餘 token 數：{{left}}"
+  },
   "inputs": {
     "legend": "可理解",
     "text": "文字",
@@ -68,7 +86,7 @@
   },
   "add": {
     "title": "新增模型",
-    "intro": "請使用供應商文件裡的 Base URL、API 格式和模型名稱。寫著「OpenAI 相容」的供應商使用 Chat Completions。",
+    "intro": "選擇你的供應商，或為任何相容 OpenAI 或 Anthropic 的位址使用自訂端點。Peko 隨後會列出它提供的模型。",
     "conflict": "已存在名為 <name/> 的模型——請在「進階」中設定其他名稱。",
     "adding": "正在新增…",
     "fromProvider": "已依服務商的模型清單填寫。",

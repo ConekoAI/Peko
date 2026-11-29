@@ -1,15 +1,20 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { ChevronRight, ExternalLink, Loader2 } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTranslation } from "react-i18next";
 
 import { useEndpointModels } from "../../hooks/useEndpointModels";
+import { isPlanOnly, useProviders } from "../../hooks/useProviders";
+import ProviderPicker, { providerFormat } from "./ProviderPicker";
 import { API_FORMATS, apiFormatHint, apiFormatLabel, type ApiFormat } from "../../lib/apiFormats";
-import type { DiscoveredModel, ModelAddArgs } from "../../types";
+import type { DiscoveredModel, ModelAddArgs, ProviderInfo } from "../../types";
 
 /**
  * A model endpoint as the runtime configures it (ADR-068): a base URL,
- * an API format, the wire model id, and a credential — no vendor
- * presets. The configured name is optional and defaults to the model id.
+ * an API format, the wire model id, and a credential. A provider from
+ * the runtime's list (ADR-132) only fills in the first two; nothing of
+ * it is kept. The configured name is optional and defaults to the
+ * model id.
  */
 export interface EndpointDraft {
   baseUrl: string;
@@ -71,17 +76,25 @@ const INPUT =
   "input";
 const LABEL = "field-label mb-1.5 block";
 
+/** Where the form stands: choosing a provider, on one, or typing an address. */
+type Chosen = null | "custom" | ProviderInfo;
+
 /**
- * Fields for one endpoint. The name, the keyless switch, and reusing a
- * stored credential sit under "Advanced" so the common case is four
- * fields. Once the base URL and key are in, the endpoint is asked for
- * its models, and the model id can be picked from that list (an
- * endpoint with only one fills it in).
+ * Fields for one endpoint. It starts with the providers Peko names:
+ * choosing one fills in the address and the API format and leaves the
+ * key and the model; "Custom endpoint" shows every field for any
+ * address. With no provider list (an older engine) it is the custom
+ * form. The name, the keyless switch, and reusing a stored credential
+ * sit under "Advanced". Once the base URL and key are in, the endpoint
+ * is asked for its models, and the model id can be picked from that
+ * list (an endpoint with only one fills it in).
  */
 export default function EndpointForm({
   value,
   onChange,
   onPicked,
+  onUsePlan,
+  onPicking,
   credentialOptions = [],
   disabled,
 }: {
@@ -89,12 +102,50 @@ export default function EndpointForm({
   onChange: (next: EndpointDraft) => void;
   /** The listed model the model id names, or `null`; told on change. */
   onPicked?: (model: DiscoveredModel | null) => void;
+  /** Opens the sign-in when a plan is chosen; without it, plans are not listed. */
+  onUsePlan?: () => void;
+  /** Told whether the provider list is showing instead of the fields. */
+  onPicking?: (picking: boolean) => void;
   credentialOptions?: { value: string; label: string }[];
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [advanced, setAdvanced] = useState(false);
+  const [chosen, setChosen] = useState<Chosen>(null);
+  const { all: providers } = useProviders();
   const set = (patch: Partial<EndpointDraft>) => onChange({ ...value, ...patch });
+  // The picker shows until something is chosen. An address already in
+  // the draft (typed, or filled in by the parent) is a choice made.
+  const picking = providers.length > 0 && chosen === null && !value.baseUrl.trim();
+  const provider = chosen !== null && chosen !== "custom" ? chosen : null;
+  useEffect(() => {
+    onPicking?.(picking);
+    // The callback's identity is the parent's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picking]);
+
+  function choose(next: ProviderInfo) {
+    // A plan is signed in to; there is no key or address to fill in.
+    if (isPlanOnly(next)) {
+      onUsePlan?.();
+      return;
+    }
+    setChosen(next);
+    const keyless = next.auth.length > 0 && next.auth.every((a) => a === "none");
+    onChange({
+      ...value,
+      baseUrl: next.baseUrl,
+      apiFormat: providerFormat(next),
+      modelId: "",
+      needsKey: !keyless,
+      ...(keyless && { key: "", credentialId: "" }),
+    });
+  }
+
+  function pickAgain() {
+    setChosen(null);
+    onChange({ ...value, baseUrl: "", modelId: "", needsKey: true });
+  }
   const formatHint = apiFormatHint(value.apiFormat);
   const nameBad = !!value.name.trim() && !NAME_RE.test(value.name.trim());
   const canList =
@@ -121,8 +172,62 @@ export default function EndpointForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [only]);
 
+  if (picking) {
+    return (
+      <fieldset disabled={disabled}>
+        <ProviderPicker
+          onChoose={choose}
+          onCustom={() => setChosen("custom")}
+          plans={!!onUsePlan}
+        />
+      </fieldset>
+    );
+  }
+
   return (
     <fieldset disabled={disabled} className="space-y-3">
+      {provider && (
+        <div
+          data-testid="provider-chosen"
+          className="flex items-center gap-3 rounded-lg border border-line bg-surface-sunken px-3 py-2"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-fg">{provider.name}</span>
+            <span className="block truncate font-mono text-[11px] text-fg-subtle">
+              {value.baseUrl}
+            </span>
+          </span>
+          <button
+            type="button"
+            data-testid="provider-edit-address"
+            onClick={() => setChosen("custom")}
+            className="shrink-0 text-xs text-fg-muted hover:text-fg-soft"
+          >
+            {t("models.provider.editAddress")}
+          </button>
+          <button
+            type="button"
+            data-testid="provider-change"
+            onClick={pickAgain}
+            className="shrink-0 text-xs font-medium text-brand-text hover:underline"
+          >
+            {t("models.provider.change")}
+          </button>
+        </div>
+      )}
+      {!provider && providers.length > 0 && (
+        <button
+          type="button"
+          data-testid="provider-back"
+          onClick={pickAgain}
+          className="text-xs font-medium text-brand-text hover:underline"
+        >
+          {t("models.provider.back")}
+        </button>
+      )}
+
+      {!provider && (
+      <>
       <label className="block">
         <span className={LABEL}>{t("models.endpoint.baseUrl")}</span>
         <input
@@ -153,6 +258,8 @@ export default function EndpointForm({
         </label>
         {formatHint && <p className="mt-1 text-[11px] text-fg-subtle">{formatHint}</p>}
       </div>
+      </>
+      )}
 
       {value.needsKey && !value.credentialId && (
         <div>
@@ -172,6 +279,20 @@ export default function EndpointForm({
           </label>
           <p className="mt-1 text-[11px] text-fg-subtle">
             {t("models.endpoint.keyHint")}
+            {provider?.keyUrl && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  data-testid="provider-key-link"
+                  onClick={() => void openUrl(provider.keyUrl!).catch(() => {})}
+                  className="inline-flex items-center gap-0.5 font-medium text-brand-text hover:underline"
+                >
+                  {t("models.provider.getKey", { name: provider.name })}
+                  <ExternalLink className="h-3 w-3" />
+                </button>
+              </>
+            )}
           </p>
         </div>
       )}

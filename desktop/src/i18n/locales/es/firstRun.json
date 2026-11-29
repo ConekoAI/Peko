@@ -16,7 +16,7 @@
   "addAnother": "Añadir otro modelo en su lugar",
   "continue": "Continuar",
   "noAnswer": "El modelo no respondió.",
-  "addModelIntro": "Un modelo es la mente de un peko. Introduce la URL base de la documentación de tu proveedor (la mayoría dice «compatible con OpenAI», que es Chat Completions) y tu clave; Peko mostrará después los modelos que ofrece.",
+  "addModelIntro": "Un modelo es la mente de un peko. Elige tu proveedor y pega tu clave; Peko mostrará después los modelos que ofrece.",
   "unreachable": "No se pudo contactar con el modelo.",
   "continueAnyway": "Continuar de todos modos",
   "adding": "Añadiendo…",

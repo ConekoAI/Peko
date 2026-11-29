@@ -893,6 +893,31 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// The providers the runtime names (ADR-132): the bundled list, or
+    /// with `search` the matching ones plus models.dev's.
+    pub async fn provider_list(&self, search: Option<&str>) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "provider_list",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "search": search,
+        });
+        self.request_response(req).await
+    }
+
+    /// What is left on a configured model's account (ADR-132 D4).
+    pub async fn model_balance(&self, id: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "model_balance",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "id": id,
+        });
+        self.request_response(req).await
+    }
+
     // ── Principal operations (ADR-041) ───────────────────────────────
 
     /// Send a Principal message via the streaming IPC path. The

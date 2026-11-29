@@ -50,6 +50,24 @@
     "storedCredential": "Usa invece una credenziale salvata",
     "pasteNewKey": "— Incolla una nuova chiave —"
   },
+  "provider": {
+    "label": "Fornitore",
+    "searchPlaceholder": "Cerca fornitori",
+    "more": "Altri da models.dev: indirizzi che Peko non ha verificato",
+    "searching": "Ricerca su models.dev…",
+    "none": "Nessun fornitore corrisponde a «{{search}}». Usa un endpoint personalizzato qui sotto.",
+    "custom": "Endpoint personalizzato",
+    "customHint": "Qualsiasi indirizzo compatibile con OpenAI o Anthropic, oppure un server locale.",
+    "editAddress": "Modifica indirizzo",
+    "change": "Cambia",
+    "back": "Scegli invece un fornitore",
+    "getKey": "Ottieni una chiave da {{name}}"
+  },
+  "left": {
+    "balance": "Saldo: {{amount}}",
+    "requests": "Richieste rimaste: {{left}}",
+    "tokens": "Token rimasti: {{left}}"
+  },
   "inputs": {
     "legend": "Comprende",
     "text": "Testo",
@@ -70,7 +88,7 @@
   },
   "add": {
     "title": "Aggiungi un modello",
-    "intro": "Usa l'URL di base, il formato dell'API e il nome del modello indicati nella documentazione del tuo fornitore. I fornitori che scrivono «compatibile con OpenAI» usano Chat Completions.",
+    "intro": "Scegli il tuo fornitore, oppure usa un endpoint personalizzato per qualsiasi indirizzo compatibile con OpenAI o Anthropic. Peko elencherà poi i modelli disponibili.",
     "conflict": "Esiste già un modello chiamato <name/>: imposta un altro nome in Avanzate.",
     "adding": "Aggiunta…",
     "fromProvider": "Compilato dall'elenco dei modelli del provider.",

@@ -1,6 +1,6 @@
 # Peko CLI Reference
 
-Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.8.0). Regenerate it after changing any command; `peko <command> --help` shows the same text.
+Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.8.2). Regenerate it after changing any command; `peko <command> --help` shows the same text.
 
 ## `peko`
 
@@ -1164,15 +1164,16 @@ LLM model management (runtime model catalog)
 Usage: peko model [OPTIONS] <COMMAND>
 
 Commands:
-  list     List all configured models in the runtime catalog
-  show     Show one configured model in detail
-  compare  Compare 2+ configured models side by side as a capability matrix (vision, tools, thinking, json_mode, pricing, context window). The first column is the field name; each remaining column is one requested model
-  search   Filter configured models by capability predicate. At least one of `--vision` / `--tools` / `--thinking` / `--json-mode` / `--no-key` / `--enabled` / `--disabled` is required; combining predicates ANDs them
-  add      Add a model using its base URL, API format, and wire model id. Leave out --model to see the models the endpoint offers
-  edit     Edit an existing catalog entry. Only the supplied flags (`--note`) are touched; everything else is preserved
-  remove   Remove a model from the catalog (does not delete its credential)
-  test     Live-test a configured model: ping its endpoint with the stored credential and report the outcome
-  help     Print this message or the help of the given subcommand(s)
+  list       List all configured models in the runtime catalog
+  providers  List the providers Peko knows the address of, to use with `peko model add --provider <id>`. With a search, providers from the public models.dev catalog are listed too
+  show       Show one configured model in detail
+  compare    Compare 2+ configured models side by side as a capability matrix (vision, tools, thinking, json_mode, pricing, context window). The first column is the field name; each remaining column is one requested model
+  search     Filter configured models by capability predicate. At least one of `--vision` / `--tools` / `--thinking` / `--json-mode` / `--no-key` / `--enabled` / `--disabled` is required; combining predicates ANDs them
+  add        Add a model using its base URL, API format, and wire model id. Leave out --model to see the models the endpoint offers
+  edit       Edit an existing catalog entry. Only the supplied flags (`--note`) are touched; everything else is preserved
+  remove     Remove a model from the catalog (does not delete its credential)
+  test       Live-test a configured model: ping its endpoint with the stored credential and report the outcome
+  help       Print this message or the help of the given subcommand(s)
 
 ```
 
@@ -1185,6 +1186,18 @@ Usage: peko model list [OPTIONS]
 
 Options:
       --detailed                 Show detailed information including base URL, wire model id, and credential wiring
+```
+
+### `peko model providers`
+
+```text
+List the providers Peko knows the address of, to use with `peko model add --provider <id>`. With a search, providers from the public models.dev catalog are listed too
+
+Usage: peko model providers [OPTIONS] [SEARCH]
+
+Arguments:
+  [SEARCH]  Part of a provider's name, id or address
+
 ```
 
 ### `peko model show`
@@ -1241,6 +1254,7 @@ Add a model using its base URL, API format, and wire model id. Leave out --model
 Usage: peko model add [OPTIONS]
 
 Options:
+      --provider <PROVIDER_ID>         A provider from `peko model providers`: fills in --base-url and --api-format (either may still be given to replace it)
       --id <ID>                        Configured model id. Defaults to the wire model id
       --model <WIRE_MODEL_ID>          Wire model id (the id the API expects on the wire, e.g. `gpt-4o`, `claude-sonnet-4-5`). Leave it out to list the models the endpoint offers; if it offers only one, that one is added
       --display-name <DISPLAY_NAME>    Display name. Defaults to the configured model id

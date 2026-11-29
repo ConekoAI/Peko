@@ -1,6 +1,6 @@
 //! `provider_edit` domain request handler (RP6).
 //!
-//! Owns the `RequestPacket::{ModelUpdate, ModelRemove, ModelTest}`
+//! Owns the `RequestPacket::{ModelUpdate, ModelRemove, ModelTest, ModelBalance}`
 //! IPC variants. These let the desktop mutate the model catalog and
 //! live-validate entries without shelling out to the CLI.
 //!
@@ -20,7 +20,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::ipc::handlers::RequestHandler;
-use crate::ipc::packet::{ModelSummary, ModelUpdateArgs, RequestPacket, ResponsePacket};
+use crate::ipc::packet::{
+    ModelBalanceWire, ModelLimitsWire, ModelSummary, ModelUpdateArgs, RequestPacket, ResponsePacket,
+};
 use crate::ipc::response_sink::ResponseSink;
 use crate::ipc::send_response::send_response;
 use crate::ipc::server::PeerAddr;
@@ -50,6 +52,19 @@ pub(crate) trait ModelEditHost: Send + Sync {
         &self,
         id: &str,
     ) -> anyhow::Result<peko_providers::validator::CredentialTestOutcome>;
+
+    /// What is left on the model's account (ADR-132 D4): the limits its
+    /// last reply reported, and its provider's balance where the
+    /// provider has one to ask. `Err` only when there is no such model.
+    async fn model_balance(&self, id: &str) -> anyhow::Result<ModelLeft>;
+}
+
+/// What `ModelEditHost::model_balance` found. Every part may be absent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ModelLeft {
+    pub balance: Option<peko_providers::provider_list::Balance>,
+    pub balance_error: Option<String>,
+    pub limits: Option<peko_providers::limits::Seen>,
 }
 
 /// `provider_edit` domain request handler. Constructed with an
@@ -77,6 +92,7 @@ impl RequestHandler for ProviderEditHandler {
             RequestPacket::ModelUpdate { .. }
                 | RequestPacket::ModelRemove { .. }
                 | RequestPacket::ModelTest { .. }
+                | RequestPacket::ModelBalance { .. }
         )
     }
 
@@ -139,6 +155,31 @@ impl RequestHandler for ProviderEditHandler {
                         send_response(sink, response).await?;
                     }
                 }
+            }
+            RequestPacket::ModelBalance { request_id, id } => {
+                let response = match self.host.model_balance(&id).await {
+                    Ok(left) => ResponsePacket::ModelBalanceResult {
+                        request_id,
+                        id,
+                        balance: left.balance.map(|b| ModelBalanceWire {
+                            remaining: b.remaining,
+                            currency: b.currency,
+                        }),
+                        balance_error: left.balance_error,
+                        limits: left.limits.map(|seen| ModelLimitsWire {
+                            requests_remaining: seen.limits.requests_remaining,
+                            requests_limit: seen.limits.requests_limit,
+                            tokens_remaining: seen.limits.tokens_remaining,
+                            tokens_limit: seen.limits.tokens_limit,
+                            seen_at: chrono::DateTime::<chrono::Utc>::from(seen.at).to_rfc3339(),
+                        }),
+                    },
+                    Err(e) => ResponsePacket::Error {
+                        request_id,
+                        message: format!("{e:#}"),
+                    },
+                };
+                send_response(sink, response).await?;
             }
             RequestPacket::ModelTest { request_id, id } => {
                 if id.is_empty() {
@@ -209,6 +250,26 @@ mod tests {
                 Some(b) => Ok(b),
                 None => anyhow::bail!("stub host: no remove staged"),
             }
+        }
+
+        async fn model_balance(&self, id: &str) -> anyhow::Result<ModelLeft> {
+            if id == "missing" {
+                anyhow::bail!("model not found in catalog: {id}");
+            }
+            Ok(ModelLeft {
+                balance: Some(peko_providers::provider_list::Balance {
+                    remaining: 20.75,
+                    currency: Some("USD".into()),
+                }),
+                balance_error: None,
+                limits: Some(peko_providers::limits::Seen {
+                    limits: peko_providers::limits::Limits {
+                        requests_remaining: Some(499),
+                        ..Default::default()
+                    },
+                    at: std::time::UNIX_EPOCH + std::time::Duration::from_hours(500_000),
+                }),
+            })
         }
 
         async fn model_test(
@@ -374,6 +435,46 @@ mod tests {
         assert_eq!(json.get("request_id").and_then(|v| v.as_u64()), Some(83));
         assert_eq!(json.get("id").and_then(|v| v.as_str()), Some("openai"));
         assert_eq!(json.get("removed").and_then(|v| v.as_bool()), Some(true));
+    }
+
+    #[tokio::test]
+    async fn model_balance_reports_what_is_left() {
+        let host = StubHost {
+            update_ok: None,
+            remove_ok: None,
+            test_ok: None,
+        };
+        let handler = ProviderEditHandler::new(Arc::new(host));
+        for (id, request_id) in [("openrouter-m", 91u64), ("missing", 92)] {
+            let buf = Arc::new(Mutex::new(Vec::new()));
+            let sink = CaptureSink(buf.clone());
+            handler
+                .handle(
+                    RequestPacket::ModelBalance {
+                        request_id,
+                        id: id.to_string(),
+                    },
+                    &test_caller(),
+                    &sink,
+                    &test_peer(),
+                )
+                .await
+                .expect("handle should succeed");
+            let json: serde_json::Value = serde_json::from_slice(&buf.lock().unwrap()).unwrap();
+            assert_eq!(json["request_id"], request_id);
+            if id == "missing" {
+                assert_eq!(json["type"], "error");
+                continue;
+            }
+            assert_eq!(json["type"], "model_balance_result");
+            assert_eq!(json["id"], "openrouter-m");
+            assert_eq!(json["balance"]["remaining"], 20.75);
+            assert_eq!(json["balance"]["currency"], "USD");
+            assert_eq!(json["limits"]["requests_remaining"], 499);
+            assert!(json["limits"].get("tokens_remaining").is_none());
+            assert_eq!(json["limits"]["seen_at"], "2027-01-15T08:00:00+00:00");
+            assert!(json.get("balance_error").is_none());
+        }
     }
 
     #[tokio::test]

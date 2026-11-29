@@ -411,6 +411,23 @@ pub enum RequestPacket {
         args: ModelDiscoverArgs,
     },
 
+    /// The providers Peko names (ADR-132): where each is and how it is
+    /// paid for. Without `search`, the list shipped with the runtime;
+    /// with it, the bundled entries that match, then matching
+    /// models.dev entries that name a base URL.
+    #[serde(rename = "provider_list")]
+    ProviderList {
+        request_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<String>,
+    },
+
+    /// What is left on a configured model's account (ADR-132 D4): the
+    /// rate limits its last reply reported, and the provider's balance
+    /// where its entry names one. Nothing is stored.
+    #[serde(rename = "model_balance")]
+    ModelBalance { request_id: u64, id: String },
+
     /// Add a model using explicit endpoint settings and optional metadata.
     /// Optionally stores a key in the vault in the same round trip.
     #[serde(rename = "model_add")]
@@ -1573,6 +1590,8 @@ impl RequestPacket {
             | Self::ModelReload { request_id }
             | Self::ModelTemplates { request_id }
             | Self::ModelDiscover { request_id, .. }
+            | Self::ProviderList { request_id, .. }
+            | Self::ModelBalance { request_id, .. }
             | Self::ModelAdd { request_id, .. }
             | Self::ModelUpdate { request_id, .. }
             | Self::ModelRemove { request_id, .. }
@@ -2883,6 +2902,31 @@ pub enum ResponsePacket {
         details: Vec<DiscoveredModelWire>,
     },
 
+    /// Result of `ProviderList`, bundled entries first.
+    #[serde(rename = "provider_list_result")]
+    ProviderListResult {
+        request_id: u64,
+        providers: Vec<ProviderInfo>,
+    },
+
+    /// Result of `ModelBalance`. Every part is absent when nothing is
+    /// known: an endpoint that reports no limits, a provider with no
+    /// balance to ask.
+    #[serde(rename = "model_balance_result")]
+    ModelBalanceResult {
+        request_id: u64,
+        id: String,
+        /// What the provider says is left on the account.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        balance: Option<ModelBalanceWire>,
+        /// Why the balance could not be read, when it was asked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        balance_error: Option<String>,
+        /// The rate limits the model's last reply reported.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limits: Option<ModelLimitsWire>,
+    },
+
     /// Result of `ModelAdd`. Returns the catalog-summary view
     /// (`ModelSummary`) of the newly-inserted entry so the desktop
     /// can refresh its model list without a follow-up list call.
@@ -3672,6 +3716,73 @@ pub struct ModelPresetInfo {
     pub models: Vec<ModelTemplateInfo>,
 }
 
+/// One provider Peko names (`ProviderListResult`, ADR-132). It says
+/// where the provider is and how it is paid for, never which models it
+/// has or what they cost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ProviderInfo {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    /// `openai_completions`, `openai_responses`, or `anthropic_messages`.
+    pub api_format: String,
+    /// How it is paid for: `key`, `plan` (a sign-in the runtime has
+    /// for this provider), `none` (a server on this computer).
+    pub auth: Vec<String>,
+    /// Where a person gets a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_url: Option<String>,
+    /// Whether `model_balance` can ask this provider what is left.
+    #[serde(default)]
+    pub has_balance: bool,
+    /// `bundled` (shipped with the runtime) or `models_dev` (a
+    /// suggestion from the public catalog).
+    pub source: String,
+}
+
+impl From<&peko_providers::provider_list::ListedProvider> for ProviderInfo {
+    fn from(p: &peko_providers::provider_list::ListedProvider) -> Self {
+        Self {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            base_url: p.base_url.clone(),
+            api_format: p.api_format.as_str().to_string(),
+            auth: p.auth.iter().map(|a| a.as_str().to_string()).collect(),
+            key_url: p.key_url.clone(),
+            has_balance: p.balance.is_some(),
+            source: p.source.as_str().to_string(),
+        }
+    }
+}
+
+/// What a provider says is left on an account (`ModelBalanceResult`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ModelBalanceWire {
+    pub remaining: f64,
+    /// `USD`, `CNY`, … when the provider or its entry says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+}
+
+/// The rate limits a model's last reply reported
+/// (`ModelBalanceResult`). Providers report different ones.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ModelLimitsWire {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests_remaining: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests_limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_remaining: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_limit: Option<u64>,
+    /// When the reply arrived, RFC 3339.
+    pub seen_at: String,
+}
+
 /// Arguments for `RequestPacket::ModelDiscover`: the endpoint, as for
 /// `ModelAdd`, and the key to list with.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -4219,6 +4330,8 @@ impl ResponsePacket {
             | Self::ModelReloaded { request_id, .. }
             | Self::ModelTemplates { request_id, .. }
             | Self::ModelsDiscovered { request_id, .. }
+            | Self::ProviderListResult { request_id, .. }
+            | Self::ModelBalanceResult { request_id, .. }
             | Self::ModelAdded { request_id, .. }
             | Self::ModelUpdated { request_id, .. }
             | Self::ModelRemoved { request_id, .. }
@@ -4341,6 +4454,8 @@ impl ResponsePacket {
             Self::ModelReloaded { .. } => "ModelReloaded",
             Self::ModelTemplates { .. } => "ModelTemplates",
             Self::ModelsDiscovered { .. } => "ModelsDiscovered",
+            Self::ProviderListResult { .. } => "ProviderListResult",
+            Self::ModelBalanceResult { .. } => "ModelBalanceResult",
             Self::ModelAdded { .. } => "ModelAdded",
             Self::ModelUpdated { .. } => "ModelUpdated",
             Self::ModelRemoved { .. } => "ModelRemoved",

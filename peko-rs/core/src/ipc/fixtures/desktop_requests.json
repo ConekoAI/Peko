@@ -17,6 +17,8 @@
   {"type": "model_remove", "protocol_version": 1, "request_id": 1, "id": "anthropic/claude-sonnet-5-5"},
   {"type": "model_test", "protocol_version": 1, "request_id": 1, "id": "anthropic/claude-sonnet-5-5"},
   {"type": "model_discover", "protocol_version": 1, "request_id": 1, "args": {"base_url": "https://api.example.com/v1", "api_format": "openai", "key": "sk-test"}},
+  {"type": "provider_list", "protocol_version": 1, "request_id": 1, "search": "deepseek"},
+  {"type": "model_balance", "protocol_version": 1, "request_id": 1, "id": "anthropic/claude-sonnet-5-5"},
   {"type": "principal_send_stream", "protocol_version": 1, "request_id": 7, "name": "alice", "message": "hello", "override_model": "anthropic/claude-sonnet-5-5", "attachments": ["/Users/alice/Desktop/photo.png"], "answers": {"to": "msg_card1", "picks": [{"chosen": ["Tue"]}, {"other": "bring snacks"}]}},
   {"type": "principal_stop", "protocol_version": 1, "request_id": 1, "name": "alice", "peer": null, "main": false},
   {"type": "principal_stop", "protocol_version": 1, "request_id": 1, "name": "alice", "peer": null, "main": true},

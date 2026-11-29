@@ -16,7 +16,7 @@
   "addAnother": "改为添加其他模型",
   "continue": "继续",
   "noAnswer": "模型没有响应。",
-  "addModelIntro": "模型是 peko 的大脑。填入服务商文档里的 Base URL（多数写着“OpenAI 兼容”，也就是 Chat Completions）和你的密钥；Peko 随后会列出它提供的模型。",
+  "addModelIntro": "模型是 peko 的大脑。选择你的服务商并粘贴密钥；Peko 随后会列出它提供的模型。",
   "unreachable": "无法连接模型。",
   "continueAnyway": "仍然继续",
   "adding": "正在添加…",

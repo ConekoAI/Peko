@@ -39,6 +39,8 @@ import type {
   LogResponse,
   ModelAddArgs,
   DiscoveredModel,
+  ModelLeft,
+  ProviderInfo,
   ModelSummary,
   ModelTestResult,
   PlanSignInStarted,
@@ -1303,6 +1305,24 @@ export async function modelDiscover(
   key?: string,
 ): Promise<DiscoveredModel[]> {
   return invoke<DiscoveredModel[]>("model_discover", { baseUrl, apiFormat, key: key ?? null });
+}
+
+/**
+ * The providers the runtime names (ADR-132): where each is and how it is
+ * paid for, so the endpoint is picked rather than copied from docs.
+ * With `search`, matching providers from models.dev follow the bundled
+ * ones. An older runtime answers with none.
+ */
+export async function providerList(search?: string): Promise<ProviderInfo[]> {
+  return invoke<ProviderInfo[]>("provider_list", { search: search?.trim() || null });
+}
+
+/**
+ * What is left on a configured model's account: the provider's balance
+ * where it has one to ask, and the rate limits its last reply reported.
+ */
+export async function modelBalance(id: string): Promise<ModelLeft> {
+  return invoke<ModelLeft>("model_balance", { id });
 }
 
 /** Update an existing configured model. */

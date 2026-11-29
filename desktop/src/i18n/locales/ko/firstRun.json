@@ -16,7 +16,7 @@
   "addAnother": "대신 다른 모델 추가",
   "continue": "계속",
   "noAnswer": "모델이 응답하지 않았습니다.",
-  "addModelIntro": "모델은 peko의 두뇌입니다. 제공업체 문서에 있는 Base URL(대부분 \"OpenAI 호환\"이라고 되어 있으며, Chat Completions를 뜻합니다)과 키를 입력하세요. 그러면 Peko가 제공되는 모델을 나열합니다.",
+  "addModelIntro": "모델은 peko의 두뇌입니다. 제공업체를 선택하고 키를 붙여 넣으세요. 그러면 Peko가 제공되는 모델을 나열합니다.",
   "unreachable": "모델에 연결하지 못했습니다.",
   "continueAnyway": "그래도 계속",
   "adding": "추가하는 중…",

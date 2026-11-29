@@ -16,7 +16,7 @@
   "addAnother": "改為新增其他模型",
   "continue": "繼續",
   "noAnswer": "模型沒有回應。",
-  "addModelIntro": "模型是 peko 的大腦。填入供應商文件裡的 Base URL（多數寫著「OpenAI 相容」，也就是 Chat Completions）和你的金鑰；Peko 隨後會列出它提供的模型。",
+  "addModelIntro": "模型是 peko 的大腦。選擇你的供應商並貼上金鑰；Peko 隨後會列出它提供的模型。",
   "unreachable": "無法連線到模型。",
   "continueAnyway": "仍要繼續",
   "adding": "正在新增…",

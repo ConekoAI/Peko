@@ -448,6 +448,10 @@ function ModelsSection() {
         open={showAdd}
         onClose={() => setShowAdd(false)}
         onSuccess={() => {}}
+        onUsePlan={() => {
+          setShowAdd(false);
+          setShowPlan(true);
+        }}
       />
       <ChatgptPlanModal open={showPlan} onClose={() => setShowPlan(false)} />
     </div>

@@ -2,11 +2,16 @@
 //! endpoint with the given key, so a model is chosen without knowing its
 //! id. Nothing is stored; `ModelAdd` does that.
 //!
+//! `ProviderList` (ADR-132): the providers Peko names, so the endpoint
+//! is chosen without opening a provider's docs. The bundled list, and
+//! with a search the models.dev entries that name a base URL.
+//!
 //! Also answers the retired `ModelTemplates` with an empty list for
-//! clients built against the old vendor preset gallery (ADR-068).
+//! clients built against the old vendor preset gallery (ADR-068); its
+//! shape carried models, so it stays empty rather than being revived.
 
 use crate::ipc::handlers::RequestHandler;
-use crate::ipc::packet::{ModelDiscoverArgs, RequestPacket, ResponsePacket};
+use crate::ipc::packet::{ModelDiscoverArgs, ProviderInfo, RequestPacket, ResponsePacket};
 use crate::ipc::response_sink::ResponseSink;
 use crate::ipc::send_response::send_response;
 use crate::ipc::server::PeerAddr;
@@ -59,6 +64,24 @@ pub(crate) async fn discover(
     Ok(models)
 }
 
+/// The providers matching `search` (all the bundled ones without it),
+/// with models.dev's when a search is given and `suggestions` names a
+/// source. An unreachable catalog leaves the bundled matches.
+pub(crate) async fn providers(
+    search: Option<&str>,
+    suggestions: Option<&str>,
+) -> Vec<ProviderInfo> {
+    let query = search.unwrap_or_default().trim();
+    let more = match suggestions {
+        Some(source) if !query.is_empty() => discovery::suggestions(source).await,
+        _ => None,
+    };
+    peko_providers::provider_list::search(query, more.as_deref())
+        .iter()
+        .map(ProviderInfo::from)
+        .collect()
+}
+
 #[async_trait]
 impl RequestHandler for ProviderTemplatesHandler {
     fn domain(&self) -> &'static str {
@@ -67,7 +90,9 @@ impl RequestHandler for ProviderTemplatesHandler {
     fn matches(&self, request: &RequestPacket) -> bool {
         matches!(
             request,
-            RequestPacket::ModelTemplates { .. } | RequestPacket::ModelDiscover { .. }
+            RequestPacket::ModelTemplates { .. }
+                | RequestPacket::ModelDiscover { .. }
+                | RequestPacket::ProviderList { .. }
         )
     }
     async fn handle(
@@ -82,6 +107,12 @@ impl RequestHandler for ProviderTemplatesHandler {
                 request_id,
                 presets: vec![],
             },
+            RequestPacket::ProviderList { request_id, search } => {
+                ResponsePacket::ProviderListResult {
+                    request_id,
+                    providers: providers(search.as_deref(), self.suggestions.as_deref()).await,
+                }
+            }
             RequestPacket::ModelDiscover { request_id, args } => {
                 match discover(args, self.suggestions.as_deref()).await {
                     Ok(models) => ResponsePacket::ModelsDiscovered {
@@ -132,6 +163,85 @@ mod tests {
         assert_eq!(response["type"], "model_templates");
         assert_eq!(response["request_id"], 51);
         assert_eq!(response["presets"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn the_provider_list_is_the_bundled_one_without_a_search() {
+        let response = respond(RequestPacket::ProviderList {
+            request_id: 7,
+            search: None,
+        })
+        .await;
+        assert_eq!(response["type"], "provider_list_result");
+        let providers = response["providers"].as_array().unwrap();
+        assert_eq!(
+            providers.len(),
+            peko_providers::provider_list::bundled().len()
+        );
+        let openai = providers.iter().find(|p| p["id"] == "openai").unwrap();
+        assert_eq!(openai["base_url"], "https://api.openai.com/v1");
+        assert_eq!(openai["api_format"], "openai_responses");
+        assert_eq!(openai["auth"], serde_json::json!(["key"]));
+        let plan = providers
+            .iter()
+            .find(|p| p["id"] == "openai-chatgpt-plan")
+            .unwrap();
+        assert_eq!(plan["auth"], serde_json::json!(["plan"]));
+        assert_eq!(plan["base_url"], openai["base_url"]);
+        assert!(plan.get("key_url").is_none());
+        assert_eq!(openai["source"], "bundled");
+        assert_eq!(openai["has_balance"], false);
+        let deepseek = providers.iter().find(|p| p["id"] == "deepseek").unwrap();
+        assert_eq!(deepseek["has_balance"], true);
+        // Where it is and how it is paid for; never which models.
+        for p in providers {
+            let keys: Vec<&str> = p.as_object().unwrap().keys().map(String::as_str).collect();
+            for key in &keys {
+                assert!(
+                    [
+                        "id",
+                        "name",
+                        "base_url",
+                        "api_format",
+                        "auth",
+                        "key_url",
+                        "has_balance",
+                        "source"
+                    ]
+                    .contains(key),
+                    "unexpected field {key}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_adds_models_dev_providers_that_name_a_url() {
+        let addr = serve(
+            r#"{"acme":{"name":"Acme AI","api":"https://api.acme.example/v1","npm":"@ai-sdk/openai-compatible","models":{}},
+                "acme-nowhere":{"name":"Acme Nowhere","models":{}}}"#,
+        )
+        .await;
+        let response = respond_with(
+            RequestPacket::ProviderList {
+                request_id: 8,
+                search: Some("acme".into()),
+            },
+            Some(format!("http://{addr}/api.json")),
+        )
+        .await;
+        let providers = response["providers"].as_array().unwrap();
+        assert_eq!(providers.len(), 1, "{providers:?}");
+        assert_eq!(providers[0]["base_url"], "https://api.acme.example/v1");
+        assert_eq!(providers[0]["source"], "models_dev");
+
+        // With suggestions off, a search still filters the bundled list.
+        let response = respond(RequestPacket::ProviderList {
+            request_id: 9,
+            search: Some("deepseek".into()),
+        })
+        .await;
+        assert_eq!(response["providers"].as_array().unwrap().len(), 1);
     }
 
     async fn respond(request: RequestPacket) -> serde_json::Value {

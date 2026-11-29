@@ -917,6 +917,30 @@ lists (OpenAI API keys, GLM, MiniMax) carry ids only. `PEKO_MODEL_SUGGESTIONS`
 set to `off` turns suggestions off; a URL replaces models.dev's. The
 ChatGPT sign-in's `models` rows carry the same `reported` / `suggested`.
 
+`ProviderList { search? }` answers `provider_list_result { providers:
+[ProviderInfo] }` (ADR-132): the providers Peko names, from
+`peko-rs/providers/resources/providers.toml`, compiled in. A `ProviderInfo`
+is `{ id, name, base_url, api_format, auth: ["key" | "plan" | "none"],
+key_url?, has_balance, source }`. It says where a provider is and how it is
+paid for; the file refuses any field that would name a model, a limit or a
+price. With `search`, bundled entries that match (name, id or address) come
+first with `source: "bundled"`, then up to 30 models.dev entries that name a
+base URL, `source: "models_dev"` (API format from the entry's SDK package,
+`auth: ["key"]`, no `key_url`). A saved model keeps no reference to an
+entry; `ModelAdd` is unchanged.
+
+`ModelBalance { id }` answers `model_balance_result { id, balance?,
+balance_error?, limits? }` (ADR-132 D4). `limits { requests_remaining?,
+requests_limit?, tokens_remaining?, tokens_limit?, seen_at }` is what the
+model's last successful reply reported in its `x-ratelimit-*` or
+`anthropic-ratelimit-*` headers, kept in memory per endpoint and wire model
+id for the life of the engine (`peko_providers::limits`). `balance {
+remaining, currency? }` is asked of the provider when the request arrives,
+only when the model's base URL is a bundled entry with a `balance` (a GET
+path under the entry's base URL and the field that holds the amount) and the
+model has an ordinary key; a ChatGPT plan credential is not sent. Nothing is
+stored.
+
 A model without a `context_window` runs as if it took 300,000 tokens
 (`peko_engine::agentic_loop::FALLBACK_CONTEXT_WINDOW_TOKENS`; 128,000 before
 2026-11-25).

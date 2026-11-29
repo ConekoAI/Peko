@@ -117,6 +117,8 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         model_admin::chatgpt_sign_in_status,
         model_admin::chatgpt_sign_in_cancel,
         model_admin::model_discover,
+        model_admin::provider_list,
+        model_admin::model_balance,
         model_admin::model_reload,
         crate::telemetry::privacy_get,
         crate::telemetry::privacy_set,
