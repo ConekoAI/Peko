@@ -127,8 +127,12 @@ pub fn previous_sign_in(vault: &Vault, name: &str) -> (String, Option<Returning>
     (host_id, returning)
 }
 
-fn http() -> reqwest::Client {
+/// The client every request to OpenAI for a ChatGPT plan uses: sign-in,
+/// renewal, model list and revoke. It names Peko as its user agent.
+#[must_use]
+pub fn http() -> reqwest::Client {
     reqwest::Client::builder()
+        .user_agent(chatgpt::USER_AGENT)
         .timeout(Duration::from_secs(20))
         .build()
         .unwrap_or_default()
@@ -550,6 +554,25 @@ mod tests {
             }
         });
         (url, hits)
+    }
+
+    #[tokio::test]
+    async fn requests_name_peko_as_their_user_agent() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 16 * 1024];
+            let n = socket.read(&mut buf).await.unwrap();
+            let _ = socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n")
+                .await;
+            String::from_utf8_lossy(&buf[..n]).to_lowercase()
+        });
+        http().get(&url).send().await.unwrap();
+        let request = server.await.unwrap();
+        let expected = format!("user-agent: peko/{}\r\n", env!("CARGO_PKG_VERSION"));
+        assert!(request.contains(&expected), "{request}");
     }
 
     #[test]
