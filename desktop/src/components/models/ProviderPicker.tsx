@@ -25,6 +25,7 @@ function Row({
   provider: ProviderInfo;
   onChoose: (provider: ProviderInfo) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <li>
       <button
@@ -34,7 +35,17 @@ function Row({
         className="group flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken"
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm text-fg">{provider.name}</span>
+          <span className="flex items-center gap-2">
+            <span className="truncate text-sm text-fg">{provider.name}</span>
+            {provider.auth.includes("plan") && (
+              <span
+                data-testid={`provider-plan-${provider.id}`}
+                className="shrink-0 rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand-text"
+              >
+                {t("models.provider.planTag")}
+              </span>
+            )}
+          </span>
           <span className="block truncate font-mono text-[11px] text-fg-subtle">
             {shortUrl(provider.baseUrl)}
           </span>

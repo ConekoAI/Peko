@@ -61,7 +61,8 @@
     "change": "Change",
     "back": "Choose a provider instead",
     "usePlan": "Sign in with your ChatGPT plan instead",
-    "getKey": "Get a key from {{name}}"
+    "getKey": "Get a key from {{name}}",
+    "planTag": "or ChatGPT plan"
   },
   "left": {
     "balance": "Balance: {{amount}}",

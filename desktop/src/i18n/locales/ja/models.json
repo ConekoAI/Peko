@@ -60,7 +60,8 @@
     "change": "変更",
     "back": "プロバイダーから選ぶ",
     "usePlan": "代わりに ChatGPT プランでサインイン",
-    "getKey": "{{name}} でキーを取得"
+    "getKey": "{{name}} でキーを取得",
+    "planTag": "または ChatGPT プラン"
   },
   "left": {
     "balance": "残高: {{amount}}",

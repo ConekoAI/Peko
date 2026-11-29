@@ -96,6 +96,54 @@ key_url = "https://platform.moonshot.cn/console/api-keys"
 balance = { path = "/users/me/balance", remaining = "data.available_balance", currency = "CNY" }
 
 [[provider]]
+id = "kimi-coding"
+name = "Kimi For Coding"
+base_url = "https://api.kimi.ai/coding/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://www.kimi.ai/code"
+
+[[provider]]
+id = "kimi-coding-cn"
+name = "Kimi For Coding (China)"
+base_url = "https://api.kimi.com/coding/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://www.kimi.com/code"
+
+[[provider]]
+id = "xiaomi"
+name = "Xiaomi MiMo"
+base_url = "https://api.xiaomimimo.com/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://platform.xiaomimimo.com"
+
+[[provider]]
+id = "xiaomi-token-plan-sgp"
+name = "Xiaomi MiMo token plan (Singapore)"
+base_url = "https://token-plan-sgp.xiaomimimo.com/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://platform.xiaomimimo.com"
+
+[[provider]]
+id = "xiaomi-token-plan-ams"
+name = "Xiaomi MiMo token plan (Europe)"
+base_url = "https://token-plan-ams.xiaomimimo.com/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://platform.xiaomimimo.com"
+
+[[provider]]
+id = "xiaomi-token-plan-cn"
+name = "Xiaomi MiMo token plan (China)"
+base_url = "https://token-plan-cn.xiaomimimo.com/v1"
+api_format = "openai_completions"
+auth = ["key"]
+key_url = "https://platform.xiaomimimo.com"
+
+[[provider]]
 id = "zai"
 name = "Z.AI (GLM)"
 base_url = "https://api.z.ai/api/paas/v4"

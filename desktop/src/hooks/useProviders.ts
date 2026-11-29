@@ -18,7 +18,9 @@ export function providerMatches(provider: ProviderInfo, search: string): boolean
   return (
     provider.name.toLowerCase().includes(needle) ||
     provider.id.includes(needle) ||
-    provider.baseUrl.toLowerCase().includes(needle)
+    provider.baseUrl.toLowerCase().includes(needle) ||
+    // A provider with a plan sign-in is found by the plan's name too.
+    (provider.auth.includes("plan") && "chatgpt plan".includes(needle))
   );
 }
 

@@ -108,6 +108,16 @@ describe("choosing a provider", () => {
     expect(latest.baseUrl).toBe("https://api.acme.example/v1");
   });
 
+  it("marks the provider with a plan sign-in and finds it by the plan's name", async () => {
+    renderForm();
+    const search = await screen.findByTestId("provider-search");
+    expect(screen.getByTestId("provider-plan-openai")).toBeTruthy();
+    expect(screen.queryByTestId("provider-plan-anthropic")).toBeNull();
+    fireEvent.change(search, { target: { value: "chatgpt" } });
+    expect(screen.getByTestId("provider-openai")).toBeTruthy();
+    expect(screen.queryByTestId("provider-deepseek")).toBeNull();
+  });
+
   it("says when nothing matches and still offers a custom endpoint", async () => {
     renderForm();
     const search = await screen.findByTestId("provider-search");

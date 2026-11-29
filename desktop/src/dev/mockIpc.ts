@@ -659,7 +659,11 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         { id: "nebius", name: "Nebius AI Studio", baseUrl: "https://api.studio.nebius.ai/v1", apiFormat: "openai_completions", auth: ["key"], hasBalance: false, source: "models_dev" },
       ];
       return [...bundled, ...more].filter(
-        (p) => p.name.toLowerCase().includes(search) || p.id.includes(search) || p.baseUrl.includes(search),
+        (p) =>
+          p.name.toLowerCase().includes(search) ||
+          p.id.includes(search) ||
+          p.baseUrl.includes(search) ||
+          (p.auth.includes("plan") && "chatgpt plan".includes(search)),
       );
     }
     case "model_balance":

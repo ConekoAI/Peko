@@ -23,6 +23,9 @@ const BALANCE_TIMEOUT_SECS: u64 = 10;
 /// How many models.dev entries one search returns.
 const MORE_LIMIT: usize = 30;
 
+/// What a search for a plan sign-in may type (ADR-115's is ChatGPT's).
+const PLAN_WORDS: &str = "chatgpt plan";
+
 /// How a provider is paid for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -209,6 +212,8 @@ fn matches(provider: &ListedProvider, needle: &str) -> bool {
     provider.id.contains(needle)
         || provider.name.to_ascii_lowercase().contains(needle)
         || provider.base_url.to_ascii_lowercase().contains(needle)
+        // A provider with a plan sign-in is found by the plan's name too.
+        || (provider.auth.contains(&Auth::Plan) && PLAN_WORDS.contains(needle))
 }
 
 /// The providers matching `query`: the bundled ones first, then, from
@@ -406,6 +411,11 @@ mod tests {
         let glm: Vec<String> = search("glm", None).into_iter().map(|p| p.id).collect();
         assert!(glm.contains(&"zai".to_string()) && glm.contains(&"zhipu-coding-plan".to_string()));
         assert_eq!(search("bigmodel", None).len(), 2);
+        // The plan sign-in is on the provider's own entry.
+        for typed in ["chatgpt", "plan", "ChatGPT plan"] {
+            let found: Vec<String> = search(typed, None).into_iter().map(|p| p.id).collect();
+            assert!(found.contains(&"openai".to_string()), "{typed}: {found:?}");
+        }
 
         let catalog = Suggestions::parse(
             json!({

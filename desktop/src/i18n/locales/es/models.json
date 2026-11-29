@@ -62,7 +62,8 @@
     "change": "Cambiar",
     "back": "Elegir un proveedor",
     "usePlan": "Iniciar sesión con tu plan de ChatGPT",
-    "getKey": "Consigue una clave de {{name}}"
+    "getKey": "Consigue una clave de {{name}}",
+    "planTag": "o plan de ChatGPT"
   },
   "left": {
     "balance": "Saldo: {{amount}}",

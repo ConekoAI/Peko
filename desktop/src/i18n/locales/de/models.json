@@ -61,7 +61,8 @@
     "change": "Ändern",
     "back": "Stattdessen einen Anbieter wählen",
     "usePlan": "Stattdessen mit deinem ChatGPT-Abo anmelden",
-    "getKey": "Schlüssel bei {{name}} holen"
+    "getKey": "Schlüssel bei {{name}} holen",
+    "planTag": "oder ChatGPT-Abo"
   },
   "left": {
     "balance": "Guthaben: {{amount}}",

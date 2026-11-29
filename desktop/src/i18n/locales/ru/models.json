@@ -63,7 +63,8 @@
     "change": "Сменить",
     "back": "Выбрать поставщика",
     "usePlan": "Войти через подписку ChatGPT",
-    "getKey": "Получить ключ у {{name}}"
+    "getKey": "Получить ключ у {{name}}",
+    "planTag": "или подписка ChatGPT"
   },
   "left": {
     "balance": "Баланс: {{amount}}",

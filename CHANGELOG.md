@@ -8,8 +8,8 @@ All notable changes to Peko.
 
 - **Choose a provider instead of copying its address from the docs.** Peko
   now ships a short list of providers (OpenAI, Anthropic, Google Gemini,
-  xAI, DeepSeek, Mistral, Groq, OpenRouter, Moonshot, Z.AI and Zhipu with
-  their coding plans, MiniMax, Alibaba Cloud, Together, Fireworks, Cerebras,
+  xAI, DeepSeek, Mistral, Groq, OpenRouter, Moonshot, Kimi For Coding, Xiaomi MiMo and its token plans, Z.AI
+  and Zhipu with their coding plans, MiniMax, Alibaba Cloud, Together, Fireworks, Cerebras,
   Ollama and LM Studio): where each is, which API it speaks and where to get
   a key. In Peko Desktop, adding a model (first-run setup and Settings)
   starts with a search over that list; typing also searches the public
