@@ -4,6 +4,10 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- GPT Plan sign-in on Windows now uses the proxy configured in Windows Settings.
+
 ## [0.8.2] - 2026-11-29
 
 ### Added
