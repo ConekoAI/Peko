@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-11-29
+
 ### Added
 
 - **Choose a provider instead of copying its address from the docs.** Peko
