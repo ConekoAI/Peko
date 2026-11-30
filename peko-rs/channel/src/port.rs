@@ -1109,6 +1109,7 @@ pub fn portable_post(event: ChannelEvent, author: String) -> ChannelEvent {
             react,
             ..
         } => ChannelEvent::Posted {
+            acted_for: None,
             channel,
             author,
             parent: None,
@@ -1196,9 +1197,19 @@ pub struct PostMsg {
     /// store checks it, writes the post's text from it, and threads it
     /// onto the post it reacts to.
     pub react: Option<peko_protocol::channel::ReactOp>,
+    /// ADR-134 D9: whom the posting turn acted for (`owner`/`visitor`),
+    /// for a peko's post; `None` for people's posts.
+    pub acted_for: Option<String>,
 }
 
 impl PostMsg {
+    /// Record whom the posting turn acted for (ADR-134 D9).
+    #[must_use]
+    pub fn acting_for(mut self, owner: bool) -> Self {
+        self.acted_for = Some(if owner { "owner" } else { "visitor" }.to_string());
+        self
+    }
+
     /// Construct a root post (no parent).
     pub fn root(text: impl Into<String>) -> Self {
         Self {
@@ -1213,6 +1224,7 @@ impl PostMsg {
             ask: None,
             answers: None,
             react: None,
+            acted_for: None,
         }
     }
 
@@ -1230,6 +1242,7 @@ impl PostMsg {
             ask: None,
             answers: None,
             react: None,
+            acted_for: None,
         }
     }
 

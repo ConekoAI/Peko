@@ -547,6 +547,14 @@ pub enum ChannelEvent {
         /// nothing. Omitted when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         react: Option<ReactOp>,
+        /// ADR-134 D9: whom the turn that wrote this post acted for:
+        /// `owner` or `visitor`. Written by the posting runtime for a
+        /// peko's post; a receiver reads a missing value as `visitor`. It
+        /// lowers nothing and names no one: the receiving peko records it,
+        /// so the owner can follow a chain that started with a visitor.
+        /// Omitted when absent, so other lines are byte-identical to before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        acted_for: Option<String>,
     },
     /// A principal was invited / joined the channel. Append-only — a
     /// subsequent `MemberLeft` carries the inverse.
@@ -793,6 +801,7 @@ mod tests {
     #[test]
     fn channel_event_posted_root_round_trip() {
         let ev = ChannelEvent::Posted {
+            acted_for: None,
             channel: chan(),
             author: "prin_alice".into(),
             parent: None,
@@ -817,6 +826,7 @@ mod tests {
     #[test]
     fn channel_event_posted_with_parent_round_trip() {
         let ev = ChannelEvent::Posted {
+            acted_for: None,
             channel: chan(),
             author: "prin_bob".into(),
             parent: Some("node_xyz12345".into()),
@@ -845,6 +855,7 @@ mod tests {
     #[test]
     fn channel_event_posted_via_attribution() {
         let ev = ChannelEvent::Posted {
+            acted_for: None,
             channel: chan(),
             author: "prin_alice".into(),
             parent: None,
@@ -912,6 +923,7 @@ mod tests {
             ),
             (
                 ChannelEvent::Posted {
+                    acted_for: None,
                     channel: chan(),
                     author: "p".into(),
                     parent: None,

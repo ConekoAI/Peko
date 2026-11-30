@@ -528,6 +528,53 @@ describe("Chat ToS gate", () => {
     expect(removeMemberMut.mutate).toHaveBeenCalledWith({ member: "user:hub:mal" });
   });
 
+  // Runtime ADR-134 D11: a held access change waits for Confirm; a
+  // request is allowed or denied.
+  it("shows access changes and requests with their risk and decides them", async () => {
+    approvalsState.data = [
+      {
+        id: "acc_0011223344556677",
+        actor: "user:local:local",
+        actorName: null,
+        trust: "owner",
+        summary: "principal:hub:lead: everything you can do (owner clearance)",
+        reason: "Held because it carries a risk. Confirm applies it; Deny drops it. lead can now do everything you can on this peko.",
+        createdAt: "2026-11-30T12:00:00Z",
+        expiresAt: "2026-12-30T12:00:00Z",
+        kind: "access_change",
+      },
+      {
+        id: "acc_8899aabbccddeeff",
+        actor: "user:hub:ana",
+        actorName: "Ana",
+        trust: "owner",
+        summary: "user:hub:ana: `Fetch` is now `allow`",
+        reason: "Ana asks for this: “to check an order page”.",
+        createdAt: "2026-11-30T12:01:00Z",
+        expiresAt: "2026-12-30T12:00:00Z",
+        kind: "access_request",
+      },
+    ];
+    decideMut.mutateAsync.mockResolvedValue("Done.");
+    render(<Chat />);
+    expect(screen.getAllByTestId("access-summary")[0]).toHaveTextContent("owner clearance");
+    expect(screen.getAllByTestId("access-reason")[0]).toHaveTextContent("everything you can");
+    expect(screen.getByText("Ana asks alice for more access.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Always" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(decideMut.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "acc_0011223344556677", approve: true, always: false }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+    await waitFor(() =>
+      expect(decideMut.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "acc_8899aabbccddeeff", approve: true, always: true }),
+      ),
+    );
+  });
+
   it("leaves what is about your account to Settings, not to the peko's chat", async () => {
     approvalsState.data = (["owner_change", "key_change", "devices_reset"] as const).map((kind, n) => ({
       id: `apr_account${n}`,

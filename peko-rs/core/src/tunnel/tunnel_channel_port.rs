@@ -2314,6 +2314,7 @@ mod tests {
             .unwrap();
 
         let remote_event = ChannelEvent::Posted {
+            acted_for: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".into(),
             parent: None,
@@ -2409,6 +2410,7 @@ mod tests {
 
         let bogus = ChannelId::generate();
         let ev = ChannelEvent::Posted {
+            acted_for: None,
             channel: bogus.clone(),
             author: "prin_bob".into(),
             parent: None,
@@ -2465,6 +2467,7 @@ mod tests {
         // Simulate the dispatcher handing off a signed inbound
         // `TunnelChannelEvent` to the local store.
         let remote_event = ChannelEvent::Posted {
+            acted_for: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".into(),
             parent: None,

@@ -71,7 +71,11 @@
     "visitorBlockForeverTitle": "Tienilo fermo finché non lo togli",
     "visitorBlockLift": "Togli ora",
     "visitorBlockRemove": "Rimuovi da {{group}}",
-    "visitorBlockRemoved": "Rimosso da {{group}}"
+    "visitorBlockRemoved": "Rimosso da {{group}}",
+    "accessChange": "{{peko}} ha una modifica su chi può fare cosa. Aspetta te.",
+    "accessRequest": "{{name}} chiede più accesso a {{peko}}.",
+    "accessConfirm": "Conferma",
+    "accessAllow": "Consenti"
   },
   "secret": {
     "request": "{{peko}} chiede <name/>",

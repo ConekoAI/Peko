@@ -459,6 +459,7 @@ mod this_run_tests {
         )
         .unwrap();
         let visitor = ActingFor {
+            origin_actor: None,
             actor: "visitor:local:mila".into(),
             name: Some("Mila".into()),
             trust: Trust::Untrusted,

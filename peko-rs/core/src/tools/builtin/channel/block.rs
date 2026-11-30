@@ -1,4 +1,5 @@
-//! `Block` — stop the visitor this run acts for (ADR-133 D1).
+//! Stopping the visitor a run acts for (ADR-133 D1), behind `Access stop`
+//! (ADR-134 D12; the `Block` tool before).
 //!
 //! A peko that recognises someone attacking it ends the conversation:
 //! for a while (`for`, a timeout of at most 7 days) or until its owner
@@ -93,25 +94,25 @@ After the call, write your last reply (for example that you are ending the conve
         let stamp = ctx.acting_for();
         anyhow::ensure!(
             !stamp.is_owner() && !stamp.owner_request,
-            "Block: this run acts for your owner. Only a conversation with someone else can be \
+            "Access stop: this run acts for your owner. Only a conversation with someone else can be \
              stopped, by the turn acting for them; your owner stops people with `peko block`."
         );
         let Compartment::Conversation { channel } = &stamp.compartment else {
-            anyhow::bail!("Block: only a conversation's turn can stop the one it is with");
+            anyhow::bail!("Access stop: only a conversation's turn can stop the one it is with");
         };
         anyhow::ensure!(
             stamp.actor != *channel,
-            "Block: no single member started this turn, so there is no one it can stop. It \
+            "Access stop: no single member started this turn, so there is no one it can stop. It \
              stops the member whose post starts a turn."
         );
         let actor: ActorRef = stamp
             .actor
             .parse()
-            .map_err(|_| anyhow::anyhow!("Block: this turn acts for no one it can stop"))?;
+            .map_err(|_| anyhow::anyhow!("Access stop: this turn acts for no one it can stop"))?;
         if let Some(me) = ctx.principal_id.as_deref() {
             anyhow::ensure!(
                 !matches!(&actor, ActorRef::Principal(r) if r.id() == me),
-                "Block: a peko cannot stop itself"
+                "Access stop: a peko cannot stop itself"
             );
         }
         let reason = params
@@ -119,15 +120,16 @@ After the call, write your last reply (for example that you are ending the conve
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|r| !r.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("Block requires a `reason` for your owner"))?;
+            .ok_or_else(|| anyhow::anyhow!("Access stop requires a `reason` for your owner"))?;
         anyhow::ensure!(
             reason.chars().count() <= MAX_REASON_CHARS,
-            "Block: keep the reason under {MAX_REASON_CHARS} characters"
+            "Access stop: keep the reason under {MAX_REASON_CHARS} characters"
         );
         let now = chrono::Utc::now();
         let until = match params.get("for").and_then(|v| v.as_str()) {
             Some(length) => Some(
-                now + stops::parse_timeout(length).map_err(|e| anyhow::anyhow!("Block: {e}"))?,
+                now + stops::parse_timeout(length)
+                    .map_err(|e| anyhow::anyhow!("Access stop: {e}"))?,
             ),
             None => None,
         };
@@ -178,6 +180,7 @@ mod tests {
 
     fn stamp(actor: &str, trust: Trust, channel: &str) -> ActingFor {
         ActingFor {
+            origin_actor: None,
             actor: actor.into(),
             name: Some("Mallory".into()),
             trust,

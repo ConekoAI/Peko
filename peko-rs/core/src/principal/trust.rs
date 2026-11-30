@@ -32,7 +32,37 @@ impl TrustSource for PrincipalTrust {
             return Trust::Untrusted;
         };
         let config = principal.config.read().await;
-        trust_for(&config.owner, &config.permissions, keys, actor)
+        let trust = trust_for(&config.owner, &config.permissions, keys, actor);
+        drop(config);
+        if trust == Trust::Owner {
+            return trust;
+        }
+        // ADR-134 D6: an actor the owner gave their clearance stands as the
+        // owner does.
+        let access = crate::security::access::Access::load(&principal.workspace_path);
+        let same_actor = |a: &str, b: &str| match (a.parse::<ActorRef>(), b.parse::<ActorRef>()) {
+            (Ok(a), Ok(b)) => keys.same_actor(&a, &b),
+            _ => a == b,
+        };
+        let address = actor.canonical_address();
+        let mine = crate::security::owners::is_mine(&principal.id.0, &address, &same_actor);
+        if access.error.is_none()
+            && access
+                .matrix
+                .has_owner_clearance(&address, mine, &same_actor)
+        {
+            return Trust::Owner;
+        }
+        trust
+    }
+
+    async fn cap(&self, channel: &str) -> crate::security::matrix::Cap {
+        match self.principal.upgrade() {
+            Some(principal) => crate::security::access::Access::load(&principal.workspace_path)
+                .matrix
+                .cap(channel),
+            None => crate::security::matrix::Cap::Least,
+        }
     }
 
     async fn owner(&self) -> ActorRef {
@@ -76,7 +106,7 @@ pub(crate) async fn cron_job_stamp(
     job: &peko_cron::CronJob,
     session_id: &str,
 ) -> Result<peko_tools_core::ActingFor, String> {
-    use peko_tools_core::{ActingFor, Origin};
+    use peko_tools_core::ActingFor;
     let creator = match &job.created_by {
         Some(creator) => creator.clone(),
         None if crate::principal::genesis::is_seeded_job(&job.id) => ActingFor::runtime(),
@@ -96,26 +126,157 @@ pub(crate) async fn cron_job_stamp(
         ));
     }
     let stamps = stamps_for(principal, channels);
-    let driver = if creator.origin == Origin::Runtime {
-        stamps.owner_driver().await
-    } else {
-        // ADR-081 D8: trust is re-derived at fire time and only ever
-        // lowered, so revoking a grant or changing the owner reaches
-        // jobs that already exist. A group counterpart is no actor; the
-        // conversation's ceiling caps it below.
-        let mut driver = crate::security::Driver::from(&creator);
-        if let Ok(actor) = creator.actor.parse::<ActorRef>() {
-            driver.trust = driver.trust.min(stamps.trust_of(&actor).await);
-        }
-        driver
+    Ok(job_stamp(&stamps, &creator, compartment, &job.id).await)
+}
+
+/// The stamp a job created by `creator` runs under in `compartment`.
+///
+/// A job a run created keeps its creator's stamp, re-derived at fire time
+/// and only ever lowered (ADR-081 D8). A job the runtime seeded (the
+/// keepalive, check-ins) acts for what it answers: in a conversation, its
+/// counterpart at the conversation's ceiling, never the owner on the
+/// runtime's own say (ADR-134 D2); in the internal tree, the owner.
+pub(crate) async fn job_stamp(
+    stamps: &Stamps,
+    creator: &peko_tools_core::ActingFor,
+    compartment: peko_tools_core::Compartment,
+    job_id: &str,
+) -> peko_tools_core::ActingFor {
+    use peko_tools_core::Origin;
+    let origin = Origin::Cron {
+        job_id: job_id.to_string(),
     };
-    Ok(stamps
-        .enter(
-            &driver,
-            compartment,
-            Origin::Cron {
-                job_id: job.id.clone(),
+    if creator.origin == Origin::Runtime {
+        return stamps.natural(compartment, origin).await;
+    }
+    // ADR-081 D8: trust is re-derived at fire time and only ever
+    // lowered, so revoking a grant or changing the owner reaches
+    // jobs that already exist. A group counterpart is no actor; the
+    // conversation's ceiling caps it below.
+    let mut driver = crate::security::Driver::from(creator);
+    if let Ok(actor) = creator.actor.parse::<ActorRef>() {
+        driver.trust = driver.trust.min(stamps.trust_of(&actor).await);
+    }
+    stamps.enter(&driver, compartment, origin).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use peko_channel::{ChannelPort, CreateOpts};
+    use peko_tools_core::{ActingFor, Compartment, Trust};
+
+    /// ADR-134 §6: the runtime's own job firing in a group its owner is in
+    /// acts for the group, never as the owner's request. Before, it was
+    /// entered as the owner and read as `owner_request`, so it could hand
+    /// work to the owner (`Agent as_owner`) though nobody spoke.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_runtime_job_in_a_group_is_not_the_owners_request() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manager = crate::principal::PrincipalManager::with_path_resolver(
+            crate::common::paths::PathResolver::with_dirs(
+                tmp.path().join("config"),
+                tmp.path().join("data"),
+                tmp.path().join("cache"),
+            ),
+            Arc::new(crate::principal::DefaultPrincipalMemoryFactory),
+            Arc::new(crate::principal::DefaultPrincipalRouterFactory),
+            crate::async_exec::executor::standalone_inbox_registry(),
+        );
+        let mut pekos = Vec::new();
+        for name in ["desk", "helper"] {
+            pekos.push(
+                manager
+                    .create(serde_json::from_value(serde_json::json!({ "name": name })).unwrap())
+                    .await
+                    .unwrap(),
+            );
+        }
+        let (desk, helper) = (&pekos[0], &pekos[1]);
+        let port: Arc<dyn ChannelPort> = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: tmp.path().join("channels"),
+                shared_dir: None,
             },
+        ));
+        let owner = desk.config.read().await.owner.clone();
+        let group = port
+            .create(&desk.id, CreateOpts::runtime("crew"))
+            .await
+            .unwrap();
+        port.invite(&group, &desk.id, &owner).await.unwrap();
+        port.invite(&group, &desk.id, &ActorRef::from(&helper.id))
+            .await
+            .unwrap();
+        let stamps = stamps_for(desk, Some(Arc::clone(&port)));
+        let room = Compartment::Conversation {
+            channel: group.as_str().into(),
+        };
+
+        let keepalive = job_stamp(&stamps, &ActingFor::runtime(), room.clone(), "keepalive").await;
+        assert!(!keepalive.owner_request, "{keepalive:?}");
+        assert_eq!(keepalive.actor, group.as_str());
+        assert_eq!(keepalive.trust, Trust::Untrusted);
+
+        // The owner's own job there is still the owner's request.
+        let owner_actor = port.actor_info(&owner).await.address;
+        let mine = ActingFor {
+            origin_actor: None,
+            actor: owner_actor.clone(),
+            name: None,
+            trust: Trust::Owner,
+            compartment: Compartment::Internal,
+            origin: peko_tools_core::Origin::Ingress { channel: None },
+            owner_request: false,
+        };
+        let job = job_stamp(&stamps, &mine, room.clone(), "summary").await;
+        assert!(job.owner_request && job.actor == owner_actor, "{job:?}");
+
+        // ADR-134 D6/D9: an actor the owner gave their clearance stands as
+        // the owner; a conversation the owner uncapped caps no one.
+        let helper_address = port.actor_info(&ActorRef::from(&helper.id)).await.address;
+        assert_eq!(
+            stamps.trust_of(&ActorRef::from(&helper.id)).await,
+            Trust::Untrusted
+        );
+        assert_eq!(stamps.ceiling(&room).await, Trust::Untrusted);
+        std::fs::write(
+            desk.workspace_path.join("ACCESS.toml"),
+            format!(
+                "version = 2\n[actor.\"{helper_address}\"]\nclearance = \"owner\"\n\
+                 [conversation.\"{}\"]\ncap = \"driver\"\n",
+                group.as_str()
+            ),
         )
-        .await)
+        .unwrap();
+        assert_eq!(
+            stamps.trust_of(&ActorRef::from(&helper.id)).await,
+            Trust::Owner
+        );
+        assert_eq!(stamps.ceiling(&room).await, Trust::Owner);
+        // The group itself is no one: its own turns stay untrusted, and an
+        // actor with the owner's clearance is not the owner's request.
+        let keepalive = job_stamp(&stamps, &ActingFor::runtime(), room.clone(), "keepalive").await;
+        assert_eq!(keepalive.trust, Trust::Untrusted, "{keepalive:?}");
+        let driver = crate::security::Driver {
+            actor: helper_address,
+            name: None,
+            trust: Trust::Owner,
+        };
+        let helper_turn = stamps
+            .enter(
+                &driver,
+                room.clone(),
+                peko_tools_core::Origin::Ingress { channel: None },
+            )
+            .await;
+        assert!(
+            helper_turn.is_owner() && !helper_turn.owner_request,
+            "{helper_turn:?}"
+        );
+
+        // In the internal tree the runtime's job acts for the owner.
+        let trunk = job_stamp(&stamps, &ActingFor::runtime(), Compartment::Internal, "k").await;
+        assert!(trunk.is_owner() && !trunk.owner_request);
+    }
 }

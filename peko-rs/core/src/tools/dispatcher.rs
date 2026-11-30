@@ -179,7 +179,27 @@ impl ToolDispatcher {
             Some(gate) => gate.same_actor(a, b),
             None => crate::security::judge::same_canonical_actor(a, b),
         };
-        Some(crate::security::access::Access::load(workspace).for_stamp(stamp, &same_actor))
+        // ADR-134 `[mine]`: the owner's other pekos hosted here.
+        let mine = self
+            .principal_of_workspace(workspace)
+            .is_some_and(|me| crate::security::owners::is_mine(&me, &stamp.actor, &same_actor));
+        Some(
+            crate::security::access::Access::load(workspace).for_stamp_mine(
+                stamp,
+                mine,
+                &same_actor,
+            ),
+        )
+    }
+
+    /// The principal whose bound workspace is `workspace`.
+    fn principal_of_workspace(&self, workspace: &std::path::Path) -> Option<String> {
+        self.principal_workspaces
+            .read()
+            .ok()?
+            .iter()
+            .find(|(_, ws)| ws.as_path() == workspace)
+            .map(|(id, _)| id.0.clone())
     }
 
     /// [`Self::visitor_reach`] for `principal`'s bound workspace.
@@ -211,7 +231,12 @@ impl ToolDispatcher {
             }
         }
         let reason = reason.trim_end_matches('.');
-        match gate.filter(|_| reach.is_some_and(|reach| reach.rule.ask_owner)) {
+        // ADR-134: a tool whose cell is `ask` goes to the owner whatever the
+        // column's `unlisted` says.
+        let asks = reach.is_some_and(|reach| {
+            reach.rule.ask_owner || reach.rule.ask_tools.contains(&call.tool_name)
+        });
+        match gate.filter(|_| asks) {
             Some(gate) => {
                 let why = format!(
                     "their rule in ACCESS.toml does not include {}",
@@ -232,6 +257,122 @@ impl ToolDispatcher {
                     format!("Error: {reason}"),
                     Outcome::FloorDenied,
                 ))
+            }
+        }
+    }
+
+    /// The deny cell an owner-standing run meets (ADR-134 D6), as the
+    /// refusal it reads.
+    fn owner_column_denial(
+        &self,
+        workspace: &std::path::Path,
+        stamp: &peko_tools_core::ActingFor,
+        resources: &[(String, Option<String>)],
+    ) -> Option<String> {
+        let access = crate::security::access::Access::load(workspace);
+        if access.error.is_some() {
+            return None;
+        }
+        let gate = self.policy_gate();
+        let same_actor = |a: &str, b: &str| match &gate {
+            Some(gate) => gate.same_actor(a, b),
+            None => crate::security::judge::same_canonical_actor(a, b),
+        };
+        let cleared = stamp.actor != "runtime"
+            && access
+                .matrix
+                .actor_column(&stamp.actor, &same_actor)
+                .is_some_and(|c| c.clearance == Some(crate::security::matrix::Clearance::Owner));
+        let who = crate::security::matrix::Who {
+            actor: &stamp.actor,
+            conversation: stamp.compartment.channel(),
+            mine: false,
+            same_actor: &same_actor,
+        };
+        let now = chrono::Utc::now();
+        resources.iter().find_map(|(resource, kind)| {
+            let (cell, from) =
+                access
+                    .matrix
+                    .owner_trust_denial(!cleared, &who, resource, kind.as_deref(), now)?;
+            Some(if cleared {
+                format!(
+                    "`{resource}` is not available while acting for {}: the owner's \
+                     ACCESS.toml gives them the owner's clearance but sets `{resource}` to \
+                     `{}` ({}). Say you cannot do this here.",
+                    stamp.actor,
+                    cell.as_str(),
+                    from.describe()
+                )
+            } else {
+                format!(
+                    "`{resource}` is turned off for this peko: your ACCESS.toml sets it to \
+                     `{}` ({}). Change it with `Access set` if you want it back.",
+                    cell.as_str(),
+                    from.describe()
+                )
+            })
+        })
+    }
+
+    /// A visitor run's part cell (ADR-134 D4): `allow`/`review` go on,
+    /// `ask` goes to the owner, `deny` is refused. A tool reached only
+    /// through its parts refuses the parts nobody listed.
+    async fn part_check(
+        &self,
+        call: &ToolCallSpec,
+        stamp: &peko_tools_core::ActingFor,
+        gated: &crate::security::judge::GatedCall,
+        reach: &crate::security::access::Reach,
+        tool_name: &str,
+        resources: &[(String, Option<String>)],
+    ) -> Option<Dispatched> {
+        use crate::security::matrix::Cell;
+        if reach.rule.ask_tools.iter().any(|t| t == tool_name) {
+            let mut ask = reach.clone();
+            ask.rule.ask_owner = true;
+            let reason = format!(
+                "`{tool_name}` needs the owner's yes for {}",
+                crate::security::floor::shown_actor(&stamp.actor)
+            );
+            let grant = crate::security::access::Grant::Tool(tool_name.to_string());
+            return self
+                .unlisted(call, stamp, gated, Some(&ask), &reason, &grant)
+                .await;
+        }
+        let (part, _) = resources
+            .iter()
+            .find(|(r, _)| r.contains(':') && !r.starts_with("mcp:"))?;
+        let grant = crate::security::access::Grant::Part(part.clone());
+        let who = crate::security::floor::shown_actor(&stamp.actor);
+        match reach.rule.part_cell(part) {
+            Some(cell) if cell.runs() => None,
+            None if reach.rule.allows_tool(tool_name) => None,
+            Some(Cell::Ask) => {
+                let mut ask = reach.clone();
+                ask.rule.ask_owner = true;
+                let reason = format!("`{part}` needs the owner's yes for {who}");
+                self.unlisted(call, stamp, gated, Some(&ask), &reason, &grant)
+                    .await
+            }
+            Some(_) => {
+                let reason = format!(
+                    "`{part}` is not available while acting for {who}: the owner's ACCESS.toml \
+                     denies it. Say you cannot do this here."
+                );
+                self.emit_floor_denial(call, stamp, &reason).await;
+                Some(Dispatched::refused(
+                    format!("Error: {reason}"),
+                    Outcome::FloorDenied,
+                ))
+            }
+            None => {
+                let reason = format!(
+                    "`{part}` is not available while acting for {who}: the owner's ACCESS.toml \
+                     lists other parts of `{tool_name}` for this visitor, not this one"
+                );
+                self.unlisted(call, stamp, gated, Some(reach), &reason, &grant)
+                    .await
             }
         }
     }
@@ -840,6 +981,25 @@ impl ToolDispatcher {
             let text = format!("Error: {reason}");
             return Ok(Dispatched::refused(text, Outcome::FloorDenied));
         }
+        // ADR-134 D6: the call's resources, as matrix cells name them.
+        let resources = crate::security::matrix::resource_keys(
+            &tool_name,
+            mcp_server.map(|server| (server, tool_name.as_str())),
+            &call.params,
+        );
+        // An owner-standing run still meets its column's denies: the
+        // owner's self-denies, and what a column the owner gave their
+        // clearance denies (that column never holds `Access:set`).
+        if stamp.is_owner() {
+            if let Some(reason) = principal_workspace
+                .as_deref()
+                .and_then(|ws| self.owner_column_denial(ws, &stamp, &resources))
+            {
+                self.emit_floor_denial(call, &stamp, &reason).await;
+                let text = format!("Error: {reason}");
+                return Ok(Dispatched::refused(text, Outcome::FloorDenied));
+            }
+        }
 
         // A principal's runs work in its own folder: without an explicit
         // workspace on the call, relative paths and the default directory
@@ -902,6 +1062,16 @@ impl ToolDispatcher {
         {
             if let Some(refused) = self
                 .unlisted(call, &stamp, &gated, reach.as_ref(), &reason, &grant)
+                .await
+            {
+                return Ok(refused);
+            }
+        }
+        // ADR-134 D4: a part's own cell (`Workflow:triage`, `Channel:invite`)
+        // decides past the tool's.
+        if let (false, true, Some(reach)) = (owner_task, stamp.is_untrusted(), reach.as_ref()) {
+            if let Some(refused) = self
+                .part_check(call, &stamp, &gated, reach, &tool_name, &resources)
                 .await
             {
                 return Ok(refused);
@@ -1185,8 +1355,16 @@ impl ToolDispatcher {
         // ADR-078 D7: a non-owner run's sensitive call goes to the
         // policy reviewer, which never sees the conversation behind it.
         let owner_decides = crate::security::judge::owner_decides(&stamp, &tool_name, &params);
+        // ADR-134 D5: an explicit `allow` cell is the owner's standing
+        // decision; the reviewer does not look again.
+        let allowed_outright = reach.as_ref().is_some_and(|reach| {
+            resources
+                .iter()
+                .any(|(resource, _)| reach.rule.unreviewed.iter().any(|r| r == resource))
+        });
         if owner_decides.is_some()
             || (!listed_file_call
+                && !allowed_outright
                 && crate::security::judge::needs_review(&stamp, &tool_name, &params))
         {
             use crate::security::judge::Verdict;
@@ -1209,7 +1387,7 @@ impl ToolDispatcher {
                 // owner is refused what the reviewer finds unclear.
                 Verdict::AskOwner(reason)
                     if owner_decides.is_none()
-                        && reach.as_ref().is_some_and(|reach| !reach.rule.ask_owner) =>
+                        && reach.as_ref().is_some_and(|reach| !reach.rule.unclear_asks) =>
                 {
                     let reason = format!(
                         "the owner's policy does not clearly allow it ({reason}), and this \

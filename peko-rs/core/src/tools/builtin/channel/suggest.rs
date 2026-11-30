@@ -185,6 +185,7 @@ mod tests {
 
     fn in_conversation(channel: &str, trust: Trust, session: &str) -> Caller {
         let mut caller = Caller::acting_for(ActingFor {
+            origin_actor: None,
             actor: "user:local:local".into(),
             name: None,
             trust,

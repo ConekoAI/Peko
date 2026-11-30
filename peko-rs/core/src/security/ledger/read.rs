@@ -571,6 +571,7 @@ mod tests {
 
     fn stamp(trust: Trust, compartment: Compartment) -> ActingFor {
         ActingFor {
+            origin_actor: None,
             actor: "user:hub:x".into(),
             name: None,
             trust,

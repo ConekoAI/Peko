@@ -20,7 +20,8 @@ You are your files. Change a file and the next turn works differently: nothing n
 | `workflows/` | Scripts the `Workflow` tool runs |
 | `mcp/<id>/server.json` | A connected service (an MCP server) |
 | `hooks/<id>/hook.toml` | Something run before or after tool calls and turns |
-| `POLICY.md`, `ACCESS.toml` | Your owner's rules for everyone else. Change them only when your owner asks, and show them the change first |
+| `POLICY.md` | Your owner's guidance for the policy reviewer. Change it only when your owner asks, and show them the change first |
+| `ACCESS.toml` | Your owner's access matrix: who may do what. No file tool writes it; change it with `Access` `set` when your owner tells you to |
 | `seed/` | The seed you grew from. The runtime writes it; you never do |
 
 A skill is `skills/<name>/SKILL.md` with frontmatter `name` and `description` (when to use it), then the steps. It appears in your skill list on the next turn.

@@ -19,10 +19,12 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use chrono::{DateTime, Utc};
 use peko_tools_core::{ActingFor, Compartment};
 use serde::{Deserialize, Serialize};
 
 use super::floor;
+use super::matrix::{Cell, Clearance, Column, Matrix, Who};
 
 /// The access file, at the workspace root.
 pub const ACCESS_FILE: &str = "ACCESS.toml";
@@ -56,8 +58,10 @@ const MINIMUM_TOOLS: &[&str] = &[
 
 const DEFAULT_OWN: &str = "contacts/{conversation}/";
 
-/// The tool every visitor run has, listed or not (ADR-133 D2).
-pub const ALWAYS_TOOL: &str = "Block";
+/// The tool every visitor run has, listed or not (ADR-133 D2, ADR-134
+/// D10): `Access`, whose own rules decide what a visitor's run may do
+/// with it (see its own column, ask, stop the visitor themself).
+pub const ALWAYS_TOOL: &str = "Access";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,7 +83,10 @@ struct RawRule {
     read: Vec<String>,
     #[serde(default)]
     write: Vec<String>,
+    // Read by the matrix parser; listed so a v1 file with them parses here.
+    #[allow(dead_code)]
     own: Option<String>,
+    #[allow(dead_code)]
     own_max_bytes: Option<u64>,
     #[serde(default)]
     ask_owner: bool,
@@ -102,32 +109,105 @@ pub struct Rule {
     /// The most one conversation's folder may hold, in bytes.
     pub own_max_bytes: u64,
     /// Whether what this visitor's run may not do is put to the owner:
-    /// a call this rule does not list, a call the reviewer finds
-    /// unclear, a change to a protected file. Off: each is refused.
+    /// a call this rule does not list, a change to a protected file. Off:
+    /// each is refused. (ADR-134: the column's `unlisted = "ask"`.)
     pub ask_owner: bool,
+    /// Whether a call the reviewer finds unclear goes to the owner
+    /// (ADR-134: `unclear = "ask"`).
+    pub unclear_asks: bool,
+    /// Cells on parts of tools (ADR-134 D4): `Workflow:triage`,
+    /// `Channel:remove`, `mcp:orders/refund`, `post:<channel>`, …
+    pub parts: BTreeMap<String, Cell>,
+    /// Tools whose cell is `ask`: the owner decides each call.
+    pub ask_tools: Vec<String>,
+    /// Paths a cell denies, workspace-relative.
+    pub denied_paths: Vec<String>,
+    /// Resources with an explicit `allow` cell: the reviewer does not look.
+    pub unreviewed: Vec<String>,
 }
 
 impl Rule {
-    fn from_raw(section: &str, raw: RawRule) -> Result<Self, String> {
-        for tool in &raw.tools {
-            if floor::OWNER_ONLY_TOOLS.contains(&tool.as_str()) {
-                return Err(format!(
-                    "{section}: `{tool}` is the owner's alone and cannot be listed in `tools`"
-                ));
+    /// The rule `chain` resolves to (ADR-134 D6): for every resource any
+    /// column of it names, the first column that names it decides.
+    fn resolve(matrix: &Matrix, who: &Who<'_>, now: DateTime<Utc>) -> Self {
+        let chain = matrix.chain(who);
+        let mut keys: Vec<&String> = Vec::new();
+        for key in chain.iter().flat_map(|(_, c)| c.ordered().map(|(k, _)| k)) {
+            if !keys.contains(&key) {
+                keys.push(key);
             }
         }
-        let read = paths(section, "read", raw.read)?;
-        let write = paths(section, "write", raw.write)?;
-        let own_base = raw.own.map(|own| own_base(section, &own)).transpose()?;
-        Ok(Self {
-            tools: raw.tools,
-            mcp: raw.mcp,
-            read,
-            write,
-            own_base,
-            own_max_bytes: raw.own_max_bytes.unwrap_or(DEFAULT_OWN_MAX_BYTES),
-            ask_owner: raw.ask_owner,
-        })
+        let mut rule = Self {
+            tools: Vec::new(),
+            mcp: Vec::new(),
+            read: Vec::new(),
+            write: Vec::new(),
+            own_base: chain.iter().find_map(|(_, c)| c.own_base.clone()),
+            own_max_bytes: chain
+                .iter()
+                .find_map(|(_, c)| c.own_max_bytes)
+                .unwrap_or(DEFAULT_OWN_MAX_BYTES),
+            ask_owner: matrix.unlisted(who) == Cell::Ask,
+            unclear_asks: matrix.unclear(who) == Cell::Ask,
+            parts: BTreeMap::new(),
+            ask_tools: Vec::new(),
+            denied_paths: Vec::new(),
+            unreviewed: Vec::new(),
+        };
+        for key in keys {
+            let kind = key
+                .split_once(':')
+                .filter(|(k, _)| !matches!(*k, "read" | "write" | "post" | "mcp"))
+                .map(|(k, _)| k.to_string());
+            let Some((cell, _)) = matrix.cell(who, key, kind.as_deref(), now) else {
+                continue;
+            };
+            if cell == Cell::Allow {
+                rule.unreviewed.push(key.clone());
+            }
+            if let Some(path) = key.strip_prefix("read:") {
+                match cell {
+                    c if c.runs() => rule.read.push(path.to_string()),
+                    Cell::Deny => rule.denied_paths.push(path.to_string()),
+                    _ => {}
+                }
+            } else if let Some(path) = key.strip_prefix("write:") {
+                match cell {
+                    c if c.runs() => rule.write.push(path.to_string()),
+                    Cell::Deny => rule.denied_paths.push(path.to_string()),
+                    _ => {}
+                }
+            } else if let Some(server) = key.strip_prefix("mcp:").filter(|s| !s.contains('/')) {
+                if cell.runs() {
+                    rule.mcp.push(server.to_string());
+                }
+            } else if key.contains(':') {
+                rule.parts.insert(key.clone(), cell);
+            } else if cell.runs() {
+                rule.tools.push(key.clone());
+            } else if cell == Cell::Ask {
+                rule.ask_tools.push(key.clone());
+            }
+        }
+        rule
+    }
+
+    /// The cell a call's part resolves to (`Workflow:triage`), if a cell
+    /// names it or its kind's other parts do. `None`: only the tool's own
+    /// cell applies.
+    #[must_use]
+    pub fn part_cell(&self, part: &str) -> Option<Cell> {
+        self.parts.get(part).copied()
+    }
+
+    /// Whether some part of `tool` runs, so the tool's own cell is not
+    /// the last word (`Workflow:triage` allowed, `Workflow` not).
+    #[must_use]
+    pub fn has_runnable_part(&self, tool: &str) -> bool {
+        let prefix = format!("{tool}:");
+        self.parts
+            .iter()
+            .any(|(key, cell)| key.starts_with(&prefix) && cell.runs())
     }
 
     /// Whether the visitor may call the built-in `tool`.
@@ -155,13 +235,17 @@ impl Rule {
     }
 }
 
-/// A parsed `ACCESS.toml`.
+/// A parsed `ACCESS.toml`: the access matrix (ADR-134), with `[visitors]`
+/// and each actor's column resolved as one rule for callers that ask
+/// without a conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Access {
-    /// The rule for every visitor without a section of their own.
+    /// The rule for every visitor without a column of their own.
     pub visitors: Rule,
-    /// `(actor address or channel id, rule)` per contact section.
+    /// `(actor address or channel id, rule)` per actor column.
     pub contacts: Vec<(String, Rule)>,
+    /// The whole matrix.
+    pub matrix: Matrix,
     /// Why the file on disk was refused, when it was.
     pub error: Option<String>,
 }
@@ -169,37 +253,88 @@ pub struct Access {
 impl Access {
     /// Parse `text`, or say why it is refused.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let raw: RawFile = toml::from_str(text).map_err(|e| e.to_string())?;
-        let visitors = Rule::from_raw("[visitors]", raw.visitors)?;
-        let mut contacts = Vec::with_capacity(raw.contact.len());
-        for (address, rule) in raw.contact {
-            let section = format!("[contact.\"{address}\"]");
-            contacts.push((address, Rule::from_raw(&section, rule)?));
-        }
-        let access = Self {
-            visitors,
-            contacts,
-            error: None,
+        let matrix = super::matrix::parse(text, &clean, &own_base)?;
+        // ADR-134 v1: the owner's own tools are reached through owner
+        // clearance, not listed one by one for someone else.
+        let mut columns: Vec<(String, &Column)> = vec![("[visitors]".into(), &matrix.visitors)];
+        let section = |kind: &str, key: &str| {
+            if matrix.version == 1 {
+                format!("[contact.\"{key}\"]")
+            } else {
+                format!("[{kind}.\"{key}\"]")
+            }
         };
+        columns.extend(matrix.actors.iter().map(|(a, c)| (section("actor", a), c)));
+        columns.extend(
+            matrix
+                .members
+                .iter()
+                .map(|(g, c)| (section("members", g), c)),
+        );
+        columns.extend(matrix.mine.iter().map(|c| ("[mine]".to_string(), c)));
+        for (name, column) in &columns {
+            if column.clearance == Some(Clearance::Owner) {
+                continue;
+            }
+            for (key, rule) in &column.cells {
+                if floor::OWNER_ONLY_TOOLS.contains(&key.as_str()) && rule.cell.runs() {
+                    let how = if matrix.version == 1 {
+                        "cannot be listed in `tools`".to_string()
+                    } else {
+                        "is reached only with `clearance = \"owner\"`".to_string()
+                    };
+                    return Err(format!("{name}: `{key}` is the owner's alone and {how}"));
+                }
+            }
+        }
         // A recursive search from a shared folder would read every
         // conversation's folder inside it.
-        let rules = std::iter::once(("[visitors]".to_string(), &access.visitors)).chain(
-            access
-                .contacts
-                .iter()
-                .map(|(address, rule)| (format!("[contact.\"{address}\"]"), rule)),
-        );
-        for (section, rule) in rules {
-            for path in rule.read.iter().chain(&rule.write) {
-                if let Some(base) = access.own_bases().find(|base| under(base, path)) {
+        let bases: Vec<&str> = columns
+            .iter()
+            .filter_map(|(_, c)| c.own_base.as_deref())
+            .collect();
+        for (name, column) in &columns {
+            for key in column.cells.keys() {
+                let Some(path) = key
+                    .strip_prefix("read:")
+                    .or_else(|| key.strip_prefix("write:"))
+                else {
+                    continue;
+                };
+                if let Some(base) = bases.iter().find(|base| under(base, path)) {
                     return Err(format!(
-                        "{section}: `{path}` contains `{base}/`, which holds each \
+                        "{name}: `{path}` contains `{base}/`, which holds each \
                          conversation's own folder and cannot be shared"
                     ));
                 }
             }
         }
-        Ok(access)
+        drop(columns);
+        let now = Utc::now();
+        let generic = |actor: &str| -> Rule {
+            Rule::resolve(
+                &matrix,
+                &Who {
+                    actor,
+                    conversation: None,
+                    mine: false,
+                    same_actor: &|a: &str, b: &str| a == b,
+                },
+                now,
+            )
+        };
+        let visitors = generic("\u{0}visitor");
+        let contacts = matrix
+            .actors
+            .iter()
+            .map(|(address, _)| (address.clone(), generic(address)))
+            .collect();
+        Ok(Self {
+            visitors,
+            contacts,
+            matrix,
+            error: None,
+        })
     }
 
     /// The seeded file: what a peko without an `ACCESS.toml` applies.
@@ -223,8 +358,14 @@ impl Access {
                 ),
                 own_max_bytes: DEFAULT_OWN_MAX_BYTES,
                 ask_owner: false,
+                unclear_asks: false,
+                parts: BTreeMap::new(),
+                ask_tools: Vec::new(),
+                denied_paths: Vec::new(),
+                unreviewed: Vec::new(),
             },
             contacts: Vec::new(),
+            matrix: Matrix::default(),
             error: Some(error),
         }
     }
@@ -234,34 +375,78 @@ impl Access {
     #[must_use]
     pub fn load(workspace: &Path) -> Self {
         match std::fs::read_to_string(workspace.join(ACCESS_FILE)) {
-            Ok(text) => Self::parse(&text).unwrap_or_else(Self::minimum),
+            Ok(text) => {
+                // ADR-134 D11: a hand edit that widens someone's reach, or
+                // a broken file, leaves the last accepted copy in force.
+                let text = super::access_edit::guarded_text(workspace, text);
+                Self::parse(&text).unwrap_or_else(Self::minimum)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::seeded(),
             Err(e) => Self::minimum(e.to_string()),
         }
     }
 
-    /// The rule for `actor`: its contact section under any alias
-    /// (`same_actor` is the runtime's identity comparison, ADR-081 D1),
-    /// else `[visitors]`. A group channel matches its section by exact id.
+    /// The rule for `actor` outside any conversation: its column under any
+    /// alias (`same_actor` is the runtime's identity comparison, ADR-081
+    /// D1) falling through to `[visitors]`. A group channel matches its
+    /// column by exact id.
     #[must_use]
-    pub fn rule_for(&self, actor: &str, same_actor: &dyn Fn(&str, &str) -> bool) -> &Rule {
-        self.contacts
-            .iter()
-            .find(|(address, _)| address == actor || same_actor(address, actor))
-            .map_or(&self.visitors, |(_, rule)| rule)
+    pub fn rule_for(&self, actor: &str, same_actor: &dyn Fn(&str, &str) -> bool) -> Rule {
+        self.rule_in(actor, None, false, same_actor)
+    }
+
+    /// The rule for `actor` in `conversation` (ADR-134 D6): its `[actor]`
+    /// column, the conversation's `[members]` column, `[mine]` when it is
+    /// one of the owner's other pekos, then `[visitors]`.
+    #[must_use]
+    pub fn rule_in(
+        &self,
+        actor: &str,
+        conversation: Option<&str>,
+        mine: bool,
+        same_actor: &dyn Fn(&str, &str) -> bool,
+    ) -> Rule {
+        if self.error.is_some() {
+            return self.visitors.clone();
+        }
+        Rule::resolve(
+            &self.matrix,
+            &Who {
+                actor,
+                conversation,
+                mine,
+                same_actor,
+            },
+            Utc::now(),
+        )
     }
 
     /// Every folder that holds conversations' own folders, under any rule.
     fn own_bases(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(&self.visitors)
-            .chain(self.contacts.iter().map(|(_, rule)| rule))
-            .filter_map(|rule| rule.own_base.as_deref())
+        std::iter::once(&self.matrix.visitors)
+            .chain(self.matrix.actors.iter().map(|(_, c)| c))
+            .chain(self.matrix.members.iter().map(|(_, c)| c))
+            .chain(self.matrix.mine.iter())
+            .filter_map(|c| c.own_base.as_deref())
+            .chain(self.visitors.own_base.as_deref())
     }
 
     /// What `stamp` reaches under this file.
     #[must_use]
     pub fn for_stamp(&self, stamp: &ActingFor, same_actor: &dyn Fn(&str, &str) -> bool) -> Reach {
-        let rule = self.rule_for(&stamp.actor, same_actor).clone();
+        self.for_stamp_mine(stamp, false, same_actor)
+    }
+
+    /// [`Self::for_stamp`], knowing whether the actor is one of the owner's
+    /// other pekos (ADR-134 `[mine]`).
+    #[must_use]
+    pub fn for_stamp_mine(
+        &self,
+        stamp: &ActingFor,
+        mine: bool,
+        same_actor: &dyn Fn(&str, &str) -> bool,
+    ) -> Reach {
+        let rule = self.rule_in(&stamp.actor, stamp.compartment.channel(), mine, same_actor);
         let own_dir = rule.own_dir(&stamp.compartment);
         let mut own_bases: Vec<String> = self.own_bases().map(str::to_string).collect();
         own_bases.sort();
@@ -320,6 +505,8 @@ pub enum Grant {
     Read(String),
     /// A workspace-relative path, to read and write.
     Write(String),
+    /// A part of a tool (ADR-134 D4): `Workflow:triage`, `Channel:invite`.
+    Part(String),
 }
 
 impl Grant {
@@ -331,13 +518,25 @@ impl Grant {
             Self::Mcp(_) => "mcp",
             Self::Read(_) => "read",
             Self::Write(_) => "write",
+            Self::Part(_) => "cells",
+        }
+    }
+
+    /// The matrix resource it allows (ADR-134).
+    #[must_use]
+    pub fn resource(&self) -> String {
+        match self {
+            Self::Tool(t) | Self::Part(t) => t.clone(),
+            Self::Mcp(s) => format!("mcp:{s}"),
+            Self::Read(p) => format!("read:{p}"),
+            Self::Write(p) => format!("write:{p}"),
         }
     }
 
     #[must_use]
     pub fn value(&self) -> &str {
         match self {
-            Self::Tool(v) | Self::Mcp(v) | Self::Read(v) | Self::Write(v) => v,
+            Self::Tool(v) | Self::Mcp(v) | Self::Read(v) | Self::Write(v) | Self::Part(v) => v,
         }
     }
 
@@ -349,6 +548,7 @@ impl Grant {
             Self::Mcp(server) => format!("the `{server}` MCP server"),
             Self::Read(path) => format!("reading `{path}`"),
             Self::Write(path) => format!("writing `{path}`"),
+            Self::Part(part) => format!("`{part}`"),
         }
     }
 }
@@ -453,6 +653,10 @@ impl Reach {
             Grant::Mcp(_) => &mut reach.rule.mcp,
             Grant::Read(_) => &mut reach.rule.read,
             Grant::Write(_) => &mut reach.rule.write,
+            Grant::Part(part) => {
+                reach.rule.parts.insert(part.clone(), Cell::Allow);
+                return reach;
+            }
         };
         list.push(grant.value().to_string());
         reach
@@ -516,10 +720,6 @@ fn clean(section: &str, key: &str, raw: &str) -> Result<String, String> {
         return bad("names the whole workspace; list the folders to share");
     }
     Ok(parts.join("/"))
-}
-
-fn paths(section: &str, key: &str, raw: Vec<String>) -> Result<Vec<String>, String> {
-    raw.iter().map(|path| clean(section, key, path)).collect()
 }
 
 /// The folder an `own` template keeps conversations in: the template
@@ -609,10 +809,19 @@ pub fn grant_always(
     };
     // A file that is refused must be fixed by hand first: adding to it
     // would not take effect, and could hide what is wrong.
-    Access::parse(&text).map_err(|e| format!("ACCESS.toml is not valid ({e})"))?;
+    let parsed = Access::parse(&text).map_err(|e| format!("ACCESS.toml is not valid ({e})"))?;
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e: toml_edit::TomlError| e.to_string())?;
+    // ADR-134: a version-2 file, or a grant only cells can say, takes a
+    // cell in the actor's column.
+    if parsed.matrix.version >= 2 || matches!(grant, Grant::Part(_)) {
+        let updated = set_cell_in(&mut doc, actor, same_actor, &grant.resource(), "allow")?;
+        Access::parse(&updated).map_err(|e| format!("the change would not be valid ({e})"))?;
+        std::fs::write(&path, &updated).map_err(|e| e.to_string())?;
+        super::access_edit::accepted(workspace, &updated);
+        return Ok(());
+    }
 
     let existing = doc
         .get("contact")
@@ -665,7 +874,66 @@ pub fn grant_always(
 
     let updated = doc.to_string();
     Access::parse(&updated).map_err(|e| format!("the change would not be valid ({e})"))?;
-    std::fs::write(&path, updated).map_err(|e| e.to_string())
+    std::fs::write(&path, &updated).map_err(|e| e.to_string())?;
+    super::access_edit::accepted(workspace, &updated);
+    Ok(())
+}
+
+/// Write `resource = cell` in `actor`'s column of `doc` (ADR-134),
+/// making the file version 2 if it was not. A `[contact]` section the
+/// actor already has keeps its cells there (it still replaces
+/// `[visitors]` whole); otherwise the cell goes in `[actor."…".cells]`.
+/// Returns the new text.
+pub fn set_cell_in(
+    doc: &mut toml_edit::DocumentMut,
+    actor: &str,
+    same_actor: &dyn Fn(&str, &str) -> bool,
+    resource: &str,
+    cell: &str,
+) -> Result<String, String> {
+    use toml_edit::{Item, Table};
+    if doc.get("version").and_then(Item::as_integer) != Some(2) {
+        let mut fresh = toml_edit::DocumentMut::new();
+        fresh.insert("version", toml_edit::value(2));
+        for (key, item) in doc.iter() {
+            fresh.insert(key, item.clone());
+        }
+        *doc = fresh;
+    }
+    let kind = ["contact", "actor"]
+        .into_iter()
+        .find_map(|kind| {
+            doc.get(kind).and_then(Item::as_table).and_then(|t| {
+                t.iter()
+                    .map(|(k, _)| k.to_string())
+                    .find(|k| k == actor || same_actor(k, actor))
+                    .map(|k| (kind, k))
+            })
+        })
+        .unwrap_or(("actor", actor.to_string()));
+    let (kind, key) = kind;
+    if !doc.contains_key(kind) {
+        let mut t = Table::new();
+        t.set_implicit(true);
+        doc.insert(kind, Item::Table(t));
+    }
+    let columns = doc[kind]
+        .as_table_mut()
+        .ok_or_else(|| format!("`{kind}` in ACCESS.toml is not a table"))?;
+    if !columns.contains_key(&key) {
+        columns.insert(&key, Item::Table(Table::new()));
+    }
+    let column = columns[key.as_str()]
+        .as_table_mut()
+        .ok_or("the actor's column in ACCESS.toml is not a table")?;
+    if !column.contains_key("cells") {
+        column.insert("cells", Item::Table(Table::new()));
+    }
+    let cells = column["cells"]
+        .as_table_mut()
+        .ok_or("`cells` in ACCESS.toml is not a table")?;
+    cells.insert(resource, toml_edit::value(cell));
+    Ok(doc.to_string())
 }
 
 /// What a sharing screen edits of one section of `ACCESS.toml`: the
@@ -710,7 +978,40 @@ pub fn shared_as_written(workspace: &Path) -> Result<(Shared, Vec<(String, Share
         }
         Err(e) => return Err(e.to_string()),
     };
-    Access::parse(&text)?;
+    let access = Access::parse(&text)?;
+    if access.matrix.version >= 2 {
+        // ADR-134: a sharing screen edits each column's plain lists.
+        let shared = |column: &Column| {
+            let mut out = Shared {
+                ask_owner: column.unlisted == Some(Cell::Ask),
+                ..Shared::default()
+            };
+            for (key, rule) in column.ordered() {
+                if !rule.cell.runs() {
+                    continue;
+                }
+                if let Some(path) = key.strip_prefix("read:") {
+                    out.read.push(path.to_string());
+                } else if let Some(path) = key.strip_prefix("write:") {
+                    out.write.push(path.to_string());
+                } else if let Some(server) = key.strip_prefix("mcp:").filter(|s| !s.contains('/')) {
+                    out.mcp.push(server.to_string());
+                } else if !key.contains(':') {
+                    out.tools.push(key.clone());
+                }
+            }
+            out
+        };
+        return Ok((
+            shared(&access.matrix.visitors),
+            access
+                .matrix
+                .actors
+                .iter()
+                .map(|(address, column)| (address.clone(), shared(column)))
+                .collect(),
+        ));
+    }
     let raw: RawFile = toml::from_str(&text).map_err(|e| e.to_string())?;
     let shared = |rule: RawRule| Shared {
         tools: rule.tools,
@@ -857,6 +1158,7 @@ pub fn set_shared(
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, &updated).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    super::access_edit::accepted(workspace, &updated);
     Ok(access)
 }
 
@@ -1051,6 +1353,13 @@ pub fn for_seed(text: &str) -> Option<String> {
     (parsed != Access::seeded()).then_some(exported)
 }
 
+/// The seeded file's text for `workspace` (its legacy visitor servers
+/// listed): what a peko without an `ACCESS.toml` applies.
+#[must_use]
+pub fn seeded_text(workspace: &Path) -> String {
+    seed_text(&legacy_visitor_servers(workspace))
+}
+
 /// The seeded file's text, with `servers` listed for visitors.
 fn seed_text(servers: &[String]) -> String {
     if servers.is_empty() {
@@ -1073,7 +1382,9 @@ pub fn seed(workspace: &Path) -> std::io::Result<bool> {
         return Ok(false);
     }
     std::fs::create_dir_all(workspace)?;
-    std::fs::write(path, seed_text(&legacy_visitor_servers(workspace)))?;
+    let text = seed_text(&legacy_visitor_servers(workspace));
+    std::fs::write(path, &text)?;
+    super::access_edit::accepted(workspace, &text);
     Ok(true)
 }
 
@@ -1088,6 +1399,7 @@ mod tests {
 
     fn visitor(actor: &str, channel: &str) -> ActingFor {
         ActingFor {
+            origin_actor: None,
             actor: actor.into(),
             name: None,
             trust: Trust::Untrusted,

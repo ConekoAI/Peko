@@ -15,6 +15,7 @@ use crate::commands::GlobalPaths;
 use peko_auth::ActorRef;
 use peko_core::common::authority::TierPath;
 use peko_core::common::paths::PathResolver;
+use peko_core::ipc::packet::RequestPacket;
 use peko_core::ipc::{DaemonClient, ResponsePacket};
 use peko_core::principal::config::PrincipalConfig;
 use peko_core::principal::{
@@ -309,6 +310,24 @@ pub enum PrincipalCommands {
         all: bool,
     },
 
+    /// Who may do what with a peko: its access matrix (ADR-134)
+    ///
+    /// Without a change, shows the matrix (or one actor's column with
+    /// `--actor`). With a column, sets one cell (`peko access ada set
+    /// user:hub:ana Workflow:triage allow`) or one setting (`--setting
+    /// clearance --value owner`). A change that gives someone else your
+    /// powers asks you to confirm, or pass `--yes`. You can also just tell
+    /// the peko in its DM.
+    Access {
+        /// Peko name
+        name: String,
+        #[command(subcommand)]
+        action: Option<AccessAction>,
+        /// Show one actor's column (an address)
+        #[arg(long)]
+        actor: Option<String>,
+    },
+
     /// Revoke a permission from a peko
     Revoke {
         /// Peko name
@@ -370,6 +389,37 @@ pub enum PrincipalCommands {
         /// Output as JSON.
         #[arg(long)]
         json: bool,
+    },
+}
+
+/// A change to a peko's access matrix (`peko access <peko> …`).
+#[derive(Debug, clap::Subcommand)]
+pub enum AccessAction {
+    /// Set one cell or setting
+    Set {
+        /// `owner`, `visitors`, `mine`, an actor's address,
+        /// `members:<group>`, or `conversation:<channel>`
+        column: String,
+        /// A resource such as `Fetch`, `Workflow:triage`, `mcp:orders`,
+        /// `read:public/`, `post:group:x` (with a cell)
+        resource: Option<String>,
+        /// allow, review, ask, propose, deny, or default
+        cell: Option<String>,
+        /// A setting instead: clearance, unlisted, unclear, cap
+        #[arg(long, conflicts_with_all = ["resource", "cell"])]
+        setting: Option<String>,
+        /// The setting's value: owner/visitors, ask/deny, least/driver,
+        /// or default
+        #[arg(long, requires = "setting")]
+        value: Option<String>,
+        /// Apply a change that carries a risk without asking
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Take back a change (the newest, or the one `id` names)
+    Undo {
+        /// The change's id, as `peko access <peko>` lists it
+        id: Option<String>,
     },
 }
 
@@ -480,6 +530,11 @@ pub async fn handle_principal(
             set_block(&name, &actor, None, None, true, json).await
         }
         PrincipalCommands::Blocks { name, all } => list_blocks(&name, all, json).await,
+        PrincipalCommands::Access {
+            name,
+            action,
+            actor,
+        } => access(&name, action, actor, json).await,
         PrincipalCommands::Permissions { name } => list_permissions(&name).await,
         PrincipalCommands::Invite { name, scope, ttl } => mint_invite(&name, scope, &ttl).await,
         PrincipalCommands::RevokeInvite { name, jti } => revoke_invite(&name, &jti).await,
@@ -1899,6 +1954,129 @@ async fn set_block(
         ResponsePacket::Error { message, .. } => anyhow::bail!("{message}"),
         other => anyhow::bail!("Unexpected response from engine: {other:?}"),
     }
+}
+
+/// ADR-134 D15: show or change a peko's access matrix.
+async fn access(
+    name: &str,
+    action: Option<AccessAction>,
+    actor: Option<String>,
+    json: bool,
+) -> Result<()> {
+    let client = DaemonClient::connect().await?;
+    let packet = match &action {
+        None => RequestPacket::AccessShow {
+            request_id: 0,
+            principal_name: name.to_string(),
+            actor,
+        },
+        Some(AccessAction::Undo { id }) => RequestPacket::AccessUndo {
+            request_id: 0,
+            principal_name: name.to_string(),
+            id: id.clone(),
+        },
+        Some(AccessAction::Set {
+            column,
+            resource,
+            cell,
+            setting,
+            value,
+            yes,
+        }) => {
+            let change = match (setting, resource, cell) {
+                (Some(setting), _, _) => serde_json::json!({
+                    "column": column, "setting": setting,
+                    "value": value.clone().unwrap_or_else(|| "default".into()),
+                }),
+                (None, Some(resource), Some(cell)) => {
+                    serde_json::json!({"column": column, "resource": resource, "cell": cell})
+                }
+                _ => anyhow::bail!("give a resource and a cell, or --setting and --value"),
+            };
+            RequestPacket::AccessSet {
+                request_id: 0,
+                principal_name: name.to_string(),
+                changes: serde_json::json!([change]),
+                confirm: *yes,
+            }
+        }
+    };
+    let resp = client.request_response(packet.clone()).await?;
+    let resp = match resp {
+        ResponsePacket::AccessSetResult {
+            needs_confirm: true,
+            ref risks,
+            ref summary,
+            ..
+        } if !json => {
+            println!("{summary}");
+            for risk in risks {
+                println!("  ! {risk}");
+            }
+            if !confirm_tty("Apply it?")? {
+                println!("Nothing changed.");
+                return Ok(());
+            }
+            let RequestPacket::AccessSet {
+                principal_name,
+                changes,
+                ..
+            } = packet
+            else {
+                unreachable!("only a set needs a confirm")
+            };
+            client
+                .request_response(RequestPacket::AccessSet {
+                    request_id: 0,
+                    principal_name,
+                    changes,
+                    confirm: true,
+                })
+                .await?
+        }
+        other => other,
+    };
+    match resp {
+        ResponsePacket::AccessShown { matrix, .. } => {
+            println!("{}", serde_json::to_string_pretty(&matrix)?);
+            Ok(())
+        }
+        ResponsePacket::AccessSetResult {
+            applied,
+            summary,
+            risks,
+            needs_confirm,
+            ..
+        } => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"applied": applied, "summary": summary,
+                        "risks": risks, "needs_confirm": needs_confirm})
+                );
+            } else if let Some(id) = applied {
+                println!("{summary}. Undo with: peko access {name} undo {id}");
+            } else {
+                println!("{summary}.");
+            }
+            Ok(())
+        }
+        ResponsePacket::Error { message, .. } => anyhow::bail!("{message}"),
+        other => anyhow::bail!("Unexpected response from engine: {other:?}"),
+    }
+}
+
+/// Ask yes/no on the terminal; no terminal is a no.
+fn confirm_tty(question: &str) -> Result<bool> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        anyhow::bail!("this change carries a risk; run it again with --yes to apply it");
+    }
+    print!("{question} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    Ok(matches!(line.trim(), "y" | "Y" | "yes"))
 }
 
 /// ADR-133 D5: whom a peko stopped.

@@ -71,7 +71,11 @@
     "visitorBlockForeverTitle": "직접 풀 때까지 멈춘 상태로 두기",
     "visitorBlockLift": "지금 풀기",
     "visitorBlockRemove": "{{group}}에서 내보내기",
-    "visitorBlockRemoved": "{{group}}에서 내보냈습니다"
+    "visitorBlockRemoved": "{{group}}에서 내보냈습니다",
+    "accessChange": "{{peko}}에 누가 무엇을 할 수 있는지에 대한 변경이 있습니다. 확인을 기다리고 있어요.",
+    "accessRequest": "{{name}}님이 {{peko}}에 더 많은 접근을 요청합니다.",
+    "accessConfirm": "확인",
+    "accessAllow": "허용"
   },
   "secret": {
     "request": "{{peko}}이(가) <name/>을(를) 요청합니다",

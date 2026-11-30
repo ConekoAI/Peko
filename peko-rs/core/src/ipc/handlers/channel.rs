@@ -4537,6 +4537,7 @@ mod tests {
             request_id: 31,
             channel: ChannelId::parse("chan_abcdefgh").expect("valid ChannelId"),
             event: ChannelEvent::Posted {
+                acted_for: None,
                 channel: ChannelId::parse("chan_abcdefgh").expect("valid ChannelId"),
                 author: "alice".into(),
                 text: "hi".into(),
@@ -5130,6 +5131,88 @@ mod wake_tests {
             Some(fx.group.as_str())
         );
         assert_eq!(group_of("visitor:local:yan"), None);
+    }
+
+    /// ADR-134 D11: a held access change is a card; confirming applies
+    /// it, and a request's Always adds the cell to the asker's column.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn access_cards_apply_when_the_owner_confirms() {
+        use crate::principal::policy_gate::{self, Decision};
+        use crate::security::access_edit::{self, Change, Pending, PendingKind, Target};
+        let fx = Fixture::new().await;
+        let path =
+            access_edit::local_file(&fx.alice.memory.sessions_dir(), access_edit::PENDING_FILE);
+        let card = |kind, changes: Vec<Change>| Pending {
+            id: String::new(),
+            kind,
+            at: chrono::Utc::now(),
+            by: "user:hub:ana".into(),
+            by_name: Some("Ana".into()),
+            conversation: None,
+            changes,
+            summary: "summary".into(),
+            risks: vec!["Anyone who can talk to lead can now run commands.".into()],
+            why: "it carries a risk".into(),
+            text: None,
+        };
+        let held = access_edit::hold(
+            &path,
+            card(
+                PendingKind::Change,
+                vec![Change::Setting {
+                    column: Target::Conversation("group:fixers".into()),
+                    key: "cap".into(),
+                    value: Some("driver".into()),
+                }],
+            ),
+        )
+        .unwrap();
+        let asked = access_edit::hold(
+            &path,
+            card(
+                PendingKind::Request,
+                vec![Change::Cell {
+                    column: Target::Actor("user:hub:ana".into()),
+                    resource: "Fetch".into(),
+                    cell: Some(crate::security::matrix::Cell::Allow),
+                    until: None,
+                }],
+            ),
+        )
+        .unwrap();
+        let pending = policy_gate::pending_requests_for_owner(&fx.manager, &fx.alice, None).await;
+        let kinds: Vec<_> = pending
+            .iter()
+            .filter_map(policy_gate::request_kind)
+            .collect();
+        assert!(kinds.contains(&"access_change".to_string()), "{kinds:?}");
+        assert!(kinds.contains(&"access_request".to_string()), "{kinds:?}");
+        let message = policy_gate::decide_request(
+            &fx.manager,
+            &fx.alice,
+            &held,
+            Decision::Approve { always: false },
+        )
+        .await
+        .unwrap();
+        assert!(message.starts_with("Done"), "{message}");
+        policy_gate::decide_request(
+            &fx.manager,
+            &fx.alice,
+            &asked,
+            Decision::Approve { always: true },
+        )
+        .await
+        .unwrap();
+        let access = crate::security::access::Access::load(&fx.alice.workspace_path);
+        assert_eq!(
+            access.matrix.cap("group:fixers"),
+            crate::security::matrix::Cap::Driver
+        );
+        assert!(access
+            .rule_for("user:hub:ana", &|a: &str, b: &str| a == b)
+            .allows_tool("Fetch"));
+        assert!(access_edit::pending(&path).is_empty());
     }
 
     /// ADR-128 D6: approving the request lets the peko continue, and

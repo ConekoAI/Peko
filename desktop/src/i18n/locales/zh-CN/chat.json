@@ -71,7 +71,11 @@
     "visitorBlockForeverTitle": "保持停止，直到你解除",
     "visitorBlockLift": "立即解除",
     "visitorBlockRemove": "移出 {{group}}",
-    "visitorBlockRemoved": "已移出 {{group}}"
+    "visitorBlockRemoved": "已移出 {{group}}",
+    "accessChange": "{{peko}} 有一项关于谁能做什么的更改，等待你确认。",
+    "accessRequest": "{{name}} 向 {{peko}} 请求更多权限。",
+    "accessConfirm": "确认",
+    "accessAllow": "允许"
   },
   "secret": {
     "request": "{{peko}} 请求 <name/>",

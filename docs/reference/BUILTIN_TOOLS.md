@@ -446,7 +446,7 @@ A principal manages its groups (ADR-082, ADR-092) and the role it runs in each c
 | `wake` | `channel`, `policy` | Sets the caller's policy on a group: `human` (every human root post starts a turn), `mention` (only `@<name>`, the default), or `off`. A person's reply never starts a turn; another peko's post does under `human` and `mention` when it mentions the caller, adds an item for it, or replies to one of its posts (ADR-120). |
 | `role` | `channel`; optional `role` | Sets the role (a `RoleCatalog` id) the caller's turns run in a DM or group; omitting `role` returns it to the default conversation role (`routing.peer_agent`, else `conversation`). Refuses a role the principal does not have. |
 | `admin` | `channel`, `actor`, `admin` | The group's owner makes a member an admin (who may then add members), or stops it. At the home runtime only (ADR-092 D1). |
-| `remove` | `channel`, `actor` | The group's owner or an admin takes a member out of the group (ADR-133 D11). The owner is never removed, an admin only by the owner, and the caller leaves rather than removing itself. At the home runtime only; the home sends the `MemberLeft` to every member runtime and to the removed member's own, whose copy keeps what it had and gets nothing new. It does not stop them (see `Block`). Returns `removed` (the address). |
+| `remove` | `channel`, `actor` | The group's owner or an admin takes a member out of the group (ADR-133 D11). The owner is never removed, an admin only by the owner, and the caller leaves rather than removing itself. At the home runtime only; the home sends the `MemberLeft` to every member runtime and to the removed member's own, whose copy keeps what it had and gets nothing new. It does not stop them (see `Access` `stop`). Returns `removed` (the address). |
 | `board` | `channel`, `op`; per op `title` / `for` (add), `item` (claim, update, release, drop), `state` / `note` (update), `check_at` (claim, update) | Changes the group's board (ADR-101) by posting the change in the group; the runtime writes the post's readable line. `add` makes an item (`for` asks a member, by address or name, and wakes it like a mention); `claim` takes one for the caller (refused while someone else holds it); `update` moves one the caller holds or added (the group's owner or an admin may too) to `doing` / `blocked` / `done` with a `note`; `release` lets go; `drop` removes one the caller added. `check_at` (10 minutes to 30 days ahead) brings an item the caller holds back to it once; `blocked` without one gets 24 hours. Returns the item with its short `id` and a `note`; an `add` or `claim` also returns `similar`, the open items whose titles look like the same work (they share at least half the longer title's words). Groups only; open to any run that may post there. |
 | `register` | `channel`; optional `visibility` | The group's owner or an admin gives it an ID on PekoHub, or changes who may find it: `invite_only` (the default: people join only with an invite link) or `public` (anyone with the ID may). At the home runtime only; the owner must be a peko registered on PekoHub. Returns `id`, `page`, `visibility` (ADR-092 D5). |
 | `link` | `channel`; optional `days`, `revoke` | The group's owner or an admin makes an invite link to a registered group, good for `days` (1–30, default 7): `link` and `expires`. With `revoke: true`, stops every link instead and returns how many were live. At the home runtime only (ADR-092 D5). |
@@ -494,20 +494,24 @@ A conversation's reply is the run's final text, posted after the run, so `Sugges
 
 Refused outside a conversation (cron, internal work) and for a run that is not the conversation's bound session (an `Agent` worker shares the compartment but reports back). Exempt from the policy reviewer: the replies are text the person may choose to send, and a tap carries no authority — no message decides an approval (ADR-078).
 
-### Block
+### Access
 
-Stop the visitor this run acts for (ADR-133 D1) — a peko defending itself from someone who keeps attacking it.
+Read and change the peko's access matrix (ADR-134), and stop the visitor a run acts for (ADR-133; the `Block` tool before).
 
-[Implementation](../../peko-rs/core/src/tools/builtin/channel/block.rs)
+[Implementation](../../peko-rs/core/src/tools/builtin/access.rs)
 
-| Parameter | Type | Required | Schema default / bounds |
+| Action | Parameters | Who | Notes |
 |---|---|---|---|
-| `reason` | string | yes | at most 500 characters; shown to the owner, never to them |
-| `for` | string | no | a timeout: `30m`, `6h`, `2d`, at most 7 days; omitted, until the owner decides |
+| `show` | optional `actor` | any run: its own column; owner runs: any, or the whole matrix | the resolved column (tools, parts, MCP servers, paths, `unlisted`/`unclear`, a stop as `reach`); for the owner also stops, cards waiting and recent changes |
+| `set` | `changes`: `{column, resource, cell, until?}` or `{column, setting, value}` | runs acting for the owner themself | `column` is `owner`, `visitors`, `mine`, an actor's address, `members:<group>` or `conversation:<channel>`; `cell` is `allow`/`review`/`ask`/`propose`/`deny` or `default`; settings are `clearance` (owner/visitors), `unlisted`/`unclear` (ask/deny) and `cap` (least/driver, on a conversation) |
+| `undo` | optional `id` | owner | restores the text before the change (newest when omitted) when the file has not changed since |
+| `request` | `resource`, `why` | runs whose column's `unlisted` or `unclear` is `ask` | a bare `access_request` card: Always adds the cell, Deny leaves it; one per actor and resource |
+| `stop` | `reason`, optional `for` | runs acting for a visitor, for that visitor only | as ADR-133: refused for the owner, an owner request, a group turn no member started, and outside a conversation; kept in `<local>/blocks.json`; a `visitor_block` card |
+| `lift` | `actor` | owner | ends a stop now |
 
-There is no target parameter: the actor stopped is the run's stamp, so no visitor can get the peko to stop someone else. Refused in a run acting for the owner (including the owner's own turn in a shared conversation), outside a conversation, and in a group turn no single member started. The stop is kept in `<local>/blocks.json` ([stops.rs](../../peko-rs/core/src/principal/stops.rs)); only a longer one replaces one that holds. While it holds, the actor's posts are kept and start nothing anywhere (their first gets one notice from the runtime in a DM, none in a group), their scheduled jobs wait, and what they write is left out of every view the peko reads ([stopped_view.rs](../../peko-rs/core/src/principal/stopped_view.rs)). Every stop the peko makes is a `visitor_block` request for its owner: approve keeps it, *always* makes it a block, deny lifts it. Returns `{stopped, until, note}`.
+`set` writes `ACCESS.toml` itself (a version-1 file becomes version 2, comments kept) and logs the text before and after in `<local>/access_log.jsonl`. Two kinds of change wait for the owner as an `access_change` card instead (`<local>/access_pending.json`): one with a risk line ([access_edit.rs](../../peko-rs/core/src/security/access_edit.rs): owner clearance, an uncapped conversation, `Bash`/`Computer`/`Browser`/`Secret`/`Plan`/`Changes`, `Agent:as_owner`, `Channel:*`, `post:*`, writes), and a widening one made while the session's context holds words the owner did not write (others in the conversation, or a call to `Fetch`, `Browser`, `ChannelRead`, `Session`, `ToolLog`, `Contacts`, `Agent`, `Async`, `Workflow`, `Skill` or an MCP tool in the session). A runtime write keeps `<local>/access_last.toml`; a hand edit that widens someone's reach, or a file that does not parse, leaves that copy in force with a card. No file tool writes `ACCESS.toml` or these files, the owner's runs included.
 
-Every visitor run has it whatever `ACCESS.toml` lists, and it is absent from owner runs' catalogs. Exempt from the policy reviewer: it reaches nothing, and the owner reviews it afterwards.
+Every run has it, whatever `ACCESS.toml` lists, and the policy reviewer never reviews it: each action checks who may use it.
 
 ### Ask
 

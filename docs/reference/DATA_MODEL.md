@@ -318,6 +318,54 @@ registered to, while the computer is on their device list; the answer is
   `contacts/{conversation}/`. A contact section replaces `[visitors]`. No
   file is the seeded default. At first seeding, MCP servers whose definition
   carried `untrusted_ok: true` are listed under `[visitors].mcp`.
+- **`ACCESS.toml` version 2: the access matrix (ADR-134).** A file starting
+  `version = 2` holds:
+  - `[owner.cells]` (the owner's self-denies), `[visitors]`,
+    `[actor."<address>"]`, `[members."<channel>"]` (cells hold only in that
+    group's turns), `[mine]` (the owner's other pekos hosted here),
+    `[conversation."<channel>"] cap = "least" | "driver"`, and v1
+    `[contact."<address>"]` sections, which still replace `[visitors]` whole.
+  - Column settings: `clearance` (`owner` | `visitors`), `unlisted` / `unclear`
+    (`ask` | `deny`, default `deny`; v1 `ask_owner = true` reads as both
+    `ask`), `own`, `own_max_bytes`. Cells go in `[<column>.cells]`, as
+    `"<resource>" = "allow" | "review" | "ask" | "propose" | "deny"`, or as
+    `{cell, until?, in?}`. The v1 lists (`tools`, `mcp`, `read`, `write`) are
+    shorthand for `review` cells.
+  - Resources: a tool (`Fetch`), a part (`Workflow:<file stem>`,
+    `Skill:<name>`, `Channel:<action>`, `Agent:as_owner`, `Access:<action>`),
+    `mcp:<server>` / `mcp:<server>/<tool>`, `read:<path>`, `write:<path>`,
+    `post:<channel or address>`.
+  - Resolution: the actor's column, then `members` in that group, then `mine`,
+    then `visitors`; in each, the exact cell, then the kind's. The first that
+    names the resource decides, and otherwise the most specific `unlisted`
+    applies.
+  - A column with `clearance = "owner"` gives that actor owner trust: its runs
+    get the owner's standing, except the cells its column denies, and never
+    `Access:set`. Owner-only tools reach a non-owner only through that
+    clearance; a cell allowing one elsewhere refuses the file.
+  - `cap = "driver"` lifts a conversation's cap: a run there gets the
+    standing of the actor it acts for.
+  - Beside the sessions (`<local>/`): `access_pending.json` (cards waiting:
+    `{id: "acc_…", kind: change|request|hand_edit, by, changes, summary,
+    risks, why}`), `access_log.jsonl` (applied changes with the text before
+    and after, for `undo`), and `access_last.toml` (the last copy the runtime
+    accepted). A hand edit that widens someone's reach, or a file that does
+    not parse, leaves `access_last.toml` in force and files a `hand_edit`
+    card. No file tool writes any of these, or `ACCESS.toml`, for any run.
+  - IPC (the peko's owner): `access_show {principal_name, actor?}` →
+    `access_shown {matrix}`; `access_set {principal_name, changes, confirm?}`
+    and `access_undo {principal_name, id?}` → `access_set_result {applied?,
+    summary, risks, needs_confirm}`. Both changing requests come from this
+    computer only, not an API key. `approval_list` shows held changes and
+    requests with `kind: "access_change" | "access_request"`; deciding one
+    also needs this computer or the phone.
+- **`origin_actor` on a stamp (ADR-134 D9)**: `"visitor"` when the run's chain
+  started with a turn acting for a visitor. It is set when another peko's
+  post starts the turn and that post did not say it was written acting for
+  its owner, and it is inherited by derived runs. It is compared when a post
+  is steered into a running turn, and recorded in the ledger. A post gains
+  `acted_for: "owner" | "visitor"` when a peko's turn writes it
+  (`ChannelSend`, a group reply); a missing value counts as `visitor`.
 - `<workspace>/<own>/<channel id>/` (ADR-113 D5; default
   `contacts/<channel id>/`): one conversation's own folder, created on first
   write and reachable only by runs in that conversation (and owner runs). Its
@@ -352,7 +400,7 @@ registered to, while the computer is on their device list; the answer is
 - `<local>/approvals/apr_<12 hex>.json`: an owner-approval request
   (`call`, `reason`, `created_at`, `expires_at` (24 h), `status`:
   `pending`|`approved`|`denied`, `digest` of tool + arguments, and optional
-  `grant: {kind: "tool"|"mcp"|"read"|"write", value}` when the call was not
+  `grant: {kind: "tool"|"mcp"|"read"|"write"|"part", value}` when the call was not
   listed in `ACCESS.toml` (ADR-113 D10): *always* adds it to the actor's
   `[contact]` section there). At most 5 pending per conversation, tasks handed
   to the owner (ADR-100) not counted. The owner

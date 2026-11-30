@@ -13,6 +13,7 @@ use crate::tools::builtin::test_harness::{Caller, ToolHarness, PRINCIPAL};
 
 fn guest(trust: Trust) -> ActingFor {
     ActingFor {
+        origin_actor: None,
         actor: "user:hub:x".into(),
         name: Some("X".into()),
         trust,
@@ -1551,4 +1552,141 @@ async fn a_visitors_search_from_the_top_finds_only_what_it_reaches() {
     // The owner's search is not limited.
     let out = h.call("Glob", json!({"pattern": "**/*.md"})).await;
     assert!(out.display.contains("MEMORY"), "{}", out.display);
+}
+
+/// ADR-134 D4/D6: a v2 column falls through to `[visitors]` cell by cell,
+/// and a part's cell decides past its tool's.
+#[tokio::test]
+async fn matrix_columns_fall_through_and_parts_decide() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(FakeGate::new(Verdict::Allow));
+    h.write(
+        "ACCESS.toml",
+        "version = 2\n[visitors]\ntools = [\"Read\", \"Task\"]\nread = [\"public\"]\n\
+         [actor.\"user:hub:ana\".cells]\n\"Workflow:triage\" = \"allow\"\n\"Glob\" = \"allow\"\n",
+    );
+    h.write("public/faq.md", "shared");
+    let mut ana = guest(Trust::Untrusted);
+    ana.actor = "user:hub:ana".into();
+    let caller = Caller::acting_for(ana);
+    // Her column adds Glob and falls through to [visitors] for Read.
+    let out = h
+        .call_as(&caller, "Read", json!({"file_path": "public/faq.md"}))
+        .await;
+    assert!(out.success, "{}", out.display);
+    let out = h
+        .call_as(
+            &caller,
+            "Glob",
+            json!({"pattern": "*.md", "path": "public"}),
+        )
+        .await;
+    assert!(out.success, "{}", out.display);
+    // One workflow is hers; another is not.
+    let out = h
+        .call_as(&caller, "Workflow", json!({"path": "workflows/other.py"}))
+        .await;
+    assert!(
+        !out.success && out.display.contains("Workflow:other"),
+        "{}",
+        out.display
+    );
+    let out = h
+        .call_as(&caller, "Workflow", json!({"path": "workflows/triage.py"}))
+        .await;
+    assert!(
+        !out.display.contains("ACCESS.toml"),
+        "the gate lets it through: {}",
+        out.display
+    );
+    // Someone else gets [visitors] only.
+    let out = h
+        .call_as(
+            &Caller::acting_for(guest(Trust::Untrusted)),
+            "Glob",
+            json!({"pattern": "*.md", "path": "public"}),
+        )
+        .await;
+    assert!(!out.success, "{}", out.display);
+}
+
+/// ADR-134 D6: owner-standing runs meet their column's denies: the owner's
+/// own, and what the column of an actor with the owner's clearance denies.
+#[tokio::test]
+async fn owner_standing_runs_meet_their_columns_denies() {
+    let h = ToolHarness::new().await;
+    h.write(
+        "ACCESS.toml",
+        "version = 2\n[owner.cells]\n\"Glob\" = \"deny\"\n\
+         [actor.\"principal:hub:lead\"]\nclearance = \"owner\"\n\
+         [actor.\"principal:hub:lead\".cells]\n\"Grep\" = \"deny\"\n",
+    );
+    h.write("notes.md", "x");
+    let owner = Caller::acting_for(ActingFor::runtime());
+    let out = h.call_as(&owner, "Glob", json!({"pattern": "*.md"})).await;
+    assert!(
+        !out.success && out.display.contains("turned off for this peko"),
+        "{}",
+        out.display
+    );
+    let out = h.call_as(&owner, "Grep", json!({"pattern": "x"})).await;
+    assert!(out.success, "{}", out.display);
+
+    let lead = Caller::acting_for(ActingFor {
+        origin_actor: None,
+        actor: "principal:hub:lead".into(),
+        name: Some("lead".into()),
+        trust: Trust::Owner,
+        compartment: Compartment::Internal,
+        origin: Origin::Ingress { channel: None },
+        owner_request: false,
+    });
+    let out = h.call_as(&lead, "Grep", json!({"pattern": "x"})).await;
+    assert!(
+        !out.success && out.display.contains("owner's clearance"),
+        "{}",
+        out.display
+    );
+    // The owner's self-deny is the owner's alone.
+    let out = h.call_as(&lead, "Glob", json!({"pattern": "*.md"})).await;
+    assert!(out.success, "{}", out.display);
+}
+
+/// ADR-134 D5: an explicit `allow` cell is the owner's standing decision,
+/// so the reviewer does not look; a listed tool is still reviewed.
+#[tokio::test]
+async fn an_allow_cell_skips_the_reviewer() {
+    let h = ToolHarness::new().await;
+    let gate = FakeGate::new(Verdict::Deny("no".into()));
+    h.tooling.dispatcher().set_policy_gate(gate.clone());
+    h.write(
+        "ACCESS.toml",
+        "version = 2\n[visitors]\ntools = [\"Fetch\"]\n\
+         [actor.\"user:hub:ana\".cells]\n\"Fetch\" = \"allow\"\n",
+    );
+    let fetch = json!({"url": "http://127.0.0.1:9/x"});
+    let out = h
+        .call_as(
+            &Caller::acting_for(guest(Trust::Untrusted)),
+            "Fetch",
+            fetch.clone(),
+        )
+        .await;
+    assert!(
+        out.display.contains("policy"),
+        "listed: reviewed: {}",
+        out.display
+    );
+    let reviewed = *gate.reviewed.lock().unwrap();
+    let mut ana = guest(Trust::Untrusted);
+    ana.actor = "user:hub:ana".into();
+    let out = h.call_as(&Caller::acting_for(ana), "Fetch", fetch).await;
+    assert!(!out.display.contains("policy"), "{}", out.display);
+    assert_eq!(
+        *gate.reviewed.lock().unwrap(),
+        reviewed,
+        "not reviewed again"
+    );
 }

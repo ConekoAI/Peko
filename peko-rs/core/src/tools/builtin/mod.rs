@@ -1,5 +1,6 @@
 //! Built-in domain tools and runtime contracts. Cron lives in peko-cron.
 
+pub mod access;
 pub mod async_control;
 pub mod bash;
 pub mod browser;
@@ -29,6 +30,7 @@ pub mod tool_log;
 pub mod workflow;
 
 // Public domain tools and runtime ports.
+pub use access::{AccessTool, ACCESS_TOOL_NAME};
 pub use async_control::{AsyncRuntime, AsyncTool, SharedAsyncRuntime};
 pub use bash::BashTool;
 pub use browser::BrowserTool;

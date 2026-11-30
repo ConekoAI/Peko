@@ -98,6 +98,13 @@ pub struct ActingFor {
     /// from a packet or tool arguments.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner_request: bool,
+    /// ADR-134 D9: the chain this run is on started with a turn acting for
+    /// a visitor (`"visitor"`): another peko's post that said so, or one
+    /// that did not say whom it acted for. Recorded for the owner's audit
+    /// and compared when a post is steered into a running turn; it lowers
+    /// nothing. `None` for runs no visitor's turn led to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_actor: Option<String>,
 }
 
 impl ActingFor {
@@ -106,6 +113,7 @@ impl ActingFor {
     #[must_use]
     pub fn unattributed() -> Self {
         Self {
+            origin_actor: None,
             actor: "unattributed".into(),
             name: None,
             trust: Trust::Untrusted,
@@ -120,6 +128,7 @@ impl ActingFor {
     #[must_use]
     pub fn runtime() -> Self {
         Self {
+            origin_actor: None,
             actor: "runtime".into(),
             name: None,
             trust: Trust::Owner,
@@ -200,6 +209,7 @@ mod tests {
 
     fn stamp(trust: Trust, compartment: Compartment) -> ActingFor {
         ActingFor {
+            origin_actor: None,
             actor: "user:hub:a".into(),
             name: None,
             trust,

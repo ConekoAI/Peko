@@ -162,6 +162,7 @@ mod tests {
 
     fn event_posted(channel: &ChannelId, author: &str) -> ChannelEvent {
         ChannelEvent::Posted {
+            acted_for: None,
             channel: channel.clone(),
             author: author.into(),
             parent: None,

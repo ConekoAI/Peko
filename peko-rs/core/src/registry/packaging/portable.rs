@@ -115,18 +115,19 @@ pub fn rewrite_policy(text: &str, rewrite: &Rewrite<'_>) -> String {
 pub fn rewrite_access(text: &str, rewrite: &Rewrite<'_>) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
-        let rewritten = line
-            .trim_start()
-            .strip_prefix("[contact.\"")
-            .and_then(|rest| rest.split_once("\"]"))
-            .and_then(|(address, tail)| {
-                let subject = address.parse::<ActorRef>().ok()?;
-                let indent = &line[..line.len() - line.trim_start().len()];
-                Some(format!(
-                    "{indent}[contact.\"{}\"]{tail}",
-                    rewrite(&subject).canonical_address()
-                ))
-            });
+        // ADR-134: version-2 `[actor."…"]` columns (and their `.cells`)
+        // travel like `[contact."…"]` sections.
+        let rewritten = ["contact", "actor"].iter().find_map(|kind| {
+            let prefix = format!("[{kind}.\"");
+            let rest = line.trim_start().strip_prefix(prefix.as_str())?;
+            let (address, tail) = rest.split_once('"')?;
+            let subject = address.parse::<ActorRef>().ok()?;
+            let indent = &line[..line.len() - line.trim_start().len()];
+            Some(format!(
+                "{indent}[{kind}.\"{}\"{tail}",
+                rewrite(&subject).canonical_address()
+            ))
+        });
         out.push_str(rewritten.as_deref().unwrap_or(line));
     }
     out
@@ -299,6 +300,14 @@ mod tests {
             "{moved}"
         );
         assert!(moved.contains("[contact.\"chan_team\"]\n"), "{moved}");
+        // ADR-134: version-2 actor columns too.
+        let v2 = "version = 2\n[actor.\"principal:local:prin_x\"]\nclearance = \"owner\"\n[actor.\"principal:local:prin_x\".cells]\n";
+        let moved_v2 = rewrite_access(v2, &rule);
+        assert!(
+            moved_v2.contains("[actor.\"principal:local:prin_x@did:key:zSource\"]\n")
+                && moved_v2.contains("[actor.\"principal:local:prin_x@did:key:zSource\".cells]\n"),
+            "{moved_v2}"
+        );
         assert!(moved.contains("[contact.\"user:hub:alice\"]\n"), "{moved}");
         assert!(
             moved.starts_with("[visitors]\ntools = [\"Read\"]\n"),

@@ -206,6 +206,7 @@ mod tests {
 
     fn guest() -> ActingFor {
         ActingFor {
+            origin_actor: None,
             actor: "user:hub:x".into(),
             name: Some("X".into()),
             trust: Trust::Untrusted,

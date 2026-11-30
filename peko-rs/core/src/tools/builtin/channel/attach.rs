@@ -221,6 +221,7 @@ mod tests {
 
     fn in_conversation(channel: &str, trust: Trust) -> Caller {
         Caller::acting_for(ActingFor {
+            origin_actor: None,
             actor: "user:local:local".into(),
             name: None,
             trust,

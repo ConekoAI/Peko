@@ -4889,6 +4889,7 @@ mod tests {
                 .append_remote_event(
                     &channel,
                     &ChannelEvent::Posted {
+                        acted_for: None,
                         channel: channel.clone(),
                         author: me.clone(),
                         parent: None,

@@ -213,6 +213,7 @@ async fn non_owner_runs_see_only_their_own_conversation() {
 
     let mut ctx =
         ToolContext::default_for_tool("Contacts").with_acting_for(peko_tools_core::ActingFor {
+            origin_actor: None,
             actor: guest.address.clone(),
             name: None,
             trust: peko_tools_core::Trust::Untrusted,
@@ -909,6 +910,7 @@ async fn a_peko_resolves_by_its_owners_handle() {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let mut ctx =
         ToolContext::default_for_tool("Contacts").with_acting_for(peko_tools_core::ActingFor {
+            origin_actor: None,
             actor: "user:hub:stranger".into(),
             name: None,
             trust: peko_tools_core::Trust::Untrusted,

@@ -288,6 +288,9 @@ impl RequestHandler for PrincipalHandler {
                 | RequestPacket::PrincipalSetupStatus { .. }
                 | RequestPacket::PrincipalSetupRun { .. }
                 | RequestPacket::ApprovalDecide { .. }
+                | RequestPacket::AccessShow { .. }
+                | RequestPacket::AccessSet { .. }
+                | RequestPacket::AccessUndo { .. }
                 | RequestPacket::SecretList { .. }
                 | RequestPacket::SecretProvide { .. }
                 | RequestPacket::SecretDecline { .. }
@@ -464,6 +467,131 @@ impl RequestHandler for PrincipalHandler {
                 send_response(sink, response).await?;
             }
 
+            RequestPacket::AccessShow {
+                request_id,
+                principal_name,
+                actor,
+            } => {
+                let response = match owner_principal(host, &principal_name, caller).await {
+                    Err(message) => ResponsePacket::Error {
+                        request_id,
+                        message,
+                    },
+                    Ok(principal) => {
+                        let access =
+                            crate::security::access::Access::load(&principal.workspace_path);
+                        let sessions = principal.memory.sessions_dir();
+                        let matrix = match (actor, host.principal_manager().channel_port()) {
+                            (Some(actor), Some(port)) => {
+                                crate::tools::builtin::access::column_view(
+                                    &port, &sessions, &access, &actor, None,
+                                )
+                            }
+                            _ => crate::tools::builtin::access::matrix_view(&sessions, &access),
+                        };
+                        ResponsePacket::AccessShown {
+                            request_id,
+                            principal_name,
+                            matrix,
+                        }
+                    }
+                };
+                send_response(sink, response).await?;
+            }
+
+            RequestPacket::AccessSet {
+                request_id,
+                principal_name,
+                changes,
+                confirm,
+            } => {
+                let response = match owner_principal(host, &principal_name, caller).await {
+                    Err(message) => ResponsePacket::Error {
+                        request_id,
+                        message,
+                    },
+                    // ADR-134 D11: who may do what is changed on the
+                    // owner's own computer, not with an API key.
+                    Ok(_) if !caller.is_terminal() => ResponsePacket::Error {
+                        request_id,
+                        message: "[forbidden] access changes are made on this computer, not \
+                                  with an API key"
+                            .into(),
+                    },
+                    Ok(principal) => {
+                        let parsed = crate::tools::builtin::AccessTool::parse_changes(
+                            &serde_json::json!({ "changes": changes }),
+                        );
+                        match parsed.map_err(|e| e.to_string()).and_then(|changes| {
+                            crate::security::access_edit::owner_set(
+                                &principal.workspace_path,
+                                &principal.memory.sessions_dir(),
+                                &changes,
+                                confirm,
+                            )
+                        }) {
+                            Ok(outcome) => ResponsePacket::AccessSetResult {
+                                request_id,
+                                principal_name,
+                                applied: outcome.applied,
+                                summary: outcome.summary,
+                                risks: outcome.risks,
+                                needs_confirm: outcome.needs_confirm,
+                            },
+                            Err(e) => ResponsePacket::Error {
+                                request_id,
+                                message: format!("[bad_request] {e}"),
+                            },
+                        }
+                    }
+                };
+                send_response(sink, response).await?;
+            }
+
+            RequestPacket::AccessUndo {
+                request_id,
+                principal_name,
+                id,
+            } => {
+                let response = match owner_principal(host, &principal_name, caller).await {
+                    Err(message) => ResponsePacket::Error {
+                        request_id,
+                        message,
+                    },
+                    Ok(_) if !caller.is_terminal() => ResponsePacket::Error {
+                        request_id,
+                        message: "[forbidden] access changes are made on this computer, not \
+                                  with an API key"
+                            .into(),
+                    },
+                    Ok(principal) => {
+                        let log = crate::security::access_edit::local_file(
+                            &principal.memory.sessions_dir(),
+                            crate::security::access_edit::LOG_FILE,
+                        );
+                        match crate::security::access_edit::undo(
+                            &principal.workspace_path,
+                            &log,
+                            id.as_deref(),
+                        ) {
+                            Ok(summary) => ResponsePacket::AccessSetResult {
+                                request_id,
+                                principal_name,
+                                applied: None,
+                                summary: format!("Undone: {summary}"),
+                                risks: Vec::new(),
+                                needs_confirm: false,
+                            },
+                            Err(e) => ResponsePacket::Error {
+                                request_id,
+                                message: format!("[bad_request] {e}"),
+                            },
+                        }
+                    }
+                };
+                send_response(sink, response).await?;
+            }
+
             RequestPacket::ApprovalDecide {
                 request_id,
                 name,
@@ -477,10 +605,21 @@ impl RequestHandler for PrincipalHandler {
                 } else {
                     Decision::Deny
                 };
+                // ADR-134 D11: who may do what is decided on the owner's own
+                // computer or phone, not by a service holding an HTTP key.
+                let refused_key = id.starts_with(crate::security::access_edit::REQUEST_ID_PREFIX)
+                    && !caller.is_terminal();
                 let response = match owner_principal(host, &name, caller).await {
                     Err(message) => ResponsePacket::Error {
                         request_id,
                         message,
+                    },
+                    Ok(_) if refused_key => ResponsePacket::Error {
+                        request_id,
+                        message: "[forbidden] access changes are decided in Peko Desktop, on \
+                                  your phone, or with `peko approve` on this computer, not \
+                                  with an API key"
+                            .into(),
                     },
                     Ok(principal) => {
                         match decide_request(host.principal_manager(), &principal, &id, decision)
@@ -6442,6 +6581,7 @@ mod tests {
             // Inject a backdated row via the remote-append escape
             // hatch (posts always stamp `now`).
             let old = ChannelEvent::Posted {
+                acted_for: None,
                 channel: fx.channel.clone(),
                 author: "user:alice".to_string(),
                 parent: None,
@@ -6484,6 +6624,7 @@ mod tests {
             // A remote-mirrored author form (`prin_bob@runtime-B`)
             // doesn't parse as a ActorRef wire form.
             let mirrored = ChannelEvent::Posted {
+                acted_for: None,
                 channel: fx.channel.clone(),
                 author: "prin_bob@runtime-B".to_string(),
                 parent: None,
@@ -6909,6 +7050,7 @@ mod tests {
             let them = port.actor_info(&visitor).await;
             let channel = peko_channel::dm_channel_id(&me.dm_key(), &them.dm_key());
             let stamp_in = |actor: &str, channel: &str| peko_tools_core::ActingFor {
+                origin_actor: None,
                 actor: actor.into(),
                 name: None,
                 trust: peko_tools_core::Trust::Untrusted,

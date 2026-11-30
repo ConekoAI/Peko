@@ -87,6 +87,7 @@ impl Fixture {
 
     fn guest_ctx(&self, channel: &ChannelId, trust: Trust) -> ToolContext {
         let mut ctx = ToolContext::default_for_tool(CHANNEL_TOOL_NAME).with_acting_for(ActingFor {
+            origin_actor: None,
             actor: "user:hub:guest".into(),
             name: None,
             trust,
