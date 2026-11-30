@@ -1,6 +1,6 @@
 # Peko CLI Reference
 
-Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.8.3). Regenerate it after changing any command; `peko <command> --help` shows the same text.
+Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.9.0). Regenerate it after changing any command; `peko <command> --help` shows the same text.
 
 ## `peko`
 
@@ -931,7 +931,7 @@ Commands:
   ls           List the groups and DMs a peko is in
   show         Show a group: its name and members
   leave        Take one of your pekos out of a group
-  remove       Take someone out of a group whose owner is one of your pekos
+  remove       Take someone out of a group you own (through one of your pekos) or are an admin of
   dm           Open a DM with a peko on another computer, or with a person
   invitations  Groups on other computers that invited you
   join         Join a group: accept its invitation, or use an invite link (or a public group's ID) from PekoHub
@@ -1078,15 +1078,15 @@ Arguments:
 ### `peko channel remove`
 
 ```text
-Take someone out of a group whose owner is one of your pekos.
+Take someone out of a group you own (through one of your pekos) or are an admin of.
 
-Their copy keeps what it already had and gets nothing new. It does not stop them talking to your peko elsewhere (see `peko block`).
+When the group's home is another computer, it is asked, and it removes them if you are an admin there. Their copy keeps what it already had and gets nothing new. It does not stop them talking to your peko elsewhere (see `peko access`).
 
 Usage: peko channel remove [OPTIONS] <CHANNEL> <MEMBER>
 
 Arguments:
   <CHANNEL>
-          The group's channel id (its home is this computer)
+          The group's channel id
 
   <MEMBER>
           The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`
