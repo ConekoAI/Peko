@@ -323,6 +323,38 @@ impl PrincipalPolicyGate {
                      no more are taken until they decide some. Say this one waits for now"
                 );
             }
+            // In a group, the item a task serves must be on the board when
+            // it is asked for: an id made up before the item was added
+            // (live, 2026-11-30: `item-placeholder`, added in the same
+            // batch) would only fail once the owner approved it.
+            if let (Some(reference), Some(channel), Some(port)) = (
+                call.params["item"]
+                    .as_str()
+                    .filter(|r| !r.trim().is_empty()),
+                call.stamp
+                    .compartment
+                    .channel()
+                    .and_then(peko_channel::ChannelId::parse),
+                manager.channel_port(),
+            ) {
+                let me = ActorRef::from(&principal.id);
+                let group = port
+                    .conversation_kind(&channel)
+                    .await
+                    .is_ok_and(|kind| kind == peko_channel::ConversationKind::Group);
+                if group
+                    && matches!(
+                        port.owner_task_item(&channel, Some(reference), &me).await,
+                        Ok(None)
+                    )
+                {
+                    anyhow::bail!(
+                        "there is no board item #{reference} in this group. Add the item first \
+                         (Channel board add), then ask again with the id it returns in `item`, \
+                         or leave `item` out"
+                    );
+                }
+            }
             owner_task_origin(&manager, call).await
         } else {
             let waiting = pending_records(&dir)

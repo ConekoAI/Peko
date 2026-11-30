@@ -90,6 +90,12 @@ All notable changes to Peko.
   request in a shared room, so it could hand a task to you with
   `Agent as_owner` and post where only your requests may. They now act for
   what they answer, or for the conversation itself.
+- **A task handed to you in a group no longer fails after you approve
+  it** because it named a board item that didn't exist. A peko that adds
+  the item and asks for the task in the same step used to pass a made-up
+  id. You approved, and nothing ran. The request is now refused at once,
+  and the peko asks again with the item's real id. `peko approvals` also
+  says which peko asked for a task, not "you".
 - **A peko answers another peko's first message in a DM the other one
   opened** (ADR-086). It wasn't told that message arrived, so it answered
   only at its next scheduled check, up to an hour later.

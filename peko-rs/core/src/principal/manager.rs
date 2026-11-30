@@ -3536,6 +3536,80 @@ mod tests {
         assert!(start["params"].get("as_owner").is_none(), "{start}");
     }
 
+    /// A task handed to the owner in a group names a board item that is
+    /// there when it is asked for: a made-up id is refused at once, not
+    /// after the owner approved it (live, 2026-11-30).
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn an_owner_task_naming_a_missing_board_item_is_refused_when_asked() {
+        use crate::principal::policy_gate::{pending_requests, PrincipalPolicyGate};
+        use crate::security::judge::{GatedCall, PolicyGate};
+        use peko_tools_core::{ActingFor, Compartment, Origin, Trust};
+        let (_temp, manager, _adapter, id) = setup().await;
+        let principal = manager.get(id.clone()).await.unwrap();
+        let port = manager.channel_port().unwrap();
+        let group = port
+            .create(
+                &id,
+                peko_channel::CreateOpts::runtime("team")
+                    .with_id(peko_channel::ChannelId::parse("group:team").unwrap())
+                    .with_kind(peko_channel::ConversationKind::Group),
+            )
+            .await
+            .unwrap();
+        let me = ActorRef::from(&id);
+        port.post(
+            &group,
+            &me,
+            peko_channel::PostMsg::root(String::new()).with_board(
+                peko_protocol::channel::BoardOp::Add {
+                    title: "Run the tests".into(),
+                    for_member: None,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+        let item = port.board(&group).await.unwrap().unwrap().items[0]
+            .id
+            .clone();
+        let gate = PrincipalPolicyGate::new(Arc::downgrade(&manager));
+        let call = |item: &str| GatedCall {
+            call_id: Some(format!("call_{item}")),
+            principal_id: id.0.clone(),
+            principal_name: None,
+            session_id: Some("group-session".into()),
+            agent_id: None,
+            workspace: None,
+            stamp: ActingFor {
+                origin_actor: None,
+                actor: "principal:hub:5d0c".into(),
+                name: Some("juno".into()),
+                trust: Trust::Untrusted,
+                compartment: Compartment::Conversation {
+                    channel: group.as_str().into(),
+                },
+                origin: Origin::Ingress { channel: None },
+                owner_request: false,
+            },
+            tool_name: "Agent".into(),
+            params: serde_json::json!({
+                "prompt": "Clone the repo and run the tests; report which fail.",
+                "path": "run-tests",
+                "as_owner": true,
+                "item": item,
+            }),
+        };
+        let refused = gate
+            .ask_owner(&call("item-placeholder"), "ignored")
+            .await
+            .expect_err("a made-up item is refused when asked");
+        assert!(refused.to_string().contains("no board item"), "{refused}");
+        assert!(pending_requests(&principal).is_empty());
+        gate.ask_owner(&call(&item), "ignored").await.unwrap();
+        assert_eq!(pending_requests(&principal).len(), 1);
+    }
+
     /// ADR-120 D5: a task another peko asked for in a group goes to the
     /// owner, at most [`MAX_PEER_TASKS_PER_GROUP`] waiting per group, and
     /// once approved runs as the owner, not as that peko.
