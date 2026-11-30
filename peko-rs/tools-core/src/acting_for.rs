@@ -16,12 +16,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trust {
-    /// Admitted for chat only (or a public, visitor, or principal caller
-    /// without the consent bit).
+    /// Anyone who is not the owner, or an actor with the owner's
+    /// clearance (ADR-134). `trusted`, retired by ADR-113 D1 and removed
+    /// by ADR-134, reads as this in older records.
+    #[serde(alias = "trusted")]
     Untrusted,
-    /// Admitted with the owner's explicit `trusted` consent.
-    Trusted,
-    /// The principal's owner.
+    /// The principal's owner, or an actor the owner gave their clearance
+    /// (ADR-134 D6).
     Owner,
 }
 
@@ -30,7 +31,6 @@ impl Trust {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Untrusted => "untrusted",
-            Self::Trusted => "trusted",
             Self::Owner => "owner",
         }
     }
@@ -98,11 +98,13 @@ pub struct ActingFor {
     /// from a packet or tool arguments.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner_request: bool,
-    /// ADR-134 D9: the chain this run is on started with a turn acting for
-    /// a visitor (`"visitor"`): another peko's post that said so, or one
-    /// that did not say whom it acted for. Recorded for the owner's audit
-    /// and compared when a post is steered into a running turn; it lowers
-    /// nothing. `None` for runs no visitor's turn led to.
+    /// ADR-134 D9: the chain this run is on started with someone else's
+    /// words: `"visitor"` (a turn acting for a visitor, another peko's post
+    /// that said so or did not say whom it acted for, or a keepalive turn
+    /// answering one) or `"http"` (the HTTP door). Recorded for the owner's
+    /// audit, compared when a post is steered into a running turn, and
+    /// marks an `Access` widening for Confirm; it lowers nothing. `None`
+    /// for runs no one else's words led to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_actor: Option<String>,
 }
@@ -221,7 +223,7 @@ mod tests {
 
     #[test]
     fn trust_is_ordered_and_only_lowers() {
-        assert!(Trust::Untrusted < Trust::Trusted && Trust::Trusted < Trust::Owner);
+        assert!(Trust::Untrusted < Trust::Owner);
         let owner = stamp(Trust::Owner, Compartment::Internal);
         assert_eq!(
             owner.clone().capped(Trust::Untrusted).trust,
@@ -241,9 +243,9 @@ mod tests {
         };
         let owner = stamp(Trust::Owner, chat.clone());
         assert!(owner.may_reach(&other) && owner.may_reach(&Compartment::Internal));
-        let trusted = stamp(Trust::Trusted, chat.clone());
-        assert!(trusted.may_reach(&chat));
-        assert!(!trusted.may_reach(&other) && !trusted.may_reach(&Compartment::Internal));
+        let guest = stamp(Trust::Untrusted, chat.clone());
+        assert!(guest.may_reach(&chat));
+        assert!(!guest.may_reach(&other) && !guest.may_reach(&Compartment::Internal));
     }
 
     #[test]
@@ -257,14 +259,21 @@ mod tests {
     #[test]
     fn serde_round_trips() {
         let stamp = stamp(
-            Trust::Trusted,
+            Trust::Untrusted,
             Compartment::Conversation {
                 channel: "dm_a".into(),
             },
         );
         let json = serde_json::to_value(&stamp).unwrap();
-        assert_eq!(json["trust"], "trusted");
+        assert_eq!(json["trust"], "untrusted");
         assert_eq!(json["compartment"]["kind"], "conversation");
-        assert_eq!(serde_json::from_value::<ActingFor>(json).unwrap(), stamp);
+        assert_eq!(
+            serde_json::from_value::<ActingFor>(json.clone()).unwrap(),
+            stamp
+        );
+        // Stamps written before `trusted` was retired read as untrusted.
+        let mut old = json;
+        old["trust"] = "trusted".into();
+        assert_eq!(serde_json::from_value::<ActingFor>(old).unwrap(), stamp);
     }
 }

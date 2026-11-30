@@ -382,8 +382,26 @@ impl PrincipalUnpackager {
             self.import_sessions(&files, &name).await?;
         }
 
-        self.import_workspace_tooling(&files, &manifest, &name, &*rule)
+        // ADR-134 D16: a peko whose owner becomes this computer's local
+        // user (a non-portable snapshot, or one whose owner was a local
+        // user elsewhere) keeps no clearances, caps or team columns.
+        let new_owner = !portable || foreign_owner.is_some();
+        let reset = self
+            .import_workspace_tooling(&files, &manifest, &name, &*rule, new_owner)
             .await?;
+        if !reset.is_empty() {
+            if let Some(audit) = &options.observability {
+                audit
+                    .audit_security_with_caller(
+                        Some(&options.caller_subject),
+                        "principal.snapshot_access_reset",
+                        Some(&manifest.did),
+                        serde_json::json!({ "reset": reset }),
+                    )
+                    .await?;
+            }
+            tracing::warn!(?reset, "ACCESS.toml: reset for a new owner (ADR-134 D16)");
+        }
         if carried_local_state && options.import_local_state {
             let effective_principal_id = config
                 .id
@@ -661,7 +679,9 @@ impl PrincipalUnpackager {
         manifest: &PrincipalManifest,
         principal_name: &str,
         rule: &super::portable::Rewrite<'_>,
-    ) -> anyhow::Result<()> {
+        new_owner: bool,
+    ) -> anyhow::Result<Vec<String>> {
+        let mut reset = Vec::new();
         let resolver = PathResolver::with_dirs(
             self.config_dir.clone(),
             self.data_dir.clone(),
@@ -678,7 +698,15 @@ impl PrincipalUnpackager {
         }
         // ADR-113: what the owner lets visitors reach travels too.
         if let Some(access) = files.get(crate::security::access::ACCESS_FILE) {
-            let text = super::portable::rewrite_access(&String::from_utf8_lossy(access), rule);
+            let mut text = super::portable::rewrite_access(&String::from_utf8_lossy(access), rule);
+            if new_owner {
+                if let Ok((cleared, items)) =
+                    crate::security::access_edit::reset_for_new_owner(&text)
+                {
+                    text = cleared;
+                    reset = items;
+                }
+            }
             let dest = workspace_root.join(crate::security::access::ACCESS_FILE);
             reject_destination_links(&workspace_root, &dest)?;
             tokio::fs::create_dir_all(&workspace_root).await?;
@@ -711,7 +739,7 @@ impl PrincipalUnpackager {
             #[cfg(not(unix))]
             let _ = manifest;
         }
-        Ok(())
+        Ok(reset)
     }
 
     /// ADR-056: restore the identity-bearing Local-tier state —

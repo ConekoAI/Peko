@@ -271,9 +271,21 @@ impl PrincipalManager {
     /// for the owner (ADR-109): `<runtime>/own_computers.json`.
     pub fn own_computers(&self) -> Arc<crate::security::computers::OwnComputers> {
         Arc::clone(self.own_computers.get_or_init(|| {
-            Arc::new(crate::security::computers::OwnComputers::new(
+            let computers = Arc::new(crate::security::computers::OwnComputers::new(
                 self.path_resolver.runtime_dir().join("own_computers.json"),
-            ))
+            ));
+            // ADR-134 `[mine]`: a peko on an approved computer of the owner's.
+            let check = Arc::downgrade(&computers);
+            crate::security::owners::set_approved_check(Box::new(move |account, runtime| {
+                check.upgrade().is_some_and(|c| {
+                    c.list(account).iter().any(|computer| {
+                        computer.runtime == runtime
+                            && computer.status
+                                == crate::security::computers::ComputerStatus::Approved
+                    })
+                })
+            }));
+            computers
         }))
     }
 
@@ -3829,7 +3841,7 @@ mod tests {
                 origin_actor: None,
                 actor: "user:hub:alice".into(),
                 name: None,
-                trust: peko_tools_core::Trust::Trusted,
+                trust: peko_tools_core::Trust::Untrusted,
                 compartment: peko_tools_core::Compartment::Internal,
                 origin: peko_tools_core::Origin::Ingress { channel: None },
                 owner_request: false,
@@ -3859,7 +3871,7 @@ mod tests {
         use peko_tools_core::{ActingFor, Compartment, Origin, Trust};
         let (_temp, manager, _adapter, id) = setup().await;
         for (trust, compartment) in [
-            (Trust::Trusted, Compartment::Internal),
+            (Trust::Untrusted, Compartment::Internal),
             (Trust::Untrusted, Compartment::Internal),
             (
                 Trust::Owner,

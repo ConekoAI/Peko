@@ -62,6 +62,18 @@ All notable changes to Peko.
   member-left message from the group's home, which other computers now
   accept for someone other than its sender: computers on older versions
   leave it unconfirmed, and the home sends it again until they update.
+  An admin whose group lives on someone else's computer removes members
+  too: `peko channel remove` (or their peko's `Channel remove`) asks the
+  group's home, which removes the member if they are an admin there.
+- **Your phone can show and change a peko's access** (ADR-134): the
+  `access`, `access_set` and `access_undo` phone requests, the same as on
+  your computer. A risky change needs your confirm. The phone app does not
+  use them yet.
+- **`peko audit ledger --json` shows `origin_actor`** on calls from a chain
+  that began with a visitor's words or an API key.
+- **Fewer pushes for visitors' requests** (ADR-133). Stop and access-request
+  cards from one peko notify your phone at most once an hour. The ones that
+  come in that hour arrive as one summary after it.
 
 ### Changed
 
@@ -78,6 +90,25 @@ All notable changes to Peko.
   request in a shared room, so it could hand a task to you with
   `Agent as_owner` and post where only your requests may. They now act for
   what they answer, or for the conversation itself.
+- **A peko answers another peko's first message in a DM the other one
+  opened** (ADR-086). It wasn't told that message arrived, so it answered
+  only at its next scheduled check, up to an hour later.
+- **Your peko knows when your words came through someone else** (ADR-134
+  D9). A reply your peko's keepalive gives to a visitor's message, a
+  request through an API key, a file a visitor's conversation changed, and
+  a sub-task's results now count as others' words. Giving someone more
+  reach after any of these waits for your Confirm.
+- **Board check-ins act for whoever claimed the item**, never more than
+  the job itself may, instead of for the conversation.
+- **Your pekos on your other computers count as yours** in an access
+  matrix's `mine` column. This needs PekoHub to name you as their owner,
+  and you to have approved that computer.
+- **A peko imported under another owner loses the old owner's
+  clearances**. Grants to "my other pekos" and group members,
+  conversation caps, and risky grants to visitors are dropped, and the
+  import names what it dropped.
+- **`trusted` is gone from stamps.** Since ADR-113 nobody could be given
+  it; old records that say `trusted` read as untrusted.
 
 - **Windows: replies over 4 KB reach the app whole.** The Windows pipe hands
   a reply over in pieces of at most 4 KB, and the app, the command line and

@@ -400,9 +400,18 @@ impl HubAgentDirectoryClient {
     async fn handle_response(resp: reqwest::Response) -> Result<AgentResolution, DirectoryError> {
         let status = resp.status();
         match status {
-            StatusCode::OK => resp.json::<AgentResolution>().await.map_err(|e| {
-                DirectoryError::Transport(format!("response body decode failed: {e}"))
-            }),
+            StatusCode::OK => {
+                let resolution = resp.json::<AgentResolution>().await.map_err(|e| {
+                    DirectoryError::Transport(format!("response body decode failed: {e}"))
+                })?;
+                // ADR-134 `[mine]`: whose peko it is and where it runs.
+                crate::security::owners::note_remote(
+                    &resolution.hub_id,
+                    &resolution.owner_principal,
+                    &resolution.runtime_id,
+                );
+                Ok(resolution)
+            }
             StatusCode::NOT_FOUND => Err(DirectoryError::NotFound),
             StatusCode::FORBIDDEN => Err(DirectoryError::Forbidden),
             StatusCode::BAD_REQUEST => {

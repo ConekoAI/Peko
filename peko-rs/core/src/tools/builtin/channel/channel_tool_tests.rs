@@ -285,7 +285,7 @@ async fn non_owner_runs_stay_in_their_conversation() {
             .unwrap();
     }
     let here = ChannelId::for_group("here");
-    let ctx = fx.guest_ctx(&here, Trust::Trusted);
+    let ctx = fx.guest_ctx(&here, Trust::Untrusted);
 
     let err = fx
         .tool

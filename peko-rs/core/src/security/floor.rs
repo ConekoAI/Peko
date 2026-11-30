@@ -804,7 +804,7 @@ mod tests {
         let mut capped = stamp(Trust::Untrusted);
         capped.owner_request = true;
         assert!(owner_task_refusal(&capped, "Agent", &task(serde_json::json!({}))).is_none());
-        let mut capped_trusted = stamp(Trust::Trusted);
+        let mut capped_trusted = stamp(Trust::Untrusted);
         capped_trusted.owner_request = true;
         assert!(
             owner_task_refusal(&capped_trusted, "Agent", &task(serde_json::json!({}))).is_none()
@@ -919,14 +919,13 @@ mod tests {
         // The floor's tools are never "unlisted": no one is asked for them.
         assert!(unlisted_tool(&low, "Bash", None, Some(&listed)).is_none());
         assert!(unlisted_tool(&low, "Plan", None, Some(&listed)).is_none());
-        // The file does not bind trusted or owner runs.
-        assert!(tool_refusal(&stamp(Trust::Trusted), "MCP", None, None).is_none());
+        // The file does not bind owner runs.
         assert!(tool_refusal(&stamp(Trust::Owner), "Fetch", None, None).is_none());
     }
 
     #[test]
     fn only_owner_runs_get_the_shell() {
-        for trust in [Trust::Untrusted, Trust::Trusted] {
+        for trust in [Trust::Untrusted] {
             let reason = tool_refusal(&stamp(trust), "Bash", None, None).expect("refused");
             assert!(reason.contains("owner"), "{reason}");
         }
@@ -1011,7 +1010,7 @@ mod tests {
             data.join("pekos/other/local/sessions/s.jsonl"),
             t.mine.join("local/sessions/s.jsonl"),
         ];
-        for trust in [Trust::Untrusted, Trust::Trusted] {
+        for trust in [Trust::Untrusted] {
             for path in &state {
                 for write in [false, true] {
                     assert!(
@@ -1033,7 +1032,7 @@ mod tests {
         }
         assert_eq!(
             check_path(
-                &stamp(Trust::Trusted),
+                &stamp(Trust::Owner),
                 Some(&t.mine),
                 &t.mine.join("notes.md"),
                 false,
@@ -1042,9 +1041,9 @@ mod tests {
             PathDecision::Allow
         );
         assert_eq!(
-            check_path(&stamp(Trust::Trusted), Some(&t.mine), &project, false, None),
+            check_path(&stamp(Trust::Owner), Some(&t.mine), &project, false, None),
             PathDecision::Allow,
-            "a trusted run still reads the owner's projects"
+            "the owner still reads their projects"
         );
     }
 
@@ -1054,7 +1053,7 @@ mod tests {
         let home = t.mine.parent().unwrap().parent().unwrap().to_path_buf();
         let dir = tempfile::tempdir().unwrap();
         let data = resolve(&dir.path().join("Application Support/peko"));
-        let trusted = stamp(Trust::Trusted);
+        let trusted = stamp(Trust::Untrusted);
         // The filesystem root holding the state: `/`, or on Windows the
         // drive (`/` there is the current drive's root, maybe another one).
         let fs_root = home.ancestors().last().unwrap().to_path_buf();
@@ -1077,7 +1076,7 @@ mod tests {
 
     #[test]
     fn only_owner_runs_get_plans() {
-        for trust in [Trust::Untrusted, Trust::Trusted] {
+        for trust in [Trust::Untrusted] {
             let reason = tool_refusal(&stamp(trust), "Plan", None, None).expect("refused");
             assert!(reason.contains(trust.as_str()), "{reason}");
         }
@@ -1092,7 +1091,7 @@ mod tests {
         let ledger = dir.path().join("data/pekos/mine/local/ledger");
         std::fs::create_dir_all(&ledger).unwrap();
         let file = ledger.join("ledger-2026-10-14.jsonl");
-        for trust in [Trust::Owner, Trust::Trusted, Trust::Untrusted] {
+        for trust in [Trust::Owner, Trust::Untrusted] {
             let decision = check_path(&stamp(trust), None, &file, true, None);
             assert!(
                 matches!(decision, PathDecision::Deny(ref reason) if reason.contains("tool ledger")),
@@ -1223,7 +1222,7 @@ mod tests {
     fn protected_writes_become_proposals_below_owner() {
         let t = tree();
         let memory = t.mine.join("kb/MEMORY.md");
-        for trust in [Trust::Untrusted, Trust::Trusted] {
+        for trust in [Trust::Untrusted] {
             assert_eq!(
                 check_path(&stamp(trust), Some(&t.mine), &memory, true, None),
                 PathDecision::Propose {
@@ -1237,7 +1236,7 @@ mod tests {
         );
         assert_eq!(
             check_path(
-                &stamp(Trust::Trusted),
+                &stamp(Trust::Untrusted),
                 Some(&t.mine),
                 &t.mine.join("hooks/x/hook.toml"),
                 true,
@@ -1266,7 +1265,7 @@ mod tests {
         let t = tree();
         for file in ["seed/origin.seed.toml", "seed/origin.toml", "seed/other.md"] {
             let path = t.mine.join(file);
-            for trust in [Trust::Owner, Trust::Trusted, Trust::Untrusted] {
+            for trust in [Trust::Owner, Trust::Untrusted] {
                 assert!(
                     matches!(
                         check_path(&stamp(trust), Some(&t.mine), &path, true, None),
@@ -1295,7 +1294,13 @@ mod tests {
             PathDecision::Allow
         );
         assert!(matches!(
-            check_path(&stamp(Trust::Trusted), Some(&t.mine), &target, false, None),
+            check_path(
+                &stamp(Trust::Untrusted),
+                Some(&t.mine),
+                &target,
+                false,
+                None
+            ),
             PathDecision::Deny(_)
         ));
     }

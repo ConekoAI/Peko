@@ -1154,7 +1154,7 @@ mod tests {
             job_id: MEMORY_JOB_ID.into(),
         };
         assert!(is_memory_run(&stamp) && is_screened(&stamp));
-        let guest = stamp.clone().capped(peko_tools_core::Trust::Trusted);
+        let guest = stamp.clone().capped(peko_tools_core::Trust::Untrusted);
         assert!(!is_scheduled_owner(&guest) && !is_memory_run(&guest));
         // The genesis turn reads no one's conversation: not screened.
         stamp.origin = Origin::Cron {

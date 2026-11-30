@@ -1010,7 +1010,7 @@ mod tests {
         trunk.origin_session = None;
         assert!(check_non_owner_job(&trunk, &[]).is_err(), "no trunk target");
 
-        let fast = stamped_job("fast", Trust::Trusted, 60_000);
+        let fast = stamped_job("fast", Trust::Untrusted, 60_000);
         assert!(check_non_owner_job(&fast, &[]).is_err(), "too frequent");
 
         let existing: Vec<_> = (0..NON_OWNER_MAX_JOBS)

@@ -229,6 +229,9 @@ pub fn row(call: &Call, path_of: &dyn Fn(&str) -> Option<String>) -> Value {
     if let Some(stamp) = start.map(|s| &s["acting_for"]) {
         object.insert("actor".into(), stamp["actor"].clone());
         object.insert("trust".into(), stamp["trust"].clone());
+        if let Some(origin) = stamp.get("origin_actor").filter(|o| !o.is_null()) {
+            object.insert("origin_actor".into(), origin.clone());
+        }
     }
     if let Some(parent) = start.map(|s| &s["parent"]).filter(|p| !p.is_null()) {
         object.insert("parent".into(), parent.clone());
@@ -622,7 +625,7 @@ mod tests {
             &ledger,
             "c1",
             "Bash",
-            &stamp(Trust::Trusted, mine.clone()),
+            &stamp(Trust::Untrusted, mine.clone()),
             Outcome::Ok,
         )
         .await;

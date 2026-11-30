@@ -40,12 +40,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use peko_channel::{
-    ChannelId, ChannelMembership, ChannelPort, Checkpoint, CreateOpts, PostMsg, Result,
+    ChannelId, ChannelMembership, ChannelPort, Checkpoint, CreateOpts, MemberRemoval, PostMsg,
+    Result,
 };
 use peko_protocol::channel::ChannelEvent;
 use peko_subject::{ActorRef, PrincipalId};
 use tokio::sync::RwLock;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 /// Type alias re-exported so the trait impl below reads naturally.
@@ -1122,6 +1123,127 @@ impl TunnelChannelPort {
     /// Whether `runtime_id` is this copy's record of a group's home
     /// (ADR-092 D1): the one runtime whose word removes a member (ADR-133
     /// D11).
+    /// ADR-133 D11, at the home: remove `member` for `by` and tell every
+    /// copy, sending the `MemberLeft` as `source`, which copies take only
+    /// from someone this home hosts.
+    async fn remove_here(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        member: &ActorRef,
+        source: &ActorRef,
+    ) -> Result<MemberRemoval> {
+        let ctx = self.ctx.read().await.clone();
+        // The removed member's own runtimes hear of it too, so they stop
+        // taking the group's posts; read their routes before they go.
+        let leaving = self.local.actor_info(member).await;
+        let mut routes = Vec::new();
+        for remote in self.local.list_remote_members(channel).await? {
+            let subject = remote
+                .principal_id
+                .parse::<ActorRef>()
+                .unwrap_or_else(|_| ActorRef::Principal(remote.principal_id.clone().into()));
+            let actor = self.local.actor_info(&subject).await;
+            if actor.kind == leaving.kind && actor.identity_key == leaving.identity_key {
+                routes.push(remote.runtime_id);
+            }
+        }
+        let address = self.local.remove_group_member(channel, by, member).await?;
+        let Some(ctx) = ctx else {
+            return Ok(MemberRemoval::Removed(address));
+        };
+        let event = ChannelEvent::MemberLeft {
+            channel: channel.clone(),
+            member: member.canonical_address(),
+            at: chrono::Utc::now().to_rfc3339(),
+        };
+        let source = source.clone();
+        let mut failures = Vec::new();
+        if let Err(e) = self.fanout_event(channel, &event, &source).await {
+            failures.push(e);
+        }
+        let staying: HashSet<String> = self
+            .local
+            .list_remote_members(channel)
+            .await?
+            .into_iter()
+            .map(|m| m.runtime_id)
+            .collect();
+        routes.sort();
+        routes.dedup();
+        for runtime in routes.iter().filter(|r| !staying.contains(*r)) {
+            let item = OutboxItem::Event {
+                channel: channel.clone(),
+                event: event.clone(),
+                source: source.to_string(),
+            };
+            if let Err(e) = self.send_queued(&ctx, runtime, item).await {
+                failures.push(e);
+            }
+        }
+        if matches!(member, ActorRef::User(_)) {
+            self.report_group_roster_at_home(&ctx, channel).await;
+        }
+        if !failures.is_empty() {
+            warn!(
+                %channel,
+                "removed {address}, but telling some members failed (they are sent again): {}",
+                failures.join("; ")
+            );
+        }
+        Ok(MemberRemoval::Removed(address))
+    }
+
+    /// ADR-133 D11: a `MemberLeft` about someone else from a member on
+    /// another computer (`by`) asks this home to remove them. It is
+    /// applied only if `by` is the group's owner or an admin here, and
+    /// confirmed either way, so a refused one is not sent again.
+    pub(crate) async fn removal_asked(
+        &self,
+        request_id: &str,
+        source_runtime_id: &str,
+        channel: &ChannelId,
+        by: &ActorRef,
+        member: &ActorRef,
+    ) {
+        if !self.already_applied(request_id).await {
+            // An admin elsewhere is not hosted here: the home tells the
+            // copies as the group's owner.
+            let owner = match self.local.group_owner(channel).await {
+                Ok(owner) => self
+                    .local
+                    .resolve_actor(&owner)
+                    .await
+                    .ok()
+                    .filter(|o| o.kind == "principal")
+                    .and_then(|o| o.local_id)
+                    .map(|id| ActorRef::from(&PrincipalId(id))),
+                Err(_) => None,
+            };
+            let source = owner.unwrap_or_else(|| by.clone());
+            match self.remove_here(channel, by, member, &source).await {
+                Ok(removed) => info!(
+                    %channel,
+                    by = %by,
+                    "removed {} at an admin's request",
+                    removed.address()
+                ),
+                Err(e) => warn!(%channel, by = %by, "refused a removal request: {e}"),
+            }
+            self.mark_applied(request_id).await;
+        }
+        self.send_receipt(source_runtime_id, channel, vec![request_id.to_string()])
+            .await;
+    }
+
+    /// Whether this runtime is `channel`'s home.
+    pub async fn is_home_here(&self, channel: &ChannelId) -> bool {
+        let Some(ctx) = self.ctx.read().await.clone() else {
+            return false;
+        };
+        self.is_group_home(channel, &ctx.caller_runtime_id).await
+    }
+
     pub async fn is_group_home(&self, channel: &ChannelId, runtime_id: &str) -> bool {
         matches!(
             self.local.group_home(channel).await,
@@ -1708,78 +1830,38 @@ impl ChannelPort for TunnelChannelPort {
     async fn remove_member(
         &self,
         channel: &ChannelId,
-        by: &PrincipalId,
+        by: &ActorRef,
         member: &ActorRef,
-    ) -> Result<String> {
+    ) -> Result<MemberRemoval> {
         // ADR-133 D11: the roster is the home's (ADR-092 D1), so a member
-        // is removed there, and the home tells every copy.
+        // is removed there, and the home tells every copy. An admin on
+        // another computer asks the home with the same `MemberLeft`; the
+        // home checks they are one.
         let ctx = self.ctx.read().await.clone();
         if let (Some(ctx), Some(home)) = (ctx.as_ref(), self.local.group_home(channel).await?) {
             if home.runtime != ctx.caller_runtime_id {
-                return Err(peko_channel::ChannelError::Adapter(format!(
-                    "Members are removed at the group's home runtime ({}); ask its owner",
-                    home.runtime
-                )));
+                // The home keeps the roster and decides; this copy may not
+                // know every member's keys.
+                let address = self.local.actor_info(member).await.address;
+                let item = OutboxItem::Event {
+                    channel: channel.clone(),
+                    event: ChannelEvent::MemberLeft {
+                        channel: channel.clone(),
+                        member: member.canonical_address(),
+                        at: chrono::Utc::now().to_rfc3339(),
+                    },
+                    source: by.to_string(),
+                };
+                self.send_queued(ctx, &home.runtime, item)
+                    .await
+                    .map_err(peko_channel::ChannelError::Adapter)?;
+                return Ok(MemberRemoval::Asked {
+                    address,
+                    home: home.runtime,
+                });
             }
         }
-        // The removed member's own runtimes hear of it too, so they stop
-        // taking the group's posts; read their routes before they go.
-        let leaving = self.local.actor_info(member).await;
-        let mut routes = Vec::new();
-        for remote in self.local.list_remote_members(channel).await? {
-            let subject = remote
-                .principal_id
-                .parse::<ActorRef>()
-                .unwrap_or_else(|_| ActorRef::Principal(remote.principal_id.clone().into()));
-            let actor = self.local.actor_info(&subject).await;
-            if actor.kind == leaving.kind && actor.identity_key == leaving.identity_key {
-                routes.push(remote.runtime_id);
-            }
-        }
-        let address = self.local.remove_member(channel, by, member).await?;
-        let Some(ctx) = ctx else {
-            return Ok(address);
-        };
-        let event = ChannelEvent::MemberLeft {
-            channel: channel.clone(),
-            member: member.canonical_address(),
-            at: chrono::Utc::now().to_rfc3339(),
-        };
-        let source = ActorRef::from(by);
-        let mut failures = Vec::new();
-        if let Err(e) = self.fanout_event(channel, &event, &source).await {
-            failures.push(e);
-        }
-        let staying: HashSet<String> = self
-            .local
-            .list_remote_members(channel)
-            .await?
-            .into_iter()
-            .map(|m| m.runtime_id)
-            .collect();
-        routes.sort();
-        routes.dedup();
-        for runtime in routes.iter().filter(|r| !staying.contains(*r)) {
-            let item = OutboxItem::Event {
-                channel: channel.clone(),
-                event: event.clone(),
-                source: source.to_string(),
-            };
-            if let Err(e) = self.send_queued(&ctx, runtime, item).await {
-                failures.push(e);
-            }
-        }
-        if matches!(member, ActorRef::User(_)) {
-            self.report_group_roster_at_home(&ctx, channel).await;
-        }
-        if !failures.is_empty() {
-            warn!(
-                %channel,
-                "removed {address}, but telling some members failed (they are sent again): {}",
-                failures.join("; ")
-            );
-        }
-        Ok(address)
+        self.remove_here(channel, by, member, by).await
     }
 
     async fn register_group(
@@ -2622,6 +2704,38 @@ mod tests {
         )
         .await
         .unwrap();
+        // More pekos on other computers, for group tests.
+        for (seed, hub) in [(11u8, "admin-hub"), (12, "other-hub"), (13, "target-hub")] {
+            let did = crate::tunnel::verifying_key_to_did_key(
+                &SigningKey::from_bytes(&[seed; 32]).verifying_key(),
+            );
+            directory.register_hub_id(
+                hub,
+                crate::tunnel::hub_directory::AgentResolution {
+                    host_statement: None,
+                    name: None,
+                    hub_id: hub.into(),
+                    local_id: format!("prin_{hub}"),
+                    identity_key: format!("{hub}-key"),
+                    runtime_id: format!("did:key:z{hub}"),
+                    instance_id: format!("{hub}-instance"),
+                    agent_did: did.clone(),
+                    owner_principal: ActorRef::Public,
+                    owner_handle: None,
+                    exposure: crate::tunnel::hub_directory::ResolvedExposure::Public,
+                },
+            );
+            port.register_actor(
+                &ActorRef::Principal(format!("hub:{hub}").into()),
+                Some(hub),
+                Some(&did),
+                Some(&format!("{hub}-key")),
+                Some(hub),
+                peko_channel::Registration::Public,
+            )
+            .await
+            .unwrap();
+        }
         let signing_key = Arc::new(SigningKey::from_bytes(&[7u8; 32]));
         let keys = vec![
             (
@@ -3517,7 +3631,9 @@ mod tests {
         assert!(port.is_group_home(&channel, "did:key:zRuntimeA").await);
         assert!(!port.is_group_home(&channel, &remote_runtime).await);
 
-        port.remove_member(&channel, &alice, &remote).await.unwrap();
+        port.remove_member(&channel, &ActorRef::from(&alice), &remote)
+            .await
+            .unwrap();
         match rx.recv().await.unwrap() {
             crate::tunnel::TunnelMessage::TunnelChannelEvent {
                 event: ChannelEvent::MemberLeft { member, .. },
@@ -3537,6 +3653,129 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    /// ADR-133 D11: an admin on another computer asks the home, which
+    /// removes the member only for an admin, and confirms either way.
+    #[tokio::test]
+    async fn the_home_removes_a_member_when_a_remote_admin_asks() {
+        let temp = TempDir::new().unwrap();
+        let port =
+            TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
+                runtime_dir: temp.path().into(),
+                shared_dir: None,
+            })));
+        let (ctx, mut rx) = build_test_ctx(&port, "did:key:zRuntimeA").await;
+        port.set_ctx(ctx).await;
+        let alice = PrincipalId("prin_alice".into());
+        let channel = port
+            .create(&alice, CreateOpts::runtime("team"))
+            .await
+            .unwrap();
+        let admin: ActorRef = "principal:hub:admin-hub".parse().unwrap();
+        let other: ActorRef = "principal:hub:other-hub".parse().unwrap();
+        let target: ActorRef = "principal:hub:target-hub".parse().unwrap();
+        for member in [&admin, &other, &target] {
+            port.invite(&channel, &alice, member).await.unwrap();
+        }
+        port.set_group_admin(&channel, &alice, &admin, true)
+            .await
+            .unwrap();
+        while rx.try_recv().is_ok() {}
+        assert!(port.is_home_here(&channel).await);
+        let present = |port: &TunnelChannelPort| {
+            let port = port.local.clone();
+            let channel = channel.clone();
+            async move {
+                port.list_members(&channel)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.to_string().contains("target-hub"))
+            }
+        };
+
+        // Someone who is not an admin is refused.
+        port.removal_asked("req_other", "did:key:zOther", &channel, &other, &target)
+            .await;
+        assert!(present(&port).await);
+        assert!(port.already_applied("req_other").await);
+
+        port.removal_asked("req_admin", "did:key:zAdmin", &channel, &admin, &target)
+            .await;
+        assert!(!present(&port).await);
+        // Copies take it only from someone the home hosts: it goes out as
+        // the group's owner peko, signed by it.
+        let mut signed = false;
+        while let Ok(message) = rx.try_recv() {
+            if let crate::tunnel::TunnelMessage::TunnelChannelEvent {
+                event: ChannelEvent::MemberLeft { .. },
+                author_signature,
+                ..
+            } = message
+            {
+                signed |= !author_signature.is_empty();
+            }
+        }
+        assert!(signed, "the home's MemberLeft is signed by the owner peko");
+    }
+
+    /// ADR-133 D11: on a copy whose home is elsewhere, a removal is sent
+    /// to the home as a `MemberLeft` naming the member, from the remover.
+    #[tokio::test]
+    async fn a_copy_asks_the_home_to_remove_a_member() {
+        let temp = TempDir::new().unwrap();
+        let port =
+            TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
+                runtime_dir: temp.path().into(),
+                shared_dir: None,
+            })));
+        let (ctx, mut rx) = build_test_ctx(&port, "did:key:zRuntimeA").await;
+        port.set_ctx(ctx).await;
+        let alice = PrincipalId("prin_alice".into());
+        let channel = port
+            .create(&alice, CreateOpts::runtime("team"))
+            .await
+            .unwrap();
+        let target: ActorRef = "principal:hub:target-hub".parse().unwrap();
+        port.invite(&channel, &alice, &target).await.unwrap();
+        while rx.try_recv().is_ok() {}
+        port.local
+            .set_group_home(
+                &channel,
+                peko_channel::GroupHome {
+                    runtime: "did:key:zHome".into(),
+                    owner: None,
+                },
+            )
+            .await
+            .unwrap();
+        let removal = port
+            .remove_member(&channel, &ActorRef::from(&alice), &target)
+            .await
+            .unwrap();
+        assert!(
+            matches!(&removal, MemberRemoval::Asked { home, .. } if home == "did:key:zHome"),
+            "{removal:?}"
+        );
+        match rx.recv().await.unwrap() {
+            crate::tunnel::TunnelMessage::TunnelChannelEvent {
+                event: ChannelEvent::MemberLeft { member, .. },
+                recipient_runtime_id,
+                ..
+            } => {
+                assert_eq!(member, "principal:hub:target-hub");
+                assert_eq!(recipient_runtime_id, "did:key:zHome");
+            }
+            other => panic!("Expected the request, got {other:?}"),
+        }
+        // Nothing changes here until the home says so.
+        assert!(port
+            .local
+            .list_members(&channel)
+            .await
+            .unwrap()
+            .contains(&target));
     }
 
     async fn registered_outbound_invite(dm: bool) {

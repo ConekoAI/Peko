@@ -891,7 +891,7 @@ fn turn_origin() -> Option<String> {
 /// ADR-134 D9: a peko's post that does not say it was written acting for
 /// its owner started from a visitor (a missing value counts as one).
 /// People's posts bring nothing: their turn acts for them.
-fn post_origin(event: &ChannelEvent) -> Option<String> {
+pub(crate) fn post_origin(event: &ChannelEvent) -> Option<String> {
     let ChannelEvent::Posted {
         author, acted_for, ..
     } = event

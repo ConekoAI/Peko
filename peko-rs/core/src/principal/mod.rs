@@ -21,6 +21,7 @@ pub mod agent_prompt;
 pub mod agent_runner;
 pub(crate) mod attachments;
 pub(crate) mod board_prompt;
+pub(crate) mod board_stamps;
 pub mod catalog;
 pub(crate) mod channel_digest;
 pub(crate) mod child_turns;

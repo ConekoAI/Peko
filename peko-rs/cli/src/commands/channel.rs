@@ -160,12 +160,15 @@ pub enum ChannelCommands {
         json: bool,
     },
 
-    /// Take someone out of a group whose owner is one of your pekos.
+    /// Take someone out of a group you own (through one of your pekos) or
+    /// are an admin of.
     ///
-    /// Their copy keeps what it already had and gets nothing new. It does
-    /// not stop them talking to your peko elsewhere (see `peko block`).
+    /// When the group's home is another computer, it is asked, and it
+    /// removes them if you are an admin there. Their copy keeps what it
+    /// already had and gets nothing new. It does not stop them talking to
+    /// your peko elsewhere (see `peko access`).
     Remove {
-        /// The group's channel id (its home is this computer).
+        /// The group's channel id.
         channel: String,
         /// The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`.
         member: String,
@@ -1185,7 +1188,10 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
             })
             .await?;
             let ResponsePacket::ChannelMemberLeft {
-                channel, member, ..
+                channel,
+                member,
+                asked_home,
+                ..
             } = resp
             else {
                 anyhow::bail!("unexpected reply: {resp:?}");
@@ -1193,7 +1199,16 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
             if json {
                 println!(
                     "{}",
-                    serde_json::json!({ "channel": channel, "removed": member.to_string() })
+                    serde_json::json!({
+                        "channel": channel,
+                        "removed": member.to_string(),
+                        "asked_home": asked_home,
+                    })
+                );
+            } else if asked_home {
+                println!(
+                    "Asked {channel}'s home to remove {member}. It does if you are an admin \
+                     there; the member list changes when it does."
                 );
             } else {
                 println!("Removed {member} from {channel}.");

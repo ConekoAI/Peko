@@ -3002,6 +3002,25 @@ impl TunnelDispatcher {
             ) && port
                 .is_group_home(&channel_id_typed, &source_runtime_id)
                 .await;
+            // An admin on another computer asks this home to remove someone.
+            if !speaks_for_itself
+                && !removed_by_home
+                && matches!(
+                    event,
+                    peko_protocol::channel::ChannelEvent::MemberLeft { .. }
+                )
+                && port.is_home_here(&channel_id_typed).await
+            {
+                port.removal_asked(
+                    &request_id,
+                    &source_runtime_id,
+                    &channel_id_typed,
+                    &source_subject,
+                    &author_actor.subject(),
+                )
+                .await;
+                return Ok(());
+            }
             if !speaks_for_itself && !removed_by_home {
                 warn!(
                     request_id,

@@ -1454,9 +1454,11 @@ pub enum RequestPacket {
         id: Option<String>,
     },
 
-    /// Take `member` out of a group (ADR-133 D11), at its home and as its
-    /// owner peko. Only that peko's owner; the group's owner is never
-    /// removed. Answered with `ChannelMemberLeft`.
+    /// Take `member` out of a group (ADR-133 D11). As the group's owner
+    /// peko when the caller owns it, else as the caller, who must be an
+    /// admin at the group's home (which another computer asks). The
+    /// group's owner is never removed. Answered with `ChannelMemberLeft`
+    /// (`asked_home` when the home was asked).
     #[serde(rename = "channel_remove")]
     ChannelRemove {
         request_id: u64,
@@ -2423,6 +2425,10 @@ pub enum ResponsePacket {
         request_id: u64,
         channel: peko_protocol::channel::ChannelId,
         member: peko_subject::ActorRef,
+        /// The group's home is on another computer and was asked to
+        /// remove `member` (ADR-133 D11); the roster changes when it does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        asked_home: bool,
     },
 
     /// Shared-tier pin acknowledged. `shared_path` is the absolute

@@ -839,10 +839,11 @@ impl ChannelSendTool {
                 ),
             "Thread replies using the conversation channel ID, not an actor address"
         );
-        anyhow::ensure!(
-            label.is_none() || channel_id.kind() == ProtoChannelKind::User,
-            "Labels are only supported for user/visitor notes"
-        );
+        // A label titles a note to a person; elsewhere it has no place to
+        // go, so it is dropped rather than failing the send (seen live: a
+        // peko's labelled note to another peko failed, and its reply then
+        // misdescribed what happened).
+        let label = label.filter(|_| channel_id.kind() == ProtoChannelKind::User);
         let options = parse_options(&params)?;
         anyhow::ensure!(
             options.is_empty() || channel_id.kind() != ProtoChannelKind::User,

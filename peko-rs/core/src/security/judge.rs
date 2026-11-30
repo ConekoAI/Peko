@@ -321,7 +321,7 @@ mod tests {
         assert!(!needs_review(&ActingFor::runtime(), "Write", &params));
         assert!(!needs_review(&stamp(Trust::Untrusted), "Task", &params));
         assert!(needs_review(&stamp(Trust::Untrusted), "Read", &params));
-        assert!(needs_review(&stamp(Trust::Trusted), "Bash", &params));
+        assert!(needs_review(&stamp(Trust::Untrusted), "Bash", &params));
         let own = serde_json::json!({"to": "dm_a", "text": "hi"});
         assert!(!needs_review(&stamp(Trust::Untrusted), "ChannelSend", &own));
         let other = serde_json::json!({"to": "dm_b", "text": "hi"});
