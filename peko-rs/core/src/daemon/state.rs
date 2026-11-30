@@ -1196,6 +1196,20 @@ impl AppState {
         })
     }
 
+    /// ADR-134 `[mine]`: learn again who owns the pekos on PekoHub this
+    /// computer knows, in the background (when the tunnel connects, and
+    /// hourly).
+    pub fn refresh_remote_owners(&self) -> tokio::task::JoinHandle<()> {
+        let port = Arc::clone(&self.tunnel_channel_port);
+        let manager = Arc::clone(&self.principal_manager);
+        tokio::spawn(async move {
+            // The approval check and the kept table come with it.
+            let _ = manager.own_computers();
+            let n = port.refresh_remote_owners().await;
+            tracing::debug!("{n} pekos on other computers looked up");
+        })
+    }
+
     // Sprint 9 Commit 4: `principal_service()` getter retired along
     // with `StatelessAgentService`. The chat-gateway adapter framework
     // (its only caller) was deleted in Commit 3; ingress now flows
@@ -1760,6 +1774,7 @@ impl AppState {
         // `runtime_id` propagates without rebuilding every
         // `TunnelChannelPort`).
         self.tunnel_channel_port.set_ctx(ctx).await;
+        drop(self.refresh_remote_owners());
         Ok(())
     }
 

@@ -102,7 +102,11 @@ All notable changes to Peko.
   the job itself may, instead of for the conversation.
 - **Your pekos on your other computers count as yours** in an access
   matrix's `mine` column. This needs PekoHub to name you as their owner,
-  and you to have approved that computer.
+  and that computer to be on your device list. Each computer looks up the
+  pekos it shares conversations with when it connects and every hour, and
+  keeps what it learned across restarts. `peko access <peko> --actor <who>`
+  now shows the column that applies, including `mine`; before, it always
+  showed the visitors' column for your own pekos.
 - **A peko imported under another owner loses the old owner's
   clearances**. Grants to "my other pekos" and group members,
   conversation caps, and risky grants to visitors are dropped, and the

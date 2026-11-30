@@ -4,6 +4,7 @@
 //! pekos".
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
 use peko_subject::ActorRef;
@@ -33,7 +34,7 @@ pub fn owner_of(principal: &str) -> Option<String> {
 }
 
 /// A peko on another computer, as the directory last described it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Remote {
     owner: String,
     runtime: String,
@@ -42,6 +43,55 @@ struct Remote {
 fn remotes() -> &'static RwLock<HashMap<String, Remote>> {
     static REMOTES: OnceLock<RwLock<HashMap<String, Remote>>> = OnceLock::new();
     REMOTES.get_or_init(Default::default)
+}
+
+/// Where the remote table is kept between starts (`<runtime>/remote_owners.json`).
+fn remote_store() -> &'static OnceLock<PathBuf> {
+    static STORE: OnceLock<PathBuf> = OnceLock::new();
+    &STORE
+}
+
+/// Keep the remote table at `path`, and load what it holds: after a
+/// restart, the owner's pekos on other computers count as theirs before
+/// the directory is asked again. Entries the directory has given since
+/// start win over the file's.
+pub fn set_remote_store(path: PathBuf) {
+    if remote_store().set(path.clone()).is_err() {
+        return;
+    }
+    merge_saved(&mut remotes().write().expect("remotes"), read_saved(&path));
+}
+
+fn read_saved(path: &std::path::Path) -> HashMap<String, Remote> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&text).unwrap_or_else(|_| {
+        tracing::warn!(path = %path.display(), "remote owners file unreadable; starting empty");
+        HashMap::new()
+    })
+}
+
+fn merge_saved(table: &mut HashMap<String, Remote>, saved: HashMap<String, Remote>) {
+    for (hub_id, remote) in saved {
+        table.entry(hub_id).or_insert(remote);
+    }
+}
+
+fn write_saved(path: &std::path::Path, table: &HashMap<String, Remote>) {
+    let Ok(text) = serde_json::to_string_pretty(table) else {
+        return;
+    };
+    let tmp = path.with_extension("json.tmp");
+    if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+        tracing::warn!(path = %path.display(), "could not keep remote owners: {e}");
+    }
+}
+
+fn save_remotes(table: &HashMap<String, Remote>) {
+    if let Some(path) = remote_store().get() {
+        write_saved(path, table);
+    }
 }
 
 /// Whether `runtime` is an approved computer of `account` (ADR-109).
@@ -61,13 +111,15 @@ pub fn set_approved_check(check: Box<ApprovedCheck>) {
 /// Record what the directory said of the peko `hub_id`: who owns it, and
 /// the runtime its online copy is linked to.
 pub fn note_remote(hub_id: &str, owner: &ActorRef, runtime: &str) {
-    remotes().write().expect("remotes").insert(
-        hub_id.to_string(),
-        Remote {
-            owner: owner.canonical_address(),
-            runtime: runtime.to_string(),
-        },
-    );
+    let remote = Remote {
+        owner: owner.canonical_address(),
+        runtime: runtime.to_string(),
+    };
+    let mut table = remotes().write().expect("remotes");
+    if table.get(hub_id) != Some(&remote) {
+        table.insert(hub_id.to_string(), remote);
+        save_remotes(&table);
+    }
 }
 
 /// Whether `actor` is another peko of `me`'s owner: hosted here, or on
@@ -107,6 +159,32 @@ pub fn is_mine(me: &str, actor: &str, same_actor: &dyn Fn(&str, &str) -> bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The remote table survives a restart; what the directory said since
+    /// start wins over the file.
+    #[test]
+    fn the_remote_table_is_kept_between_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("remote_owners.json");
+        let remote = |owner: &str, runtime: &str| Remote {
+            owner: owner.into(),
+            runtime: runtime.into(),
+        };
+        let mut before = HashMap::new();
+        before.insert("ada".to_string(), remote("user:hub:me", "did:key:zLaptop"));
+        before.insert("bo".to_string(), remote("user:hub:me", "did:key:zOld"));
+        write_saved(&path, &before);
+
+        let mut table = HashMap::new();
+        table.insert("bo".to_string(), remote("user:hub:me", "did:key:zNew"));
+        merge_saved(&mut table, read_saved(&path));
+        assert_eq!(table["ada"].runtime, "did:key:zLaptop");
+        assert_eq!(table["bo"].runtime, "did:key:zNew", "a fresh answer wins");
+
+        std::fs::write(&path, "not json").unwrap();
+        assert!(read_saved(&path).is_empty());
+        assert!(read_saved(&dir.path().join("missing.json")).is_empty());
+    }
 
     #[test]
     fn mine_is_the_same_owners_other_pekos() {

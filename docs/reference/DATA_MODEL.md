@@ -359,6 +359,12 @@ registered to, while the computer is on their device list; the answer is
     claimed or updated each board item, `{"<channel>/<item>": ActingFor}`,
     the newest 500. A check-in on the item acts for it, capped at the
     check-in job's own stamp (ADR-134 D2 rule 4).
+  - `<runtime>/remote_owners.json`: what the directory last said of each
+    peko on PekoHub this computer knows, `{"<hub id>": {owner, runtime}}`.
+    Refreshed when the tunnel connects and hourly, and on every directory
+    answer. A peko there counts as `[mine]` when its owner is this peko's
+    owner and its runtime is a computer on the owner's device list
+    (ADR-111). `access_shown` for one actor carries `mine`.
   - Importing a snapshot under another owner drops `[mine]`, `[members]`,
     `[conversation]`, every `clearance`, and the risk-table cells of the
     visitors, actor and contact columns (ADR-134 D16), and audits the list

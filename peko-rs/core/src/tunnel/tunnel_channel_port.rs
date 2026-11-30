@@ -1236,6 +1236,44 @@ impl TunnelChannelPort {
             .await;
     }
 
+    /// ADR-134 `[mine]`: ask the directory about every peko on PekoHub this
+    /// computer knows, so the owner's pekos on their other computers are
+    /// known as theirs (the directory records each answer, `owners::note_remote`).
+    /// Run when the tunnel connects and hourly. Returns how many answered.
+    pub async fn refresh_remote_owners(&self) -> usize {
+        let Some(ctx) = self.ctx.read().await.clone() else {
+            return 0;
+        };
+        let Ok(actors) = self.local.known_actors().await else {
+            return 0;
+        };
+        let mut answered = 0;
+        for actor in actors.into_iter().filter(|a| a.kind == "principal") {
+            let Some(hub_id) = actor.hub_id else {
+                continue;
+            };
+            // A peko hosted here is known without asking.
+            if actor
+                .local_id
+                .as_deref()
+                .is_some_and(|id| crate::security::owners::owner_of(id).is_some())
+            {
+                continue;
+            }
+            // Signed as this computer: PekoHub answers for its account,
+            // so the owner's private pekos resolve too.
+            if ctx
+                .directory
+                .resolve_by_hub_id_for_user(&hub_id, None)
+                .await
+                .is_ok()
+            {
+                answered += 1;
+            }
+        }
+        answered
+    }
+
     /// Whether this runtime is `channel`'s home.
     pub async fn is_home_here(&self, channel: &ChannelId) -> bool {
         let Some(ctx) = self.ctx.read().await.clone() else {
@@ -3653,6 +3691,27 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    /// ADR-134 `[mine]`: the refresh asks the directory about every peko
+    /// on PekoHub this computer knows, and none without the tunnel.
+    #[tokio::test]
+    async fn the_owner_refresh_asks_about_every_known_remote_peko() {
+        let temp = TempDir::new().unwrap();
+        let port =
+            TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
+                runtime_dir: temp.path().into(),
+                shared_dir: None,
+            })));
+        assert_eq!(
+            port.refresh_remote_owners().await,
+            0,
+            "no tunnel, no lookups"
+        );
+        let (ctx, _rx) = build_test_ctx(&port, "did:key:zRuntimeA").await;
+        port.set_ctx(ctx).await;
+        // remote-hub, admin-hub, other-hub, target-hub.
+        assert_eq!(port.refresh_remote_owners().await, 4);
     }
 
     /// ADR-133 D11: an admin on another computer asks the home, which

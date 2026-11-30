@@ -239,6 +239,7 @@ impl AccessTool {
                 &self.port,
                 &self.sessions,
                 &access,
+                ctx.principal_id.as_deref(),
                 actor,
                 stamp.compartment.channel(),
             ));
@@ -248,6 +249,7 @@ impl AccessTool {
                 &self.port,
                 &self.sessions,
                 &access,
+                ctx.principal_id.as_deref(),
                 &stamp.actor,
                 stamp.compartment.channel(),
             ));
@@ -484,6 +486,7 @@ pub fn column_view(
     port: &Arc<dyn ChannelPort>,
     sessions: &std::path::Path,
     access: &Access,
+    me: Option<&str>,
     actor: &str,
     conversation: Option<&str>,
 ) -> Value {
@@ -492,12 +495,16 @@ pub fn column_view(
         _ => a == b,
     };
     let now = chrono::Utc::now();
-    let cleared = access.matrix.has_owner_clearance(actor, false, &same);
-    let rule = access.rule_in(actor, conversation, false, &same);
+    // `[mine]`: another peko of this one's owner, here or on an approved
+    // computer of theirs.
+    let mine = me.is_some_and(|me| crate::security::owners::is_mine(me, actor, &same));
+    let cleared = access.matrix.has_owner_clearance(actor, mine, &same);
+    let rule = access.rule_in(actor, conversation, mine, &same);
     let stopped = stops::key_of_address(&peko_channel::PortKeys(port.as_ref()), actor)
         .and_then(|key| stops::active(&stops::path_in_sessions_parent(sessions), &key, now));
     json!({
         "actor": actor,
+        "mine": mine,
         "clearance": if cleared { Some("owner") } else { None },
         "tools": rule.tools,
         "parts": rule.parts.iter().map(|(k, c)| json!({"resource": k, "cell": c.as_str()})).collect::<Vec<_>>(),
@@ -684,6 +691,47 @@ mod tests {
             origin: Origin::Ingress { channel: None },
             owner_request: false,
         })
+    }
+
+    /// ADR-134 `[mine]`: the owner's view of one of their other pekos is
+    /// the `[mine]` column, as the engine applies it, not the visitors'.
+    #[test]
+    fn the_column_of_an_own_peko_is_mine() {
+        use peko_subject::ActorRef;
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(
+            workspace.join("ACCESS.toml"),
+            "version = 2\n[mine]\ntools = [\"Contacts\"]\n",
+        )
+        .unwrap();
+        let access = crate::security::access::Access::load(&workspace);
+        let port: std::sync::Arc<dyn peko_channel::ChannelPort> = std::sync::Arc::new(
+            peko_channel::ChannelStore::new(peko_channel::ChannelConfig {
+                runtime_dir: dir.path().join("rt"),
+                shared_dir: None,
+            }),
+        );
+        let owner = ActorRef::User("hub:cv-owner".into());
+        crate::security::owners::register("prin_cv_me", &owner);
+        crate::security::owners::register("prin_cv_sib", &owner);
+        crate::security::owners::register("prin_cv_else", &ActorRef::User("hub:cv-someone".into()));
+        let view = |actor: &str| {
+            super::column_view(&port, dir.path(), &access, Some("prin_cv_me"), actor, None)
+        };
+        let sibling = view("principal:local:prin_cv_sib");
+        assert_eq!(sibling["mine"], true, "{sibling}");
+        assert!(
+            sibling["tools"].to_string().contains("Contacts"),
+            "{sibling}"
+        );
+        let stranger = view("principal:local:prin_cv_else");
+        assert_eq!(stranger["mine"], false, "{stranger}");
+        assert!(
+            !stranger["tools"].to_string().contains("Contacts"),
+            "{stranger}"
+        );
     }
 
     fn local(h: &ToolHarness, file: &str) -> std::path::PathBuf {

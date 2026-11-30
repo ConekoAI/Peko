@@ -484,7 +484,12 @@ impl RequestHandler for PrincipalHandler {
                         let matrix = match (actor, host.principal_manager().channel_port()) {
                             (Some(actor), Some(port)) => {
                                 crate::tools::builtin::access::column_view(
-                                    &port, &sessions, &access, &actor, None,
+                                    &port,
+                                    &sessions,
+                                    &access,
+                                    Some(&principal.id.0),
+                                    &actor,
+                                    None,
                                 )
                             }
                             _ => crate::tools::builtin::access::matrix_view(&sessions, &access),

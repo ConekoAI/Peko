@@ -3893,7 +3893,7 @@
           "type": "object"
         },
         {
-          "description": "Take `member` out of a group (ADR-133 D11), at its home and as its\nowner peko. Only that peko's owner; the group's owner is never\nremoved. Answered with `ChannelMemberLeft`.",
+          "description": "Take `member` out of a group (ADR-133 D11). As the group's owner\npeko when the caller owns it, else as the caller, who must be an\nadmin at the group's home (which another computer asks). The\ngroup's owner is never removed. Answered with `ChannelMemberLeft`\n(`asked_home` when the home was asked).",
           "properties": {
             "channel": {
               "type": "string"
@@ -10751,7 +10751,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Take `member` out of a group (ADR-133 D11), at its home and as its\nowner peko. Only that peko's owner; the group's owner is never\nremoved. Answered with `ChannelMemberLeft`.",
+          "description": "Take `member` out of a group (ADR-133 D11). As the group's owner\npeko when the caller owns it, else as the caller, who must be an\nadmin at the group's home (which another computer asks). The\ngroup's owner is never removed. Answered with `ChannelMemberLeft`\n(`asked_home` when the home was asked).",
           "properties": {
             "channel": {
               "type": "string"
@@ -11765,6 +11765,10 @@
         {
           "description": "Response to a `ChannelLeave` without `principal_name`: the\ncaller (`member`) left the group.",
           "properties": {
+            "asked_home": {
+              "description": "The group's home is on another computer and was asked to\nremove `member` (ADR-133 D11); the roster changes when it does.",
+              "type": "boolean"
+            },
             "channel": {
               "$ref": "#/$defs/ChannelId"
             },

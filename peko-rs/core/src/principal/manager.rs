@@ -274,16 +274,28 @@ impl PrincipalManager {
             let computers = Arc::new(crate::security::computers::OwnComputers::new(
                 self.path_resolver.runtime_dir().join("own_computers.json"),
             ));
-            // ADR-134 `[mine]`: a peko on an approved computer of the owner's.
+            // ADR-134 `[mine]`: a peko on an approved computer of the owner's,
+            // as the directory last said, kept between starts.
+            crate::security::owners::set_remote_store(
+                self.path_resolver.runtime_dir().join("remote_owners.json"),
+            );
+            // A computer of the owner's is one on their signed device list
+            // (ADR-111), or one approved before it (ADR-109).
             let check = Arc::downgrade(&computers);
+            let lists = Arc::downgrade(&self.device_lists());
             crate::security::owners::set_approved_check(Box::new(move |account, runtime| {
-                check.upgrade().is_some_and(|c| {
-                    c.list(account).iter().any(|computer| {
-                        computer.runtime == runtime
-                            && computer.status
-                                == crate::security::computers::ComputerStatus::Approved
+                let listed = lists.upgrade().is_some_and(|l| {
+                    l.device_of(&format!("user:hub:{account}"), runtime)
+                        == Some(crate::security::device_list::DeviceKind::Computer)
+                });
+                listed
+                    || check.upgrade().is_some_and(|c| {
+                        c.list(account).iter().any(|computer| {
+                            computer.runtime == runtime
+                                && computer.status
+                                    == crate::security::computers::ComputerStatus::Approved
+                        })
                     })
-                })
             }));
             computers
         }))
