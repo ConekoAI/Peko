@@ -682,6 +682,7 @@ interface WireApproval {
   created_at: string;
   expires_at: string;
   kind?: string | null;
+  group?: string | null;
 }
 
 /**
@@ -706,6 +707,7 @@ export async function principalApprovals(
     createdAt: a.created_at,
     expiresAt: a.expires_at,
     kind: a.kind ?? null,
+    group: a.group ?? null,
   }));
 }
 
@@ -2178,6 +2180,14 @@ export async function groupLink(
     days: options.days ?? null,
     revoke: options.revoke ?? false,
   });
+}
+
+/**
+ * Take a member out of a group whose owner is one of your pekos, at its
+ * home (runtime ADR-133 D11). Their copy keeps what it already had.
+ */
+export async function groupRemoveMember(channelId: string, member: string): Promise<void> {
+  return invoke<void>("group_remove_member", { channelId, member });
 }
 
 /** Groups you joined from other computers; empty when not signed in. */

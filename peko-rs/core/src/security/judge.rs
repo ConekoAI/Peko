@@ -28,6 +28,9 @@ pub const EXEMPT_TOOLS: &[&str] = &[
     // delegated it (ADR-114 D2): they ride a reply that is reviewed
     // already, and an answer carries no authority.
     "Ask",
+    // Stops the visitor the run acts for (ADR-133 D2): it reaches
+    // nothing, and the owner reviews every stop afterwards.
+    "Block",
 ];
 
 /// Most argument text the reviewer sees per call.

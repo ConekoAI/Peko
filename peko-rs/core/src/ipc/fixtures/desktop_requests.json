@@ -42,6 +42,7 @@
   {"type": "channel_group_join", "protocol_version": 1, "request_id": 1, "link": "https://pekohub.ai/g/1234567890123456789?invite=token"},
   {"type": "channel_group_register", "protocol_version": 1, "request_id": 1, "channel": "chan_abcdefgh", "visibility": "invite_only"},
   {"type": "channel_group_link", "protocol_version": 1, "request_id": 1, "channel": "chan_abcdefgh", "days": 7, "revoke": false},
+  {"type": "channel_remove", "protocol_version": 1, "request_id": 1, "channel": "chan_abcdefgh", "member": "user:hub:bob"},
   {"type": "channel_person_groups", "protocol_version": 1, "request_id": 1},
   {"type": "principal_update", "protocol_version": 1, "request_id": 1, "name": "alice", "description": "helper", "status": null, "exposure": null, "preferred_model_id": null, "avatar": "🦊"},
   {"type": "principal_remove", "protocol_version": 1, "request_id": 1, "name": "alice"},

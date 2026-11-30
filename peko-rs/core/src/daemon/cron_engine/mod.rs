@@ -420,6 +420,9 @@ impl CronEngine {
     }
 
     async fn execute_job(&self, job: CronJob) -> Result<()> {
+        if self.defer_for_stop(&job).await? {
+            return Ok(());
+        }
         if self.defer_for_disruption(&job).await? {
             return Ok(());
         }
@@ -550,6 +553,45 @@ impl CronEngine {
     /// The fire moves to the disruption's next attempt and reads
     /// `deferred`; it neither runs nor counts as a failure. Returns
     /// whether it was deferred. Manual triggers never come here.
+    /// ADR-133 D3: a job made by a run for someone the peko stopped waits
+    /// while the stop holds: until a timeout ends, and an hour at a time
+    /// for a block. It is not a failure, and it resumes afterwards.
+    async fn defer_for_stop(&self, job: &CronJob) -> Result<bool> {
+        let Some(creator) = job.created_by.as_ref().filter(|c| !c.is_owner()) else {
+            return Ok(false);
+        };
+        let Ok(actor) = creator.actor.parse::<peko_subject::ActorRef>() else {
+            return Ok(false);
+        };
+        let Some(pm) = self.principal_manager.as_ref() else {
+            return Ok(false);
+        };
+        let Some(principal) = resolve_principal(pm, &job.principal_id).await else {
+            return Ok(false);
+        };
+        let path = crate::principal::stops::path_for(&principal);
+        let now = Utc::now();
+        let key = match self
+            .tooling
+            .upgrade()
+            .and_then(|core| core.services().channel_port())
+        {
+            Some(port) => {
+                crate::principal::stops::key_of(&peko_channel::PortKeys(port.as_ref()), &actor)
+            }
+            None => crate::principal::stops::key_of(&peko_subject::CanonicalKeys, &actor),
+        };
+        let Some(stop) = crate::principal::stops::active(&path, &key, now) else {
+            return Ok(false);
+        };
+        let until = stop.until.unwrap_or(now + chrono::Duration::hours(1));
+        self.scheduler_for(&job.principal_id)
+            .await?
+            .record_deferred(&job.id, until)?;
+        info!(job = %job.id, "deferred until {until}: its creator {} is stopped", stop.actor);
+        Ok(true)
+    }
+
     async fn defer_for_disruption(&self, job: &CronJob) -> Result<bool> {
         let CronJobAction::Send { model, .. } = &job.action else {
             return Ok(false);

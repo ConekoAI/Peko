@@ -1,4 +1,4 @@
-import type { ChannelPerson } from "./api";
+import type { ChannelInfo, ChannelPerson } from "./api";
 
 /**
  * Who a channel member is, by any form they appear as: their address, or
@@ -32,4 +32,16 @@ export function namedMentions(text: string, people: ChannelPerson[] | undefined)
     const who = findPerson(candidate, people);
     return who?.name ? `@${who.name}` : whole;
   });
+}
+
+/**
+ * The group's owner when you manage it from here: this computer is its
+ * home and the owner is one of your pekos (runtime ADR-092 D1). Only then
+ * can you take members out (ADR-133 D11).
+ */
+export function managedHere(info: ChannelInfo | undefined): string | null {
+  const group = info?.group;
+  if (!info || info.kind !== "group" || !group?.homeHere) return null;
+  const ownerId = group.owner.match(/^principal:(?:local:)?(.+)$/)?.[1];
+  return ownerId && info.pekos.some((p) => p.localId === ownerId) ? group.owner : null;
 }

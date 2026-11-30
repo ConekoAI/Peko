@@ -375,7 +375,8 @@ impl Fixture {
     async fn send_to(&self, target_did: &str, text: &str) -> ChannelSendResult {
         let ctx =
             peko_tools_core::ToolContext::for_hook_run("test-run", "test-tool", "ChannelSend")
-                .with_principal_id(self.caller.id.0.clone());
+                .with_principal_id(self.caller.id.0.clone())
+                .with_acting_for(peko_tools_core::ActingFor::runtime());
         let reference = if let Some(principal) = self.manager.find_by_did(target_did).await {
             format!("principal:local:{}", principal.id.0)
         } else {
@@ -399,7 +400,8 @@ impl Fixture {
     async fn send(&self, text: &str) -> serde_json::Value {
         let ctx =
             peko_tools_core::ToolContext::for_hook_run("test-run", "test-tool", "ChannelSend")
-                .with_principal_id(self.caller.id.0.clone());
+                .with_principal_id(self.caller.id.0.clone())
+                .with_acting_for(peko_tools_core::ActingFor::runtime());
         self.tool
             .execute_with_context(
                 serde_json::json!({"to": format!("principal:local:{}", self.target.id.0), "text": text}),
@@ -495,7 +497,8 @@ async fn three_local_principals_can_send_and_thread_replies_without_a_hub() {
     .await;
     let third_tool = build_channel_send_tool(&fx.tooling, &third.did().await.0).unwrap();
     let third_ctx = peko_tools_core::ToolContext::for_hook_run("test", "tool", "ChannelSend")
-        .with_principal_id(third.id.0.clone());
+        .with_principal_id(third.id.0.clone())
+        .with_acting_for(peko_tools_core::ActingFor::runtime());
     let first = fx.send_to(&fx.target_did, "first").await;
     assert!(first.success);
     let second = third_tool
@@ -508,7 +511,8 @@ async fn three_local_principals_can_send_and_thread_replies_without_a_hub() {
     assert_ne!(first.channel, second["channel"].as_str().unwrap());
     let target_tool = build_channel_send_tool(&fx.tooling, &fx.target_did).unwrap();
     let target_ctx = peko_tools_core::ToolContext::for_hook_run("test", "reply", "ChannelSend")
-        .with_principal_id(fx.target.id.0.clone());
+        .with_principal_id(fx.target.id.0.clone())
+        .with_acting_for(peko_tools_core::ActingFor::runtime());
     target_tool
         .execute_with_context(
             serde_json::json!({"to":first.channel,"parent":first.task_id,"text":"answer"}),
@@ -579,6 +583,7 @@ async fn root_posts_carry_the_calling_sessions_slug_path() {
     assert!(first.success, "{:?}", first.error);
     let ctx = peko_tools_core::ToolContext::for_hook_run("test-run", "test-tool", "ChannelSend")
         .with_principal_id(fx.caller.id.0.clone())
+        .with_acting_for(peko_tools_core::ActingFor::runtime())
         .with_session_id(first.session_id.clone())
         .with_workspace(fx.caller.workspace_path.to_string_lossy());
     let send_from = |ctx: peko_tools_core::ToolContext, text: &'static str| {
@@ -633,7 +638,8 @@ async fn caller_not_loaded_on_this_runtime_is_an_error() {
     fx.connect();
     let ghost = build_channel_send_tool(&fx.tooling, "did:key:zGhostCaller").unwrap();
     let ctx = peko_tools_core::ToolContext::for_hook_run("test-run", "test-tool", "ChannelSend")
-        .with_principal_id("ghost");
+        .with_principal_id("ghost")
+        .with_acting_for(peko_tools_core::ActingFor::runtime());
     let error = ghost
         .execute_with_context(
             serde_json::json!({"to": format!("principal:local:{}", fx.target.id.0), "text": "hi"}),

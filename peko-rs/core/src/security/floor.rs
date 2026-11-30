@@ -32,7 +32,7 @@ pub const OWNER_ONLY_TOOLS: &[&str] = &["Plan", "Bash", "Secret", "Changes", "Br
 /// `ACCESS.toml` section sets `ask_owner`, and then each call waits for
 /// the owner ([`crate::security::judge::owner_decides`], ADR-113 D1).
 pub const CHANNEL_OWNER_ACTIONS: &[&str] = &[
-    "create", "invite", "role", "admin", "register", "link", "join",
+    "create", "invite", "role", "admin", "remove", "register", "link", "join",
 ];
 
 /// The `Channel` owner action `params` call, if any.
@@ -131,7 +131,8 @@ pub fn owner_task_refusal(
 /// Why `stamp` may not make this particular call, if it may not: the
 /// per-action part of the floor, beside the per-tool [`tool_refusal`].
 /// `ask_owner` is the visitor's `ACCESS.toml` switch: with it on, an
-/// owner action is not refused here but goes to the owner.
+/// owner action is not refused here but goes to the owner, except
+/// `remove`, which a visitor's run never asks for (ADR-133 D11).
 #[must_use]
 pub fn action_refusal(
     stamp: &ActingFor,
@@ -139,12 +140,19 @@ pub fn action_refusal(
     params: &serde_json::Value,
     ask_owner: bool,
 ) -> Option<String> {
-    if !stamp.is_untrusted() || ask_owner {
+    if !stamp.is_untrusted() {
         return None;
     }
-    let what = match channel_owner_action(tool_name, params)? {
+    let action = channel_owner_action(tool_name, params)?;
+    // ADR-133 D11: a visitor's run never takes someone out of a group,
+    // not even as a request for the owner.
+    if ask_owner && action != "remove" {
+        return None;
+    }
+    let what = match action {
         "role" => "Choosing the role for a conversation",
         "admin" => "Choosing a group's admins",
+        "remove" => "Removing someone from a group",
         "join" => "Joining a group",
         "wake" => "Taking a group's posts that address no one",
         _ => "Creating groups and inviting people",

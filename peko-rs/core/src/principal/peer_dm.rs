@@ -234,8 +234,20 @@ pub(crate) async fn replying_to(
     port: &dyn ChannelPort,
     channel: &ChannelId,
     msg_id: &str,
+    stopped: Option<&std::collections::HashSet<String>>,
 ) -> String {
     match port.find_post(channel, msg_id).await {
+        // ADR-133 D10: a stopped actor's words are not quoted.
+        Ok(Some((_, peko_channel::ChannelEvent::Posted { author, .. })))
+            if stopped.is_some_and(|keys| {
+                crate::principal::stopped_view::is_stopped(port, keys, &author)
+            }) =>
+        {
+            format!(
+                "replying to {}",
+                crate::principal::stopped_view::HIDDEN_QUOTE
+            )
+        }
         Ok(Some((_, peko_channel::ChannelEvent::Posted { author, text, .. }))) => {
             let who = port
                 .resolve_actor(&author)
@@ -283,9 +295,10 @@ pub(crate) async fn post_note(
     channel: &ChannelId,
     msg_id: Option<&str>,
     reply_to: Option<&str>,
+    stopped: Option<&std::collections::HashSet<String>>,
 ) -> Option<String> {
     let quote = match reply_to {
-        Some(parent) => Some(replying_to(port, channel, parent).await),
+        Some(parent) => Some(replying_to(port, channel, parent, stopped).await),
         None => None,
     };
     match (msg_id, quote) {
@@ -307,7 +320,7 @@ pub(crate) async fn dm_turn_text(
     reply_to: Option<&str>,
     text: &str,
 ) -> String {
-    match post_note(port, channel, msg_id, reply_to).await {
+    match post_note(port, channel, msg_id, reply_to, None).await {
         Some(note) => format!("({note}) {text}"),
         None => text.to_string(),
     }

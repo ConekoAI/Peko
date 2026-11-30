@@ -866,6 +866,88 @@ const OWNER_CHANGE_REQUEST: &str = "peko.owner_change";
 const KEY_CHANGE_REQUEST: &str = "peko.key_change";
 /// The pseudo-tool of a group whose wake limit holds posts (ADR-128 D6).
 const WAKE_LIMIT_REQUEST: &str = "peko.wake_limit";
+/// The pseudo-tool of a stop the peko made, for its owner's review (ADR-133 D5).
+const VISITOR_BLOCK_REQUEST: &str = "peko.visitor_block";
+
+/// The stops `principal` made that its owner has not answered (ADR-133
+/// D5), as requests: approve keeps one, *always* makes it a block, deny
+/// lifts it.
+fn stop_records(principal: &Principal) -> Vec<ApprovalRecord> {
+    use crate::principal::stops;
+    let now = Utc::now();
+    stops::unreviewed(&stops::path_for(principal), now)
+        .into_iter()
+        .map(|stop| {
+            let held = if stop.held == 0 {
+                String::new()
+            } else {
+                format!(" {} message(s) from them were held since.", stop.held)
+            };
+            let reason = format!(
+                "Your peko stopped {} {}: “{}”.{held} Approve to keep it, always to stop them until you lift it, deny to lift it now. `peko blocks` lists who is stopped.",
+                stop.shown(),
+                stop.until_text(),
+                stop.reason
+            );
+            let call = GatedCall {
+                principal_id: principal.id.0.clone(),
+                principal_name: None,
+                session_id: None,
+                agent_id: None,
+                workspace: None,
+                stamp: ActingFor {
+                    actor: "runtime".into(),
+                    name: Some("Peko".into()),
+                    trust: peko_tools_core::Trust::Owner,
+                    compartment: peko_tools_core::Compartment::Internal,
+                    origin: Origin::Runtime,
+                    owner_request: false,
+                },
+                tool_name: VISITOR_BLOCK_REQUEST.to_string(),
+                params: serde_json::json!({
+                    "actor": stop.actor,
+                    "name": stop.name,
+                    "reason": stop.reason,
+                    "until": stop.until,
+                    "conversation": stop.conversation,
+                    "held": stop.held,
+                }),
+                call_id: None,
+            };
+            ApprovalRecord {
+                id: stop.request_id(),
+                digest: call.digest(),
+                call,
+                reason,
+                created_at: stop.at,
+                // Waits until answered; a timeout's card goes when it ends.
+                expires_at: stop.until.unwrap_or(now + chrono::Duration::days(30)),
+                status: ApprovalStatus::Pending,
+                grant: None,
+            }
+        })
+        .collect()
+}
+
+/// The owner's answer on a stop's card (ADR-133 D5).
+fn decide_stop(principal: &Principal, id: &str, decision: Decision) -> Result<String> {
+    use crate::principal::stops::{self, Review};
+    let review = match decision {
+        Decision::Approve { always: false } => Review::Keep,
+        Decision::Approve { always: true } => Review::Block,
+        Decision::Deny => Review::Lift,
+    };
+    let stop = stops::review(&stops::path_for(principal), id, review, Utc::now())
+        .with_context(|| format!("no request {id}"))?;
+    Ok(match review {
+        Review::Keep => format!("{} stays stopped {}.", stop.shown(), stop.until_text()),
+        Review::Block => format!("{} is stopped until you lift it.", stop.shown()),
+        Review::Lift => format!(
+            "{} can talk to your peko again; it will be told you lifted the stop.",
+            stop.shown()
+        ),
+    })
+}
 
 /// The groups where `principal`'s limit of wakes by other pekos holds
 /// posts and the owner has not answered yet (ADR-128 D6), as requests:
@@ -976,6 +1058,7 @@ pub async fn pending_requests_for_owner(
 ) -> Vec<ApprovalRecord> {
     let mut out = pending_requests(principal);
     out.extend(wake_limit_records(principal));
+    out.extend(stop_records(principal));
     out.sort_by_key(|r| r.created_at);
     let Some(account) = manager.local_account().await else {
         return out;
@@ -1417,6 +1500,21 @@ pub fn request_summary(record: &ApprovalRecord) -> String {
                 params["held"].as_u64().unwrap_or_default(),
             );
         }
+        VISITOR_BLOCK_REQUEST => {
+            let params = &record.call.params;
+            let who = params["name"]
+                .as_str()
+                .or(params["actor"].as_str())
+                .unwrap_or("someone");
+            let how_long = match params["until"].as_str() {
+                Some(until) => format!("until {until}"),
+                None => "until you decide".to_string(),
+            };
+            return format!(
+                "Your peko stopped {who} {how_long}: “{}”. Keep it?",
+                params["reason"].as_str().unwrap_or_default()
+            );
+        }
         _ => {}
     }
     if is_owner_task(&record.call) {
@@ -1424,6 +1522,19 @@ pub fn request_summary(record: &ApprovalRecord) -> String {
         return owner_task_brief(&record.call);
     }
     summarize(&record.call)
+}
+
+/// The group a stop's card is about (ADR-133 D11): where the peko stopped
+/// someone in a group, the owner may also take them out of it there. None
+/// for a DM, and for every other request.
+#[must_use]
+pub fn request_group(record: &ApprovalRecord) -> Option<String> {
+    if record.call.tool_name != VISITOR_BLOCK_REQUEST {
+        return None;
+    }
+    let conversation = record.call.params["conversation"].as_str()?;
+    peko_channel::ChannelId::parse(conversation)?;
+    (!conversation.starts_with("dm_")).then(|| conversation.to_string())
 }
 
 /// The request's kind on the wire: `owner_task` for a task handed to the
@@ -1435,6 +1546,7 @@ pub fn request_kind(record: &ApprovalRecord) -> Option<String> {
         OWNER_CHANGE_REQUEST => return Some("owner_change".into()),
         KEY_CHANGE_REQUEST => return Some("key_change".into()),
         WAKE_LIMIT_REQUEST => return Some("wake_limit".into()),
+        VISITOR_BLOCK_REQUEST => return Some("visitor_block".into()),
         _ => {}
     }
     is_owner_task(&record.call).then(|| "owner_task".to_string())
@@ -1467,6 +1579,9 @@ pub async fn decide_request_via(
     }
     if id.starts_with(crate::principal::group_wakes::REQUEST_ID_PREFIX) {
         return decide_wake_limit(principal, id, decision);
+    }
+    if id.starts_with(crate::principal::stops::REQUEST_ID_PREFIX) {
+        return decide_stop(principal, id, decision);
     }
     let dir = approvals_dir(principal);
     // ADR-100 D2: work run as the owner is approved one brief at a time.

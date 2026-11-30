@@ -302,6 +302,10 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
                 "reply_to": {
                     "type": "string",
                     "description": "Watch mode: only replies threaded onto the event with this id"
+                },
+                "include_stopped": {
+                    "type": "boolean",
+                    "description": "For your owner only: include posts from people you stopped (left out otherwise)"
                 }
             },
             "required": ["channel"]
@@ -537,6 +541,22 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
             .into_iter()
             .filter(|(_, ev)| ev.reaction().is_none())
             .collect();
+        // ADR-133 D10: what someone the peko stopped wrote is left out,
+        // with a count; an owner run may ask for it.
+        let include_stopped = ctx.acting_for().is_owner()
+            && params
+                .get("include_stopped")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+        let stopped = match (&ctx.workspace, include_stopped) {
+            (Some(workspace), false) => {
+                crate::principal::stopped_view::keys_for_workspace(workspace)
+            }
+            _ => std::collections::HashSet::new(),
+        };
+        let (events, hidden) =
+            crate::principal::stopped_view::hide(self.port.as_ref(), &stopped, events);
+        let hidden = hidden.line(self.port.as_ref()).await;
         let reactions = if events.is_empty() {
             peko_channel::Reactions::default()
         } else {
@@ -632,6 +652,7 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
             "wake": binding.map(|b| b.wake),
             "has_more": has_more,
             "next_cursor": next_cursor,
+            "hidden": hidden,
         }))
     }
 }

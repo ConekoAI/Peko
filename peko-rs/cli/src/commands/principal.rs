@@ -272,6 +272,43 @@ pub enum PrincipalCommands {
         id: String,
     },
 
+    /// Stop someone from reaching a peko: their messages are kept but no
+    /// longer reach it, and it is not woken for them
+    ///
+    /// A peko can stop someone who keeps attacking it too; each such stop
+    /// waits for you in `peko approvals`. Lift a stop with `peko unblock`.
+    Block {
+        /// Peko name
+        name: String,
+        /// Whom to stop: an address such as `visitor:local:+15550199`,
+        /// `user:hub:<account>` or `principal:hub:<id>`
+        actor: String,
+        /// For a while only: `30m`, `6h`, `2d` (at most 7 days). Without
+        /// it, until you lift it
+        #[arg(long = "for", value_name = "LENGTH")]
+        for_: Option<String>,
+        /// Why, for your own record
+        #[arg(long)]
+        reason: Option<String>,
+    },
+
+    /// Let someone a peko stopped reach it again
+    Unblock {
+        /// Peko name
+        name: String,
+        /// Whom to let back: their address, as `peko blocks` shows it
+        actor: String,
+    },
+
+    /// List whom a peko stopped, and until when
+    Blocks {
+        /// Peko name
+        name: String,
+        /// Also list stops that ended
+        #[arg(long)]
+        all: bool,
+    },
+
     /// Revoke a permission from a peko
     Revoke {
         /// Peko name
@@ -433,6 +470,16 @@ pub async fn handle_principal(
         PrincipalCommands::Deny { name, id } => {
             decide_approval(&name, &id, false, false, json).await
         }
+        PrincipalCommands::Block {
+            name,
+            actor,
+            for_,
+            reason,
+        } => set_block(&name, &actor, for_, reason, false, json).await,
+        PrincipalCommands::Unblock { name, actor } => {
+            set_block(&name, &actor, None, None, true, json).await
+        }
+        PrincipalCommands::Blocks { name, all } => list_blocks(&name, all, json).await,
         PrincipalCommands::Permissions { name } => list_permissions(&name).await,
         PrincipalCommands::Invite { name, scope, ttl } => mint_invite(&name, scope, &ttl).await,
         PrincipalCommands::RevokeInvite { name, jti } => revoke_invite(&name, &jti).await,
@@ -1816,6 +1863,94 @@ async fn transfer_principal(name: &str, owner: &str) -> Result<()> {
 }
 
 /// `peko approvals <peko>`: the requests waiting for the owner.
+/// ADR-133 D5: stop someone, or lift a stop.
+async fn set_block(
+    name: &str,
+    actor: &str,
+    for_: Option<String>,
+    reason: Option<String>,
+    lift: bool,
+    json: bool,
+) -> Result<()> {
+    let client = DaemonClient::connect().await?;
+    match client
+        .visitor_block_set(name, actor, for_, reason, lift)
+        .await?
+    {
+        ResponsePacket::VisitorBlocksResult { stops, .. } => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&stops)?);
+            } else if lift {
+                println!("{actor} can reach '{name}' again.");
+            } else {
+                let until = stops
+                    .iter()
+                    .find(|s| s["holds"] == true && s["actor"].as_str().is_some())
+                    .map(|s| {
+                        s["until"]
+                            .as_str()
+                            .map_or("until you lift it".to_string(), |u| format!("until {u}"))
+                    })
+                    .unwrap_or_default();
+                println!("Stopped {actor} from reaching '{name}' {until}. Lift it with: peko unblock {name} {actor}");
+            }
+            Ok(())
+        }
+        ResponsePacket::Error { message, .. } => anyhow::bail!("{message}"),
+        other => anyhow::bail!("Unexpected response from engine: {other:?}"),
+    }
+}
+
+/// ADR-133 D5: whom a peko stopped.
+async fn list_blocks(name: &str, all: bool, json: bool) -> Result<()> {
+    let client = DaemonClient::connect().await?;
+    match client.visitor_block_list(name, all).await? {
+        ResponsePacket::VisitorBlocksResult { stops, .. } => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&stops)?);
+                return Ok(());
+            }
+            if stops.is_empty() {
+                println!("'{name}' has stopped no one.");
+                return Ok(());
+            }
+            for stop in &stops {
+                let actor = stop["actor"].as_str().unwrap_or_default();
+                let who = stop["name"].as_str().map_or_else(
+                    || super::shown_address(actor),
+                    |n| format!("{n} ({})", super::shown_address(actor)),
+                );
+                let state = match (stop["holds"].as_bool(), stop["ended"].as_str()) {
+                    (Some(true), _) => match stop["until"].as_str() {
+                        Some(until) => format!("until {until}"),
+                        None => "until you lift it".to_string(),
+                    },
+                    (_, Some("lifted")) => "lifted".to_string(),
+                    _ => "ended".to_string(),
+                };
+                let by = if stop["by"]["kind"] == "owner" {
+                    "you"
+                } else {
+                    "the peko"
+                };
+                let review = if stop["holds"] == true && stop["reviewed"] == false {
+                    format!(
+                        "  (waiting for you: peko approve {name} {})",
+                        stop["id"].as_str().unwrap_or_default()
+                    )
+                } else {
+                    String::new()
+                };
+                println!("{who}: stopped by {by}, {state}{review}");
+                println!("    why: {}", stop["reason"].as_str().unwrap_or_default());
+            }
+            Ok(())
+        }
+        ResponsePacket::Error { message, .. } => anyhow::bail!("{message}"),
+        other => anyhow::bail!("Unexpected response from engine: {other:?}"),
+    }
+}
+
 async fn list_approvals(name: &str, json: bool) -> Result<()> {
     let client = DaemonClient::connect().await?;
     match client.approval_list(name).await? {
@@ -1838,6 +1973,12 @@ async fn list_approvals(name: &str, json: bool) -> Result<()> {
                             println!("    | {line}");
                         }
                         println!("    expires {}", a.expires_at);
+                        continue;
+                    }
+                    if a.kind.as_deref() == Some("visitor_block") {
+                        // ADR-133 D5: a stop the peko made, for your review.
+                        println!("{}  {}", a.id, a.summary);
+                        println!("    {}", a.reason);
                         continue;
                     }
                     let who = a.actor_name.as_deref().map_or_else(

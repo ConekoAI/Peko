@@ -1419,6 +1419,17 @@ pub enum RequestPacket {
         revoke: bool,
     },
 
+    /// Take `member` out of a group (ADR-133 D11), at its home and as its
+    /// owner peko. Only that peko's owner; the group's owner is never
+    /// removed. Answered with `ChannelMemberLeft`.
+    #[serde(rename = "channel_remove")]
+    ChannelRemove {
+        request_id: u64,
+        channel: String,
+        /// The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).
+        member: String,
+    },
+
     /// Set what starts a turn for `principal_name` in a group
     /// (`human` / `mention` / `off`, ADR-082 D3). Groups only — a DM
     /// always wakes on human posts — and only the peko's owner.
@@ -1457,6 +1468,34 @@ pub enum RequestPacket {
         per_day: Option<String>,
         #[serde(default)]
         reset: bool,
+    },
+
+    /// ADR-133 D5: stop `actor` from reaching `principal_name` — for a
+    /// while (`for_`, `"30m"`, `"6h"`, `"2d"`, at most 7 days) or, without
+    /// it, until lifted — or with `lift` let them reach it again. The
+    /// peko's owner only, and never on themself. Answered with
+    /// `VisitorBlocksResult`.
+    #[serde(rename = "visitor_block_set")]
+    VisitorBlockSet {
+        request_id: u64,
+        principal_name: String,
+        actor: String,
+        #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+        for_: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default)]
+        lift: bool,
+    },
+
+    /// ADR-133 D5: whom `principal_name` stopped (with `all`, ended stops
+    /// too). The peko's owner only. Answered with `VisitorBlocksResult`.
+    #[serde(rename = "visitor_block_list")]
+    VisitorBlockList {
+        request_id: u64,
+        principal_name: String,
+        #[serde(default)]
+        all: bool,
     },
 
     #[serde(rename = "channel_board")]
@@ -1666,6 +1705,7 @@ impl RequestPacket {
             | Self::QuotaReset { request_id, .. }
             | Self::ChannelCreate { request_id, .. }
             | Self::ChannelInvite { request_id, .. }
+            | Self::ChannelRemove { request_id, .. }
             | Self::ChannelPost { request_id, .. }
             | Self::ChannelPeek { request_id, .. }
             | Self::ChannelEventsWatch { request_id, .. }
@@ -1695,6 +1735,8 @@ impl RequestPacket {
             | Self::ChannelGroupLink { request_id, .. }
             | Self::ChannelSetWake { request_id, .. }
             | Self::ChannelWakes { request_id, .. }
+            | Self::VisitorBlockSet { request_id, .. }
+            | Self::VisitorBlockList { request_id, .. }
             | Self::ChannelBoard { request_id, .. }
             | Self::ChannelUndelivered { request_id, .. }
             | Self::DeviceAdd { request_id }
@@ -1901,6 +1943,10 @@ pub struct ApprovalInfo {
     /// Absent for a reviewed call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// `visitor_block` in a group: the group's channel id, where the owner
+    /// may also take them out (ADR-133 D11, `channel_remove`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// A conversation's last failed run, as `principal_log` reports it
@@ -2611,6 +2657,16 @@ pub enum ResponsePacket {
         held: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         free_at: Option<String>,
+    },
+
+    /// Response to `VisitorBlockSet` / `VisitorBlockList` (ADR-133 D5):
+    /// the peko's stops, newest first, each as `principal::stops::Stop`
+    /// with its request `id` (the owner's card) and whether it `holds`.
+    #[serde(rename = "visitor_blocks_result")]
+    VisitorBlocksResult {
+        request_id: u64,
+        principal_name: String,
+        stops: Vec<serde_json::Value>,
     },
 
     #[serde(rename = "channel_pinned_to_shared")]
@@ -4419,6 +4475,7 @@ impl ResponsePacket {
             | Self::ChannelGroupLinkResult { request_id, .. }
             | Self::ChannelWakeSet { request_id, .. }
             | Self::ChannelWakesResult { request_id, .. }
+            | Self::VisitorBlocksResult { request_id, .. }
             | Self::ChannelBoardResult { request_id, .. }
             | Self::ChannelUndeliveredResult { request_id, .. }
             | Self::DeviceCodeShown { request_id, .. }
@@ -4543,6 +4600,7 @@ impl ResponsePacket {
             Self::ChannelGroupLinkResult { .. } => "ChannelGroupLinkResult",
             Self::ChannelWakeSet { .. } => "ChannelWakeSet",
             Self::ChannelWakesResult { .. } => "ChannelWakesResult",
+            Self::VisitorBlocksResult { .. } => "VisitorBlocksResult",
             Self::ChannelBoardResult { .. } => "ChannelBoardResult",
             Self::ChannelUndeliveredResult { .. } => "ChannelUndeliveredResult",
             Self::DeviceCodeShown { .. } => "DeviceCodeShown",

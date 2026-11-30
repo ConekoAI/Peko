@@ -110,6 +110,7 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ChannelDigestSessi
             return None;
         }
         let sessions_dir = crate::principal::child_turns::sessions_dir_for_workspace(&workspace)?;
+        let stopped = crate::principal::stopped_view::keys_for_sessions(&sessions_dir);
         let metas = peko_session::manager::SessionManager::new()
             .with_sessions_dir_internal(sessions_dir)
             .list_all_sessions(false)
@@ -127,6 +128,7 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ChannelDigestSessi
             address: &actor.address,
             id: &principal_id,
             name: &principal_name(&input.workspace),
+            stopped: Some(&stopped),
         };
 
         // ADR-078 D4: only an owner run sees the principal's other
@@ -146,6 +148,9 @@ struct Me<'a> {
     hub: Option<&'a str>,
     id: &'a str,
     name: &'a str,
+    /// The actors this peko stopped (ADR-133 D10): their posts are left
+    /// out, and a line says how many.
+    stopped: Option<&'a std::collections::HashSet<String>>,
 }
 
 /// The principal's `name` from `<workspace>/peko.toml` (empty when
@@ -192,6 +197,7 @@ struct OwnedMe {
     hub: Option<String>,
     id: String,
     name: String,
+    stopped: std::collections::HashSet<String>,
 }
 
 impl OwnedMe {
@@ -204,6 +210,9 @@ impl OwnedMe {
             address: actor.address,
             id: principal.id.0.clone(),
             name: principal_name(principal.workspace_path.as_path()),
+            stopped: crate::principal::stopped_view::keys_for_sessions(
+                &principal.memory.sessions_dir(),
+            ),
         }
     }
 
@@ -213,6 +222,7 @@ impl OwnedMe {
             address: &self.address,
             id: &self.id,
             name: &self.name,
+            stopped: Some(&self.stopped),
         }
     }
 }
@@ -332,6 +342,10 @@ pub(crate) async fn waiting_conversations(
                     peko_session::path::strip_scheme_prefix(&binding.session)
                         .trim_start_matches('/')
                 );
+                let (all, _) = match me.stopped {
+                    Some(keys) => crate::principal::stopped_view::hide(port.as_ref(), keys, all),
+                    None => (all, Default::default()),
+                };
                 let (_, waiting) =
                     sort_new_posts(&all, Vec::new(), &path, &me, Scope::Bound, Kind::Dm);
                 (None, waiting)
@@ -694,8 +708,31 @@ async fn digest_pass(
         )
         .await
         .unwrap_or_default();
-        let stored = state.waiting;
+        // ADR-133 D10: what a stopped actor wrote is not read. The mark
+        // still moves past it (the last event read is the same either way).
+        let last_read = events.last().map(|(id, _)| id.clone());
+        let (events, hidden) = match me.stopped {
+            Some(keys) => crate::principal::stopped_view::hide(port.as_ref(), keys, events),
+            None => (events, Default::default()),
+        };
+        let stored: Vec<AttentionItem> = state
+            .waiting
+            .into_iter()
+            .filter(|w| {
+                !me.stopped.is_some_and(|keys| {
+                    crate::principal::stopped_view::is_stopped(port.as_ref(), keys, &w.author)
+                })
+            })
+            .collect();
         if events.is_empty() && stored.is_empty() {
+            if let (Some(id), true) = (last_read, write) {
+                let _ = port.advance_read_mark(&channel, &state.key, id).await;
+            }
+            if !hidden.is_empty() && scope == Scope::Bound {
+                if let Some(line) = hidden.line(port.as_ref()).await {
+                    bound.push(format!("[{channel}] {line}"));
+                }
+            }
             continue;
         }
 
@@ -710,6 +747,7 @@ async fn digest_pass(
             id: me.id,
             address: me.address,
             name: short_name,
+            stopped: me.stopped,
         };
 
         // ADR-096 D2: another channel's posts are named here, never
@@ -729,7 +767,7 @@ async fn digest_pass(
             if !write {
                 continue;
             }
-            if let Some((max_id, _)) = events.last() {
+            if let Some(max_id) = last_read.as_ref() {
                 if let Err(e) = port
                     .advance_read_mark(&channel, &state.key, max_id.clone())
                     .await
@@ -768,7 +806,7 @@ async fn digest_pass(
         // Advance BEFORE rendering: the mark is "observed up to", so
         // filtered events are consumed too (see module doc). Posts that
         // need an answer survive in the waiting list, not the mark.
-        if let Some((max_id, _)) = events.last() {
+        if let Some(max_id) = last_read.as_ref() {
             if let Err(e) = port
                 .advance_read_mark(&channel, &state.key, max_id.clone())
                 .await
@@ -787,6 +825,9 @@ async fn digest_pass(
 
         if !waiting_now.is_empty() {
             waiting.push(render_waiting_block(channel.as_str(), &waiting_now));
+        }
+        if let Some(line) = hidden.line(port.as_ref()).await {
+            bound.push(format!("[{channel}] {line}"));
         }
         if fresh.is_empty() {
             continue;
@@ -1264,6 +1305,7 @@ mod tests {
         address: "principal:local:prin_self",
         id: "prin_self",
         name: "self",
+        stopped: None,
     };
 
     fn trunk_id() -> peko_session::id::SessionId {
@@ -2081,6 +2123,7 @@ mod tests {
             address: "principal:local:prin_b",
             id: "prin_b",
             name: "bee",
+            stopped: None,
         };
         let trunk = peko_session::id::SessionId::from(peko_session::TRUNK_SESSION_LITERAL);
         let mut meta = SessionMetadata::new(trunk, "root", "trunk.jsonl");

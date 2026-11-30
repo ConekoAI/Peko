@@ -77,6 +77,13 @@
       "used": "Utilisé : {{hour}} cette heure, {{day}} aujourd'hui",
       "cancel": "Annuler",
       "save": "Enregistrer"
+    },
+    "remove": {
+      "button": "Retirer",
+      "title": "Retirer {{name}} de ce groupe",
+      "confirm": "Retirer {{name}} de ce groupe ? Ce qui est déjà là reste, mais plus rien de nouveau ne lui parvient.",
+      "yes": "Retirer",
+      "cancel": "Annuler"
     }
   },
   "heldWakes": {

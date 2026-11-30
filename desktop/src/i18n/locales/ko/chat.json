@@ -64,7 +64,14 @@
     "wakeLimitContinue": "계속하게 하기",
     "wakeLimitNoLimit": "이 그룹에서는 제한 없음",
     "wakeLimitNoLimitTitle": "계속하게 하고, 이 그룹에서 다른 페코가 {{peko}}을(를) 깨우는 횟수를 더는 제한하지 않습니다",
-    "wakeLimitNotNow": "나중에"
+    "wakeLimitNotNow": "나중에",
+    "visitorBlock": "{{peko}}가 계속 밀어붙이는 사람을 멈췄습니다. 메시지는 보관되지만 더 이상 전달되지 않습니다.",
+    "visitorBlockKeep": "유지",
+    "visitorBlockForever": "내가 풀 때까지",
+    "visitorBlockForeverTitle": "직접 풀 때까지 멈춘 상태로 두기",
+    "visitorBlockLift": "지금 풀기",
+    "visitorBlockRemove": "{{group}}에서 내보내기",
+    "visitorBlockRemoved": "{{group}}에서 내보냈습니다"
   },
   "secret": {
     "request": "{{peko}}이(가) <name/>을(를) 요청합니다",

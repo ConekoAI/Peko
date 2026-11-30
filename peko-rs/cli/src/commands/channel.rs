@@ -160,6 +160,20 @@ pub enum ChannelCommands {
         json: bool,
     },
 
+    /// Take someone out of a group whose owner is one of your pekos.
+    ///
+    /// Their copy keeps what it already had and gets nothing new. It does
+    /// not stop them talking to your peko elsewhere (see `peko block`).
+    Remove {
+        /// The group's channel id (its home is this computer).
+        channel: String,
+        /// The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`.
+        member: String,
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Copy a channel into shared storage (maintenance).
     #[command(hide = true)]
     PinToShared {
@@ -409,6 +423,7 @@ impl ChannelCommands {
             | ChannelCommands::Ls { json, .. }
             | ChannelCommands::Show { json, .. }
             | ChannelCommands::Leave { json, .. }
+            | ChannelCommands::Remove { json, .. }
             | ChannelCommands::PinToShared { json, .. }
             | ChannelCommands::Dm { json, .. }
             | ChannelCommands::Invitations { json }
@@ -1157,6 +1172,31 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                     link.unwrap_or_default(),
                     expires.unwrap_or_default()
                 );
+            }
+            Ok(())
+        }
+        ChannelCommands::Remove {
+            channel, member, ..
+        } => {
+            let resp = group_request(RequestPacket::ChannelRemove {
+                request_id: 0,
+                channel,
+                member,
+            })
+            .await?;
+            let ResponsePacket::ChannelMemberLeft {
+                channel, member, ..
+            } = resp
+            else {
+                anyhow::bail!("unexpected reply: {resp:?}");
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "channel": channel, "removed": member.to_string() })
+                );
+            } else {
+                println!("Removed {member} from {channel}.");
             }
             Ok(())
         }

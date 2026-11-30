@@ -26,7 +26,14 @@ const changeWakesState = {
   error: null as Error | null,
 };
 
+const removeState = {
+  mutate: vi.fn(),
+  isPending: false,
+  error: null as Error | null,
+};
+
 vi.mock("../hooks/useChannels", () => ({
+  useRemoveGroupMember: () => removeState,
   useChannelWakes: () => wakesState,
   useChangeChannelWakes: () => changeWakesState,
   useChannels: () => ({ data: [] }),
@@ -57,6 +64,8 @@ describe("MemberList", () => {
     wakesState.data = undefined;
     changeWakesState.mutate.mockReset();
     changeWakesState.error = null;
+    removeState.mutate.mockReset();
+    removeState.error = null;
   });
 
   // Runtime ADR-128: how often other pekos may wake one of yours here.
@@ -128,6 +137,47 @@ describe("MemberList", () => {
     // Runtime ADR-124: a person's handle beside their name.
     expect(screen.getByTestId("member-handle")).toHaveTextContent("@gina-r");
     expect(elsewhere).not.toHaveTextContent("did:key");
+  });
+
+  // Runtime ADR-133 D11: you take members out of a group you manage here.
+  it("lets you remove a member from a group your peko owns here, after asking", () => {
+    useChannelMembersMock.mockReturnValue({ data: { members: [] }, isLoading: false });
+    const people = [
+      { address: "user:local:local", aliases: [], kind: "user", name: "Frank", you: true, here: true },
+      { address: "principal:local:prin_a", aliases: [], kind: "principal", name: "alice", you: false, here: true },
+      { address: "user:hub:7777", aliases: [], kind: "user", name: "Gina", you: false, here: false },
+    ];
+    infoState.data = {
+      kind: "group",
+      pekos: [{ name: "alice", localId: "prin_a", wake: "mention" }],
+      group: { homeHere: true, owner: "principal:local:prin_a", hubId: null, page: null, visibility: null },
+      people,
+    };
+    renderList();
+    // Not you, and not the group's owner.
+    expect(screen.queryByTestId("remove-member-user:local:local")).toBeNull();
+    expect(screen.queryByTestId("remove-member-principal:local:prin_a")).toBeNull();
+    fireEvent.click(screen.getByTestId("remove-member-user:hub:7777"));
+    expect(removeState.mutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("remove-member-confirm-user:hub:7777")).toHaveTextContent(
+      "Remove Gina from this group?",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(removeState.mutate).toHaveBeenCalledWith({ member: "user:hub:7777" }, expect.anything());
+  });
+
+  it("offers no removal where the group's home is another computer", () => {
+    useChannelMembersMock.mockReturnValue({ data: { members: [] }, isLoading: false });
+    infoState.data = {
+      kind: "group",
+      pekos: [{ name: "alice", localId: "prin_a", wake: "mention" }],
+      group: { homeHere: false, owner: "principal:hub:other", hubId: null, page: null, visibility: null },
+      people: [
+        { address: "user:hub:7777", aliases: [], kind: "user", name: "Gina", you: false, here: false },
+      ],
+    };
+    renderList();
+    expect(screen.queryByTestId("remove-member-user:hub:7777")).toBeNull();
   });
 
   it("lets you choose when each of your pekos replies in a group", () => {

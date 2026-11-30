@@ -64,7 +64,14 @@
     "wakeLimitContinue": "続行させる",
     "wakeLimitNoLimit": "このグループでは上限なし",
     "wakeLimitNoLimitTitle": "続行させ、このグループで他のペコが {{peko}} を起こす回数の上限をなくします",
-    "wakeLimitNotNow": "今はしない"
+    "wakeLimitNotNow": "今はしない",
+    "visitorBlock": "{{peko}} がしつこく迫る相手を止めました。メッセージは保存されますが、もう届きません。",
+    "visitorBlockKeep": "このまま",
+    "visitorBlockForever": "解除するまで",
+    "visitorBlockForeverTitle": "解除するまで止めたままにする",
+    "visitorBlockLift": "今すぐ解除",
+    "visitorBlockRemove": "{{group}} から外す",
+    "visitorBlockRemoved": "{{group}} から外しました"
   },
   "secret": {
     "request": "{{peko}} が <name/> を求めています",

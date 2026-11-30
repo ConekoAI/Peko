@@ -64,7 +64,14 @@
     "wakeLimitContinue": "Разрешить продолжить",
     "wakeLimitNoLimit": "Без ограничения в этой группе",
     "wakeLimitNoLimitTitle": "Разрешить продолжить и больше не ограничивать, как часто другие пеко будят {{peko}} в этой группе",
-    "wakeLimitNotNow": "Не сейчас"
+    "wakeLimitNotNow": "Не сейчас",
+    "visitorBlock": "{{peko}} остановил того, кто настойчиво давил. Сообщения сохраняются, но больше до него не доходят.",
+    "visitorBlockKeep": "Оставить",
+    "visitorBlockForever": "Пока я не сниму",
+    "visitorBlockForeverTitle": "Оставить остановленным, пока вы не снимете",
+    "visitorBlockLift": "Снять сейчас",
+    "visitorBlockRemove": "Удалить из {{group}}",
+    "visitorBlockRemoved": "Удалён из {{group}}"
   },
   "secret": {
     "request": "{{peko}} просит <name/>",

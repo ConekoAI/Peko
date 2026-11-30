@@ -641,6 +641,43 @@ impl DaemonClient {
         .await
     }
 
+    /// ADR-133 D5: stop `actor` from reaching `name` (`for_` a timeout
+    /// such as `2h`, else until lifted), or with `lift` let them back.
+    pub async fn visitor_block_set(
+        &self,
+        name: impl Into<String>,
+        actor: impl Into<String>,
+        for_: Option<String>,
+        reason: Option<String>,
+        lift: bool,
+    ) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        self.request_response(RequestPacket::VisitorBlockSet {
+            request_id,
+            principal_name: name.into(),
+            actor: actor.into(),
+            for_,
+            reason,
+            lift,
+        })
+        .await
+    }
+
+    /// ADR-133 D5: whom `name` stopped (with `all`, ended stops too).
+    pub async fn visitor_block_list(
+        &self,
+        name: impl Into<String>,
+        all: bool,
+    ) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        self.request_response(RequestPacket::VisitorBlockList {
+            request_id,
+            principal_name: name.into(),
+            all,
+        })
+        .await
+    }
+
     /// The owner's decision on approval request `id`.
     pub async fn approval_decide(
         &self,

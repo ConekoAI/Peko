@@ -113,6 +113,14 @@ impl ChannelTool {
                 }, "required":["channel", "actor", "admin"], "additionalProperties":false}),
             ),
             (
+                "remove",
+                json!({"type":"object", "properties":{
+                    "channel": channel,
+                    "actor":{"type":"string", "minLength":1,
+                        "description":"The member to take out of the group, as kind:local:<id> or kind:hub:<id>."}
+                }, "required":["channel", "actor"], "additionalProperties":false}),
+            ),
+            (
                 "board",
                 json!({"type":"object", "properties":{
                     "channel": channel,
@@ -465,7 +473,8 @@ impl Tool for ChannelTool {
          that address no one); role chooses the role (from \
          RoleCatalog) your turns run in a DM or group, or returns it to your default \
          conversation role when omitted; admin lets a member add members, or stops it (the \
-         group's owner only); board changes a group's shared board of work (add an item, \
+         group's owner only); remove takes a member out of a group (its owner or an admin, \
+         at its home; only the owner removes an admin; it does not stop them, see Block); board changes a group's shared board of work (add an item, \
          claim it before you start, update it instead of posting status, release it, drop \
          one you added; check_at brings an item you hold back to you once); register gives a group an ID on PekoHub (invite_only, the default: people join only \
          with an invite link; public: anyone with the ID may); link makes an invite link to a \
@@ -478,8 +487,8 @@ impl Tool for ChannelTool {
          together later; only your owner changes it). A group's members and settings change \
          at its home runtime, by its owner or an admin. DMs are opened by ChannelSend and keep \
          their members and wake policy and have no board. Only the owner decides create, \
-         invite, admin, register, link, join, role, and wake human: a run acting for anyone else waits for the \
-         owner's approval."
+         invite, admin, remove, register, link, join, role, and wake human: a run acting for anyone else waits for the \
+         owner's approval, and a visitor's run never removes anyone."
             .into()
     }
 
@@ -577,6 +586,24 @@ impl Tool for ChannelTool {
                     "actor": self.port.actor_info(&actor).await.address,
                     "admin": admin,
                 }))
+            }
+            Some("remove") => {
+                let channel = self.channel_arg(&params, &stamp).await?;
+                self.require_group(&channel).await?;
+                self.require_member(&channel, &id).await?;
+                let reference = params["actor"].as_str().unwrap_or_default();
+                let actor = self
+                    .port
+                    .resolve_actor(reference)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Channel: remove {reference}: {e}"))?
+                    .subject();
+                let removed = self
+                    .port
+                    .remove_member(&channel, &id, &actor)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Channel: remove: {e}"))?;
+                Ok(json!({"channel": channel.as_str(), "removed": removed}))
             }
             Some("board") => {
                 let channel = self.channel_arg(&params, &stamp).await?;

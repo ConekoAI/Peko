@@ -331,6 +331,11 @@ export interface ApprovalRequest {
    * it is approved once, never always. Absent for a reviewed call.
    */
   kind?: string | null;
+  /**
+   * `visitor_block` in a group: the group's channel id, where you may also
+   * take them out (runtime ADR-133 D11).
+   */
+  group?: string | null;
 }
 
 /**

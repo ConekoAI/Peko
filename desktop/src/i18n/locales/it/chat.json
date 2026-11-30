@@ -64,7 +64,14 @@
     "wakeLimitContinue": "Lascialo continuare",
     "wakeLimitNoLimit": "Nessun limite in questo gruppo",
     "wakeLimitNoLimitTitle": "Lascialo continuare e non limitare più quante volte altri peko svegliano {{peko}} in questo gruppo",
-    "wakeLimitNotNow": "Non ora"
+    "wakeLimitNotNow": "Non ora",
+    "visitorBlock": "{{peko}} ha fermato qualcuno che insisteva. I suoi messaggi sono conservati ma non gli arrivano più.",
+    "visitorBlockKeep": "Mantieni",
+    "visitorBlockForever": "Finché non lo tolgo",
+    "visitorBlockForeverTitle": "Tienilo fermo finché non lo togli",
+    "visitorBlockLift": "Togli ora",
+    "visitorBlockRemove": "Rimuovi da {{group}}",
+    "visitorBlockRemoved": "Rimosso da {{group}}"
   },
   "secret": {
     "request": "{{peko}} chiede <name/>",

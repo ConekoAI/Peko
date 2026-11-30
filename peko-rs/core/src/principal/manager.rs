@@ -77,6 +77,10 @@ pub enum IngressOutcome {
         child_id: String,
         parked: crate::principal::parking::ParkedRun,
     },
+    /// The peko stopped this visitor (ADR-133 D3): the message was kept
+    /// and starts nothing. `notice` is the one notice, posted in reply to
+    /// the first message after the stop; later ones get none.
+    Stopped { notice: Option<String> },
 }
 
 /// B8c.4: dispatch mode for [`PrincipalManager::drive_principal_ingress`].
@@ -1379,6 +1383,15 @@ impl PrincipalManager {
             .await
             .map_err(|e| IngressError::Post(anyhow::anyhow!("{e:#}")))?;
         }
+        // ADR-133 D3: someone the peko stopped is kept, and starts nothing.
+        if let Some(notice) = self.stopped_post(principal, peer).await {
+            if let (Some(port), Some(dm), Some(text)) =
+                (&self.channel_port, &ingress.dm_channel, &notice)
+            {
+                post_peer_dm_reply(port, &principal.id, dm, text).await;
+            }
+            return Ok(IngressOutcome::Stopped { notice });
+        }
         // ADR-126 D5, D6: the turn reads the post's id, and for a reply
         // the message it answers.
         let noted;
@@ -1453,6 +1466,28 @@ impl PrincipalManager {
                 }
             }
         }
+    }
+
+    /// ADR-133 D3: when the peko stopped `author`, count their post and
+    /// return `Some` with the one notice due (the first post since the
+    /// stop), else `Some(None)`. `None` when no stop holds.
+    pub(crate) async fn stopped_post(
+        &self,
+        principal: &Arc<Principal>,
+        author: &ActorRef,
+    ) -> Option<Option<String>> {
+        let path = crate::principal::stops::path_for(principal);
+        if !path.exists() {
+            return None;
+        }
+        let key = match &self.channel_port {
+            Some(port) => {
+                crate::principal::stops::key_of(&peko_channel::PortKeys(port.as_ref()), author)
+            }
+            None => crate::principal::stops::key_of(&peko_subject::CanonicalKeys, author),
+        };
+        let (stop, first) = crate::principal::stops::note_post(&path, &key, chrono::Utc::now())?;
+        Some(first.then(|| stop.notice()))
     }
 
     /// ADR-089 D2: whether a message to `child_id` should wait instead of
@@ -1829,6 +1864,9 @@ impl PrincipalManager {
             Ok(IngressOutcome::Parked { parked, .. }) => Ok(PrincipalResponse::queued(
                 crate::principal::parking::waiting_notice(&principal.name().await, &parked),
             )),
+            Ok(IngressOutcome::Stopped { notice }) => {
+                Ok(PrincipalResponse::text(notice.unwrap_or_default()))
+            }
             Err(IngressError::Resolve(e)) => Err(e),
             Err(IngressError::Post(e)) => Err(PrincipalManagerError::Config(format!(
                 "peer DM inbound post: {e:#}"
@@ -1866,6 +1904,14 @@ impl PrincipalManager {
             port.binding_for(channel, &principal.id).await?.is_some(),
             "{principal_id} has no session on {channel}"
         );
+        // ADR-133 D3: the post is in the channel already; someone the peko
+        // stopped gets the one notice, and nothing else happens.
+        if let Some(notice) = self.stopped_post(&principal, author).await {
+            if let Some(text) = notice {
+                post_peer_dm_reply(&port, &principal.id, channel, &text).await;
+            }
+            return Ok(());
+        }
         // ADR-094: the files the person sent arrived in the channel's file
         // store; the peko gets its own copies (ADR-088 D2), and a note for
         // any that did not arrive.

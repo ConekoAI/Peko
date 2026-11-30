@@ -6,6 +6,7 @@ import { isChannelForbidden } from "../lib/channelErrors";
 
 import type { BoardItem, BoardOp } from "../types";
 import {
+  groupRemoveMember,
   channelBoard,
   channelCreate,
   channelGet,
@@ -345,6 +346,21 @@ export function useSetChannelWake(channelId: string | undefined) {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["channel-info", channelId] });
+    },
+  });
+}
+
+/** Take a member out of a group managed here (runtime ADR-133 D11). */
+export function useRemoveGroupMember(channelId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation<void, ChannelError, { member: string }>({
+    mutationFn: (vars) => {
+      if (!channelId) return Promise.reject(new Error("channel id required"));
+      return groupRemoveMember(channelId, vars.member).catch(rethrowAsChannelError);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["channel-info", channelId] });
+      void qc.invalidateQueries({ queryKey: ["channel-members"] });
     },
   });
 }

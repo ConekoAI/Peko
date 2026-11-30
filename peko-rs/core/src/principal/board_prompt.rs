@@ -53,6 +53,7 @@ impl crate::tools::prompt_sections::PromptSectionProvider for BoardSessionContex
             return None;
         }
         let sessions_dir = crate::principal::child_turns::sessions_dir_for_workspace(&workspace)?;
+        let stopped = crate::principal::stopped_view::keys_for_sessions(&sessions_dir);
         let metas = peko_session::manager::SessionManager::new()
             .with_sessions_dir_internal(sessions_dir)
             .list_all_sessions(false)
@@ -64,17 +65,37 @@ impl crate::tools::prompt_sections::PromptSectionProvider for BoardSessionContex
         let channel = ChannelId::parse(&channel)?;
         let port = input.channel_port.clone()?;
         let principal = PrincipalId(input.principal_id.clone());
-        render_board(&port, &channel, &principal, Utc::now()).await
+        render_board_hiding(&port, &channel, &principal, Utc::now(), &stopped).await
     }
 }
 
 /// The board section for `principal`'s turn in `channel`, or `None` when
 /// it is not a group or its board is empty.
+#[cfg(test)]
 pub(crate) async fn render_board(
     port: &Arc<dyn ChannelPort>,
     channel: &ChannelId,
     principal: &PrincipalId,
     now: DateTime<Utc>,
+) -> Option<String> {
+    render_board_hiding(
+        port,
+        channel,
+        principal,
+        now,
+        &std::collections::HashSet::new(),
+    )
+    .await
+}
+
+/// [`render_board`] with the words of the actors in `stopped` left out
+/// (ADR-133 D10): their items keep their place and state.
+pub(crate) async fn render_board_hiding(
+    port: &Arc<dyn ChannelPort>,
+    channel: &ChannelId,
+    principal: &PrincipalId,
+    now: DateTime<Utc>,
+    stopped: &std::collections::HashSet<String>,
 ) -> Option<String> {
     let board = port.board(channel).await.ok()??;
     let info = port.group_info(channel).await.ok().flatten();
@@ -96,7 +117,9 @@ pub(crate) async fn render_board(
             .and_then(|p| p.name.clone())
             .unwrap_or_else(|| address.to_string())
     };
-    let lines = board_lines(&board, &me, &auth, &name_of, now);
+    let hidden =
+        |address: &str| crate::principal::stopped_view::is_stopped(port.as_ref(), stopped, address);
+    let lines = board_lines(&board, &me, &auth, &name_of, &hidden, now);
     if lines.is_empty() {
         return None;
     }
@@ -124,6 +147,7 @@ fn board_lines(
     me: &str,
     auth: &Authority<'_>,
     name_of: &dyn Fn(&str) -> String,
+    hidden: &dyn Fn(&str) -> bool,
     now: DateTime<Utc>,
 ) -> Vec<String> {
     let visible: Vec<&BoardItem> = board.visible(now).collect();
@@ -143,7 +167,7 @@ fn board_lines(
     ordered.truncate(BOARD_MAX_ITEMS);
     ordered
         .into_iter()
-        .map(|item| item_line(item, me, auth, name_of, now))
+        .map(|item| item_line(item, me, auth, name_of, hidden(&item.added_by), now))
         .collect()
 }
 
@@ -152,9 +176,16 @@ fn item_line(
     me: &str,
     auth: &Authority<'_>,
     name_of: &dyn Fn(&str) -> String,
+    hide_words: bool,
     now: DateTime<Utc>,
 ) -> String {
-    let quote = |s: &str| peko_tools_core::neutralize_runtime_tags(s).replace('\n', " ");
+    let quote = |s: &str| {
+        if hide_words {
+            crate::principal::stopped_view::HIDDEN_QUOTE.to_string()
+        } else {
+            peko_tools_core::neutralize_runtime_tags(s).replace('\n', " ")
+        }
+    };
     let who = match (&item.claimant, &item.for_member) {
         (Some(c), _) => name_of(c),
         (None, Some(_)) if Board::asked_of(item, me, auth) => "for you".to_string(),
@@ -168,7 +199,7 @@ fn item_line(
         who,
         quote(&item.title)
     );
-    if let Some(note) = &item.note {
+    if let Some(note) = item.note.as_ref().filter(|_| !hide_words) {
         line.push_str(&format!(": {}", quote(note)));
     }
     if let Some(at) = item.check_at.filter(|_| item.is_active()) {

@@ -20,6 +20,7 @@
 
 pub mod ask;
 pub mod attach;
+pub mod block;
 pub mod channel_read;
 pub mod channel_send;
 pub mod channel_tool;
@@ -28,6 +29,7 @@ pub(crate) mod invite_links;
 pub mod suggest;
 pub use ask::{AskTool, ASK_TOOL_NAME};
 pub use attach::{AttachTool, ATTACH_TOOL_NAME};
+pub use block::{BlockTool, BLOCK_TOOL_NAME};
 pub use channel_read::ChannelReadTool;
 pub use channel_send::{
     ChannelSendArgs, ChannelSendResult, ChannelSendTool, CHANNEL_SEND_TOOL_NAME,

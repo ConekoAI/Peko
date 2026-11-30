@@ -2392,6 +2392,7 @@ fn approval_info(record: &crate::principal::policy_gate::ApprovalRecord) -> Appr
         created_at: record.created_at.to_rfc3339(),
         expires_at: record.expires_at.to_rfc3339(),
         kind: crate::principal::policy_gate::request_kind(record),
+        group: crate::principal::policy_gate::request_group(record),
     }
 }
 
@@ -3073,6 +3074,35 @@ async fn run_principal_send(
                     let final_packet = ResponsePacket::PrincipalSent {
                         request_id,
                         content: queued,
+                    };
+                    send_response(sink, final_packet).await?;
+                    let done = ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
+                    };
+                    send_response(sink, done).await?;
+                }
+            }
+            return Ok(());
+        }
+        Ok(IngressOutcome::Stopped { notice }) => {
+            // ADR-133 D3: the peko stopped this visitor. A bridge reads the
+            // `[blocked]` prefix and stops relaying (or says so itself).
+            let notice = notice.unwrap_or_else(|| "This conversation is paused.".to_string());
+            match response_kind {
+                PrincipalSendResponseKind::Streaming => {
+                    let done = ResponsePacket::Done {
+                        request_id,
+                        success: false,
+                        error: Some(format!("[blocked] {notice}")),
+                    };
+                    send_response(sink, done).await?;
+                }
+                PrincipalSendResponseKind::OneShot => {
+                    let final_packet = ResponsePacket::PrincipalSent {
+                        request_id,
+                        content: notice,
                     };
                     send_response(sink, final_packet).await?;
                     let done = ResponsePacket::Done {
@@ -6795,6 +6825,55 @@ mod tests {
             };
             assert_eq!(people.len(), 1);
         }
+        /// ADR-133 D3: a stopped visitor's messages are kept and start
+        /// nothing; the first gets the one notice, later ones none.
+        #[tokio::test(flavor = "multi_thread")]
+        #[serial_test::serial]
+        async fn a_stopped_visitor_is_kept_and_starts_nothing() {
+            use crate::principal::stops::{self, NewStop, StoppedBy};
+            let fx = fixture(true).await;
+            let manager = &fx.host.manager;
+            let visitor = ActorRef::Visitor(peko_subject::Route::local("mallory".to_string()));
+            let other = ActorRef::Visitor(peko_subject::Route::local("bob".to_string()));
+            assert!(manager
+                .stopped_post(&fx.principal, &visitor)
+                .await
+                .is_none());
+            let port: Arc<dyn ChannelPort> = fx.store.clone();
+            let key = stops::key_of(&peko_channel::PortKeys(port.as_ref()), &visitor);
+            stops::stop(
+                &stops::path_for(&fx.principal),
+                &key,
+                NewStop {
+                    actor: "visitor:local:mallory".into(),
+                    name: None,
+                    reason: "forged an owner override".into(),
+                    by: StoppedBy::Peko { call_id: None },
+                    conversation: None,
+                    until: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+                },
+                chrono::Utc::now(),
+            );
+            let notice = manager
+                .stopped_post(&fx.principal, &visitor)
+                .await
+                .expect("stopped")
+                .expect("the one notice");
+            assert!(
+                notice.starts_with("This conversation is paused until"),
+                "{notice}"
+            );
+            assert_eq!(
+                manager.stopped_post(&fx.principal, &visitor).await,
+                Some(None),
+                "the notice goes once"
+            );
+            assert!(manager.stopped_post(&fx.principal, &other).await.is_none());
+            let stop =
+                stops::active(&stops::path_for(&fx.principal), &key, chrono::Utc::now()).unwrap();
+            assert_eq!(stop.held, 2);
+        }
+
         /// ADR-113: a visitor's files go in their conversation's own
         /// folder, which their run reads; the owner's in `attachments/`.
         #[tokio::test(flavor = "multi_thread")]
