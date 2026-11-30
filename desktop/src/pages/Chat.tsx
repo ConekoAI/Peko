@@ -16,6 +16,8 @@ import {
   newestLogCursor,
   fetchOlderPrincipalLog,
 } from "../hooks/usePrincipals";
+import { useChannelInfo, useRemoveGroupMember } from "../hooks/useChannels";
+import { findPerson, managedHere } from "../lib/channelPeople";
 import CreatePrincipalModal from "../components/modals/CreatePrincipalModal";
 import { requestPekohubSignIn } from "../lib/pekohubSignIn";
 import { usePekohubBundle } from "../hooks/useRuntimes";
@@ -467,7 +469,15 @@ function ApprovalCards({
     <div className="space-y-2 border-t border-line bg-surface px-4 pt-3" data-testid="approval-cards">
       {requests.map((r) => (
         <div key={r.id} className="rounded-xl border border-warn/25 bg-warn-soft p-3.5 text-sm">
-          {r.kind === "wake_limit" ? (
+          {r.kind === "visitor_block" ? (
+            <>
+              <p className="text-fg">{t("chat.approval.visitorBlock", { peko })}</p>
+              {/* Who, for how long, and the peko's reason. */}
+              <p className="mt-1 text-fg-soft" data-testid="visitor-block-summary">
+                {r.summary}
+              </p>
+            </>
+          ) : r.kind === "wake_limit" ? (
             <>
               <p className="text-fg">{t("chat.approval.wakeLimit", { peko })}</p>
               {/* The runtime's reason names the command line; the buttons say it here. */}
@@ -512,7 +522,11 @@ function ApprovalCards({
               onClick={() => void act(r.id, true)}
               className="btn-primary btn-sm"
             >
-              {r.kind === "wake_limit" ? t("chat.approval.wakeLimitContinue") : t("chat.approval.approve")}
+              {r.kind === "wake_limit"
+                ? t("chat.approval.wakeLimitContinue")
+                : r.kind === "visitor_block"
+                  ? t("chat.approval.visitorBlockKeep")
+                  : t("chat.approval.approve")}
             </button>
             {!ONCE_ONLY_KINDS.has(r.kind ?? "") && (
               <button
@@ -522,11 +536,17 @@ function ApprovalCards({
                 title={
                   r.kind === "wake_limit"
                     ? t("chat.approval.wakeLimitNoLimitTitle", { peko })
-                    : t("chat.approval.alwaysTitle", { name: r.actorName ?? r.actor })
+                    : r.kind === "visitor_block"
+                      ? t("chat.approval.visitorBlockForeverTitle")
+                      : t("chat.approval.alwaysTitle", { name: r.actorName ?? r.actor })
                 }
                 className="btn-secondary btn-sm"
               >
-                {r.kind === "wake_limit" ? t("chat.approval.wakeLimitNoLimit") : t("chat.approval.always")}
+                {r.kind === "wake_limit"
+                  ? t("chat.approval.wakeLimitNoLimit")
+                  : r.kind === "visitor_block"
+                    ? t("chat.approval.visitorBlockForever")
+                    : t("chat.approval.always")}
               </button>
             )}
             <button
@@ -535,13 +555,60 @@ function ApprovalCards({
               onClick={() => void act(r.id, false)}
               className="btn-secondary btn-sm"
             >
-              {r.kind === "wake_limit" ? t("chat.approval.wakeLimitNotNow") : t("chat.approval.deny")}
+              {r.kind === "wake_limit"
+                ? t("chat.approval.wakeLimitNotNow")
+                : r.kind === "visitor_block"
+                  ? t("chat.approval.visitorBlockLift")
+                  : t("chat.approval.deny")}
             </button>
+            {r.kind === "visitor_block" && r.group && (
+              <RemoveFromGroup group={r.group} actor={r.actor} />
+            )}
           </div>
         </div>
       ))}
       {outcome && <p className="text-xs text-fg-muted">{outcome}</p>}
     </div>
+  );
+}
+
+/**
+ * On a stop's card, when the peko stopped someone in a group you manage
+ * from here: take them out of the group too (runtime ADR-133 D11).
+ * Stopping and removing are separate; this is the second.
+ */
+function RemoveFromGroup({ group, actor }: { group: string; actor: string }) {
+  const { t } = useTranslation();
+  const { data: info } = useChannelInfo(group);
+  const remove = useRemoveGroupMember(group);
+  if (!managedHere(info)) return null;
+  const name = info?.name || group;
+  if (remove.isSuccess) {
+    return (
+      <span className="self-center text-xs text-fg-muted" data-testid="visitor-block-removed">
+        {t("chat.approval.visitorBlockRemoved", { group: name })}
+      </span>
+    );
+  }
+  const member = findPerson(actor, info?.people);
+  if (!member) return null;
+  return (
+    <span className="flex flex-col">
+      <button
+        type="button"
+        disabled={remove.isPending}
+        onClick={() => remove.mutate({ member: member.address })}
+        className="btn-secondary btn-sm"
+        data-testid="visitor-block-remove"
+      >
+        {t("chat.approval.visitorBlockRemove", { group: name })}
+      </button>
+      {remove.error && (
+        <span role="alert" className="mt-0.5 text-[10px] text-danger">
+          {remove.error.message}
+        </span>
+      )}
+    </span>
   );
 }
 

@@ -2219,6 +2219,20 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Take a member out of a group whose owner is one of your pekos
+    /// (runtime ADR-133 D11). Answered with `channel_member_left`.
+    pub async fn channel_remove(&self, channel: &str, member: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_remove",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel": channel,
+            "member": member,
+        });
+        self.request_response(req).await
+    }
+
     /// Groups this runtime's person joined from other computers (runtime
     /// ADR-092 D2). Answered with `channel_person_groups_result`.
     pub async fn channel_person_groups(&self) -> Result<serde_json::Value> {

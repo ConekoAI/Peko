@@ -2991,10 +2991,18 @@ impl TunnelDispatcher {
                 Ok(actor) => actor,
                 Err(_) => return Ok(()),
             };
-            if source_actor.hub_id.is_none()
-                || author_actor.identity_key != source_actor.identity_key
-                || author_actor.kind != source_actor.kind
-            {
+            let speaks_for_itself = source_actor.hub_id.is_some()
+                && author_actor.identity_key == source_actor.identity_key
+                && author_actor.kind == source_actor.kind;
+            // ADR-133 D11: a member leaves by their own word, or is removed
+            // by the group's home, which keeps the roster (ADR-092 D1).
+            let removed_by_home = matches!(
+                event,
+                peko_protocol::channel::ChannelEvent::MemberLeft { .. }
+            ) && port
+                .is_group_home(&channel_id_typed, &source_runtime_id)
+                .await;
+            if !speaks_for_itself && !removed_by_home {
                 warn!(
                     request_id,
                     "Posted author does not match its authenticated actor"
@@ -6702,7 +6710,7 @@ mod tests {
             peko_protocol::channel::InitialMember {
                 principal_did: principal.did().await.0,
                 runtime_id: None,
-                hub_id: Some(target_hub),
+                hub_id: Some(target_hub.clone()),
                 identity_key: Some(target_key),
                 name: Some("invitee".into()),
             },
@@ -6939,6 +6947,70 @@ mod tests {
             port.local().group_home(&channel).await.unwrap().unwrap(),
             home
         );
+
+        // ADR-133 D11: the home's word removes another member (here, the
+        // peko this computer hosts); no other runtime's does.
+        let removed = format!("principal:hub:{target_hub}");
+        let send_removal = |request: &'static str| {
+            let event = ChannelEvent::MemberLeft {
+                channel: channel.clone(),
+                member: removed.clone(),
+                at: chrono::Utc::now().to_rfc3339(),
+            };
+            let bytes = serde_json::to_vec(&event).unwrap();
+            let fields = crate::tunnel::ChannelSignedFields {
+                request_id: request,
+                source_runtime_id: &source_runtime,
+                recipient_runtime_id: &app.runtime_did(),
+                source_principal_did: &source_did,
+                channel_id: channel.as_str(),
+                event_bytes: &bytes,
+            };
+            let (signature, author_signature) = crate::tunnel::sign_channel_event(
+                &runtime.signing_key,
+                Some(&signer.signing_key),
+                fields,
+                now,
+                now + 300,
+            );
+            dispatcher.handle_inbound_tunnel_channel_event(
+                request.into(),
+                source_runtime.clone(),
+                app.runtime_did(),
+                source_did.clone(),
+                channel.0.clone(),
+                event,
+                signature,
+                author_signature,
+            )
+        };
+        let is_member = || async {
+            port.local()
+                .list_members(&channel)
+                .await
+                .unwrap()
+                .contains(&ActorRef::from(&principal.id))
+        };
+        port.local()
+            .set_group_home(
+                &channel,
+                peko_channel::GroupHome {
+                    runtime: other_runtime_did.clone(),
+                    owner: None,
+                },
+            )
+            .await
+            .unwrap();
+        send_removal("removal-not-from-home").await.unwrap();
+        assert!(is_member().await, "only the home removes a member");
+        port.local().set_group_home(&channel, home).await.unwrap();
+        send_removal("removal-from-home").await.unwrap();
+        assert!(!is_member().await, "the home's removal applies");
+        assert!(port
+            .binding_for(&channel, &principal.id)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]

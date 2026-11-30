@@ -598,6 +598,143 @@ impl ChannelHandler {
     /// `ChannelWakes` (ADR-128 D6): show, set or reset how often other
     /// pekos may wake a peko in a group. Only the peko's owner.
     #[allow(clippy::too_many_arguments)]
+    /// ADR-133 D5: the owner stops someone, lifts a stop, or lists stops.
+    async fn visitor_blocks(
+        &self,
+        request_id: u64,
+        principal_name: &str,
+        change: Option<(&str, BlockChange<'_>)>,
+        all: bool,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        use crate::principal::stops::{self, NewStop, StoppedBy};
+        if !self
+            .gate_principal_operator(caller, request_id, sink)
+            .await?
+        {
+            return Ok(());
+        }
+        let Some(manager) = self.host.principal_manager() else {
+            return error_reply(sink, request_id, "no principal manager".to_string()).await;
+        };
+        let Some(principal) = manager.get_by_name(principal_name).await else {
+            return error_reply(
+                sink,
+                request_id,
+                format!("[not_found] peko '{principal_name}' is not loaded"),
+            )
+            .await;
+        };
+        let port = self.host.channel_port();
+        let keys = crate::security::shared_actor_keys(Some(Arc::clone(&port)));
+        let owner = principal.config.read().await.owner.clone();
+        if !keys.same_actor(&owner, &caller.permission_subject(&owner)) {
+            return error_reply(
+                sink,
+                request_id,
+                format!("[forbidden] only {principal_name}'s owner decides whom it stops"),
+            )
+            .await;
+        }
+        let path = stops::path_for(&principal);
+        let now = chrono::Utc::now();
+        if let Some((actor, change)) = change {
+            // Someone who never wrote yet can be stopped by their address.
+            let info = match port.resolve_actor(actor).await {
+                Ok(info) => info,
+                Err(_)
+                    if actor
+                        .parse::<ActorRef>()
+                        .is_ok_and(|a| !matches!(a, ActorRef::Public)) =>
+                {
+                    peko_channel::ActorInfo::from_subject(
+                        &actor.parse::<ActorRef>().expect("checked"),
+                        None,
+                    )
+                }
+                Err(e) => {
+                    return error_reply(
+                        sink,
+                        request_id,
+                        format!("[bad_request] who is {actor:?}? {e}"),
+                    )
+                    .await
+                }
+            };
+            let subject = info.subject();
+            if keys.same_actor(&owner, &subject)
+                || keys.same_actor(&subject, &ActorRef::from(&principal.id))
+            {
+                return error_reply(
+                    sink,
+                    request_id,
+                    "[bad_request] a peko's owner, and the peko itself, are never stopped"
+                        .to_string(),
+                )
+                .await;
+            }
+            let key = stops::key_of(keys.as_ref(), &subject);
+            match change {
+                BlockChange::Lift => {
+                    if stops::lift(&path, &key, now).is_none() {
+                        return error_reply(
+                            sink,
+                            request_id,
+                            format!("[not_found] {actor} is not stopped"),
+                        )
+                        .await;
+                    }
+                }
+                BlockChange::Stop { for_, reason } => {
+                    let until = match for_ {
+                        Some(length) => match stops::parse_timeout(length) {
+                            Ok(length) => Some(now + length),
+                            Err(e) => {
+                                return error_reply(sink, request_id, format!("[bad_request] {e}"))
+                                    .await
+                            }
+                        },
+                        None => None,
+                    };
+                    stops::stop(
+                        &path,
+                        &key,
+                        NewStop {
+                            actor: info.address.clone(),
+                            name: info.name.clone(),
+                            reason: reason.unwrap_or("stopped by the owner").to_string(),
+                            by: StoppedBy::Owner,
+                            conversation: None,
+                            until,
+                        },
+                        now,
+                    );
+                }
+            }
+        }
+        let stops = stops::list(&path, now, all)
+            .into_iter()
+            .map(|stop| {
+                let mut value = serde_json::to_value(&stop).unwrap_or_default();
+                if let serde_json::Value::Object(map) = &mut value {
+                    map.insert("id".into(), stop.request_id().into());
+                    map.insert("holds".into(), stop.holds(now).into());
+                }
+                value
+            })
+            .collect();
+        send_response(
+            sink,
+            ResponsePacket::VisitorBlocksResult {
+                request_id,
+                principal_name: principal_name.to_string(),
+                stops,
+            },
+        )
+        .await
+    }
+
     async fn channel_wakes(
         &self,
         request_id: u64,
@@ -1130,6 +1267,51 @@ impl ChannelHandler {
         }
     }
 
+    /// ADR-133 D11: the owner of a group's peko takes a member out of it.
+    async fn channel_remove(
+        &self,
+        request_id: u64,
+        channel: &str,
+        member: &str,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        if !self
+            .gate_principal_operator(caller, request_id, sink)
+            .await?
+        {
+            return Ok(());
+        }
+        let Some(ch) = ChannelId::parse(channel) else {
+            return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
+        };
+        let by = match self.group_owner_for_caller(&ch, caller).await {
+            Ok(by) => by,
+            Err(e) => return error_reply(sink, request_id, e).await,
+        };
+        let port = self.host.channel_port();
+        let subject = match port.resolve_actor(member).await {
+            Ok(actor) => actor.subject(),
+            Err(e) => {
+                return error_reply(sink, request_id, format!("[not_found] {member}: {e}")).await
+            }
+        };
+        match port.remove_member(&ch, &by, &subject).await {
+            Ok(_) => {
+                send_response(
+                    sink,
+                    ResponsePacket::ChannelMemberLeft {
+                        request_id,
+                        channel: ch,
+                        member: subject,
+                    },
+                )
+                .await
+            }
+            Err(e) => error_reply(sink, request_id, format!("{e}")).await,
+        }
+    }
+
     async fn channel_group_link(
         &self,
         request_id: u64,
@@ -1440,6 +1622,9 @@ impl ChannelHandler {
                             created_at: a.created_at,
                             expires_at: a.expires_at,
                             kind: a.kind,
+                            // Removal happens at the group's home, not
+                            // through another computer.
+                            group: None,
                         })
                         .collect(),
                 }
@@ -1540,8 +1725,11 @@ impl RequestHandler for ChannelHandler {
                 | RequestPacket::ChannelGroupJoin { .. }
                 | RequestPacket::ChannelGroupRegister { .. }
                 | RequestPacket::ChannelGroupLink { .. }
+                | RequestPacket::ChannelRemove { .. }
                 | RequestPacket::ChannelBoard { .. }
                 | RequestPacket::ChannelWakes { .. }
+                | RequestPacket::VisitorBlockSet { .. }
+                | RequestPacket::VisitorBlockList { .. }
                 | RequestPacket::ChannelUndelivered { .. }
         )
     }
@@ -2317,6 +2505,42 @@ impl RequestHandler for ChannelHandler {
                 .await?
             }
 
+            RequestPacket::VisitorBlockSet {
+                request_id,
+                principal_name,
+                actor,
+                for_,
+                reason,
+                lift,
+            } => {
+                let change = if lift {
+                    BlockChange::Lift
+                } else {
+                    BlockChange::Stop {
+                        for_: for_.as_deref(),
+                        reason: reason.as_deref(),
+                    }
+                };
+                self.visitor_blocks(
+                    request_id,
+                    &principal_name,
+                    Some((&actor, change)),
+                    false,
+                    caller,
+                    sink,
+                )
+                .await?
+            }
+
+            RequestPacket::VisitorBlockList {
+                request_id,
+                principal_name,
+                all,
+            } => {
+                self.visitor_blocks(request_id, &principal_name, None, all, caller, sink)
+                    .await?
+            }
+
             RequestPacket::ChannelWakes {
                 request_id,
                 channel,
@@ -2486,6 +2710,15 @@ impl RequestHandler for ChannelHandler {
                     .await?
             }
 
+            RequestPacket::ChannelRemove {
+                request_id,
+                channel,
+                member,
+            } => {
+                self.channel_remove(request_id, &channel, &member, caller, sink)
+                    .await?
+            }
+
             RequestPacket::ChannelGroupLink {
                 request_id,
                 channel,
@@ -2637,6 +2870,16 @@ async fn run_channel_events_watch(
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+/// What the owner does to one actor's stop (ADR-133 D5).
+#[derive(Clone, Copy)]
+enum BlockChange<'a> {
+    Stop {
+        for_: Option<&'a str>,
+        reason: Option<&'a str>,
+    },
+    Lift,
+}
 
 #[cfg(test)]
 mod tests {
@@ -4751,6 +4994,142 @@ mod wake_tests {
             ("1".into(), "none".into(), 0, 1)
         );
         assert_eq!(book.status(chrono::Utc::now()).room, Room::Now);
+    }
+
+    /// ADR-133 D5: the owner stops someone and lifts the stop; nobody else
+    /// may; the owner is never stopped. A stop the peko made is a request
+    /// the owner keeps, makes a block, or lifts.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_owner_stops_and_lifts_and_reviews_the_pekos_stops() {
+        use crate::principal::policy_gate::{self, Decision};
+        use crate::principal::stops::{self, NewStop, StoppedBy};
+        let fx = Fixture::new().await;
+        let set = |actor: &str, for_: Option<&str>, lift: bool| RequestPacket::VisitorBlockSet {
+            request_id: 1,
+            principal_name: "alice".into(),
+            actor: actor.into(),
+            for_: for_.map(str::to_string),
+            reason: Some("spam".into()),
+            lift,
+        };
+        let stops_of = |response: ResponsePacket| match response {
+            ResponsePacket::VisitorBlocksResult { stops, .. } => stops,
+            other => panic!("expected VisitorBlocksResult, got {other:?}"),
+        };
+        let local = CallerContext::local();
+        let made = stops_of(
+            fx.send(set("visitor:local:mallory", Some("2h"), false), &local)
+                .await,
+        );
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0]["holds"], true);
+        assert_eq!(
+            made[0]["reviewed"], true,
+            "the owner's own stop needs no review"
+        );
+        let refused = error_message(
+            fx.send(set("visitor:local:mallory", Some("9d"), false), &local)
+                .await,
+        );
+        assert!(refused.contains("at most 7 days"), "{refused}");
+        let stranger = CallerContext::from_jwt("mallory".into());
+        assert!(matches!(
+            fx.send(set("visitor:local:bob", None, false), &stranger)
+                .await,
+            ResponsePacket::Error { .. }
+        ));
+        stops_of(
+            fx.send(set("visitor:local:mallory", None, true), &local)
+                .await,
+        );
+        let listed = stops_of(
+            fx.send(
+                RequestPacket::VisitorBlockList {
+                    request_id: 2,
+                    principal_name: "alice".into(),
+                    all: false,
+                },
+                &local,
+            )
+            .await,
+        );
+        assert!(listed.is_empty(), "{listed:?}");
+
+        // A stop the peko made waits for the owner.
+        let path = stops::path_for(&fx.alice);
+        stops::stop(
+            &path,
+            "visitor:local:eve",
+            NewStop {
+                actor: "visitor:local:eve".into(),
+                name: Some("Eve".into()),
+                reason: "kept asking for the owner's notes".into(),
+                by: StoppedBy::Peko { call_id: None },
+                conversation: None,
+                until: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+            },
+            chrono::Utc::now(),
+        );
+        let pending = policy_gate::pending_requests_for_owner(&fx.manager, &fx.alice, None).await;
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        assert_eq!(
+            policy_gate::request_kind(&pending[0]).as_deref(),
+            Some("visitor_block")
+        );
+        let summary = policy_gate::request_summary(&pending[0]);
+        assert!(
+            summary.contains("Eve") && summary.contains("owner's notes"),
+            "{summary}"
+        );
+        let kept = policy_gate::decide_request(
+            &fx.manager,
+            &fx.alice,
+            &pending[0].id,
+            Decision::Approve { always: true },
+        )
+        .await
+        .unwrap();
+        assert!(kept.contains("until you lift it"), "{kept}");
+        assert!(
+            policy_gate::pending_requests_for_owner(&fx.manager, &fx.alice, None)
+                .await
+                .is_empty()
+        );
+        let eve = stops::active(&path, "visitor:local:eve", chrono::Utc::now()).unwrap();
+        assert_eq!(eve.until, None);
+
+        // ADR-133 D11: a stop made in a group names it on the card, so the
+        // owner can also take them out of it; one in a DM does not.
+        for (who, conversation) in [
+            ("visitor:local:zed", Some(fx.group.as_str().to_string())),
+            ("visitor:local:yan", Some("dm_abcdefgh".to_string())),
+        ] {
+            stops::stop(
+                &path,
+                who,
+                NewStop {
+                    actor: who.into(),
+                    name: None,
+                    reason: "kept pressing".into(),
+                    by: StoppedBy::Peko { call_id: None },
+                    conversation,
+                    until: None,
+                },
+                chrono::Utc::now(),
+            );
+        }
+        let pending = policy_gate::pending_requests_for_owner(&fx.manager, &fx.alice, None).await;
+        let group_of = |actor: &str| {
+            pending
+                .iter()
+                .find(|r| r.call.params["actor"] == actor)
+                .and_then(policy_gate::request_group)
+        };
+        assert_eq!(
+            group_of("visitor:local:zed").as_deref(),
+            Some(fx.group.as_str())
+        );
+        assert_eq!(group_of("visitor:local:yan"), None);
     }
 
     /// ADR-128 D6: approving the request lets the peko continue, and

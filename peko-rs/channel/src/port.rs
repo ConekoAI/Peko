@@ -196,6 +196,20 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
+    /// ADR-133 D11: a group's owner or admin (`by`) removes a member, at
+    /// the group's home. Returns the removed member's address.
+    async fn remove_member(
+        &self,
+        channel: &ChannelId,
+        by: &PrincipalId,
+        member: &ActorRef,
+    ) -> Result<String> {
+        let _ = (channel, by, member);
+        Err(ChannelError::Adapter(
+            "this channel port does not remove members".into(),
+        ))
+    }
+
     /// ADR-092 D5: a group's owner or admin (`by`) registers it with
     /// PekoHub, or changes who may find it. Returns the registration.
     async fn register_group(

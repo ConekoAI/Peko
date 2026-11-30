@@ -56,6 +56,9 @@ const MINIMUM_TOOLS: &[&str] = &[
 
 const DEFAULT_OWN: &str = "contacts/{conversation}/";
 
+/// The tool every visitor run has, listed or not (ADR-133 D2).
+pub const ALWAYS_TOOL: &str = "Block";
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFile {
@@ -130,7 +133,10 @@ impl Rule {
     /// Whether the visitor may call the built-in `tool`.
     #[must_use]
     pub fn allows_tool(&self, tool: &str) -> bool {
-        !floor::OWNER_ONLY_TOOLS.contains(&tool) && self.tools.iter().any(|t| t == tool)
+        // ADR-133 D2: `Block` reaches nothing and acts only against the
+        // visitor themself, so every visitor run has it.
+        tool == ALWAYS_TOOL
+            || (!floor::OWNER_ONLY_TOOLS.contains(&tool) && self.tools.iter().any(|t| t == tool))
     }
 
     /// Whether the visitor may call methods of the MCP server `server`.

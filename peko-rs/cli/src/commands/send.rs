@@ -425,6 +425,12 @@ async fn process_response_stream(
                 // `[not_found]` packet convention); from the user's
                 // perspective this is success — nothing on stdout.
                 if let Some(e) = error.as_deref() {
+                    // ADR-133 D3: the peko stopped this visitor; the
+                    // message was kept and nothing will answer it.
+                    if let Some(notice) = e.strip_prefix("[blocked]") {
+                        eprintln!("[peko] {}", notice.trim());
+                        return Ok(());
+                    }
                     if let Some(notice) = e.strip_prefix("[queued]") {
                         let notice = notice.trim();
                         // ADR-089: a peko waiting on a disruption says why

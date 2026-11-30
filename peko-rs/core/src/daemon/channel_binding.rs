@@ -874,6 +874,8 @@ pub(crate) struct GroupWakeResponder {
     /// The principal's name: a post addresses it when it mentions
     /// `@<name>`.
     name: String,
+    /// The members this peko stopped (ADR-133), `<local>/blocks.json`.
+    stops: PathBuf,
 }
 
 impl GroupWakeResponder {
@@ -887,6 +889,10 @@ impl GroupWakeResponder {
         wakes_dir: &Path,
     ) -> Self {
         let wakes = WakeBook::open(wakes_dir, &channel);
+        let stops = wakes_dir.parent().map_or_else(
+            || wakes_dir.join(crate::principal::stops::FILE),
+            |local| local.join(crate::principal::stops::FILE),
+        );
         // The bound child is `/group-<slug>` under the trunk; derive
         // the path with the same slug rule `ensure_group_child`
         // applies, then add the display-side `sess:` scheme prefix so
@@ -915,7 +921,25 @@ impl GroupWakeResponder {
                 held_timer: std::sync::atomic::AtomicBool::new(false),
             }),
             name,
+            stops,
         }
+    }
+
+    /// Whether `event` was posted by a member this peko stopped (ADR-133
+    /// D10): such a post never addresses it.
+    fn from_stopped(&self, event: &ChannelEvent) -> bool {
+        let ChannelEvent::Posted { author, .. } = event else {
+            return false;
+        };
+        if !self.stops.exists() {
+            return false;
+        }
+        let keys = peko_channel::PortKeys(self.inner.port.as_ref());
+        // Only a check: the one notice belongs to their DM, so a group post
+        // must not use it up.
+        crate::principal::stops::key_of_address(&keys, author).is_some_and(|key| {
+            crate::principal::stops::active(&self.stops, &key, chrono::Utc::now()).is_some()
+        })
     }
 
     /// Pick up posts the wake limit held before this runtime stopped
@@ -996,7 +1020,14 @@ impl GroupWakeResponder {
         if wake == WakePolicy::Off || !self.peer_asks_me(&ctx.event, text).await {
             return;
         }
-        let input = turn_input(self.inner.port.as_ref(), &self.inner.channel, &ctx.event).await;
+        let stopped = self.stopped_keys();
+        let input = turn_input(
+            self.inner.port.as_ref(),
+            &self.inner.channel,
+            &ctx.event,
+            Some(&stopped),
+        )
+        .await;
         self.inner
             .batch
             .lock()
@@ -1253,6 +1284,11 @@ impl GroupWakeResponder {
         if !ctx.event.is_message() {
             return Ok(());
         }
+        // ADR-133 D10: a member this peko stopped never addresses it. No
+        // notice in a group: a line in a shared room singles them out.
+        if self.from_stopped(&ctx.event) {
+            return Ok(());
+        }
         // ADR-082 D3: read the policy per post, so `Channel wake` takes
         // effect without respawning the subscriber.
         let wake = self
@@ -1361,7 +1397,19 @@ impl GroupWakeResponder {
 
     /// The turn input for `event` (ADR-126 D6).
     async fn input(&self, event: &ChannelEvent) -> String {
-        turn_input(self.inner.port.as_ref(), &self.inner.channel, event).await
+        let stopped = self.stopped_keys();
+        turn_input(
+            self.inner.port.as_ref(),
+            &self.inner.channel,
+            event,
+            Some(&stopped),
+        )
+        .await
+    }
+
+    /// The keys this peko stopped now (ADR-133 D10).
+    fn stopped_keys(&self) -> std::collections::HashSet<String> {
+        crate::principal::stops::stopped_keys(&self.stops, chrono::Utc::now())
     }
 }
 
@@ -1375,6 +1423,7 @@ pub(crate) async fn turn_input(
     port: &dyn ChannelPort,
     channel: &ChannelId,
     event: &ChannelEvent,
+    stopped: Option<&std::collections::HashSet<String>>,
 ) -> String {
     let ChannelEvent::Posted {
         author,
@@ -1391,6 +1440,7 @@ pub(crate) async fn turn_input(
         channel,
         msg_id.as_deref(),
         reply_to.as_deref(),
+        stopped,
     )
     .await
     {
@@ -4875,7 +4925,7 @@ mod tests {
             *reply_to = Some(id);
         }
         let port: &dyn ChannelPort = store.as_ref();
-        let input = turn_input(port, &channel, &reply).await;
+        let input = turn_input(port, &channel, &reply, None).await;
         assert!(
             input.starts_with("user:local:alice (replying to ")
                 && input.contains("“please check the median for even lengths”"),
@@ -4884,13 +4934,13 @@ mod tests {
         if let ChannelEvent::Posted { reply_to, .. } = &mut reply {
             *reply_to = Some("msg_not_here".into());
         }
-        let input = turn_input(port, &channel, &reply).await;
+        let input = turn_input(port, &channel, &reply, None).await;
         assert_eq!(
             input,
             "user:local:alice (replying to a message that isn't loaded): ping"
         );
         assert_eq!(
-            turn_input(port, &channel, &posted("user:local:alice", "hi")).await,
+            turn_input(port, &channel, &posted("user:local:alice", "hi"), None).await,
             "user:local:alice: hi"
         );
     }
@@ -4925,13 +4975,13 @@ mod tests {
         }
         let port: &dyn ChannelPort = store.as_ref();
         assert_eq!(
-            turn_input(port, &channel, &post).await,
+            turn_input(port, &channel, &post, None).await,
             "user:local:alice (id msg_abc): hi"
         );
         if let ChannelEvent::Posted { reply_to, .. } = &mut post {
             *reply_to = Some(quoted);
         }
-        let input = turn_input(port, &channel, &post).await;
+        let input = turn_input(port, &channel, &post, None).await;
         assert!(
             input.starts_with("user:local:alice (id msg_abc; replying to ")
                 && input.contains("“which branch?”")

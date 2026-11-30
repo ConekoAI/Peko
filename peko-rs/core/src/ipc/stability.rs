@@ -91,6 +91,7 @@ pub const REQUESTS: &[(&str, Stability)] = &[
     ("channel_pin_to_shared", Stable),
     ("channel_post", Stable),
     ("channel_read_state", Stable),
+    ("channel_remove", Stable),
     ("channel_set_wake", Internal),
     ("channel_undelivered", Internal),
     ("channel_wakes", Stable),
@@ -178,6 +179,8 @@ pub const REQUESTS: &[(&str, Stability)] = &[
     ("tunnel_stop", Stable),
     ("turn_changes", Stable),
     ("turn_undo", Stable),
+    ("visitor_block_list", Stable),
+    ("visitor_block_set", Stable),
 ];
 
 /// `ResponsePacket` types, by wire name.
@@ -299,6 +302,7 @@ pub const RESPONSES: &[(&str, Stability)] = &[
     ("tunnel_status", Stable),
     ("turn_changes_result", Stable),
     ("turn_undone", Stable),
+    ("visitor_blocks_result", Stable),
 ];
 
 /// The mark of a request type.

@@ -64,7 +64,14 @@
     "wakeLimitContinue": "Weitermachen lassen",
     "wakeLimitNoLimit": "Kein Limit in dieser Gruppe",
     "wakeLimitNoLimitTitle": "Weitermachen lassen und nicht mehr begrenzen, wie oft andere Pekos {{peko}} in dieser Gruppe wecken",
-    "wakeLimitNotNow": "Jetzt nicht"
+    "wakeLimitNotNow": "Jetzt nicht",
+    "visitorBlock": "{{peko}} hat jemanden gestoppt, der nicht lockergelassen hat. Die Nachrichten werden aufbewahrt, erreichen {{peko}} aber nicht mehr.",
+    "visitorBlockKeep": "Beibehalten",
+    "visitorBlockForever": "Bis ich es aufhebe",
+    "visitorBlockForeverTitle": "Gestoppt lassen, bis du es aufhebst",
+    "visitorBlockLift": "Jetzt aufheben",
+    "visitorBlockRemove": "Aus {{group}} entfernen",
+    "visitorBlockRemoved": "Aus {{group}} entfernt"
   },
   "secret": {
     "request": "{{peko}} bittet um <name/>",

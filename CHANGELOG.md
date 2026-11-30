@@ -4,6 +4,43 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **A peko can stop someone who keeps attacking it** (ADR-133). The new
+  `Block` tool, which every visitor's conversation has, stops whoever the
+  turn is for, never anyone else: for a while (`for`, at most 7 days) or
+  until you decide. Their messages are kept but start nothing, here or in
+  any group; they get one notice ("This conversation is paused…"); jobs
+  their conversation scheduled wait; and in groups their posts, quoted
+  replies, board text and reactions are left out of what the peko reads,
+  with a line saying how many. Every stop the peko makes waits for you, in
+  `peko approvals` and as a card in Peko Desktop: Keep, Until I lift it, or
+  Lift now. You can stop someone yourself with `peko block <peko> <address>
+  [--for 2h]`, lift it with `peko unblock`, and list stops with `peko blocks`
+  (IPC `visitor_block_set` / `visitor_block_list`). A visitor's turn now
+  tells the peko it may stop someone who keeps pressing, how many of the
+  conversation's calls were refused today, and whether it stopped them
+  before.
+- **A group's owner or admin can take a member out** (ADR-133 D11). `peko
+  channel remove <group> <address>`, a Remove button beside each member in
+  Peko Desktop when the group's home is your computer, and **Remove from
+  <group>** on a stop's card when the peko stopped someone in a group you
+  manage (IPC `channel_remove`; `Channel` `remove` for your peko's own
+  turns). The owner is never removed, and an admin only by the owner. The
+  removed member's copy keeps what it had and gets nothing new; removing
+  someone does not stop them, and stopping does not remove them. A visitor's
+  conversation never removes anyone. Removal travels between computers as a
+  member-left message from the group's home, which other computers now
+  accept for someone other than its sender: computers on older versions
+  leave it unconfirmed, and the home sends it again until they update.
+
+### Changed
+
+- **A visitor's conversation posts only where that visitor is, and to you**
+  (ADR-133 D9). `ChannelSend` from a run acting for a visitor to another
+  customer's conversation, or to anyone else but you, is refused; before,
+  only the policy reviewer stood in the way.
+
 ### Fixed
 
 - **Windows: replies over 4 KB reach the app whole.** The Windows pipe hands

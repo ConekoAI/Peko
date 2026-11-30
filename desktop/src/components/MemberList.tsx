@@ -4,9 +4,11 @@ import {
   useChannelInfo,
   useChannelMembers,
   useChannelWakes,
+  useRemoveGroupMember,
   useSetChannelWake,
 } from "../hooks/useChannels";
 import type { ChannelPerson, WakePolicy } from "../lib/api";
+import { managedHere } from "../lib/channelPeople";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
 import { shownAddress } from "../lib/format";
 import { Globe, Loader2, User } from "lucide-react";
@@ -59,7 +61,14 @@ export default function MemberList({
   // The runtime's roster names everyone once, those on other computers
   // too (runtime ChannelInfo `people`).
   if (info?.people && info.people.length > 0) {
-    return <PeopleList channelId={channelId} people={info.people} wakeOf={wakeOf} />;
+    return (
+      <PeopleList
+        channelId={channelId}
+        people={info.people}
+        wakeOf={wakeOf}
+        owner={managedHere(info)}
+      />
+    );
   }
 
   const members = data?.members ?? [];
@@ -173,10 +182,13 @@ function PeopleList({
   channelId,
   people,
   wakeOf,
+  owner,
 }: {
   channelId: string;
   people: ChannelPerson[];
   wakeOf: Map<string, { name: string; localId: string; wake: WakePolicy }>;
+  /** Set when you manage the group from here: its owner's address. */
+  owner: string | null;
 }) {
   const { t } = useTranslation();
   const directory = useChannelDirectory(channelId);
@@ -217,6 +229,9 @@ function PeopleList({
             <WakePicker channelId={channelId} pekoName={wakePeko.name} wake={wakePeko.wake} />
           </>
         )}
+        {owner && !p.you && p.address !== owner && !p.aliases.includes(owner) && (
+          <RemoveMember channelId={channelId} address={p.address} name={who.label} />
+        )}
       </li>
     );
   };
@@ -237,6 +252,54 @@ function PeopleList({
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * Take a member out of the group (runtime ADR-133 D11), after a second
+ * click: their copy keeps what it had, and nothing new reaches them.
+ */
+function RemoveMember({ channelId, address, name }: { channelId: string; address: string; name: string }) {
+  const { t } = useTranslation();
+  const remove = useRemoveGroupMember(channelId);
+  const [asking, setAsking] = useState(false);
+  if (!asking) {
+    return (
+      <button
+        type="button"
+        className="btn-ghost btn-sm shrink-0 text-[11px] text-fg-muted hover:text-danger"
+        title={t("channel.members.remove.title", { name })}
+        data-testid={`remove-member-${address}`}
+        onClick={() => setAsking(true)}
+      >
+        {t("channel.members.remove.button")}
+      </button>
+    );
+  }
+  return (
+    <span className="flex shrink-0 flex-col items-end gap-1" data-testid={`remove-member-confirm-${address}`}>
+      <span className="max-w-[14rem] text-right text-[11px] text-fg-soft">
+        {t("channel.members.remove.confirm", { name })}
+      </span>
+      <span className="flex gap-1">
+        <button type="button" className="btn-secondary btn-sm" onClick={() => setAsking(false)}>
+          {t("channel.members.remove.cancel")}
+        </button>
+        <button
+          type="button"
+          className="btn-danger btn-sm"
+          disabled={remove.isPending}
+          onClick={() => remove.mutate({ member: address }, { onSuccess: () => setAsking(false) })}
+        >
+          {t("channel.members.remove.yes")}
+        </button>
+      </span>
+      {remove.error && (
+        <span role="alert" className="max-w-[14rem] text-right text-[10px] text-danger">
+          {remove.error.message}
+        </span>
+      )}
+    </span>
   );
 }
 

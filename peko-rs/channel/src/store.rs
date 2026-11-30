@@ -1141,6 +1141,112 @@ impl ChannelStore {
         Ok(owner == address || meta.admins.contains(&address))
     }
 
+    /// Take every row of `leaving` out of a channel: its member row, its
+    /// routes on other runtimes, a local peko's binding, and its admin mark
+    /// (ADR-133 D11). Matched by immutable key, so every spelling of the
+    /// actor goes. Returns whether it was a member here.
+    async fn drop_member_rows(
+        &self,
+        chan_dir: &Path,
+        channel: &ChannelId,
+        leaving: &ActorInfo,
+    ) -> Result<bool> {
+        let _guard = self.lock_members(chan_dir).await?;
+        let mut members = MembersJson::load(chan_dir).await?;
+        let before = members.members.len() + members.remote_members.len();
+        let mut retained = Vec::new();
+        for remote in members.remote_members {
+            let actor = self.actor_info(&member_subject(&remote.principal_id)).await;
+            if actor.kind != leaving.kind || actor.identity_key != leaving.identity_key {
+                retained.push(remote);
+            }
+        }
+        members.remote_members = retained;
+        let mut retained = Vec::new();
+        for member in members.members {
+            let actor = self.actor_info(&member_subject(&member)).await;
+            if actor.kind != leaving.kind || actor.identity_key != leaving.identity_key {
+                retained.push(member);
+            }
+        }
+        members.members = retained;
+        let removed = members.members.len() + members.remote_members.len() != before;
+        if removed {
+            members.save(chan_dir).await?;
+        }
+        let mut meta = MetaJson::load(chan_dir, channel).await?;
+        let mut meta_changed = false;
+        if leaving.kind == "principal" {
+            if let Some(local_id) = &leaving.local_id {
+                meta_changed |= meta.bindings.remove(local_id).is_some();
+            }
+        }
+        let before_admins = meta.admins.len();
+        meta.admins.retain(|a| a != &leaving.address);
+        meta_changed |= meta.admins.len() != before_admins;
+        if meta_changed {
+            meta.save(chan_dir).await?;
+        }
+        Ok(removed)
+    }
+
+    /// A group's owner or admin (`by`) removes a member (ADR-133 D11).
+    /// The owner is never removed, an admin only by the owner, and no one
+    /// removes themself this way (they leave). Appends the `MemberLeft`
+    /// and returns the removed member's address.
+    pub async fn remove_group_member(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        member: &ActorRef,
+    ) -> Result<String> {
+        let tier = self.resolve_tier(channel).await?;
+        let chan_dir = self.channel_dir_for_tier(tier, channel);
+        let meta = MetaJson::load(&chan_dir, channel).await?;
+        if meta.kind != ConversationKind::Group {
+            return Err(ChannelError::Adapter(
+                "only a group's members can be removed; a DM keeps its two".into(),
+            ));
+        }
+        let owner = self.group_owner(channel).await?;
+        if !self.may_manage_group(channel, by).await? {
+            return Err(ChannelError::Adapter(format!(
+                "Only the group's owner ({owner}) or an admin removes members; ask them"
+            )));
+        }
+        let by_address = self.actor_info(by).await.address;
+        let leaving = self.actor_info(member).await;
+        if leaving.address == by_address {
+            return Err(ChannelError::Adapter(
+                "you cannot remove yourself; leave the group instead".into(),
+            ));
+        }
+        if leaving.address == owner {
+            return Err(ChannelError::Adapter(
+                "the group's owner cannot be removed".into(),
+            ));
+        }
+        if meta.admins.contains(&leaving.address) && by_address != owner {
+            return Err(ChannelError::Adapter(format!(
+                "only the group's owner ({owner}) removes an admin"
+            )));
+        }
+        if !self.drop_member_rows(&chan_dir, channel, &leaving).await? {
+            return Err(ChannelError::Adapter(format!(
+                "{} is not a member of {channel}",
+                leaving.address
+            )));
+        }
+        let ev = ChannelEvent::MemberLeft {
+            channel: channel.clone(),
+            member: member_row(member),
+            at: Utc::now().to_rfc3339(),
+        };
+        self.append_event(tier, channel, &ev, EventOrigin::Local)
+            .await?;
+        Ok(leaving.address)
+    }
+
     /// A group's owner as an address (ADR-092 D1): the home's record, else
     /// the creator.
     pub async fn group_owner(&self, channel: &ChannelId) -> Result<String> {
@@ -3655,25 +3761,7 @@ impl ChannelStore {
         if let ChannelEvent::MemberLeft { member, .. } = ev {
             let leaving = self.actor_info(&member_subject(member)).await;
             let chan_dir = self.channel_dir_for_tier(tier, channel);
-            let _guard = self.lock_members(&chan_dir).await?;
-            let mut members = MembersJson::load(&chan_dir).await?;
-            let mut retained = Vec::new();
-            for remote in members.remote_members {
-                let actor = self.actor_info(&member_subject(&remote.principal_id)).await;
-                if actor.kind != leaving.kind || actor.identity_key != leaving.identity_key {
-                    retained.push(remote);
-                }
-            }
-            members.remote_members = retained;
-            let mut retained = Vec::new();
-            for member in members.members {
-                let actor = self.actor_info(&member_subject(&member)).await;
-                if actor.kind != leaving.kind || actor.identity_key != leaving.identity_key {
-                    retained.push(member);
-                }
-            }
-            members.members = retained;
-            members.save(&chan_dir).await?;
+            self.drop_member_rows(&chan_dir, channel, &leaving).await?;
         }
         // A peer's post keeps its message but loses suggested replies
         // that break the limits (ADR-093 D2): another runtime cannot
@@ -4821,6 +4909,16 @@ impl ChannelPort for ChannelStore {
             )));
         }
         self.write_group_admin(channel, actor, admin).await
+    }
+
+    async fn remove_member(
+        &self,
+        channel: &ChannelId,
+        by: &PrincipalId,
+        member: &ActorRef,
+    ) -> Result<String> {
+        self.remove_group_member(channel, &ActorRef::from(by), member)
+            .await
     }
 
     async fn set_role(

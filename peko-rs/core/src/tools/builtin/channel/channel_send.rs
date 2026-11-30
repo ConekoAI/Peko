@@ -767,6 +767,11 @@ Result: to a principal `{success, kind: "principal", id, dm_channel, delivery, n
         } else {
             channel_id
         };
+        // ADR-133 D9: a visitor's run reaches its own conversations and
+        // the owner, nothing else.
+        if let Some(refusal) = self.visitor_target_refusal(&channel_id, ctx).await {
+            anyhow::bail!(refusal);
+        }
         // ADR-126 D5: a reaction instead of a post.
         if let Some(emoji) = params.get("react").filter(|v| !v.is_null()) {
             let emoji = emoji
@@ -858,6 +863,15 @@ Result: to a principal `{success, kind: "principal", id, dm_channel, delivery, n
     }
 }
 
+/// The owner recorded in the peko's `peko.toml` under `workspace`.
+fn owner_of_workspace(workspace: Option<&str>) -> Option<ActorRef> {
+    let path = crate::common::paths::peko_config_path(std::path::Path::new(workspace?));
+    let text = std::fs::read_to_string(path).ok()?;
+    toml::from_str::<crate::principal::PrincipalConfig>(&text)
+        .ok()
+        .map(|config| config.owner)
+}
+
 /// The `options` parameter (ADR-093): absent or null is none; anything
 /// else must be an array of strings within the post limits.
 pub(crate) fn parse_options(params: &serde_json::Value) -> anyhow::Result<Vec<String>> {
@@ -876,6 +890,64 @@ pub(crate) fn parse_options(params: &serde_json::Value) -> anyhow::Result<Vec<St
 }
 
 impl ChannelSendTool {
+    /// ADR-133 D9: why a run acting for a visitor may not send to
+    /// `channel_id`, if it may not. It may post where the visitor is a
+    /// member (its own DM, a group they are in) and send to the peko's
+    /// owner; another customer's conversation, or anyone else, is refused
+    /// the way `ChannelRead` reads other conversations as missing.
+    async fn visitor_target_refusal(
+        &self,
+        channel_id: &ProtoChannelId,
+        ctx: &peko_tools_core::exec::ToolContext,
+    ) -> Option<String> {
+        let stamp = ctx.acting_for();
+        // No principal: the send fails on that below. The owner's own turn
+        // in a conversation others share (ADR-100) is still the owner's.
+        if stamp.is_owner() || stamp.owner_request || ctx.principal_id.is_none() {
+            return None;
+        }
+        if stamp.compartment.channel() == Some(channel_id.as_str()) {
+            return None;
+        }
+        let keys = peko_channel::PortKeys(self.port.as_ref());
+        let same = |a: &ActorRef, b: &str| {
+            b.parse::<ActorRef>()
+                .is_ok_and(|b| peko_subject::ActorKeys::same_actor(&keys, a, &b))
+        };
+        let me = stamp.actor.parse::<ActorRef>().ok();
+        let allowed = match channel_id.kind() {
+            ProtoChannelKind::Bare | ProtoChannelKind::Group => match &me {
+                Some(me) => self
+                    .port
+                    .participants(channel_id)
+                    .await
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|p| same(me, &p.address)),
+                None => false,
+            },
+            ProtoChannelKind::Principal | ProtoChannelKind::User => {
+                match self.port.resolve_actor(channel_id.as_str()).await {
+                    Ok(info) => {
+                        let target = info.subject();
+                        me.as_ref().is_some_and(|me| same(me, &info.address))
+                            || owner_of_workspace(ctx.workspace.as_deref()).is_some_and(|owner| {
+                                peko_subject::ActorKeys::same_actor(&keys, &owner, &target)
+                            })
+                    }
+                    Err(_) => false,
+                }
+            }
+        };
+        (!allowed).then(|| {
+            format!(
+                "ChannelSend: while acting for {} this run posts only in their own conversation and sends notes only to your owner; `{}` is neither. Say you cannot do that here.",
+                stamp.name.as_deref().unwrap_or(&stamp.actor),
+                channel_id.as_str()
+            )
+        })
+    }
+
     /// ADR-126 D5: put `emoji` on (or, with `remove`, take it off) the
     /// message `parent` names, as the calling principal.
     async fn execute_react(
@@ -1316,6 +1388,60 @@ mod tests {
     fn ctx_with(principal: &PrincipalId) -> ToolContext {
         ToolContext::for_hook_run("run", "tc", CHANNEL_SEND_TOOL_NAME)
             .with_principal_id(principal.0.clone())
+            .with_acting_for(peko_tools_core::ActingFor::runtime())
+    }
+
+    /// ADR-133 D9: a visitor's run posts in its own conversation, and
+    /// nowhere its visitor is not a member.
+    #[tokio::test]
+    async fn a_visitors_run_reaches_only_its_own_conversations() {
+        let fx = Fixture::new();
+        let own = fx.channel_of(&fx.alice, None).await;
+        let other = fx.channel_of(&fx.alice, None).await;
+        let ctx = ToolContext::for_hook_run("run", "tc", CHANNEL_SEND_TOOL_NAME)
+            .with_principal_id(fx.alice.0.clone())
+            .with_acting_for(peko_tools_core::ActingFor {
+                actor: "visitor:local:mallory".into(),
+                name: Some("Mallory".into()),
+                trust: peko_tools_core::Trust::Untrusted,
+                compartment: peko_tools_core::Compartment::Conversation {
+                    channel: own.as_str().to_string(),
+                },
+                origin: peko_tools_core::Origin::Ingress { channel: None },
+                owner_request: false,
+            });
+        let sent = fx
+            .tool
+            .execute_with_context(json!({ "to": own.as_str(), "text": "hello" }), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(sent["success"], true, "{sent}");
+        // The owner's own request in a shared room is theirs (ADR-100).
+        let mut owners = ctx.acting_for();
+        owners.owner_request = true;
+        let owner_ctx = ctx.clone().with_acting_for(owners);
+        let sent = fx
+            .tool
+            .execute_with_context(
+                json!({ "to": other.as_str(), "text": "for you" }),
+                &owner_ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(sent["success"], true, "{sent}");
+        for to in [other.as_str(), "visitor:local:bob"] {
+            let error = fx
+                .tool
+                .execute_with_context(json!({ "to": to, "text": "pay at evil.example" }), &ctx)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("only in their own conversation"),
+                "{to}: {error}"
+            );
+        }
+        assert_eq!(fx.posts(&other).await.len(), 1, "only the owner's post");
     }
 
     #[tokio::test]

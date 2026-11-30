@@ -75,6 +75,13 @@
       "used": "已用：本小时 {{hour}} 次，今天 {{day}} 次",
       "cancel": "取消",
       "save": "保存"
+    },
+    "remove": {
+      "button": "移出",
+      "title": "将 {{name}} 移出此群组",
+      "confirm": "将 {{name}} 移出此群组？已收到的内容会保留，但不会再收到新消息。",
+      "yes": "移出",
+      "cancel": "取消"
     }
   },
   "heldWakes": {

@@ -2032,6 +2032,30 @@ pub async fn group_link(
     group_link_from(&value)
 }
 
+/// Take a member out of a group whose owner is one of your pekos, at its
+/// home (runtime ADR-133 D11). Their copy keeps what it had.
+#[tauri::command]
+pub async fn group_remove_member(channel_id: String, member: String) -> Result<(), String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .channel_remove(&channel_id, &member)
+        .await
+        .map_err(|e| format!("channel_remove failed: {e}"))?;
+    member_removed_from(&value)
+}
+
+fn member_removed_from(value: &serde_json::Value) -> Result<(), String> {
+    if let Some(message) = refusal_of(value) {
+        return Err(message);
+    }
+    match value.get("type").and_then(|v| v.as_str()) {
+        Some("channel_member_left") => Ok(()),
+        other => Err(format!("unexpected reply to channel_remove: {other:?}")),
+    }
+}
+
 #[cfg(test)]
 mod group_hub_tests {
     use super::*;
@@ -2057,6 +2081,15 @@ mod group_hub_tests {
         );
         let revoked = serde_json::json!({"type": "channel_group_link_result", "channel": "chan_a", "revoked": 2});
         assert_eq!(group_link_from(&revoked).unwrap().revoked, Some(2));
+        let removed = serde_json::json!({"type": "channel_member_left", "channel": "chan_a",
+            "member": "user:hub:bob"});
+        assert_eq!(member_removed_from(&removed), Ok(()));
+        let refused_removal = serde_json::json!({"type": "error",
+            "message": "the group's owner cannot be removed"});
+        assert_eq!(
+            member_removed_from(&refused_removal).unwrap_err(),
+            "the group's owner cannot be removed"
+        );
         let refused = serde_json::json!({"type": "error", "message": "No group 1 is open to you"});
         assert_eq!(
             group_joined_from(&refused).unwrap_err(),

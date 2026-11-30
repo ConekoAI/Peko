@@ -242,6 +242,13 @@
           "description": "RFC 3339; undecided requests lapse then.",
           "type": "string"
         },
+        "group": {
+          "description": "`visitor_block` in a group: the group's channel id, where the owner\nmay also take them out (ADR-133 D11, `channel_remove`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "description": "`apr_…`",
           "type": "string"
@@ -3799,6 +3806,34 @@
           "type": "object"
         },
         {
+          "description": "Take `member` out of a group (ADR-133 D11), at its home and as its\nowner peko. Only that peko's owner; the group's owner is never\nremoved. Answered with `ChannelMemberLeft`.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "member": {
+              "description": "The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).",
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "member"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Set what starts a turn for `principal_name` in a group\n(`human` / `mention` / `off`, ADR-082 D3). Groups only — a DM\nalways wakes on human posts — and only the peko's owner.",
           "properties": {
             "channel": {
@@ -3891,6 +3926,76 @@
             "type",
             "request_id",
             "channel",
+            "principal_name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-133 D5: stop `actor` from reaching `principal_name` — for a\nwhile (`for_`, `\"30m\"`, `\"6h\"`, `\"2d\"`, at most 7 days) or, without\nit, until lifted — or with `lift` let them reach it again. The\npeko's owner only, and never on themself. Answered with\n`VisitorBlocksResult`.",
+          "properties": {
+            "actor": {
+              "type": "string"
+            },
+            "for": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lift": {
+              "default": false,
+              "type": "boolean"
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "visitor_block_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name",
+            "actor"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-133 D5: whom `principal_name` stopped (with `all`, ended stops\ntoo). The peko's owner only. Answered with `VisitorBlocksResult`.",
+          "properties": {
+            "all": {
+              "default": false,
+              "type": "boolean"
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "visitor_block_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
             "principal_name"
           ],
           "type": "object"
@@ -10462,6 +10567,35 @@
           "x-stability": "stable"
         },
         {
+          "description": "Take `member` out of a group (ADR-133 D11), at its home and as its\nowner peko. Only that peko's owner; the group's owner is never\nremoved. Answered with `ChannelMemberLeft`.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "member": {
+              "description": "The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).",
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "member"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
           "description": "Set what starts a turn for `principal_name` in a group\n(`human` / `mention` / `off`, ADR-082 D3). Groups only — a DM\nalways wakes on human posts — and only the peko's owner.",
           "properties": {
             "channel": {
@@ -10556,6 +10690,78 @@
             "type",
             "request_id",
             "channel",
+            "principal_name"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "ADR-133 D5: stop `actor` from reaching `principal_name` — for a\nwhile (`for_`, `\"30m\"`, `\"6h\"`, `\"2d\"`, at most 7 days) or, without\nit, until lifted — or with `lift` let them reach it again. The\npeko's owner only, and never on themself. Answered with\n`VisitorBlocksResult`.",
+          "properties": {
+            "actor": {
+              "type": "string"
+            },
+            "for": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lift": {
+              "default": false,
+              "type": "boolean"
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "visitor_block_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name",
+            "actor"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "ADR-133 D5: whom `principal_name` stopped (with `all`, ended stops\ntoo). The peko's owner only. Answered with `VisitorBlocksResult`.",
+          "properties": {
+            "all": {
+              "default": false,
+              "type": "boolean"
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "visitor_block_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
             "principal_name"
           ],
           "type": "object",
@@ -12310,6 +12516,35 @@
             "spent_hour",
             "spent_day",
             "held"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Response to `VisitorBlockSet` / `VisitorBlockList` (ADR-133 D5):\nthe peko's stops, newest first, each as `principal::stops::Stop`\nwith its request `id` (the owner's card) and whether it `holds`.",
+          "properties": {
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "stops": {
+              "items": true,
+              "type": "array"
+            },
+            "type": {
+              "const": "visitor_blocks_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name",
+            "stops"
           ],
           "type": "object",
           "x-stability": "stable"

@@ -72,7 +72,8 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ReactionsSessionCo
         let port = input.channel_port.clone()?;
         let principal = PrincipalId(input.principal_id.clone());
         let key = mark_key(&input.principal_id, &input.session_id);
-        render_new_reactions(&port, &channel, &principal, &key).await
+        let stopped = crate::principal::stopped_view::keys_for_workspace(&workspace);
+        render_new_reactions_hiding(&port, &channel, &principal, &key, &stopped).await
     }
 }
 
@@ -86,11 +87,31 @@ pub(crate) fn mark_key(principal: &str, session_id: &str) -> String {
 
 /// The section for reactions added to `principal`'s posts in `channel`
 /// after `key`'s mark, advancing the mark to the conversation's tip.
+#[cfg(test)]
 pub(crate) async fn render_new_reactions(
     port: &Arc<dyn ChannelPort>,
     channel: &ChannelId,
     principal: &PrincipalId,
     key: &str,
+) -> Option<String> {
+    render_new_reactions_hiding(
+        port,
+        channel,
+        principal,
+        key,
+        &std::collections::HashSet::new(),
+    )
+    .await
+}
+
+/// [`render_new_reactions`] without the reactions of the actors in
+/// `stopped` (ADR-133 D10).
+pub(crate) async fn render_new_reactions_hiding(
+    port: &Arc<dyn ChannelPort>,
+    channel: &ChannelId,
+    principal: &PrincipalId,
+    key: &str,
+    stopped: &std::collections::HashSet<String>,
 ) -> Option<String> {
     let mark = port.read_mark(channel, key).await.ok().flatten();
     let Some(mark) = mark else {
@@ -134,7 +155,10 @@ pub(crate) async fn render_new_reactions(
         let (ChannelEvent::Posted { author, .. }, Some(op)) = (ev, ev.reaction()) else {
             continue;
         };
-        if mine(author) || !reactions.has(&keys, &op.to, &op.emoji, author) {
+        if mine(author)
+            || !reactions.has(&keys, &op.to, &op.emoji, author)
+            || crate::principal::stopped_view::is_stopped(port.as_ref(), stopped, author)
+        {
             continue;
         }
         let Ok(Some((

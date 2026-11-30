@@ -1,6 +1,6 @@
 # Built-in Tools Catalog
 
-Peko exposes **31 built-in tool names**, all in PascalCase. Task, Plan, Cron, Async, Contacts, and Channel each require an explicit `action`; no former per-action tool names are aliases. Session also rejects fields irrelevant to the selected action. This reference
+Peko exposes **32 built-in tool names**, all in PascalCase. Task, Plan, Cron, Async, Contacts, and Channel each require an explicit `action`; no former per-action tool names are aliases. Session also rejects fields irrelevant to the selected action. This reference
 describes the compiled Tool implementations; the emitted descriptions and
 JSON Schemas in source are the executable contract. MCP and workspace tools
 have their own names and schemas and are outside this inventory.
@@ -446,6 +446,7 @@ A principal manages its groups (ADR-082, ADR-092) and the role it runs in each c
 | `wake` | `channel`, `policy` | Sets the caller's policy on a group: `human` (every human root post starts a turn), `mention` (only `@<name>`, the default), or `off`. A person's reply never starts a turn; another peko's post does under `human` and `mention` when it mentions the caller, adds an item for it, or replies to one of its posts (ADR-120). |
 | `role` | `channel`; optional `role` | Sets the role (a `RoleCatalog` id) the caller's turns run in a DM or group; omitting `role` returns it to the default conversation role (`routing.peer_agent`, else `conversation`). Refuses a role the principal does not have. |
 | `admin` | `channel`, `actor`, `admin` | The group's owner makes a member an admin (who may then add members), or stops it. At the home runtime only (ADR-092 D1). |
+| `remove` | `channel`, `actor` | The group's owner or an admin takes a member out of the group (ADR-133 D11). The owner is never removed, an admin only by the owner, and the caller leaves rather than removing itself. At the home runtime only; the home sends the `MemberLeft` to every member runtime and to the removed member's own, whose copy keeps what it had and gets nothing new. It does not stop them (see `Block`). Returns `removed` (the address). |
 | `board` | `channel`, `op`; per op `title` / `for` (add), `item` (claim, update, release, drop), `state` / `note` (update), `check_at` (claim, update) | Changes the group's board (ADR-101) by posting the change in the group; the runtime writes the post's readable line. `add` makes an item (`for` asks a member, by address or name, and wakes it like a mention); `claim` takes one for the caller (refused while someone else holds it); `update` moves one the caller holds or added (the group's owner or an admin may too) to `doing` / `blocked` / `done` with a `note`; `release` lets go; `drop` removes one the caller added. `check_at` (10 minutes to 30 days ahead) brings an item the caller holds back to it once; `blocked` without one gets 24 hours. Returns the item with its short `id` and a `note`; an `add` or `claim` also returns `similar`, the open items whose titles look like the same work (they share at least half the longer title's words). Groups only; open to any run that may post there. |
 | `register` | `channel`; optional `visibility` | The group's owner or an admin gives it an ID on PekoHub, or changes who may find it: `invite_only` (the default: people join only with an invite link) or `public` (anyone with the ID may). At the home runtime only; the owner must be a peko registered on PekoHub. Returns `id`, `page`, `visibility` (ADR-092 D5). |
 | `link` | `channel`; optional `days`, `revoke` | The group's owner or an admin makes an invite link to a registered group, good for `days` (1–30, default 7): `link` and `expires`. With `revoke: true`, stops every link instead and returns how many were live. At the home runtime only (ADR-092 D5). |
@@ -456,9 +457,10 @@ DMs are opened by `ChannelSend` and keep their members and wake policy, and have
 no board: only `info` and `role` accept one. Authority follows the run's stamp (ADR-082 D6,
 ADR-087 D6): an owner run may use every action on its channels; any other run
 reaches only its own conversation's channel. The floor refuses `create`,
-`invite`, `admin`, `register`, `link`, `join`, and `role` to untrusted runs, and a trusted run's call to one of
+`invite`, `admin`, `remove`, `register`, `link`, `join`, and `role` to untrusted runs, and a trusted run's call to one of
 them skips the policy reviewer and waits for the owner's approval (`peko approve`
-or the desktop's Approve).
+or the desktop's Approve). With `ask_owner` in `ACCESS.toml`, an untrusted run's call
+goes to the owner instead, except `remove`, which a visitor's run never asks for.
 Calls run alone (not parallel).
 
 ### Attach
@@ -491,6 +493,21 @@ Offer suggested replies with the run's reply (ADR-093 D3) — a few short answer
 A conversation's reply is the run's final text, posted after the run, so `Suggest` posts nothing: it stages 2–4 replies (one line, at most 60 characters each, no duplicates, trimmed) for the run's conversation ([reply_options.rs](../../peko-rs/core/src/principal/reply_options.rs)), and the reply post carries them as `options`. A later call replaces the earlier one. The staged replies are dropped when the reply is empty or withheld by the policy reviewer, and when anyone else posted in the conversation after the call, so a run that never replied cannot hand them to a later reply. Returns `{success, channel, replies}`.
 
 Refused outside a conversation (cron, internal work) and for a run that is not the conversation's bound session (an `Agent` worker shares the compartment but reports back). Exempt from the policy reviewer: the replies are text the person may choose to send, and a tap carries no authority — no message decides an approval (ADR-078).
+
+### Block
+
+Stop the visitor this run acts for (ADR-133 D1) — a peko defending itself from someone who keeps attacking it.
+
+[Implementation](../../peko-rs/core/src/tools/builtin/channel/block.rs)
+
+| Parameter | Type | Required | Schema default / bounds |
+|---|---|---|---|
+| `reason` | string | yes | at most 500 characters; shown to the owner, never to them |
+| `for` | string | no | a timeout: `30m`, `6h`, `2d`, at most 7 days; omitted, until the owner decides |
+
+There is no target parameter: the actor stopped is the run's stamp, so no visitor can get the peko to stop someone else. Refused in a run acting for the owner (including the owner's own turn in a shared conversation), outside a conversation, and in a group turn no single member started. The stop is kept in `<local>/blocks.json` ([stops.rs](../../peko-rs/core/src/principal/stops.rs)); only a longer one replaces one that holds. While it holds, the actor's posts are kept and start nothing anywhere (their first gets one notice from the runtime in a DM, none in a group), their scheduled jobs wait, and what they write is left out of every view the peko reads ([stopped_view.rs](../../peko-rs/core/src/principal/stopped_view.rs)). Every stop the peko makes is a `visitor_block` request for its owner: approve keeps it, *always* makes it a block, deny lifts it. Returns `{stopped, until, note}`.
+
+Every visitor run has it whatever `ACCESS.toml` lists, and it is absent from owner runs' catalogs. Exempt from the policy reviewer: it reaches nothing, and the owner reviews it afterwards.
 
 ### Ask
 

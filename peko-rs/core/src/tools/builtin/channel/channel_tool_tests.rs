@@ -508,6 +508,125 @@ async fn the_owner_and_admins_manage_a_group() {
     assert_eq!(info["admins"], json!([]));
 }
 
+/// ADR-133 D11: the owner or an admin takes a member out of a group; the
+/// owner is never removed, an admin only by the owner, and no one removes
+/// themself (they leave).
+#[tokio::test]
+async fn the_owner_and_admins_remove_members() {
+    let fx = Fixture::new().await;
+    fx.learn(&fx.friend).await;
+    fx.learn(&fx.stranger).await;
+    let friend = fx.address(&fx.friend).await;
+    let stranger = fx.address(&fx.stranger).await;
+    let owner = fx.address(&fx.caller).await;
+    fx.call(json!({"action": "create", "name": "crew", "slug": "crew",
+        "members": [friend.clone(), stranger.clone()]}))
+        .await
+        .unwrap();
+    let channel = ChannelId::for_group("crew");
+    let as_friend = fx.owner_ctx_of(&fx.friend);
+    let remove = |actor: &str| json!({"action": "remove", "channel": "group:crew", "actor": actor});
+    let members = || async {
+        let mut out = Vec::new();
+        for m in fx.port.list_members(&channel).await.unwrap() {
+            out.push(fx.port.actor_info(&m).await.address);
+        }
+        out
+    };
+
+    // A member who is not an admin removes no one.
+    let err = fx
+        .tool
+        .execute_with_context(remove(&stranger), &as_friend)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Only the group's owner"), "{err}");
+
+    // An admin removes a member; the log says so.
+    fx.call(json!({"action": "admin", "channel": "group:crew", "actor": friend, "admin": true}))
+        .await
+        .unwrap();
+    let out = fx
+        .tool
+        .execute_with_context(remove(&stranger), &as_friend)
+        .await
+        .unwrap();
+    assert_eq!(out["removed"], stranger);
+    assert!(!members().await.contains(&stranger));
+    let events = fx
+        .port
+        .peek(&channel, &peko_channel::Checkpoint::default())
+        .await
+        .unwrap();
+    assert!(matches!(
+        events.last(),
+        Some(peko_protocol::channel::ChannelEvent::MemberLeft { member, .. })
+            if member.contains(&fx.stranger.id.0)
+    ));
+    // Not a member any more: removing again says so.
+    let err = fx.call(remove(&stranger)).await.unwrap_err().to_string();
+    assert!(err.contains("not a member"), "{err}");
+
+    // Nobody removes the owner, or themself.
+    let err = fx
+        .tool
+        .execute_with_context(remove(&owner), &as_friend)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("owner cannot be removed"), "{err}");
+    let err = fx
+        .tool
+        .execute_with_context(remove(&friend), &as_friend)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("leave"), "{err}");
+
+    // Only the owner removes an admin, and it takes the admin mark too.
+    fx.call(json!({"action": "invite", "channel": "group:crew", "actor": stranger}))
+        .await
+        .unwrap();
+    fx.call(json!({"action": "admin", "channel": "group:crew", "actor": stranger, "admin": true}))
+        .await
+        .unwrap();
+    let err = fx
+        .tool
+        .execute_with_context(remove(&stranger), &as_friend)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("only the group's owner"), "{err}");
+    fx.call(remove(&friend)).await.unwrap();
+    assert!(!members().await.contains(&friend));
+    let info = fx
+        .call(json!({"action": "info", "channel": "group:crew"}))
+        .await
+        .unwrap();
+    assert_eq!(info["admins"], json!([stranger]));
+}
+
+/// ADR-133 D11: a visitor's run never removes anyone, not even as a
+/// request for the owner; other owner actions with `ask_owner` go to them.
+#[tokio::test]
+async fn a_visitors_run_never_removes_a_member() {
+    let fx = Fixture::new().await;
+    fx.call(json!({"action": "create", "name": "crew", "slug": "crew"}))
+        .await
+        .unwrap();
+    let channel = ChannelId::for_group("crew");
+    let stamp = fx.guest_ctx(&channel, Trust::Untrusted).acting_for();
+    let remove = json!({"action": "remove", "channel": "group:crew", "actor": "x"});
+    for ask_owner in [false, true] {
+        let reason =
+            crate::security::floor::action_refusal(&stamp, CHANNEL_TOOL_NAME, &remove, ask_owner)
+                .expect("refused");
+        assert!(reason.contains("Removing someone"), "{reason}");
+    }
+    assert!(crate::security::floor::channel_owner_action(CHANNEL_TOOL_NAME, &remove).is_some());
+}
+
 /// ADR-092 D1: choosing admins is the owner's decision (ADR-082 D6).
 #[tokio::test]
 async fn an_untrusted_run_does_not_choose_admins() {

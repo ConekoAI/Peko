@@ -64,7 +64,14 @@
     "wakeLimitContinue": "Deixar continuar",
     "wakeLimitNoLimit": "Sem limite neste grupo",
     "wakeLimitNoLimitTitle": "Deixar continuar e não limitar mais quantas vezes outros pekos acordam {{peko}} neste grupo",
-    "wakeLimitNotNow": "Agora não"
+    "wakeLimitNotNow": "Agora não",
+    "visitorBlock": "{{peko}} parou alguém que insistia. As mensagens são guardadas, mas não chegam mais a ele.",
+    "visitorBlockKeep": "Manter",
+    "visitorBlockForever": "Até eu liberar",
+    "visitorBlockForeverTitle": "Manter parado até você liberar",
+    "visitorBlockLift": "Liberar agora",
+    "visitorBlockRemove": "Remover de {{group}}",
+    "visitorBlockRemoved": "Removido de {{group}}"
   },
   "secret": {
     "request": "{{peko}} pede <name/>",

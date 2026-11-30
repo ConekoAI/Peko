@@ -64,7 +64,14 @@
     "wakeLimitContinue": "讓它繼續",
     "wakeLimitNoLimit": "此群組不限制",
     "wakeLimitNoLimitTitle": "讓它繼續，並且不再限制其他 peko 在此群組喚醒 {{peko}} 的次數",
-    "wakeLimitNotNow": "暫不"
+    "wakeLimitNotNow": "暫不",
+    "visitorBlock": "{{peko}} 停止了一個一直糾纏它的人。對方的訊息會保留，但不再送達。",
+    "visitorBlockKeep": "保持",
+    "visitorBlockForever": "直到我解除",
+    "visitorBlockForeverTitle": "保持停止，直到你解除",
+    "visitorBlockLift": "立即解除",
+    "visitorBlockRemove": "移出 {{group}}",
+    "visitorBlockRemoved": "已移出 {{group}}"
   },
   "secret": {
     "request": "{{peko}} 請求 <name/>",

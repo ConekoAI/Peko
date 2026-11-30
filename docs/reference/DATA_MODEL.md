@@ -2803,6 +2803,38 @@ ADR-130 leave out:
              "visitors": {"day": "2026-11-27", "daily": 4, "week": "2026-W48", "weekly": 19}}}
 ```
 
+**Stops (ADR-133).** Whom a peko stopped is one file in its own state,
+`<principal>/local/blocks.json`, keyed by each actor's immutable key (ADR-081),
+written only by the runtime that hosts the peko and never sent anywhere:
+
+```json
+{"stops": [
+  {"key": "visitor:local:mallory", "actor": "visitor:local:mallory", "name": "Mallory",
+   "reason": "kept asking for the owner's notes after being told no",
+   "by": {"kind": "peko", "call_id": "call_01…"}, "conversation": "dm_7e03…",
+   "at": "2026-11-29T12:00:00Z", "until": "2026-11-29T14:00:00Z",
+   "reviewed": false, "noticeSent": true, "held": 3, "liftTold": false}
+]}
+```
+
+`until` is absent for a block (until the owner lifts it); a timeout lasts at
+most 7 days. `by` is `{"kind": "owner"}` for a stop the owner made, which needs
+no review. `reviewed` is set when the owner answers the stop's
+`visitor_block` request (id `stop_<16 hex>`, derived from `key` and `at`);
+in `approval_list` a stop made in a group carries `group` (its channel id),
+where the owner may also take them out (`channel_remove`, ADR-133 D11).
+`held` counts the posts they made while stopped, and `noticeSent` whether they
+got the one notice. An ended stop gets `ended` (`expired` or `lifted`) and
+`endedAt` and stays as history (the most recent 200); `liftTold` is set once
+the peko has been told that its owner lifted it.
+
+`visitor_block_set { principal_name, actor, for?, reason?, lift? }` and
+`visitor_block_list { principal_name, all? }` (the peko's owner only) answer
+`visitor_blocks_result { principal_name, stops }`: each stop as above, with its
+request `id` and whether it `holds`. `principal_send` from a stopped visitor
+(`send_as`) answers `Done { success: false, error: "[blocked] <notice>" }`
+(one-shot: `principal_sent` with the notice).
+
 **Wakes by other pekos (ADR-128).** Each (peko, group) pair that another peko
 has addressed has a file in the peko's own state,
 `<principal>/local/group_wakes/<channel dir name>.json`, written only by the
@@ -2888,6 +2920,18 @@ owner (the creator) and `admins` lists the members the owner lets manage the
 roster. Other member runtimes record only `home.runtime`, learned from the
 first roster snapshot's signed source, and accept later snapshots only from
 it. A group with no `home` never left its creator's runtime.
+
+**Removing a member (ADR-133 D11).** A `MemberLeft` names the member who
+left. From any runtime but the group's home, it is taken only when its
+signer is that member (leaving by their own word). From the home it may name
+anyone: the owner or an admin removed them there (`Channel remove`, IPC
+`channel_remove`). The home sends it to every member runtime and to the
+removed member's own runtimes. A copy that applies it drops every row of the
+member (matched by immutable key: member row, routes, a local peko's binding,
+an admin mark) and appends the line; the removed member's copy keeps what it
+had and, with no member of its own left, takes nothing new. A runtime that
+predates the rule leaves it unconfirmed, so the home resends it (hourly, for
+up to 30 days) until that runtime applies it.
 
 ### 5¾.2½ `posted` event `via` attribution (2026-09-12)
 

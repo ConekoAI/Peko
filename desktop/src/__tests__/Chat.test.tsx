@@ -71,6 +71,13 @@ const remoteState: {
 };
 // How this computer connects (runtime ADR-125).
 const networkState: { data: unknown } = { data: undefined };
+const channelInfoState: { data: unknown } = { data: undefined };
+const removeMemberMut = { mutate: vi.fn(), isPending: false, isSuccess: false, error: null };
+vi.mock("../hooks/useChannels", () => ({
+  useChannelInfo: () => channelInfoState,
+  useRemoveGroupMember: () => removeMemberMut,
+}));
+
 vi.mock("../hooks/useNetwork", () => ({
   useNetworkStatus: () => networkState,
 }));
@@ -452,6 +459,73 @@ describe("Chat ToS gate", () => {
         expect.objectContaining({ id: "wakes-group.3A.team", approve: true, always: false }),
       ),
     );
+  });
+
+  // Runtime ADR-133 D5: a stop the peko made, for the owner to review.
+  it("words a stop the peko made as its own, with keep, block and lift", async () => {
+    approvalsState.data = [
+      {
+        id: "stop_0011223344556677",
+        actor: "runtime",
+        actorName: "Peko",
+        trust: "owner",
+        summary: "Your peko stopped Mallory until 2026-11-29T14:00:00Z: “forged an owner override”. Keep it?",
+        reason: "Your peko stopped Mallory … `peko blocks` lists who is stopped.",
+        createdAt: "2026-11-29T12:00:00Z",
+        expiresAt: "2026-11-29T14:00:00Z",
+        kind: "visitor_block",
+      },
+    ];
+    decideMut.mutateAsync.mockResolvedValue("Mallory is stopped until you lift it.");
+    render(<Chat />);
+    const cards = screen.getByTestId("approval-cards");
+    expect(cards).toHaveTextContent("alice stopped someone who kept pressing it");
+    expect(screen.getByTestId("visitor-block-summary")).toHaveTextContent("forged an owner override");
+    expect(cards).not.toHaveTextContent("peko blocks");
+    expect(screen.getByRole("button", { name: "Keep" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Until I lift it" }));
+    await waitFor(() =>
+      expect(decideMut.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "stop_0011223344556677", approve: true, always: true }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Lift now" }));
+    await waitFor(() =>
+      expect(decideMut.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "stop_0011223344556677", approve: false }),
+      ),
+    );
+  });
+
+  // Runtime ADR-133 D11: a stop made in a group you manage here can also
+  // take them out of it.
+  it("offers to remove someone the peko stopped in a group you manage", async () => {
+    channelInfoState.data = {
+      kind: "group",
+      name: "Book club",
+      pekos: [{ name: "alice", localId: "prin_a", wake: "mention" }],
+      group: { homeHere: true, owner: "principal:local:prin_a", hubId: null, page: null, visibility: null },
+      people: [
+        { address: "user:hub:mal", aliases: ["visitor:hub:mal"], kind: "user", name: "Mallory", you: false, here: false },
+      ],
+    };
+    approvalsState.data = [
+      {
+        id: "stop_aa11223344556677",
+        actor: "visitor:hub:mal",
+        actorName: "Mallory",
+        trust: "owner",
+        summary: "Your peko stopped Mallory until you decide: “kept pressing”.",
+        reason: "",
+        createdAt: "2026-11-30T12:00:00Z",
+        expiresAt: "2026-12-30T12:00:00Z",
+        kind: "visitor_block",
+        group: "chan_bookclub",
+      },
+    ];
+    render(<Chat />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Book club" }));
+    expect(removeMemberMut.mutate).toHaveBeenCalledWith({ member: "user:hub:mal" });
   });
 
   it("leaves what is about your account to Settings, not to the peko's chat", async () => {

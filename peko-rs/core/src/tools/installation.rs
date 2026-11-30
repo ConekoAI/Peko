@@ -63,7 +63,7 @@ builtin_manifest! {
     WORKSPACE_TOOL_NAMES: Principal, Workspace, false => ["Skill", "RoleCatalog"];
     PRINCIPAL_SERVICE_TOOL_NAMES: Principal, PrincipalServices, false => [
         "Task", "Plan", "ChannelSend", "Channel", "Contacts", "ModelList", "MCP", "ToolLog",
-        "Changes"
+        "Changes", "Block"
     ];
     ASYNC_TOOL_NAMES: Principal, Async, false => ["Async"];
 }
@@ -269,6 +269,13 @@ pub(crate) async fn install_principal_services(
         }
         if let Some(log) = tooling.dispatcher().changes(principal) {
             tools.push(Arc::new(crate::tools::builtin::ChangesTool::new(log)));
+        }
+        // ADR-133: a visitor's turn can stop the visitor it acts for.
+        if let Some(port) = tooling.services().channel_port() {
+            tools.push(Arc::new(channel::BlockTool::new(
+                port,
+                crate::principal::stops::path_in_sessions_parent(&dir),
+            )));
         }
         let runtime = Arc::new(crate::session::todo_runtime_impl::TodoStorageRuntime::new(
             Arc::new(peko_session::todos::TodoStorage::new(dir)),
