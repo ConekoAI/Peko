@@ -2141,8 +2141,14 @@ async fn list_approvals(name: &str, json: bool) -> Result<()> {
                 for a in &approvals {
                     if a.kind.as_deref() == Some("owner_task") {
                         // ADR-100: a task handed to the owner, approved once.
+                        // ADR-120 D5: another peko may have asked for it.
+                        let asker = if a.actor.starts_with("principal:") {
+                            a.actor_name.clone().unwrap_or_else(|| a.actor.clone())
+                        } else {
+                            "you".to_string()
+                        };
                         println!(
-                            "{}  you asked {name} for this {}; approved, it runs as you, \
+                            "{}  {asker} asked {name} for this {}; approved, it runs as you, \
                              outside that conversation, with only this brief (approve once, \
                              never --always):",
                             a.id, a.reason
