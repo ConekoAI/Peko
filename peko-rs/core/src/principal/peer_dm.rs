@@ -389,6 +389,12 @@ fn questions_text(ask: &peko_protocol::channel::Ask) -> String {
         .join("\n")
 }
 
+tokio::task_local! {
+    /// ADR-134 D9: whom the turn whose reply is posted acted for
+    /// (`owner` / `visitor`), set by the path that drove it.
+    pub(crate) static REPLY_ACTED_FOR: Option<String>;
+}
+
 pub(crate) async fn post_peer_dm_reply(
     port: &Arc<dyn ChannelPort>,
     principal: &PrincipalId,
@@ -427,6 +433,7 @@ pub(crate) async fn post_peer_dm_reply(
         .with_options(extras.options.clone())
         .with_ask(extras.ask.clone());
     msg.via = via.clone();
+    msg.acted_for = REPLY_ACTED_FOR.try_with(Clone::clone).ok().flatten();
     let plain = extras != ReplyExtras::default();
     match port.post(channel, &ActorRef::from(principal), msg).await {
         Ok(_) => extras,

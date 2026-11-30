@@ -335,7 +335,7 @@ mod tests {
             acting_for,
         };
         let mut guest = peko_tools_core::ActingFor::runtime();
-        guest.trust = peko_tools_core::Trust::Trusted;
+        guest.trust = peko_tools_core::Trust::Untrusted;
         for stamp in [
             None,
             Some(peko_tools_core::ActingFor::unattributed()),

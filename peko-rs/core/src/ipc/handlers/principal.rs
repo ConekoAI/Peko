@@ -484,7 +484,12 @@ impl RequestHandler for PrincipalHandler {
                         let matrix = match (actor, host.principal_manager().channel_port()) {
                             (Some(actor), Some(port)) => {
                                 crate::tools::builtin::access::column_view(
-                                    &port, &sessions, &access, &actor, None,
+                                    &port,
+                                    &sessions,
+                                    &access,
+                                    Some(&principal.id.0),
+                                    &actor,
+                                    None,
                                 )
                             }
                             _ => crate::tools::builtin::access::matrix_view(&sessions, &access),
@@ -711,21 +716,28 @@ impl RequestHandler for PrincipalHandler {
                 answers,
                 reply_to,
             } => {
-                run_principal_send(
-                    request_id,
-                    caller,
-                    &name,
-                    message,
-                    attachments,
-                    answers,
-                    reply_to,
-                    override_model,
-                    send_as,
-                    host,
-                    sink,
-                    PrincipalSendResponseKind::OneShot,
-                )
-                .await?;
+                // ADR-134 D10: words that came with an `owner` API key are
+                // marked, so they cannot widen access without a card.
+                let via = caller.is_owner_key().then(|| "http".to_string());
+                crate::principal::child_turns::INGRESS_VIA
+                    .scope(
+                        via,
+                        run_principal_send(
+                            request_id,
+                            caller,
+                            &name,
+                            message,
+                            attachments,
+                            answers,
+                            reply_to,
+                            override_model,
+                            send_as,
+                            host,
+                            sink,
+                            PrincipalSendResponseKind::OneShot,
+                        ),
+                    )
+                    .await?;
             }
 
             RequestPacket::PrincipalSendStream {
@@ -738,21 +750,28 @@ impl RequestHandler for PrincipalHandler {
                 answers,
                 reply_to,
             } => {
-                run_principal_send(
-                    request_id,
-                    caller,
-                    &name,
-                    message,
-                    attachments,
-                    answers,
-                    reply_to,
-                    override_model,
-                    send_as,
-                    host,
-                    sink,
-                    PrincipalSendResponseKind::Streaming,
-                )
-                .await?;
+                // ADR-134 D10: words that came with an `owner` API key are
+                // marked, so they cannot widen access without a card.
+                let via = caller.is_owner_key().then(|| "http".to_string());
+                crate::principal::child_turns::INGRESS_VIA
+                    .scope(
+                        via,
+                        run_principal_send(
+                            request_id,
+                            caller,
+                            &name,
+                            message,
+                            attachments,
+                            answers,
+                            reply_to,
+                            override_model,
+                            send_as,
+                            host,
+                            sink,
+                            PrincipalSendResponseKind::Streaming,
+                        ),
+                    )
+                    .await?;
             }
 
             RequestPacket::PrincipalLog {

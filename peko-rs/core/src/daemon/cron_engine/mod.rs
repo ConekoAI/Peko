@@ -1212,6 +1212,7 @@ impl CronEngine {
         let id = channel.as_deref().and_then(peko_channel::ChannelId::parse);
         let watched = port.as_ref().zip(id.as_ref());
         let sink: crate::agents::subagent_executor::AgenticEventSink = Arc::new(|_| {});
+        let reply_owner = acting_for.is_owner() && acting_for.origin_actor.is_none();
         let reply = match turns
             .drive_conversation_turn(
                 watched,
@@ -1229,7 +1230,11 @@ impl CronEngine {
             Err(e) => return Ok(Err(e.to_string())),
         };
         if let (Some(surface), Some(channel)) = (&surface, &channel) {
-            surface.post_reply(channel, &reply).await;
+            // ADR-134 D9: the reply says whom this turn acted for.
+            let acted_for = Some(if reply_owner { "owner" } else { "visitor" }.to_string());
+            crate::principal::peer_dm::REPLY_ACTED_FOR
+                .scope(acted_for, surface.post_reply(channel, &reply))
+                .await;
         }
         Ok(Ok(reply))
     }
@@ -1357,9 +1362,40 @@ impl CronEngine {
             .tooling
             .upgrade()
             .and_then(|core| core.services().channel_port());
-        let stamp =
+        let mut stamp =
             crate::principal::trust::cron_job_stamp(principal, channels.clone(), job, &session)
                 .await?;
+        // ADR-134 D2 rule 4: a check-in with nothing else waiting acts for
+        // whoever's turn claimed the item, re-derived like a job's creator.
+        if conversation.waiting.is_empty() {
+            let claims = crate::principal::board_stamps::path_in_sessions_parent(
+                &principal.memory.sessions_dir(),
+            );
+            if let Some(claimed) = conversation.check_ins.iter().find_map(|key| {
+                crate::principal::board_stamps::for_check_in(
+                    &claims,
+                    conversation.channel.as_str(),
+                    key,
+                )
+            }) {
+                let stamps = crate::principal::trust::stamps_for(principal, channels.clone());
+                stamp = crate::principal::trust::job_stamp(
+                    &stamps,
+                    &claimed,
+                    stamp.compartment.clone(),
+                    &job.id,
+                )
+                .await;
+                stamp.origin_actor.clone_from(&claimed.origin_actor);
+            }
+        }
+        // ADR-134 D9: a peko's waiting post that does not say it was
+        // written for its owner brings a visitor origin.
+        if let Some(port) = &channels {
+            if waiting_origin(port, &conversation.channel, &conversation.waiting).await {
+                stamp.origin_actor = Some("visitor".into());
+            }
+        }
         // A conversation turn never acts for the owner's whole tree.
         if stamp.compartment == peko_tools_core::Compartment::Internal {
             return Err(format!(
@@ -1904,6 +1940,27 @@ fn conversation_fire_message(job: &peko_cron::CronJob, message: &str) -> String 
          for a reminder, the reminder itself. Don't also send it with ChannelSend, and don't \
          describe the job or its status.\n\n{message}"
     )
+}
+
+/// Whether any of the posts `waiting` (line ids in `channel`) came from a
+/// turn acting for a visitor (ADR-134 D9).
+async fn waiting_origin(
+    port: &Arc<dyn peko_channel::ChannelPort>,
+    channel: &peko_channel::ChannelId,
+    waiting: &[peko_channel::port::TaskId],
+) -> bool {
+    if waiting.is_empty() {
+        return false;
+    }
+    let Ok(events) = port
+        .peek_with_ids(channel, &peko_channel::Checkpoint::default())
+        .await
+    else {
+        return false;
+    };
+    events.iter().any(|(id, event)| {
+        waiting.contains(id) && crate::daemon::channel_binding::post_origin(event).is_some()
+    })
 }
 
 #[cfg(test)]

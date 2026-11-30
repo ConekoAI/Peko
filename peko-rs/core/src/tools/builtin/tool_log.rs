@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(turns[1]["trust"], "untrusted");
 
         let other = stamp(
-            Trust::Trusted,
+            Trust::Untrusted,
             Compartment::Conversation {
                 channel: "dm_y".into(),
             },

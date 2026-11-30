@@ -1285,8 +1285,11 @@ impl ChannelHandler {
         let Some(ch) = ChannelId::parse(channel) else {
             return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
         };
+        // As the group's owner peko when the caller owns it; otherwise as
+        // the person, which the group's home allows if they are an admin.
         let by = match self.group_owner_for_caller(&ch, caller).await {
-            Ok(by) => by,
+            Ok(by) => ActorRef::from(&by),
+            Err(_) if caller.is_local() => caller.subject(),
             Err(e) => return error_reply(sink, request_id, e).await,
         };
         let port = self.host.channel_port();
@@ -1297,13 +1300,14 @@ impl ChannelHandler {
             }
         };
         match port.remove_member(&ch, &by, &subject).await {
-            Ok(_) => {
+            Ok(removal) => {
                 send_response(
                     sink,
                     ResponsePacket::ChannelMemberLeft {
                         request_id,
                         channel: ch,
                         member: subject,
+                        asked_home: matches!(removal, peko_channel::MemberRemoval::Asked { .. }),
                     },
                 )
                 .await
@@ -2327,6 +2331,7 @@ impl RequestHandler for ChannelHandler {
                             request_id,
                             channel: ch,
                             member: actor.clone(),
+                            asked_home: false,
                         };
                         send_response(sink, response).await?;
                     }

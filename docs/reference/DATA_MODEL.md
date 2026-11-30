@@ -292,9 +292,12 @@ registered to, while the computer is on their device list; the answer is
   created the job. Seeded `keepalive`/`genesis` jobs carry the runtime stamp
   (`actor: "runtime"`, owner, internal). Unstamped non-seeded jobs fail at
   fire time.
-- `ActingFor` JSON: `{actor, name?, trust: "owner"|"trusted"|"untrusted",
+- `ActingFor` JSON: `{actor, name?, trust: "owner"|"untrusted",
   compartment, origin: {kind: "ingress"|"cron"|"wake"|"runtime"|"approval", …},
-  owner_request?: true}`. `owner_request` (ADR-100, omitted when false) marks
+  owner_request?: true, origin_actor?}`. `"trusted"`, retired, reads as
+  `"untrusted"`. `origin_actor` (ADR-134 D9) marks a chain that started with
+  someone else's words: `"visitor"` (a visitor's turn, or a keepalive turn
+  answering a post written for one) or `"http"` (the HTTP door). `owner_request` (ADR-100, omitted when false) marks
   the owner's own turn in a conversation others share, capped by the room;
   set only where a turn starts, never carried into another compartment.
   Carried on tool calls, audit events (`tool.call`'s `acting_for`), run-token
@@ -352,11 +355,26 @@ registered to, while the computer is on their device list; the answer is
     accepted). A hand edit that widens someone's reach, or a file that does
     not parse, leaves `access_last.toml` in force and files a `hand_edit`
     card. No file tool writes any of these, or `ACCESS.toml`, for any run.
+  - `board_stamps.json` (also `<local>/`): the stamp of the run that last
+    claimed or updated each board item, `{"<channel>/<item>": ActingFor}`,
+    the newest 500. A check-in on the item acts for it, capped at the
+    check-in job's own stamp (ADR-134 D2 rule 4).
+  - `<runtime>/remote_owners.json`: what the directory last said of each
+    peko on PekoHub this computer knows, `{"<hub id>": {owner, runtime}}`.
+    Refreshed when the tunnel connects and hourly, and on every directory
+    answer. A peko there counts as `[mine]` when its owner is this peko's
+    owner and its runtime is a computer on the owner's device list
+    (ADR-111). `access_shown` for one actor carries `mine`.
+  - Importing a snapshot under another owner drops `[mine]`, `[members]`,
+    `[conversation]`, every `clearance`, and the risk-table cells of the
+    visitors, actor and contact columns (ADR-134 D16), and audits the list
+    as `principal.snapshot_access_reset`.
   - IPC (the peko's owner): `access_show {principal_name, actor?}` →
     `access_shown {matrix}`; `access_set {principal_name, changes, confirm?}`
     and `access_undo {principal_name, id?}` → `access_set_result {applied?,
     summary, risks, needs_confirm}`. Both changing requests come from this
-    computer only, not an API key. `approval_list` shows held changes and
+    computer only, not an API key. A paired phone has the same three as
+    device verbs `access` / `access_set` / `access_undo` (`peko` names it). `approval_list` shows held changes and
     requests with `kind: "access_change" | "access_request"`; deciding one
     also needs this computer or the phone.
 - **`origin_actor` on a stamp (ADR-134 D9)**: `"visitor"` when the run's chain
@@ -2980,6 +2998,16 @@ an admin mark) and appends the line; the removed member's copy keeps what it
 had and, with no member of its own left, takes nothing new. A runtime that
 predates the rule leaves it unconfirmed, so the home resends it (hourly, for
 up to 30 days) until that runtime applies it.
+
+An admin on another computer asks the home with the same event, sent from
+the admin and naming the member. The home applies it only when that sender
+is the group's owner or an admin there, and confirms it either way (a
+`received` receipt), so a refused one is not resent. The home's own
+`MemberLeft` then goes out as the group's owner peko, since copies take one
+only from someone the home hosts. The admin's copy changes
+nothing until the home's own `MemberLeft` arrives. IPC `channel_remove` acts
+as the group's owning peko when the caller owns it, else as the person;
+`channel_member_left` carries `asked_home: true` when the home was asked.
 
 ### 5¾.2½ `posted` event `via` attribution (2026-09-12)
 

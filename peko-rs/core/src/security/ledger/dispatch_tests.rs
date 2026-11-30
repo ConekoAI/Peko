@@ -279,7 +279,7 @@ async fn an_unopenable_ledger_refuses_everyone_but_the_owner() {
 
     let trusted = Caller {
         principal: "other".into(),
-        ..Caller::acting_for(guest(Trust::Trusted))
+        ..Caller::acting_for(guest(Trust::Untrusted))
     };
     h.call_as(&trusted, "Read", json!({"file_path": "notes/a.txt"}))
         .await

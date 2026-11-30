@@ -192,6 +192,12 @@ impl crate::security::TrustSource for TestOwnerTrust {
     }
 }
 
+tokio::task_local! {
+    /// ADR-134 D10: how the words a request carries reached the engine,
+    /// when not by the owner's own hands (`"http"`: an `owner` API key).
+    pub(crate) static INGRESS_VIA: Option<String>;
+}
+
 /// Result of [`PeerChildTurns::ensure_child_ingress`]: the peer's
 /// standing-child session id plus, when a channel port is attached and
 /// provisioning succeeded, the peer's DM channel (Phase 11 — the
@@ -524,6 +530,8 @@ impl PeerChildTurns {
     }
 
     /// The stamp a run root gives a turn in `session_id` (ADR-078 D1).
+    /// A turn whose words came through the HTTP door (an `owner` API key,
+    /// ADR-121) is marked `origin_actor = "http"` (ADR-134 D2, D10).
     /// With a driver, the run acts for it, capped at the session's
     /// ceiling; without one (a completion wake), the session continues
     /// its own work under its natural stamp.
@@ -551,7 +559,13 @@ impl PeerChildTurns {
             other => other,
         };
         match (self.executor.stamps(), driver) {
-            (Some(stamps), Some(driver)) => stamps.enter(driver, compartment, origin).await,
+            (Some(stamps), Some(driver)) => {
+                let mut stamp = stamps.enter(driver, compartment, origin).await;
+                if let Some(via) = INGRESS_VIA.try_with(Clone::clone).ok().flatten() {
+                    stamp.origin_actor = Some(via);
+                }
+                stamp
+            }
             (Some(stamps), None) => stamps.natural(compartment, origin).await,
             (None, Some(driver)) => peko_tools_core::ActingFor {
                 origin_actor: None,
@@ -665,10 +679,20 @@ impl PeerChildTurns {
         let me = port.actor_info(&ActorRef::from(&self.principal_id)).await;
         let other = port.actor_info(&peer).await;
         let expected = peko_channel::dm_channel_id(&me.dm_key(), &other.dm_key());
+        // Fresh for this peko when it is not in the DM yet, or is (the
+        // other peko opened it, which makes both members) but has no
+        // binding of its own: its subscriber starts now, so the other
+        // peko's posts bring its keepalive forward (ADR-086).
         let created = !port
             .list_for_principal(&self.principal_id)
             .await?
-            .contains(&expected);
+            .contains(&expected)
+            || port
+                .binding_for(&expected, &self.principal_id)
+                .await
+                .ok()
+                .flatten()
+                .is_none();
         let channel = port
             .ensure_dm(&self.principal_id, &peer, &format!("/{slug}"))
             .await?;
@@ -2442,6 +2466,47 @@ mod tests {
             },
         ));
         (dir, Arc::new(RwLock::new(manager)), store)
+    }
+
+    /// ADR-086: another peko opened the DM (which makes both pekos
+    /// members); this peko's first ingress for it still starts its
+    /// subscriber, or the other's posts never bring its keepalive forward.
+    #[tokio::test]
+    async fn the_second_peko_in_a_dm_the_first_opened_gets_its_subscriber() {
+        let (_dir, manager, store) = dm_fixture().await;
+        let port: Arc<dyn peko_channel::ChannelPort> = store.clone();
+        let hook_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hook_calls2 = Arc::clone(&hook_calls);
+        let hook: PeerDmSubscriberHook = Arc::new(move |principal, channel| {
+            hook_calls2.lock().unwrap().push((principal, channel));
+        });
+        let turns = bare_turns(
+            manager,
+            Some(port),
+            Some(hook),
+            Some(Arc::new(tokio::sync::Mutex::new(()))),
+        );
+        let other = peko_subject::PrincipalId("prin_lead".into());
+        let opened = store
+            .ensure_dm(
+                &other,
+                &ActorRef::from(&turns.principal_id),
+                "/principal-me",
+            )
+            .await
+            .unwrap();
+        assert!(store
+            .list_for_principal(&turns.principal_id)
+            .await
+            .unwrap()
+            .contains(&opened));
+        turns
+            .ensure_child_ingress(&ActorRef::from(&other))
+            .await
+            .unwrap();
+        let calls = hook_calls.lock().unwrap();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0], (turns.principal_id.clone(), opened));
     }
 
     #[tokio::test]

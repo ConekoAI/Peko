@@ -329,6 +329,23 @@ impl ChannelTool {
             None => board.items.iter().find(|i| i.id == msg_id),
             Some(reference) => board.find(reference).ok(),
         };
+        // ADR-134 D2: a check-in on this item later acts for whoever's turn
+        // claimed or updated it.
+        if let (true, Some(item)) = (
+            matches!(op, BoardOp::Claim { .. } | BoardOp::Update { .. }),
+            item,
+        ) {
+            if let Ok(principal) = self.principal(id).await {
+                crate::principal::board_stamps::record(
+                    &crate::principal::board_stamps::path_in_sessions_parent(
+                        &principal.memory.sessions_dir(),
+                    ),
+                    channel.as_str(),
+                    &item.id,
+                    &ctx.acting_for(),
+                );
+            }
+        }
         let mut result = json!({
             "channel": channel.as_str(),
             "op": op.name(),
@@ -473,8 +490,8 @@ impl Tool for ChannelTool {
          that address no one); role chooses the role (from \
          RoleCatalog) your turns run in a DM or group, or returns it to your default \
          conversation role when omitted; admin lets a member add members, or stops it (the \
-         group's owner only); remove takes a member out of a group (its owner or an admin, \
-         at its home; only the owner removes an admin; it does not stop them, see Block); board changes a group's shared board of work (add an item, \
+         group's owner only); remove takes a member out of a group (its owner or an admin; \
+         from another computer the group's home is asked; only the owner removes an admin; it does not stop them, see Access); board changes a group's shared board of work (add an item, \
          claim it before you start, update it instead of posting status, release it, drop \
          one you added; check_at brings an item you hold back to you once); register gives a group an ID on PekoHub (invite_only, the default: people join only \
          with an invite link; public: anyone with the ID may); link makes an invite link to a \
@@ -598,12 +615,21 @@ impl Tool for ChannelTool {
                     .await
                     .map_err(|e| anyhow::anyhow!("Channel: remove {reference}: {e}"))?
                     .subject();
-                let removed = self
+                let removal = self
                     .port
-                    .remove_member(&channel, &id, &actor)
+                    .remove_member(&channel, &ActorRef::from(&id), &actor)
                     .await
                     .map_err(|e| anyhow::anyhow!("Channel: remove: {e}"))?;
-                Ok(json!({"channel": channel.as_str(), "removed": removed}))
+                Ok(match removal {
+                    peko_channel::MemberRemoval::Removed(address) => {
+                        json!({"channel": channel.as_str(), "removed": address})
+                    }
+                    peko_channel::MemberRemoval::Asked { address, .. } => json!({
+                        "channel": channel.as_str(),
+                        "asked_home": address,
+                        "note": "The group's home was asked; it removes them if you are an admin there, and the roster changes when it does.",
+                    }),
+                })
             }
             Some("board") => {
                 let channel = self.channel_arg(&params, &stamp).await?;

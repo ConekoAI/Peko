@@ -733,6 +733,61 @@ pub fn owner_set(
     })
 }
 
+/// `text` as a peko under a new owner keeps it (ADR-134 D16): `[mine]`,
+/// `[members]`, conversation caps, `clearance`, and every cell that gives a
+/// non-owner column a power from the risk table are removed. Returns the
+/// new text and what was reset, as lines for the import summary.
+pub fn reset_for_new_owner(text: &str) -> Result<(String, Vec<String>), String> {
+    use toml_edit::{DocumentMut, Item};
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let mut reset = Vec::new();
+    for kind in ["mine", "members", "conversation"] {
+        if doc.remove(kind).is_some() {
+            reset.push(format!("[{kind}]"));
+        }
+    }
+    let mut strip = |table: &mut toml_edit::Table, name: &str| {
+        if table.remove("clearance").is_some() {
+            reset.push(format!("{name}: clearance"));
+        }
+        if let Some(cells) = table.get_mut("cells").and_then(Item::as_table_mut) {
+            let risky: Vec<String> = cells
+                .iter()
+                .filter(|(key, item)| {
+                    risk_of(key).is_some()
+                        && item
+                            .as_str()
+                            .or_else(|| item.get("cell").and_then(Item::as_str))
+                            .and_then(|c| Cell::parse(c).ok())
+                            .is_some_and(Cell::runs)
+                })
+                .map(|(key, _)| key.to_string())
+                .collect();
+            for key in risky {
+                cells.remove(&key);
+                reset.push(format!("{name}: `{key}`"));
+            }
+        }
+    };
+    if let Some(visitors) = doc.get_mut("visitors").and_then(Item::as_table_mut) {
+        strip(visitors, "[visitors]");
+    }
+    for kind in ["actor", "contact"] {
+        if let Some(columns) = doc.get_mut(kind).and_then(Item::as_table_mut) {
+            for (address, column) in columns.iter_mut() {
+                if let Some(column) = column.as_table_mut() {
+                    strip(column, &format!("[{kind}.\"{address}\"]"));
+                }
+            }
+        }
+    }
+    let updated = doc.to_string();
+    Access::parse(&updated).map_err(|e| format!("the reset file would not be valid: {e}"))?;
+    Ok((updated, reset))
+}
+
 /// The last `ACCESS.toml` the runtime accepted, beside the sessions.
 pub const LAST_FILE: &str = "access_last.toml";
 
@@ -1066,6 +1121,20 @@ mod tests {
         std::fs::write(ws.join(ACCESS_FILE), &wider).unwrap();
         accept_hand_edit(&sessions, &ws);
         assert_eq!(guarded_text(&ws, wider.clone()), wider);
+    }
+
+    #[test]
+    fn a_new_owner_gets_no_inherited_clearances() {
+        let text = "version = 2\n[visitors]\ntools = [\"Read\"]\n[visitors.cells]\n\"post:group:x\" = \"allow\"\n\"Fetch\" = \"allow\"\n[actor.\"principal:hub:lead\"]\nclearance = \"owner\"\n[mine]\nclearance = \"owner\"\n[conversation.\"group:x\"]\ncap = \"driver\"\n";
+        let (out, reset) = reset_for_new_owner(text).unwrap();
+        let access = Access::parse(&out).unwrap();
+        assert!(access.matrix.mine.is_none() && access.matrix.conversations.is_empty());
+        assert!(!access
+            .matrix
+            .has_owner_clearance("principal:hub:lead", false, &|a, b| a == b));
+        assert!(access.visitors.allows_tool("Fetch"), "plain cells stay");
+        assert!(!access.visitors.parts.contains_key("post:group:x"));
+        assert!(reset.len() >= 4, "{reset:?}");
     }
 
     #[test]

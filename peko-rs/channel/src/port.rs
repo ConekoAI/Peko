@@ -41,6 +41,26 @@ pub struct CoveredBy {
     pub item: crate::board::BoardItem,
 }
 
+/// What `ChannelPort::remove_member` did (ADR-133 D11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberRemoval {
+    /// Removed here, at the group's home; the member's address.
+    Removed(String),
+    /// The group's home (`home`, a runtime) was asked to remove the
+    /// member (`address`); the roster changes when it does.
+    Asked { address: String, home: String },
+}
+
+impl MemberRemoval {
+    /// The member's address.
+    #[must_use]
+    pub fn address(&self) -> &str {
+        match self {
+            Self::Removed(address) | Self::Asked { address, .. } => address,
+        }
+    }
+}
+
 /// Port trait for the multi-principal chat primitive.
 ///
 /// `peko-rs/core` and `peko-rs/cli` hold `Arc<dyn ChannelPort>` on
@@ -196,14 +216,16 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-133 D11: a group's owner or admin (`by`) removes a member, at
-    /// the group's home. Returns the removed member's address.
+    /// ADR-133 D11: a group's owner or admin (`by`, a peko or a person)
+    /// removes a member. At the group's home it is done here; on a copy
+    /// whose home is elsewhere, the home is asked, and it removes the
+    /// member only if `by` is its owner or an admin there.
     async fn remove_member(
         &self,
         channel: &ChannelId,
-        by: &PrincipalId,
+        by: &ActorRef,
         member: &ActorRef,
-    ) -> Result<String> {
+    ) -> Result<MemberRemoval> {
         let _ = (channel, by, member);
         Err(ChannelError::Adapter(
             "this channel port does not remove members".into(),

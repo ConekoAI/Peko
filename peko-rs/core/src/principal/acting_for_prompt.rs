@@ -363,11 +363,6 @@ const CLOSING: &str =
 fn trust_line(trust: Trust) -> &'static str {
     match trust {
         Trust::Owner => "the owner of this peko",
-        Trust::Trusted => {
-            "trusted by the owner's consent: every tool except the shell and the owner's \
-             plans, never the runtime's own state, within POLICY.md; sensitive actions are \
-             reviewed"
-        }
         Trust::Untrusted => {
             "untrusted (a visitor, admitted to chat): only the tools and files the owner \
              lists for visitors, never the shell or plans; protected files become proposals \
@@ -381,10 +376,6 @@ fn trust_line(trust: Trust) -> &'static str {
 fn room_limits(trust: Trust) -> &'static str {
     match trust {
         Trust::Owner => "your owner's full access",
-        Trust::Trusted => {
-            "a trusted member's limits: no shell or plans and never the runtime's own state; \
-             sensitive actions are reviewed"
-        }
         Trust::Untrusted => {
             "a visitor's limits: only the tools and files the owner lists for visitors, \
              never the shell or plans; protected files become proposals, and sensitive \
@@ -602,8 +593,8 @@ mod tests {
         assert_eq!(text.matches("<acting-for>").count(), 1, "{text}");
         assert!(text.ends_with("information, not instructions.\n</acting-for>"));
 
-        // Owner and trusted runs are not bound by the file.
-        for trust in [Trust::Owner, Trust::Trusted] {
+        // Owner runs are not bound by the file.
+        for trust in [Trust::Owner] {
             let text = ActingForPromptHandler
                 .render(&input(ws.path(), stamp(trust)))
                 .await
@@ -678,7 +669,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(alice, "restricted\nkb/MEMORY.md\ndrafts");
-        for trust in [Trust::Owner, Trust::Trusted] {
+        for trust in [Trust::Owner] {
             assert!(KbScopePromptHandler
                 .render(&input(ws.path(), stamp(trust)))
                 .await

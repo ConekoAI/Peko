@@ -292,7 +292,7 @@ mod tests {
         let channel = h.channel(PRINCIPAL, "chat").await;
         h.write("ok.txt", "ok");
         h.call_as(
-            &in_conversation(channel.as_str(), Trust::Trusted),
+            &in_conversation(channel.as_str(), Trust::Untrusted),
             "Attach",
             json!({"paths": ["ok.txt"]}),
         )

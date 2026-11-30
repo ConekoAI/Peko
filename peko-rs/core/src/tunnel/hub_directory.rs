@@ -400,9 +400,18 @@ impl HubAgentDirectoryClient {
     async fn handle_response(resp: reqwest::Response) -> Result<AgentResolution, DirectoryError> {
         let status = resp.status();
         match status {
-            StatusCode::OK => resp.json::<AgentResolution>().await.map_err(|e| {
-                DirectoryError::Transport(format!("response body decode failed: {e}"))
-            }),
+            StatusCode::OK => {
+                let resolution = resp.json::<AgentResolution>().await.map_err(|e| {
+                    DirectoryError::Transport(format!("response body decode failed: {e}"))
+                })?;
+                // ADR-134 `[mine]`: whose peko it is and where it runs.
+                crate::security::owners::note_remote(
+                    &resolution.hub_id,
+                    &hub_owner(&resolution.owner_principal),
+                    &resolution.runtime_id,
+                );
+                Ok(resolution)
+            }
             StatusCode::NOT_FOUND => Err(DirectoryError::NotFound),
             StatusCode::FORBIDDEN => Err(DirectoryError::Forbidden),
             StatusCode::BAD_REQUEST => {
@@ -489,6 +498,18 @@ impl AgentDirectory for HubAgentDirectoryClient {
             .await
             .map_err(|e| DirectoryError::Transport(format!("GET {url} failed: {e}")))?;
         self.checked(Self::handle_response(resp).await)
+    }
+}
+
+/// PekoHub names a person owner by their account ID alone (`{kind: "user",
+/// id}`), which decodes as a bare route: as an address it is the account,
+/// `user:hub:<id>`.
+fn hub_owner(owner: &ActorRef) -> ActorRef {
+    match owner {
+        ActorRef::User(route) if !route.is_hub() => {
+            ActorRef::User(peko_subject::Route::hub(route.id().to_string()))
+        }
+        other => other.clone(),
     }
 }
 
@@ -720,6 +741,15 @@ mod tests {
                 serde_json::from_str(&body).expect("must decode every ActorRef kind");
             assert_eq!(decoded.owner_principal, expected);
         }
+    }
+
+    /// PekoHub's bare account ID for a person owner is their Hub account.
+    #[test]
+    fn a_person_owner_is_their_hub_account() {
+        let owner = super::hub_owner(&ActorRef::User("5e21-acc".into()));
+        assert_eq!(owner.canonical_address(), "user:hub:5e21-acc");
+        let peko = ActorRef::Principal("did:peko:agent:abc".into());
+        assert_eq!(super::hub_owner(&peko), peko);
     }
 
     /// Each exposure value (`public` / `private` / `unexposed` /

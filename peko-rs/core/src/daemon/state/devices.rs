@@ -51,6 +51,14 @@ const POLL: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(2)
 };
+/// Cards visitors cause, of which a peko pushes at most one per
+/// `GROUP_PUSH_EVERY` (ADR-133 §5); the rest wait for one summary.
+const GROUPED_KINDS: &[&str] = &["visitor_block", "access_request"];
+const GROUP_PUSH_EVERY: Duration = if cfg!(test) {
+    Duration::from_millis(300)
+} else {
+    Duration::from_hours(1)
+};
 /// Longest `approvals` waits for the person's other computers.
 const REMOTE_APPROVALS_WAIT: Duration = Duration::from_secs(5);
 /// Longest notification body.
@@ -63,6 +71,9 @@ pub(crate) struct DeviceRuntime {
     sync: std::sync::OnceLock<Arc<DeviceSync>>,
     /// Conversations a notification went out for and no clear has yet.
     notified: Mutex<HashSet<String>>,
+    /// ADR-133 §5: per peko, when its last grouped card was pushed and
+    /// how many came since without a push of their own.
+    grouped: Mutex<HashMap<String, (std::time::Instant, usize)>>,
     pump_started: AtomicBool,
 }
 
@@ -72,6 +83,7 @@ impl DeviceRuntime {
             gate: Arc::new(gate),
             sync: std::sync::OnceLock::new(),
             notified: Mutex::new(HashSet::new()),
+            grouped: Mutex::new(HashMap::new()),
             pump_started: AtomicBool::new(false),
         }
     }
@@ -269,6 +281,7 @@ impl AppState {
             "secret_provide" => self.verb_secret_answer(device, args, true).await,
             "secret_decline" => self.verb_secret_answer(device, args, false).await,
             "approval_decide" => self.verb_approval_decide(device, args).await,
+            "access" | "access_set" | "access_undo" => self.verb_access(device, verb, args).await,
             "browsers" => self.verb_browsers().await,
             "browser" => self.verb_browser(device, args).await,
             "stop" => self.verb_stop(args).await,
@@ -1066,6 +1079,83 @@ impl AppState {
         Ok(json!({ "message": message }))
     }
 
+    /// ADR-134 D11 (an ADR-108 amendment): the owner reads and changes a
+    /// peko's access matrix from their phone, as on this computer: a
+    /// change with a risk line applies only with `confirm`.
+    async fn verb_access(
+        &self,
+        device: &DeviceRecord,
+        verb: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let name = arg_str(args, "peko")?;
+        if !self
+            .owned_pekos()
+            .await
+            .iter()
+            .any(|(owned, _)| owned == name)
+        {
+            return Err("[forbidden] Only the peko's owner reads or changes its access.".into());
+        }
+        let request = match verb {
+            "access" => RequestPacket::AccessShow {
+                request_id: 1,
+                principal_name: name.to_string(),
+                actor: args
+                    .get("actor")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            },
+            "access_set" => RequestPacket::AccessSet {
+                request_id: 1,
+                principal_name: name.to_string(),
+                changes: args
+                    .get("changes")
+                    .cloned()
+                    .ok_or("[bad_request] `changes` is required")?,
+                confirm: args
+                    .get("confirm")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            },
+            _ => RequestPacket::AccessUndo {
+                request_id: 1,
+                principal_name: name.to_string(),
+                id: args.get("id").and_then(Value::as_str).map(str::to_string),
+            },
+        };
+        let answer = match self.as_local_user(request).await? {
+            ResponsePacket::AccessShown { matrix, .. } => return Ok(json!({ "matrix": matrix })),
+            ResponsePacket::AccessSetResult {
+                applied,
+                summary,
+                risks,
+                needs_confirm,
+                ..
+            } => json!({
+                "applied": applied,
+                "summary": summary,
+                "risks": risks,
+                "needs_confirm": needs_confirm,
+            }),
+            other => return Err(format!("unexpected answer: {other:?}")),
+        };
+        let _ = self
+            .observability
+            .audit_security(
+                "access.owner_change",
+                None,
+                json!({
+                    "peko": name,
+                    "verb": verb,
+                    "via_device": device.device_id,
+                    "applied": answer["applied"],
+                }),
+            )
+            .await;
+        Ok(answer)
+    }
+
     /// This engine's secret desk (ADR-116): its own vault and principals.
     fn secret_desk(&self) -> crate::principal::secret_requests::SecretDesk {
         crate::principal::secret_requests::SecretDesk::new(
@@ -1512,8 +1602,19 @@ impl AppState {
             if changed {
                 self.emit_device_event(json!({ "kind": "approvals" })).await;
             }
-            for (id, approval) in now.iter().filter(|(id, _)| !before.contains_key(*id)) {
+            let mut fresh: Vec<_> = now
+                .iter()
+                .filter(|(id, _)| !before.contains_key(*id))
+                .collect();
+            fresh.sort_by_key(|(id, _)| (*id).clone());
+            for (id, approval) in fresh {
                 let peko = approval["peko"].as_str().unwrap_or_default().to_string();
+                let grouped = approval["kind"]
+                    .as_str()
+                    .is_some_and(|kind| GROUPED_KINDS.contains(&kind));
+                if grouped && !self.take_group_push(&peko) {
+                    continue;
+                }
                 let mut notification = self.notification(
                     peko.clone(),
                     format!(
@@ -1523,10 +1624,15 @@ impl AppState {
                     "",
                 );
                 notification.approval = Some(id.clone());
-                notification.peko = Some(peko);
-                self.notify_devices(&format!("approval:{id}"), notification)
-                    .await;
+                notification.peko = Some(peko.clone());
+                let key = if grouped {
+                    format!("approvals:{peko}")
+                } else {
+                    format!("approval:{id}")
+                };
+                self.notify_devices(&key, notification).await;
             }
+            self.push_held_groups(&now).await;
         }
         *pending = Some(now);
 
@@ -1546,6 +1652,70 @@ impl AppState {
             }
         }
         *working = now;
+    }
+
+    /// Whether a grouped card of `peko` may push now (ADR-133 §5): yes
+    /// when none did in the last `GROUP_PUSH_EVERY`; otherwise it is
+    /// counted for the summary.
+    fn take_group_push(&self, peko: &str) -> bool {
+        let mut grouped = self.devices.grouped.lock().expect("grouped");
+        let now = std::time::Instant::now();
+        match grouped.get_mut(peko) {
+            Some((last, held)) if now.duration_since(*last) < GROUP_PUSH_EVERY => {
+                *held += 1;
+                false
+            }
+            _ => {
+                grouped.insert(peko.to_string(), (now, 0));
+                true
+            }
+        }
+    }
+
+    /// Once a peko's hour is over, one push for the grouped cards that
+    /// came in it and still wait.
+    async fn push_held_groups(&self, waiting: &HashMap<String, Value>) {
+        let due: Vec<String> = {
+            let mut grouped = self.devices.grouped.lock().expect("grouped");
+            let now = std::time::Instant::now();
+            let due: Vec<String> = grouped
+                .iter()
+                .filter(|(_, (last, held))| {
+                    *held > 0 && now.duration_since(*last) >= GROUP_PUSH_EVERY
+                })
+                .map(|(peko, _)| peko.clone())
+                .collect();
+            for peko in &due {
+                grouped.insert(peko.clone(), (now, 0));
+            }
+            due
+        };
+        for peko in due {
+            let count = waiting
+                .values()
+                .filter(|a| {
+                    a["peko"].as_str() == Some(peko.as_str())
+                        && a["kind"]
+                            .as_str()
+                            .is_some_and(|kind| GROUPED_KINDS.contains(&kind))
+                })
+                .count();
+            if count == 0 {
+                continue;
+            }
+            let mut notification = self.notification(
+                peko.clone(),
+                if count == 1 {
+                    "1 request from visitors needs your approval".to_string()
+                } else {
+                    format!("{count} requests from visitors need your approval")
+                },
+                "",
+            );
+            notification.peko = Some(peko.clone());
+            self.notify_devices(&format!("approvals:{peko}"), notification)
+                .await;
+        }
     }
 
     /// Start following conversations for paired phones. Idempotent.
@@ -2595,6 +2765,61 @@ mod tests {
         );
     }
 
+    /// ADR-133 §5: cards visitors cause push at most once per peko per
+    /// hour; the ones held in that hour go out as one summary after it.
+    #[tokio::test]
+    async fn visitor_cards_push_once_an_hour_per_peko() {
+        let mut rig = Rig::new().await;
+        assert!(rig.app.take_group_push("mochi"));
+        assert!(!rig.app.take_group_push("mochi"));
+        assert!(!rig.app.take_group_push("mochi"));
+        assert!(rig.app.take_group_push("other"), "each peko has its own");
+
+        let card = |id: &str, kind: &str| {
+            (
+                id.to_string(),
+                json!({ "id": id, "peko": "mochi", "kind": kind, "summary": "x" }),
+            )
+        };
+        let waiting: HashMap<String, Value> = [
+            card("apr_1", "visitor_block"),
+            card("apr_2", "access_request"),
+            card("apr_3", "visitor_block"),
+            card("apr_4", "owner_task"),
+        ]
+        .into_iter()
+        .collect();
+        // Within the hour: nothing yet.
+        rig.app.push_held_groups(&waiting).await;
+        assert!(rig.sent_within(Duration::from_millis(50)).await.is_empty());
+
+        tokio::time::sleep(GROUP_PUSH_EVERY).await;
+        rig.app.push_held_groups(&waiting).await;
+        let sent = rig.sent_within(Duration::from_millis(100)).await;
+        let pushed: Vec<_> = sent
+            .iter()
+            .filter_map(|m| match m {
+                TunnelMessage::TunnelDeviceNotify {
+                    collapse_key,
+                    sealed: Some(sealed),
+                    ..
+                } => Some((collapse_key.clone(), sealed.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pushed.len(), 1, "{sent:?}");
+        assert_eq!(pushed[0].0, "approvals:mochi");
+        let opened = rig
+            .phone
+            .open_notification(&rig.runtime, &pushed[0].1)
+            .unwrap();
+        assert_eq!(opened.body, "3 requests from visitors need your approval");
+
+        // Said once: the next look sends nothing.
+        rig.app.push_held_groups(&waiting).await;
+        assert!(rig.sent_within(Duration::from_millis(50)).await.is_empty());
+    }
+
     /// A read mark from another of the person's runtimes moves the mark
     /// here; one for another account, or not signed by the runtime it
     /// names, does not.
@@ -2882,6 +3107,114 @@ mod tests {
         assert!(rig.app.devices.gate.device(&rig.phone.device_id).is_none());
         let refused = rig.ask("conversations", json!({})).await.unwrap_err();
         assert!(refused.starts_with("[unpaired]"), "{refused}");
+    }
+
+    /// ADR-134 D11: the owner reads and changes a peko's access matrix
+    /// from their phone; a risky change waits for `confirm`, and only the
+    /// owner's own pekos are reached.
+    #[tokio::test]
+    async fn a_phone_changes_a_pekos_access() {
+        use crate::principal::config::{
+            PrincipalConfig, PrincipalGovernanceConfig, PrincipalIdentityConfig,
+            PrincipalIntentConfig, PrincipalRoutingConfig,
+        };
+        let mut rig = Rig::new().await;
+        let roles = rig.app.config.data_dir.join("pekos/mochi/roles");
+        tokio::fs::create_dir_all(&roles).await.unwrap();
+        tokio::fs::write(
+            roles.join("primary.md"),
+            "---\ndescription: \"Test\"\n---\n\nYou are mochi.\n",
+        )
+        .await
+        .unwrap();
+        let peko = rig
+            .app
+            .principal_manager()
+            .create(PrincipalConfig {
+                actor_key: None,
+                name: "mochi".into(),
+                id: None,
+                did: None,
+                owner: me(),
+                identity: PrincipalIdentityConfig {
+                    display_name: Some("mochi".into()),
+                    description: None,
+                    avatar: None,
+                },
+                intent: PrincipalIntentConfig::default(),
+                governance: PrincipalGovernanceConfig::default(),
+                routing: PrincipalRoutingConfig::default(),
+                exposure: peko_auth::Exposure::LocalOnly,
+                status: None,
+                boot_state: None,
+                permissions: Vec::new(),
+                preferred_model_id: None,
+                quota: None,
+                children: Default::default(),
+            })
+            .await
+            .unwrap();
+
+        let refused = rig
+            .ask("access", json!({ "peko": "someone-elses" }))
+            .await
+            .unwrap_err();
+        assert!(refused.starts_with("[forbidden]"), "{refused}");
+
+        let set = rig
+            .ask(
+                "access_set",
+                json!({ "peko": "mochi", "changes": [
+                    {"column": "user:hub:ana", "resource": "Workflow:triage", "cell": "allow"}
+                ]}),
+            )
+            .await
+            .unwrap();
+        let applied = set["applied"].as_str().expect("applied").to_string();
+        let text = std::fs::read_to_string(peko.workspace_path.join("ACCESS.toml")).unwrap();
+        assert!(text.contains("Workflow:triage"), "{text}");
+        let shown = rig
+            .ask(
+                "access",
+                json!({ "peko": "mochi", "actor": "user:hub:ana" }),
+            )
+            .await
+            .unwrap();
+        assert!(
+            shown["matrix"].to_string().contains("Workflow:triage"),
+            "{shown}"
+        );
+
+        // A risky change waits for confirm.
+        let risky = json!({ "peko": "mochi", "changes": [
+            {"column": "principal:hub:lead", "setting": "clearance", "value": "owner"}
+        ]});
+        let held = rig.ask("access_set", risky.clone()).await.unwrap();
+        assert_eq!(held["needs_confirm"], true, "{held}");
+        assert!(held["applied"].is_null(), "{held}");
+        let mut confirmed = risky;
+        confirmed["confirm"] = json!(true);
+        let done = rig.ask("access_set", confirmed).await.unwrap();
+        assert!(done["applied"].is_string(), "{done}");
+
+        // Newest first: the earlier change waits until the later is undone.
+        let refused = rig
+            .ask("access_undo", json!({ "peko": "mochi", "id": applied }))
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("undo the later changes first"),
+            "{refused}"
+        );
+        for _ in 0..2 {
+            let undone = rig
+                .ask("access_undo", json!({ "peko": "mochi" }))
+                .await
+                .unwrap();
+            assert!(undone["summary"].as_str().unwrap().starts_with("Undone"));
+        }
+        let text = std::fs::read_to_string(peko.workspace_path.join("ACCESS.toml")).unwrap();
+        assert!(!text.contains("Workflow:triage"), "{text}");
     }
 
     /// The phone lists the requests waiting for the person on this

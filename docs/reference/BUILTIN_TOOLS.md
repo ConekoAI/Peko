@@ -446,7 +446,7 @@ A principal manages its groups (ADR-082, ADR-092) and the role it runs in each c
 | `wake` | `channel`, `policy` | Sets the caller's policy on a group: `human` (every human root post starts a turn), `mention` (only `@<name>`, the default), or `off`. A person's reply never starts a turn; another peko's post does under `human` and `mention` when it mentions the caller, adds an item for it, or replies to one of its posts (ADR-120). |
 | `role` | `channel`; optional `role` | Sets the role (a `RoleCatalog` id) the caller's turns run in a DM or group; omitting `role` returns it to the default conversation role (`routing.peer_agent`, else `conversation`). Refuses a role the principal does not have. |
 | `admin` | `channel`, `actor`, `admin` | The group's owner makes a member an admin (who may then add members), or stops it. At the home runtime only (ADR-092 D1). |
-| `remove` | `channel`, `actor` | The group's owner or an admin takes a member out of the group (ADR-133 D11). The owner is never removed, an admin only by the owner, and the caller leaves rather than removing itself. At the home runtime only; the home sends the `MemberLeft` to every member runtime and to the removed member's own, whose copy keeps what it had and gets nothing new. It does not stop them (see `Access` `stop`). Returns `removed` (the address). |
+| `remove` | `channel`, `actor` | The group's owner or an admin takes a member out of the group (ADR-133 D11). The owner is never removed, an admin only by the owner, and the caller leaves rather than removing itself. At the home runtime it is done there, and the home sends the `MemberLeft` to every member runtime and to the removed member's own, whose copy keeps what it had and gets nothing new. From another runtime the home is asked, and removes them only if the caller is an admin there. It does not stop them (see `Access` `stop`). Returns `removed` (the address), or `asked_home` and a `note` when the home was asked. |
 | `board` | `channel`, `op`; per op `title` / `for` (add), `item` (claim, update, release, drop), `state` / `note` (update), `check_at` (claim, update) | Changes the group's board (ADR-101) by posting the change in the group; the runtime writes the post's readable line. `add` makes an item (`for` asks a member, by address or name, and wakes it like a mention); `claim` takes one for the caller (refused while someone else holds it); `update` moves one the caller holds or added (the group's owner or an admin may too) to `doing` / `blocked` / `done` with a `note`; `release` lets go; `drop` removes one the caller added. `check_at` (10 minutes to 30 days ahead) brings an item the caller holds back to it once; `blocked` without one gets 24 hours. Returns the item with its short `id` and a `note`; an `add` or `claim` also returns `similar`, the open items whose titles look like the same work (they share at least half the longer title's words). Groups only; open to any run that may post there. |
 | `register` | `channel`; optional `visibility` | The group's owner or an admin gives it an ID on PekoHub, or changes who may find it: `invite_only` (the default: people join only with an invite link) or `public` (anyone with the ID may). At the home runtime only; the owner must be a peko registered on PekoHub. Returns `id`, `page`, `visibility` (ADR-092 D5). |
 | `link` | `channel`; optional `days`, `revoke` | The group's owner or an admin makes an invite link to a registered group, good for `days` (1–30, default 7): `link` and `expires`. With `revoke: true`, stops every link instead and returns how many were live. At the home runtime only (ADR-092 D5). |
@@ -457,10 +457,10 @@ DMs are opened by `ChannelSend` and keep their members and wake policy, and have
 no board: only `info` and `role` accept one. Authority follows the run's stamp (ADR-082 D6,
 ADR-087 D6): an owner run may use every action on its channels; any other run
 reaches only its own conversation's channel. The floor refuses `create`,
-`invite`, `admin`, `remove`, `register`, `link`, `join`, and `role` to untrusted runs, and a trusted run's call to one of
-them skips the policy reviewer and waits for the owner's approval (`peko approve`
-or the desktop's Approve). With `ask_owner` in `ACCESS.toml`, an untrusted run's call
-goes to the owner instead, except `remove`, which a visitor's run never asks for.
+`invite`, `admin`, `remove`, `register`, `link`, `join`, and `role` to untrusted runs.
+With `ask_owner` in `ACCESS.toml` (or an `ask` cell), an untrusted run's call
+goes to the owner instead (`peko approve` or the desktop's Approve), except
+`remove`, which a visitor's run never asks for.
 Calls run alone (not parallel).
 
 ### Attach

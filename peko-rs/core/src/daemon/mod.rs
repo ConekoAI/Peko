@@ -476,6 +476,8 @@ impl Daemon {
                     // ADR-124: names people changed on PekoHub.
                     // In the background: the loop does not wait on PekoHub.
                     drop(app_state.refresh_people_names());
+                    // ADR-134 `[mine]`: who owns the pekos on PekoHub here.
+                    drop(app_state.refresh_remote_owners());
 
                     let engine = self.cron_engine.as_ref()
                         .expect("cron_engine initialized earlier in run()");

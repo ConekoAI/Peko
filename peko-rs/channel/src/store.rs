@@ -4915,11 +4915,12 @@ impl ChannelPort for ChannelStore {
     async fn remove_member(
         &self,
         channel: &ChannelId,
-        by: &PrincipalId,
+        by: &ActorRef,
         member: &ActorRef,
-    ) -> Result<String> {
-        self.remove_group_member(channel, &ActorRef::from(by), member)
+    ) -> Result<crate::port::MemberRemoval> {
+        self.remove_group_member(channel, by, member)
             .await
+            .map(crate::port::MemberRemoval::Removed)
     }
 
     async fn set_role(
