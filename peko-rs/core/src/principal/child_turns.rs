@@ -554,6 +554,7 @@ impl PeerChildTurns {
             (Some(stamps), Some(driver)) => stamps.enter(driver, compartment, origin).await,
             (Some(stamps), None) => stamps.natural(compartment, origin).await,
             (None, Some(driver)) => peko_tools_core::ActingFor {
+                origin_actor: None,
                 actor: driver.actor.clone(),
                 name: driver.name.clone(),
                 trust: driver.trust,
@@ -1506,6 +1507,7 @@ mod tests {
         };
 
         let guest_stamp = peko_tools_core::ActingFor {
+            origin_actor: None,
             actor: "user:hub:guest".into(),
             name: None,
             trust: peko_tools_core::Trust::Untrusted,

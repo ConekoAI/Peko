@@ -71,7 +71,11 @@
     "visitorBlockForeverTitle": "解除するまで止めたままにする",
     "visitorBlockLift": "今すぐ解除",
     "visitorBlockRemove": "{{group}} から外す",
-    "visitorBlockRemoved": "{{group}} から外しました"
+    "visitorBlockRemoved": "{{group}} から外しました",
+    "accessChange": "{{peko}} に、誰が何をできるかの変更が届いています。あなたの確認待ちです。",
+    "accessRequest": "{{name}} が {{peko}} にさらにアクセスを求めています。",
+    "accessConfirm": "確認する",
+    "accessAllow": "許可する"
   },
   "secret": {
     "request": "{{peko}} が <name/> を求めています",

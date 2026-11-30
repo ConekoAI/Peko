@@ -2230,6 +2230,7 @@ mod protocol_contract_tests {
             ask: None,
             answers: None,
             react,
+            acted_for: None,
         }
     }
 

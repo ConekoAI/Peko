@@ -1,0 +1,869 @@
+//! The access matrix (ADR-134): one per peko, in `ACCESS.toml`.
+//!
+//! Columns are actors (the owner, one actor, a group's members, the
+//! owner's other pekos, visitors), rows are resources (tools and their
+//! parts, MCP servers, paths, posting to conversations), and each cell
+//! says what that actor's runs may do with that resource. The file keeps
+//! only the cells that differ from the defaults; settings (`clearance`,
+//! `unlisted`, `unclear`, `cap`) are kept apart from cells.
+//!
+//! A version-1 file (ADR-113: `[visitors]` and `[contact."…"]` sections
+//! of lists) reads as a matrix whose contact columns replace `[visitors]`
+//! whole, which is what they meant. Resolution (D6) is a pure function of
+//! the matrix, the actor and the conversation: [`Matrix::chain`] lists the
+//! columns that name an actor, most specific first, and the first one that
+//! names a resource decides.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+/// What a cell says (D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cell {
+    /// Refused.
+    Deny,
+    /// A write lands in `kb/inbox/` for the owner.
+    Propose,
+    /// The owner decides each time.
+    Ask,
+    /// The policy reviewer decides.
+    Review,
+    /// The call runs.
+    Allow,
+}
+
+impl Cell {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match text {
+            "allow" => Ok(Self::Allow),
+            "review" => Ok(Self::Review),
+            "ask" => Ok(Self::Ask),
+            "propose" => Ok(Self::Propose),
+            "deny" => Ok(Self::Deny),
+            other => Err(format!(
+                "`{other}` is not a cell; use allow, review, ask, propose or deny"
+            )),
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Review => "review",
+            Self::Ask => "ask",
+            Self::Propose => "propose",
+            Self::Deny => "deny",
+        }
+    }
+
+    /// Whether a run gets past this cell without the owner (allow, or
+    /// review, which the reviewer then decides).
+    #[must_use]
+    pub fn runs(self) -> bool {
+        matches!(self, Self::Allow | Self::Review)
+    }
+}
+
+/// One cell with its conditions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CellRule {
+    pub cell: Cell,
+    /// The cell lapses then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<DateTime<Utc>>,
+    /// The conversations it holds in; empty holds everywhere.
+    #[serde(default, rename = "in", skip_serializing_if = "Vec::is_empty")]
+    pub in_: Vec<String>,
+}
+
+impl CellRule {
+    #[must_use]
+    pub fn plain(cell: Cell) -> Self {
+        Self {
+            cell,
+            until: None,
+            in_: Vec::new(),
+        }
+    }
+
+    /// Whether the cell holds now, in `conversation`.
+    #[must_use]
+    pub fn holds(&self, now: DateTime<Utc>, conversation: Option<&str>) -> bool {
+        self.until.is_none_or(|until| until > now)
+            && (self.in_.is_empty()
+                || conversation.is_some_and(|c| self.in_.iter().any(|i| i == c)))
+    }
+}
+
+/// Which column another one starts as a copy of (D6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Clearance {
+    /// Everything the owner has: such an actor's runs have owner trust.
+    Owner,
+    /// The `[visitors]` column.
+    Visitors,
+}
+
+/// A column: its settings and its cells.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Column {
+    pub clearance: Option<Clearance>,
+    pub unlisted: Option<Cell>,
+    pub unclear: Option<Cell>,
+    /// Resource → cell. Keys are resources as [`resource_keys`] names them.
+    pub cells: BTreeMap<String, CellRule>,
+    /// The cells' keys in the order the file has them.
+    pub order: Vec<String>,
+    /// This column's own-folder template base, workspace-relative (ADR-113).
+    pub own_base: Option<String>,
+    pub own_max_bytes: Option<u64>,
+    /// A version-1 `[contact]` section: it replaces `[visitors]` whole, so
+    /// nothing falls through below it.
+    pub whole: bool,
+}
+
+/// How a conversation caps its runs (D9).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cap {
+    /// If any member is not the owner, a run there is not the owner's.
+    #[default]
+    Least,
+    /// A run gets the column of the actor it acts for, uncapped.
+    Driver,
+}
+
+/// The whole matrix.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Matrix {
+    pub version: u8,
+    /// The owner's self-denies (every other cell of theirs is `allow`).
+    pub owner: Column,
+    pub visitors: Column,
+    /// `(actor address, column)`.
+    pub actors: Vec<(String, Column)>,
+    /// `(channel id, column)`: a group's members, in that group only.
+    pub members: Vec<(String, Column)>,
+    /// The owner's other pekos.
+    pub mine: Option<Column>,
+    /// `(channel id, cap)`.
+    pub conversations: Vec<(String, Cap)>,
+}
+
+/// Where a column came from, as `Access show` names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selector {
+    Owner,
+    Actor(String),
+    Members(String),
+    Mine,
+    Visitors,
+}
+
+impl Selector {
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Owner => "[owner]".into(),
+            Self::Actor(a) => format!("[actor.\"{a}\"]"),
+            Self::Members(c) => format!("[members.\"{c}\"]"),
+            Self::Mine => "[mine]".into(),
+            Self::Visitors => "[visitors]".into(),
+        }
+    }
+}
+
+/// Who a resolution is for.
+pub struct Who<'a> {
+    /// The stamp's actor address.
+    pub actor: &'a str,
+    /// The run's conversation, if any.
+    pub conversation: Option<&'a str>,
+    /// Whether the actor is one of the owner's other pekos.
+    pub mine: bool,
+    /// The runtime's identity comparison (ADR-081 D1).
+    pub same_actor: &'a dyn Fn(&str, &str) -> bool,
+}
+
+/// The settings keys a column table may hold; everything else is an error.
+const COLUMN_SETTINGS: &[&str] = &[
+    "clearance",
+    "unlisted",
+    "unclear",
+    "own",
+    "own_max_bytes",
+    "ask_owner",
+    "tools",
+    "mcp",
+    "read",
+    "write",
+    "cells",
+];
+
+impl Column {
+    /// Set `resource`'s cell, keeping the file's order.
+    pub fn set(&mut self, resource: String, rule: CellRule) {
+        if !self.cells.contains_key(&resource) {
+            self.order.push(resource.clone());
+        }
+        self.cells.insert(resource, rule);
+    }
+
+    /// The cells in the file's order.
+    pub fn ordered(&self) -> impl Iterator<Item = (&String, &CellRule)> {
+        self.order
+            .iter()
+            .filter_map(|key| self.cells.get(key).map(|rule| (key, rule)))
+    }
+}
+
+impl Matrix {
+    /// The column for `actor` under `[actor."…"]`, by any alias.
+    #[must_use]
+    pub fn actor_column(
+        &self,
+        actor: &str,
+        same_actor: &dyn Fn(&str, &str) -> bool,
+    ) -> Option<&Column> {
+        self.actors
+            .iter()
+            .find(|(address, _)| address == actor || same_actor(address, actor))
+            .map(|(_, column)| column)
+    }
+
+    /// The columns that name `who`, most specific first (D6 step 2), each
+    /// followed by the column its `clearance` names (step 3). Owner
+    /// clearance is not a column here: such actors have owner trust, and
+    /// only resolve through this chain when a conversation caps them.
+    #[must_use]
+    pub fn chain(&self, who: &Who<'_>) -> Vec<(Selector, &Column)> {
+        let mut chain = Vec::new();
+        if let Some((address, column)) = self
+            .actors
+            .iter()
+            .find(|(address, _)| address == who.actor || (who.same_actor)(address, who.actor))
+        {
+            chain.push((Selector::Actor(address.clone()), column));
+            if column.whole {
+                return chain;
+            }
+        }
+        if let Some(conversation) = who.conversation {
+            if let Some((channel, column)) = self
+                .members
+                .iter()
+                .find(|(channel, _)| channel == conversation)
+            {
+                chain.push((Selector::Members(channel.clone()), column));
+            }
+        }
+        if who.mine {
+            if let Some(column) = &self.mine {
+                chain.push((Selector::Mine, column));
+            }
+        }
+        chain.push((Selector::Visitors, &self.visitors));
+        chain
+    }
+
+    /// The cell `resource` resolves to for `who`, and the column that
+    /// decided it. `kind` is the resource's kind cell (`Workflow` for
+    /// `Workflow:triage`), tried after the exact one in each column.
+    /// `None` when no column names it: the caller applies `unlisted`.
+    #[must_use]
+    pub fn cell(
+        &self,
+        who: &Who<'_>,
+        resource: &str,
+        kind: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Option<(Cell, Selector)> {
+        for (selector, column) in self.chain(who) {
+            for key in std::iter::once(resource).chain(kind) {
+                if let Some(rule) = column.cells.get(key) {
+                    if rule.holds(now, who.conversation) {
+                        return Some((rule.cell, selector));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The most specific `unlisted` setting for `who`; `deny` when none.
+    #[must_use]
+    pub fn unlisted(&self, who: &Who<'_>) -> Cell {
+        self.chain(who)
+            .into_iter()
+            .find_map(|(_, column)| column.unlisted)
+            .unwrap_or(Cell::Deny)
+    }
+
+    /// The most specific `unclear` setting for `who`; `deny` when none.
+    #[must_use]
+    pub fn unclear(&self, who: &Who<'_>) -> Cell {
+        self.chain(who)
+            .into_iter()
+            .find_map(|(_, column)| column.unclear)
+            .unwrap_or(Cell::Deny)
+    }
+
+    /// Whether `actor` has owner clearance (D6): its `[actor]` column, or
+    /// `[mine]` for the owner's other pekos, says `clearance = "owner"`.
+    #[must_use]
+    pub fn has_owner_clearance(
+        &self,
+        actor: &str,
+        mine: bool,
+        same_actor: &dyn Fn(&str, &str) -> bool,
+    ) -> bool {
+        if let Some(column) = self.actor_column(actor, same_actor) {
+            return column.clearance == Some(Clearance::Owner);
+        }
+        mine && self
+            .mine
+            .as_ref()
+            .is_some_and(|column| column.clearance == Some(Clearance::Owner))
+    }
+
+    /// The cap a conversation sets (D9).
+    #[must_use]
+    pub fn cap(&self, channel: &str) -> Cap {
+        self.conversations
+            .iter()
+            .find(|(c, _)| c == channel)
+            .map(|(_, cap)| *cap)
+            .unwrap_or_default()
+    }
+
+    /// For a run with owner trust: the cell that refuses `resource`, if
+    /// one does. The owner's own self-denies are `[owner]` cells; an
+    /// actor with owner clearance is refused what its own column denies,
+    /// and never holds `Access:set` (D7.4).
+    #[must_use]
+    pub fn owner_trust_denial(
+        &self,
+        actor_is_owner: bool,
+        who: &Who<'_>,
+        resource: &str,
+        kind: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Option<(Cell, Selector)> {
+        let column = if actor_is_owner {
+            Some((Selector::Owner, &self.owner))
+        } else {
+            if resource == "Access:set" {
+                return Some((Cell::Deny, Selector::Actor(who.actor.to_string())));
+            }
+            self.actors
+                .iter()
+                .find(|(a, _)| a == who.actor || (who.same_actor)(a, who.actor))
+                .map(|(a, c)| (Selector::Actor(a.clone()), c))
+                .or_else(|| {
+                    self.mine
+                        .as_ref()
+                        .filter(|_| who.mine)
+                        .map(|c| (Selector::Mine, c))
+                })
+        }?;
+        let (selector, column) = column;
+        for key in std::iter::once(resource).chain(kind) {
+            if let Some(rule) = column.cells.get(key) {
+                if rule.holds(now, who.conversation) && !rule.cell.runs() {
+                    return Some((rule.cell, selector));
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The resources one call touches, most specific first, with each one's
+/// kind: `(resource, kind)`. The tool itself is always last.
+#[must_use]
+pub fn resource_keys(
+    tool: &str,
+    mcp: Option<(&str, &str)>,
+    params: &serde_json::Value,
+) -> Vec<(String, Option<String>)> {
+    let mut keys = Vec::new();
+    if let Some((server, method)) = mcp {
+        keys.push((
+            format!("mcp:{server}/{method}"),
+            Some(format!("mcp:{server}")),
+        ));
+        return keys;
+    }
+    let part = match tool {
+        "Workflow" => params["path"].as_str().map(|path| {
+            std::path::Path::new(path)
+                .file_stem()
+                .map_or_else(|| path.to_string(), |s| s.to_string_lossy().into_owned())
+        }),
+        "Skill" => params["name"].as_str().map(str::to_string),
+        "Channel" | "Access" => params["action"].as_str().map(str::to_string),
+        "Agent" if params["as_owner"].as_bool() == Some(true) => Some("as_owner".into()),
+        _ => None,
+    };
+    if let Some(part) = part {
+        keys.push((format!("{tool}:{part}"), Some(tool.to_string())));
+    } else {
+        keys.push((tool.to_string(), None));
+    }
+    keys
+}
+
+/// Parse a matrix from `ACCESS.toml` text. `cleaned` checks and normalises
+/// a workspace-relative path (`section`, `key`, `raw`); `own_base` checks an
+/// `own` template. Both are the version-1 rules (ADR-113), passed in so the
+/// two parsers agree.
+pub fn parse(
+    text: &str,
+    clean: &dyn Fn(&str, &str, &str) -> Result<String, String>,
+    own_base: &dyn Fn(&str, &str) -> Result<String, String>,
+) -> Result<Matrix, String> {
+    let doc: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    let version = match doc.get("version") {
+        None => 1,
+        Some(toml::Value::Integer(2)) => 2,
+        Some(other) => return Err(format!("`version` must be 2, got {other}")),
+    };
+    let allowed: &[&str] = if version == 1 {
+        &["visitors", "contact"]
+    } else {
+        &[
+            "version",
+            "owner",
+            "visitors",
+            "actor",
+            "contact",
+            "members",
+            "mine",
+            "conversation",
+        ]
+    };
+    for key in doc.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("unknown section `{key}`"));
+        }
+    }
+    let mut matrix = Matrix {
+        version,
+        ..Matrix::default()
+    };
+    let table = |key: &str| doc.get(key).and_then(toml::Value::as_table);
+    if let Some(visitors) = table("visitors") {
+        matrix.visitors = column("[visitors]", visitors, version, clean, own_base)?;
+    }
+    // `[contact."…"]` (ADR-113): a column that replaces `[visitors]` whole.
+    for (address, value) in table("contact").into_iter().flatten() {
+        let section = format!("[contact.\"{address}\"]");
+        let t = value
+            .as_table()
+            .ok_or_else(|| format!("{section} is not a table"))?;
+        let mut col = column(&section, t, version, clean, own_base)?;
+        col.whole = true;
+        matrix.actors.push((address.clone(), col));
+    }
+    if version == 1 {
+        return Ok(matrix);
+    }
+    if let Some(owner) = table("owner") {
+        matrix.owner = column("[owner]", owner, 2, clean, own_base)?;
+        if matrix.owner.clearance.is_some() || matrix.owner.unlisted.is_some() {
+            return Err("[owner] holds only cells (the owner's self-denies)".into());
+        }
+    }
+    for (address, value) in table("actor").into_iter().flatten() {
+        let section = format!("[actor.\"{address}\"]");
+        let t = value
+            .as_table()
+            .ok_or_else(|| format!("{section} is not a table"))?;
+        matrix
+            .actors
+            .push((address.clone(), column(&section, t, 2, clean, own_base)?));
+    }
+    for (channel, value) in table("members").into_iter().flatten() {
+        let section = format!("[members.\"{channel}\"]");
+        let t = value
+            .as_table()
+            .ok_or_else(|| format!("{section} is not a table"))?;
+        let col = column(&section, t, 2, clean, own_base)?;
+        if col.clearance == Some(Clearance::Owner) {
+            return Err(format!(
+                "{section}: a group's members cannot have owner clearance; name each actor"
+            ));
+        }
+        matrix.members.push((channel.clone(), col));
+    }
+    if let Some(mine) = table("mine") {
+        matrix.mine = Some(column("[mine]", mine, 2, clean, own_base)?);
+    }
+    for (channel, value) in table("conversation").into_iter().flatten() {
+        let section = format!("[conversation.\"{channel}\"]");
+        let t = value
+            .as_table()
+            .ok_or_else(|| format!("{section} is not a table"))?;
+        let mut cap = Cap::Least;
+        for (key, value) in t {
+            match (key.as_str(), value.as_str()) {
+                ("cap", Some("least")) => cap = Cap::Least,
+                ("cap", Some("driver")) => cap = Cap::Driver,
+                ("cap", _) => return Err(format!("{section}: `cap` is least or driver")),
+                (other, _) => return Err(format!("{section}: unknown setting `{other}`")),
+            }
+        }
+        matrix.conversations.push((channel.clone(), cap));
+    }
+    Ok(matrix)
+}
+
+fn column(
+    section: &str,
+    t: &toml::Table,
+    version: u8,
+    clean: &dyn Fn(&str, &str, &str) -> Result<String, String>,
+    own_base: &dyn Fn(&str, &str) -> Result<String, String>,
+) -> Result<Column, String> {
+    let mut col = Column::default();
+    for key in t.keys() {
+        if !COLUMN_SETTINGS.contains(&key.as_str()) {
+            return Err(format!("{section}: unknown setting `{key}`"));
+        }
+    }
+    let list = |key: &str| -> Result<Vec<String>, String> {
+        match t.get(key) {
+            None => Ok(Vec::new()),
+            Some(toml::Value::Array(items)) => items
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| format!("{section}: `{key}` holds strings"))
+                })
+                .collect(),
+            Some(_) => Err(format!("{section}: `{key}` is a list")),
+        }
+    };
+    // A listed resource is today's "listed": it runs, and the reviewer
+    // still looks at what it looks at (`review`). An explicit `allow` cell
+    // skips the reviewer.
+    let allow = CellRule::plain(Cell::Review);
+    for tool in list("tools")? {
+        col.set(tool, allow.clone());
+    }
+    for server in list("mcp")? {
+        col.set(format!("mcp:{server}"), allow.clone());
+    }
+    for path in list("read")? {
+        col.set(
+            format!("read:{}", clean(section, "read", &path)?),
+            allow.clone(),
+        );
+    }
+    for path in list("write")? {
+        col.set(
+            format!("write:{}", clean(section, "write", &path)?),
+            allow.clone(),
+        );
+    }
+    if let Some(own) = t.get("own") {
+        let own = own
+            .as_str()
+            .ok_or_else(|| format!("{section}: `own` is a string"))?;
+        col.own_base = Some(own_base(section, own)?);
+    }
+    if let Some(bytes) = t.get("own_max_bytes") {
+        let bytes = bytes
+            .as_integer()
+            .filter(|b| *b >= 0)
+            .ok_or_else(|| format!("{section}: `own_max_bytes` is a number of bytes"))?;
+        col.own_max_bytes = Some(u64::try_from(bytes).unwrap_or(0));
+    }
+    let setting_cell = |key: &str| -> Result<Option<Cell>, String> {
+        t.get(key)
+            .map(|v| {
+                v.as_str()
+                    .ok_or_else(|| format!("{section}: `{key}` is ask or deny"))
+                    .and_then(|s| match Cell::parse(s)? {
+                        c @ (Cell::Ask | Cell::Deny) => Ok(c),
+                        _ => Err(format!("{section}: `{key}` is ask or deny")),
+                    })
+            })
+            .transpose()
+    };
+    col.unlisted = setting_cell("unlisted")?;
+    col.unclear = setting_cell("unclear")?;
+    if let Some(ask) = t.get("ask_owner") {
+        let ask = ask
+            .as_bool()
+            .ok_or_else(|| format!("{section}: `ask_owner` is true or false"))?;
+        let cell = if ask { Cell::Ask } else { Cell::Deny };
+        col.unlisted.get_or_insert(cell);
+        col.unclear.get_or_insert(cell);
+    }
+    if let Some(clearance) = t.get("clearance") {
+        if version == 1 {
+            return Err(format!("{section}: `clearance` needs `version = 2`"));
+        }
+        col.clearance = Some(match clearance.as_str() {
+            Some("owner") => Clearance::Owner,
+            Some("visitors") => Clearance::Visitors,
+            _ => return Err(format!("{section}: `clearance` is owner or visitors")),
+        });
+    }
+    if let Some(cells) = t.get("cells") {
+        if version == 1 {
+            return Err(format!("{section}: `cells` needs `version = 2`"));
+        }
+        let cells = cells
+            .as_table()
+            .ok_or_else(|| format!("{section}: `cells` is a table"))?;
+        for (resource, value) in cells {
+            let resource = normalise_resource(section, resource, clean)?;
+            let rule = match value {
+                toml::Value::String(s) => CellRule::plain(
+                    Cell::parse(s).map_err(|e| format!("{section} `{resource}`: {e}"))?,
+                ),
+                toml::Value::Table(t) => {
+                    let cell = t
+                        .get("cell")
+                        .and_then(toml::Value::as_str)
+                        .ok_or_else(|| format!("{section} `{resource}`: needs `cell`"))?;
+                    let until = t
+                        .get("until")
+                        .map(|v| {
+                            v.as_str()
+                                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                                .map(|d| d.with_timezone(&Utc))
+                                .ok_or_else(|| {
+                                    format!("{section} `{resource}`: `until` is an RFC 3339 time")
+                                })
+                        })
+                        .transpose()?;
+                    let in_ = match t.get("in") {
+                        None => Vec::new(),
+                        Some(toml::Value::Array(items)) => items
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect(),
+                        Some(_) => return Err(format!("{section} `{resource}`: `in` is a list")),
+                    };
+                    CellRule {
+                        cell: Cell::parse(cell)
+                            .map_err(|e| format!("{section} `{resource}`: {e}"))?,
+                        until,
+                        in_,
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "{section} `{resource}`: a cell is a string or a table"
+                    ))
+                }
+            };
+            col.set(resource, rule);
+        }
+    }
+    Ok(col)
+}
+
+/// A cell key as stored: paths cleaned (`read:./public/` → `read:public`).
+fn normalise_resource(
+    section: &str,
+    resource: &str,
+    clean: &dyn Fn(&str, &str, &str) -> Result<String, String>,
+) -> Result<String, String> {
+    for prefix in ["read", "write"] {
+        if let Some(path) = resource.strip_prefix(&format!("{prefix}:")) {
+            return Ok(format!("{prefix}:{}", clean(section, prefix, path)?));
+        }
+    }
+    if resource.trim().is_empty() {
+        return Err(format!("{section}: an empty resource"));
+    }
+    Ok(resource.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clean(_: &str, _: &str, raw: &str) -> Result<String, String> {
+        Ok(raw.trim_matches('/').to_string())
+    }
+    fn own(_: &str, raw: &str) -> Result<String, String> {
+        Ok(raw.trim_end_matches("/{conversation}/").to_string())
+    }
+    fn same(a: &str, b: &str) -> bool {
+        a == b
+    }
+    fn who<'a>(actor: &'a str, conversation: Option<&'a str>) -> Who<'a> {
+        Who {
+            actor,
+            conversation,
+            mine: false,
+            same_actor: &same,
+        }
+    }
+
+    const V2: &str = r#"
+version = 2
+[owner.cells]
+"Computer" = "deny"
+[visitors]
+unlisted = "deny"
+tools = ["Read", "ChannelSend"]
+read = ["public/"]
+[actor."principal:hub:lead"]
+clearance = "owner"
+[actor."principal:hub:lead".cells]
+"Bash" = "deny"
+[actor."user:hub:ana".cells]
+"Workflow:triage" = "allow"
+"Read" = { cell = "deny", in = ["dm_ana"] }
+[members."group:support".cells]
+"post:group:fixers" = "allow"
+[conversation."group:fixers"]
+cap = "driver"
+"#;
+
+    #[test]
+    fn a_column_falls_through_cell_by_cell() {
+        let m = parse(V2, &clean, &own).unwrap();
+        let now = Utc::now();
+        let ana = who("user:hub:ana", Some("dm_x"));
+        assert_eq!(
+            m.cell(&ana, "Workflow:triage", Some("Workflow"), now)
+                .unwrap()
+                .0,
+            Cell::Allow
+        );
+        assert!(m
+            .cell(&ana, "Workflow:other", Some("Workflow"), now)
+            .is_none());
+        // Her own column says nothing about ChannelSend: [visitors] decides.
+        let (cell, from) = m.cell(&ana, "ChannelSend", None, now).unwrap();
+        assert_eq!(
+            (cell, from),
+            (Cell::Review, Selector::Visitors),
+            "a listed tool is reviewed as today"
+        );
+        // A cell held `in` one conversation only.
+        assert_eq!(
+            m.cell(&ana, "Read", None, now).unwrap().1,
+            Selector::Visitors
+        );
+        let in_her_dm = who("user:hub:ana", Some("dm_ana"));
+        assert_eq!(m.cell(&in_her_dm, "Read", None, now).unwrap().0, Cell::Deny);
+    }
+
+    #[test]
+    fn members_hold_only_in_their_group() {
+        let m = parse(V2, &clean, &own).unwrap();
+        let now = Utc::now();
+        let in_group = who("user:hub:bo", Some("group:support"));
+        assert_eq!(
+            m.cell(&in_group, "post:group:fixers", None, now).unwrap().0,
+            Cell::Allow
+        );
+        let elsewhere = who("user:hub:bo", Some("dm_bo"));
+        assert!(m.cell(&elsewhere, "post:group:fixers", None, now).is_none());
+    }
+
+    #[test]
+    fn owner_clearance_caps_and_self_denies() {
+        let m = parse(V2, &clean, &own).unwrap();
+        let now = Utc::now();
+        assert!(m.has_owner_clearance("principal:hub:lead", false, &same));
+        assert!(!m.has_owner_clearance("user:hub:ana", false, &same));
+        assert_eq!(m.cap("group:fixers"), Cap::Driver);
+        assert_eq!(m.cap("group:other"), Cap::Least);
+        let lead = who("principal:hub:lead", None);
+        assert!(m
+            .owner_trust_denial(false, &lead, "Bash", None, now)
+            .is_some());
+        assert!(m
+            .owner_trust_denial(false, &lead, "Read", None, now)
+            .is_none());
+        assert!(
+            m.owner_trust_denial(false, &lead, "Access:set", Some("Access"), now)
+                .is_some(),
+            "only the owner holds Access:set"
+        );
+        let owner = who("user:local:local", None);
+        assert!(m
+            .owner_trust_denial(true, &owner, "Computer", None, now)
+            .is_some());
+        assert!(m
+            .owner_trust_denial(true, &owner, "Access:set", Some("Access"), now)
+            .is_none());
+    }
+
+    #[test]
+    fn version_one_contacts_replace_visitors_whole() {
+        let v1 = "[visitors]\ntools = [\"Read\"]\n[contact.\"user:hub:x\"]\ntools = [\"Fetch\"]\nask_owner = true\n";
+        let m = parse(v1, &clean, &own).unwrap();
+        let now = Utc::now();
+        let x = who("user:hub:x", None);
+        assert!(
+            m.cell(&x, "Read", None, now).is_none(),
+            "a v1 section replaces [visitors]"
+        );
+        assert_eq!(m.cell(&x, "Fetch", None, now).unwrap().0, Cell::Review);
+        assert_eq!(m.unlisted(&x), Cell::Ask);
+        assert_eq!(m.unlisted(&who("user:hub:y", None)), Cell::Deny);
+    }
+
+    #[test]
+    fn expired_cells_lapse_and_bad_files_are_refused() {
+        let text = "version = 2\n[actor.\"user:hub:a\".cells]\n\"Read\" = { cell = \"allow\", until = \"2020-01-01T00:00:00Z\" }\n";
+        let m = parse(text, &clean, &own).unwrap();
+        assert!(m
+            .cell(&who("user:hub:a", None), "Read", None, Utc::now())
+            .is_none());
+        for bad in [
+            "version = 3",
+            "version = 2\n[visitors]\nbogus = 1",
+            "version = 2\n[members.\"g\"]\nclearance = \"owner\"",
+            "version = 2\n[conversation.\"g\"]\ncap = \"all\"",
+            "[visitors]\nclearance = \"owner\"",
+            "version = 2\n[actor.\"a\".cells]\n\"Read\" = \"maybe\"",
+        ] {
+            assert!(parse(bad, &clean, &own).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn calls_name_their_resources() {
+        let keys = |tool, params: serde_json::Value| resource_keys(tool, None, &params);
+        assert_eq!(
+            keys(
+                "Workflow",
+                serde_json::json!({"path": "workflows/triage.py"})
+            )[0]
+            .0,
+            "Workflow:triage"
+        );
+        assert_eq!(
+            keys("Channel", serde_json::json!({"action": "remove"}))[0].0,
+            "Channel:remove"
+        );
+        assert_eq!(
+            keys("Agent", serde_json::json!({"as_owner": true}))[0].0,
+            "Agent:as_owner"
+        );
+        assert_eq!(
+            keys("Read", serde_json::json!({}))[0],
+            ("Read".into(), None)
+        );
+        assert_eq!(
+            resource_keys("x", Some(("orders", "refund")), &serde_json::json!({}))[0],
+            ("mcp:orders/refund".into(), Some("mcp:orders".into()))
+        );
+    }
+}

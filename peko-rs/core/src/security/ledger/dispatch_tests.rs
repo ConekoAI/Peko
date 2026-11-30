@@ -15,6 +15,7 @@ use crate::tools::builtin::test_harness::{Caller, ToolHarness, PRINCIPAL};
 
 fn guest(trust: Trust) -> ActingFor {
     ActingFor {
+        origin_actor: None,
         actor: "user:hub:x".into(),
         name: None,
         trust,

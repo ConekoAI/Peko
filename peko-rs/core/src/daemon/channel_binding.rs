@@ -198,6 +198,9 @@ fn same_standing(a: &peko_tools_core::ActingFor, b: &peko_tools_core::ActingFor)
         && a.trust == b.trust
         && a.compartment == b.compartment
         && a.owner_request == b.owner_request
+        // ADR-134 D9: a visitor-started chain is never steered into a
+        // turn without one.
+        && a.origin_actor == b.origin_actor
 }
 
 /// What the responder pushed into a running turn (ADR-120 D2), keyed by
@@ -437,7 +440,8 @@ impl ResponderInner {
         {
             Ok(reply) => {
                 if replies_by_itself(author.as_ref()) {
-                    self.post_reply(&session_id, event_id, &reply).await;
+                    self.post_reply(&session_id, event_id, &reply, author.as_ref())
+                        .await;
                 } else {
                     self.remind_unposted(&session_id, author.as_ref(), &reply)
                         .await;
@@ -472,7 +476,13 @@ impl ResponderInner {
 
     /// Post a wake turn's reply threaded onto the post that started it
     /// (`event_id`), unless the turn chose to say nothing.
-    async fn post_reply(&self, session_id: &str, event_id: String, reply: &str) {
+    async fn post_reply(
+        &self,
+        session_id: &str,
+        event_id: String,
+        reply: &str,
+        author: Option<&ActorRef>,
+    ) {
         // Only group channels get a responder (`select_responder`).
         let Some(reply) = crate::principal::quiet_reply::postable(reply, true) else {
             debug!(
@@ -490,6 +500,12 @@ impl ResponderInner {
         // slug path (see the `ResponderInner::via` docs).
         let mut msg = PostMsg::reply(event_id, reply);
         msg.via = self.via.clone();
+        // ADR-134 D9: whom the turn that wrote it acted for.
+        if let Some(author) = author {
+            if let Some(stamp) = self.driver.stamp_for(session_id, author).await {
+                msg = msg.acting_for(stamp.is_owner() && stamp.origin_actor.is_none());
+            }
+        }
         if let Err(e) = self
             .port
             .post(&self.channel, &ActorRef::from(&self.principal), msg)
@@ -548,7 +564,8 @@ impl ResponderInner {
             match self.driver.drive_turn(session_id, text, Some(author)).await {
                 Ok(reply) => {
                     if replies_by_itself(Some(author)) {
-                        self.post_reply(session_id, event_id, &reply).await;
+                        self.post_reply(session_id, event_id, &reply, Some(author))
+                            .await;
                     } else {
                         self.remind_unposted(session_id, Some(author), &reply).await;
                     }
@@ -618,7 +635,8 @@ impl ResponderInner {
                 {
                     Ok(reply) => {
                         if replies_by_itself(Some(&author)) {
-                            self.post_reply(session_id, event_id, &reply).await;
+                            self.post_reply(session_id, event_id, &reply, Some(&author))
+                                .await;
                         } else {
                             self.remind_unposted(session_id, Some(&author), &reply)
                                 .await;
@@ -854,7 +872,37 @@ fn spawn_turn(inner: Arc<ResponderInner>, ctx: RespondCtx, input: String) {
         ChannelEvent::Posted { author, .. } => ActorRef::from_str(author).ok(),
         _ => None,
     };
-    tokio::spawn(async move { inner.deliver(ctx.event_id, input, author).await });
+    let origin = post_origin(&ctx.event);
+    tokio::spawn(TURN_ORIGIN.scope(origin, async move {
+        inner.deliver(ctx.event_id, input, author).await;
+    }));
+}
+
+tokio::task_local! {
+    /// ADR-134 D9: the origin a post brings to the turn it starts.
+    static TURN_ORIGIN: Option<String>;
+}
+
+/// [`TURN_ORIGIN`] in this turn's task, if set.
+fn turn_origin() -> Option<String> {
+    TURN_ORIGIN.try_with(Clone::clone).ok().flatten()
+}
+
+/// ADR-134 D9: a peko's post that does not say it was written acting for
+/// its owner started from a visitor (a missing value counts as one).
+/// People's posts bring nothing: their turn acts for them.
+fn post_origin(event: &ChannelEvent) -> Option<String> {
+    let ChannelEvent::Posted {
+        author, acted_for, ..
+    } = event
+    else {
+        return None;
+    };
+    let principal = !matches!(
+        ActorRef::from_str(author),
+        Ok(ActorRef::User(_) | ActorRef::Visitor(_))
+    );
+    (principal && acted_for.as_deref() != Some("owner")).then(|| "visitor".to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -1130,6 +1178,26 @@ impl GroupWakeResponder {
             .map(|(author, text)| format!("{author}: {text}"))
     }
 
+    /// Whether `event` is this peko's owner writing `@everyone` (ADR-134
+    /// D14). From anyone else it addresses no one.
+    fn owner_says_everyone(&self, event: &ChannelEvent) -> bool {
+        let Some((author, text)) = Self::human_post(event) else {
+            return false;
+        };
+        if !peko_channel::mentions(text, "everyone") {
+            return false;
+        }
+        let Some(owner) = crate::security::owners::owner_of(&self.inner.principal.0) else {
+            return false;
+        };
+        match (author.parse::<ActorRef>(), owner.parse::<ActorRef>()) {
+            (Ok(author), Ok(owner)) => {
+                self.inner.port.key_of(&author) == self.inner.port.key_of(&owner)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether this channel's post `msg_id` is this principal's.
     async fn asked_by_me(&self, msg_id: &str) -> bool {
         let Ok(Some((_, ChannelEvent::Posted { author, .. }))) =
@@ -1384,9 +1452,11 @@ impl GroupWakeResponder {
                     .flatten()
             });
         // ADR-128 D1: a person's post that addresses no one is still for
-        // the only peko in the group.
+        // the only peko in the group. ADR-134 D14: the owner's `@everyone`
+        // addresses every one of their pekos.
         if input.is_none()
             && !(Self::human_post(&ctx.event).is_some() && self.only_peko_here().await)
+            && !self.owner_says_everyone(&ctx.event)
         {
             return Ok(());
         }
@@ -1633,7 +1703,7 @@ impl BoundTurnDriver for PeerTurnDriver {
             Some(author) => Some(self.turns.driver(author, author).await),
             None => None,
         };
-        let acting_for = self
+        let mut acting_for = self
             .turns
             .root_stamp(
                 driver.as_ref(),
@@ -1641,6 +1711,9 @@ impl BoundTurnDriver for PeerTurnDriver {
                 peko_tools_core::Origin::Ingress { channel: None },
             )
             .await;
+        if let Some(origin) = turn_origin() {
+            acting_for.origin_actor = Some(origin);
+        }
         let channel = self.turns.session_channel(session_id).await;
         let watched = self.turns.channel_port().zip(channel.as_ref());
         let outcome = self
@@ -1693,15 +1766,18 @@ impl BoundTurnDriver for PeerTurnDriver {
         author: &ActorRef,
     ) -> Option<peko_tools_core::ActingFor> {
         let driver = self.turns.driver(author, author).await;
-        Some(
-            self.turns
-                .root_stamp(
-                    Some(&driver),
-                    session_id,
-                    peko_tools_core::Origin::Ingress { channel: None },
-                )
-                .await,
-        )
+        let mut stamp = self
+            .turns
+            .root_stamp(
+                Some(&driver),
+                session_id,
+                peko_tools_core::Origin::Ingress { channel: None },
+            )
+            .await;
+        if let Some(origin) = turn_origin() {
+            stamp.origin_actor = Some(origin);
+        }
+        Some(stamp)
     }
 }
 
@@ -2344,6 +2420,7 @@ mod tests {
 
     fn posted(author: &str, text: &str) -> ChannelEvent {
         ChannelEvent::Posted {
+            acted_for: None,
             channel: chan(),
             author: author.to_string(),
             parent: None,
@@ -2364,6 +2441,7 @@ mod tests {
 
     fn posted_reply(author: &str, parent: &str, text: &str) -> ChannelEvent {
         ChannelEvent::Posted {
+            acted_for: None,
             channel: chan(),
             author: author.to_string(),
             parent: Some(parent.to_string()),
@@ -2758,6 +2836,7 @@ mod tests {
     /// The stamp a stub turn acting for `actor` gets.
     fn stub_stamp(actor: &str) -> peko_tools_core::ActingFor {
         peko_tools_core::ActingFor {
+            origin_actor: None,
             actor: actor.to_string(),
             name: None,
             trust: peko_tools_core::Trust::Untrusted,
@@ -3372,6 +3451,88 @@ mod tests {
         let now = chrono::Utc::now();
         let counted = crate::principal::visitors::read(&tally, now);
         assert_eq!((counted.daily, counted.weekly), (2, 2));
+    }
+
+    /// ADR-134 D14: the owner's `@everyone` addresses every one of their
+    /// pekos; anyone else's addresses no one. ADR-134 D9: a peko's post
+    /// that does not say it acted for its owner brings a visitor origin.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_owners_everyone_wakes_their_pekos_and_a_peko_post_carries_its_origin() {
+        let (store, _tmp) = test_store("everyone");
+        let port = Arc::clone(&store) as Arc<dyn ChannelPort>;
+        let principal = pid("prin_every_self");
+        let channel = store
+            .create(&principal, CreateOpts::runtime("group"))
+            .await
+            .unwrap();
+        for member in [
+            ActorRef::User("alice".into()),
+            ActorRef::User("bob".into()),
+            ActorRef::from(&pid("prin_every_other")),
+        ] {
+            store.invite(&channel, &principal, &member).await.unwrap();
+        }
+        crate::security::owners::register(&principal.0, &ActorRef::User("alice".into()));
+        let (driver, calls) = StubDriver::new("on it");
+        let responder = group_responder(
+            "prin_every_self",
+            driver,
+            StubResolver {
+                id: "session-1".into(),
+                calls: Arc::new(AtomicUsize::new(0)),
+            },
+            port,
+            channel.clone(),
+        );
+        let post = |author: ActorRef, text: &'static str| {
+            let store = Arc::clone(&store);
+            let channel = channel.clone();
+            async move {
+                let line = store
+                    .post(&channel, &author, PostMsg::root(text))
+                    .await
+                    .unwrap();
+                let (_, event) = store
+                    .peek_with_ids(&channel, &peko_channel::Checkpoint::default())
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .rev()
+                    .find(|(id, _)| *id == line)
+                    .unwrap();
+                (line, event)
+            }
+        };
+        let (line, event) = post(ActorRef::User("bob".into()), "@everyone look").await;
+        responder
+            .consider_response(respond_ctx(&principal, &channel, &line, event))
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "not from someone who is not the owner"
+        );
+        let (line, event) = post(ActorRef::User("alice".into()), "@everyone standup").await;
+        responder
+            .consider_response(respond_ctx(&principal, &channel, &line, event))
+            .await
+            .unwrap();
+        assert!(eventually(|| async { calls.lock().unwrap().len() == 1 }).await);
+
+        let (_, peko_post) = post(ActorRef::from(&pid("prin_every_other")), "fixed").await;
+        assert_eq!(post_origin(&peko_post).as_deref(), Some("visitor"));
+        let mut owned = peko_post.clone();
+        if let ChannelEvent::Posted { acted_for, .. } = &mut owned {
+            *acted_for = Some("owner".into());
+        }
+        assert_eq!(post_origin(&owned), None);
+        let (_, person_post) = post(ActorRef::User("bob".into()), "hi").await;
+        assert_eq!(
+            post_origin(&person_post),
+            None,
+            "a person's turn acts for them"
+        );
     }
 
     /// Group wake end-to-end: a user root post on a group channel

@@ -202,9 +202,10 @@ pub(crate) fn builtin_tools(backends: &Backends, fakes: &Fakes) -> Vec<Arc<dyn T
         Arc::new(ChannelReadTool::new(backends.channels.clone())),
         Arc::new(AttachTool::new(backends.channels.clone())),
         Arc::new(SuggestTool::new(backends.channels.clone())),
-        Arc::new(channel::BlockTool::new(
+        Arc::new(crate::tools::builtin::AccessTool::new(
             backends.channels.clone(),
-            crate::principal::stops::path_in_sessions_parent(&backends.sessions_dir),
+            backends.workspace.clone(),
+            backends.sessions_dir.clone(),
         )),
         Arc::new(AskTool::new(backends.channels.clone())),
         Arc::new(FetchTool::new()),
@@ -600,7 +601,11 @@ mod tests {
             ),
             // The default caller is the owner, who has no one to stop
             // (its success path is covered in `channel::block`).
-            ("Block", json!({"reason":"abuse"}), "acts for your owner"),
+            (
+                "Access",
+                json!({"action":"stop","reason":"abuse"}),
+                "acts for your owner",
+            ),
             (
                 "Ask",
                 json!({"questions":[{"text":"Which day?"}]}),

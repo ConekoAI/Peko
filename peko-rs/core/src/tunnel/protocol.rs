@@ -1829,6 +1829,7 @@ mod tests {
     #[test]
     fn test_tunnel_channel_event_roundtrip() {
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            acted_for: None,
             channel: peko_protocol::channel::ChannelId("chan_abcdefgh".to_string()),
             author: "prin_alice".to_string(),
             parent: None,

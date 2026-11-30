@@ -3806,6 +3806,93 @@
           "type": "object"
         },
         {
+          "description": "The peko's access matrix (ADR-134 D15): with `actor`, that actor's\nresolved column; without, the whole matrix with stops, cards\nwaiting and recent changes. The peko's owner only; answered with\n`access_shown`.",
+          "properties": {
+            "actor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "access_show",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change the peko's access matrix (ADR-134 D10/D11): `changes` as the\n`Access` tool's `set` takes them. A change with a risk line needs\n`confirm`; without it nothing is applied and the answer says why.\nThe peko's owner, on this computer; answered with `access_set_result`.",
+          "properties": {
+            "changes": true,
+            "confirm": {
+              "default": false,
+              "type": "boolean"
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "access_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name",
+            "changes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Take back an applied change (newest when `id` is omitted). The\npeko's owner, on this computer; answered with `access_set_result`.",
+          "properties": {
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "access_undo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Take `member` out of a group (ADR-133 D11), at its home and as its\nowner peko. Only that peko's owner; the group's owner is never\nremoved. Answered with `ChannelMemberLeft`.",
           "properties": {
             "channel": {
@@ -4538,6 +4625,13 @@
         {
           "description": "A message authored by `author`. `parent` references the prior\nmessage being replied to; `None` for the channel's first post.",
           "properties": {
+            "acted_for": {
+              "description": "ADR-134 D9: whom the turn that wrote this post acted for:\n`owner` or `visitor`. Written by the posting runtime for a\npeko's post; a receiver reads a missing value as `visitor`. It\nlowers nothing and names no one: the receiving peko records it,\nso the owner can follow a chain that started with a visitor.\nOmitted when absent, so other lines are byte-identical to before.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "answers": {
               "anyOf": [
                 {
@@ -10567,6 +10661,96 @@
           "x-stability": "stable"
         },
         {
+          "description": "The peko's access matrix (ADR-134 D15): with `actor`, that actor's\nresolved column; without, the whole matrix with stops, cards\nwaiting and recent changes. The peko's owner only; answered with\n`access_shown`.",
+          "properties": {
+            "actor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "access_show",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Change the peko's access matrix (ADR-134 D10/D11): `changes` as the\n`Access` tool's `set` takes them. A change with a risk line needs\n`confirm`; without it nothing is applied and the answer says why.\nThe peko's owner, on this computer; answered with `access_set_result`.",
+          "properties": {
+            "changes": true,
+            "confirm": {
+              "default": false,
+              "type": "boolean"
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "access_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name",
+            "changes"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Take back an applied change (newest when `id` is omitted). The\npeko's owner, on this computer; answered with `access_set_result`.",
+          "properties": {
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "access_undo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
           "description": "Take `member` out of a group (ADR-133 D11), at its home and as its\nowner peko. Only that peko's owner; the group's owner is never\nremoved. Answered with `ChannelMemberLeft`.",
           "properties": {
             "channel": {
@@ -11767,6 +11951,76 @@
             "id",
             "page",
             "visibility"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Response to `AccessShow` (ADR-134 D15).",
+          "properties": {
+            "matrix": true,
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "access_shown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name",
+            "matrix"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Response to `AccessSet` / `AccessUndo` (ADR-134 D11): `applied`\nis the log id of what was applied; `needs_confirm` with `risks`\nwhen nothing was, for want of the owner's confirm.",
+          "properties": {
+            "applied": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "needs_confirm": {
+              "default": false,
+              "type": "boolean"
+            },
+            "principal_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "risks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "type": {
+              "const": "access_set_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "principal_name",
+            "summary"
           ],
           "type": "object",
           "x-stability": "stable"

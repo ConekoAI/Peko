@@ -425,7 +425,7 @@ function askerName(request: ApprovalRequest): string {
 }
 
 /** Requests approved once, never *always*: a task run as you. */
-const ONCE_ONLY_KINDS = new Set(["owner_task"]);
+const ONCE_ONLY_KINDS = new Set(["owner_task", "access_change", "access_request"]);
 
 /**
  * What is about your account rather than this peko's runs (runtime
@@ -469,7 +469,24 @@ function ApprovalCards({
     <div className="space-y-2 border-t border-line bg-surface px-4 pt-3" data-testid="approval-cards">
       {requests.map((r) => (
         <div key={r.id} className="rounded-xl border border-warn/25 bg-warn-soft p-3.5 text-sm">
-          {r.kind === "visitor_block" ? (
+          {r.kind === "access_change" || r.kind === "access_request" ? (
+            <>
+              <p className="text-fg">
+                {r.kind === "access_change"
+                  ? t("chat.approval.accessChange", { peko })
+                  : t("chat.approval.accessRequest", { peko, name: r.actorName ?? r.actor })}
+              </p>
+              {/* What changes, in the runtime's words. */}
+              <p className="mt-1 text-fg-soft" data-testid="access-summary">
+                {r.summary}
+              </p>
+              {r.reason && (
+                <p className="mt-1 text-xs text-fg-muted" data-testid="access-reason">
+                  {r.reason}
+                </p>
+              )}
+            </>
+          ) : r.kind === "visitor_block" ? (
             <>
               <p className="text-fg">{t("chat.approval.visitorBlock", { peko })}</p>
               {/* Who, for how long, and the peko's reason. */}
@@ -519,10 +536,14 @@ function ApprovalCards({
             <button
               type="button"
               disabled={decide.isPending}
-              onClick={() => void act(r.id, true)}
+              onClick={() => void act(r.id, true, r.kind === "access_request")}
               className="btn-primary btn-sm"
             >
-              {r.kind === "wake_limit"
+              {r.kind === "access_change"
+                ? t("chat.approval.accessConfirm")
+                : r.kind === "access_request"
+                  ? t("chat.approval.accessAllow")
+                  : r.kind === "wake_limit"
                 ? t("chat.approval.wakeLimitContinue")
                 : r.kind === "visitor_block"
                   ? t("chat.approval.visitorBlockKeep")

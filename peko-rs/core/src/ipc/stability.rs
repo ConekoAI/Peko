@@ -47,6 +47,9 @@ impl Stability {
 
 /// `RequestPacket` types, by wire name.
 pub const REQUESTS: &[(&str, Stability)] = &[
+    ("access_set", Stable),
+    ("access_show", Stable),
+    ("access_undo", Stable),
     ("approval_decide", Stable),
     ("approval_list", Stable),
     ("audit_query", Stable),
@@ -185,6 +188,8 @@ pub const REQUESTS: &[(&str, Stability)] = &[
 
 /// `ResponsePacket` types, by wire name.
 pub const RESPONSES: &[(&str, Stability)] = &[
+    ("access_set_result", Stable),
+    ("access_shown", Stable),
     ("approval_decided", Stable),
     ("approval_list", Stable),
     ("audit_events", Stable),

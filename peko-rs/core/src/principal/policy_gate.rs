@@ -895,7 +895,7 @@ fn stop_records(principal: &Principal) -> Vec<ApprovalRecord> {
                 session_id: None,
                 agent_id: None,
                 workspace: None,
-                stamp: ActingFor {
+                stamp: ActingFor { origin_actor: None,
                     actor: "runtime".into(),
                     name: Some("Peko".into()),
                     trust: peko_tools_core::Trust::Owner,
@@ -927,6 +927,114 @@ fn stop_records(principal: &Principal) -> Vec<ApprovalRecord> {
             }
         })
         .collect()
+}
+
+const ACCESS_REQUEST: &str = "peko.access";
+
+/// Changes to the access matrix waiting for the owner (ADR-134 D11): the
+/// owner's own risky or held changes, hand edits that widen someone's
+/// reach, and requests for more, as cards.
+fn access_records(principal: &Principal) -> Vec<ApprovalRecord> {
+    use crate::security::access_edit;
+    let path = access_edit::local_file(&principal.memory.sessions_dir(), access_edit::PENDING_FILE);
+    let now = Utc::now();
+    access_edit::pending(&path)
+        .into_iter()
+        .map(|item| {
+            let mut reason = match item.kind {
+                access_edit::PendingKind::Request => format!(
+                    "{} asks for this: “{}”. Allow adds it to their column; Deny leaves it.",
+                    item.by_name.as_deref().unwrap_or(&item.by),
+                    item.why
+                ),
+                access_edit::PendingKind::Change => format!(
+                    "Held because {}. Confirm applies it; Deny drops it.",
+                    item.why
+                ),
+                access_edit::PendingKind::HandEdit => {
+                    "ACCESS.toml was edited outside Peko and the edit widens someone's reach. \
+                     Confirm keeps it; Deny goes back to the last copy."
+                        .to_string()
+                }
+            };
+            for risk in &item.risks {
+                reason.push(' ');
+                reason.push_str(risk);
+            }
+            let call = GatedCall {
+                principal_id: principal.id.0.clone(),
+                principal_name: None,
+                session_id: None,
+                agent_id: None,
+                workspace: None,
+                stamp: ActingFor {
+                    origin_actor: None,
+                    actor: item.by.clone(),
+                    name: item.by_name.clone(),
+                    trust: peko_tools_core::Trust::Owner,
+                    compartment: peko_tools_core::Compartment::Internal,
+                    origin: Origin::Runtime,
+                    owner_request: false,
+                },
+                tool_name: ACCESS_REQUEST.to_string(),
+                params: serde_json::json!({
+                    "kind": item.kind,
+                    "summary": item.summary,
+                    "risks": item.risks,
+                    "conversation": item.conversation,
+                }),
+                call_id: None,
+            };
+            ApprovalRecord {
+                id: item.id.clone(),
+                digest: call.digest(),
+                call,
+                reason,
+                created_at: item.at,
+                expires_at: now + chrono::Duration::days(30),
+                status: ApprovalStatus::Pending,
+                grant: None,
+            }
+        })
+        .collect()
+}
+
+/// The owner's answer on an access card (ADR-134 D11).
+fn decide_access(principal: &Principal, id: &str, decision: Decision) -> Result<String> {
+    use crate::security::access_edit;
+    let sessions = principal.memory.sessions_dir();
+    let path = access_edit::local_file(&sessions, access_edit::PENDING_FILE);
+    let item = access_edit::take(&path, id).map_err(anyhow::Error::msg)?;
+    let workspace = &principal.workspace_path;
+    let before = access_edit::current_text(workspace);
+    if matches!(decision, Decision::Deny) {
+        if item.kind == access_edit::PendingKind::HandEdit {
+            if let Some(last) = &item.text {
+                std::fs::write(workspace.join(crate::security::access::ACCESS_FILE), last)?;
+            }
+        }
+        return Ok(format!("Left as it was: {}.", item.summary));
+    }
+    let after = match (&item.kind, &item.text) {
+        (access_edit::PendingKind::HandEdit, _) => {
+            crate::security::access_edit::accept_hand_edit(&sessions, workspace);
+            return Ok(format!("Kept your edit: {}.", item.summary));
+        }
+        _ => access_edit::apply(&before, &item.changes).map_err(anyhow::Error::msg)?,
+    };
+    let applied = access_edit::write(
+        workspace,
+        &access_edit::local_file(&sessions, access_edit::LOG_FILE),
+        "owner",
+        &item.summary,
+        &before,
+        &after,
+    )
+    .map_err(anyhow::Error::msg)?;
+    Ok(format!(
+        "Done: {}. `peko access <peko> undo {applied}` takes it back.",
+        item.summary
+    ))
 }
 
 /// The owner's answer on a stop's card (ADR-133 D5).
@@ -978,6 +1086,7 @@ fn wake_limit_records(principal: &Principal) -> Vec<ApprovalRecord> {
                 agent_id: None,
                 workspace: None,
                 stamp: ActingFor {
+                    origin_actor: None,
                     actor: "runtime".into(),
                     name: Some("Peko".into()),
                     trust: peko_tools_core::Trust::Owner,
@@ -1059,6 +1168,7 @@ pub async fn pending_requests_for_owner(
     let mut out = pending_requests(principal);
     out.extend(wake_limit_records(principal));
     out.extend(stop_records(principal));
+    out.extend(access_records(principal));
     out.sort_by_key(|r| r.created_at);
     let Some(account) = manager.local_account().await else {
         return out;
@@ -1135,6 +1245,7 @@ fn hub_claim_record(
         agent_id: None,
         workspace: None,
         stamp: ActingFor {
+            origin_actor: None,
             actor: format!("user:hub:{account}"),
             name: Some("PekoHub".into()),
             trust: peko_tools_core::Trust::Owner,
@@ -1500,6 +1611,12 @@ pub fn request_summary(record: &ApprovalRecord) -> String {
                 params["held"].as_u64().unwrap_or_default(),
             );
         }
+        ACCESS_REQUEST => {
+            return record.call.params["summary"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        }
         VISITOR_BLOCK_REQUEST => {
             let params = &record.call.params;
             let who = params["name"]
@@ -1547,6 +1664,16 @@ pub fn request_kind(record: &ApprovalRecord) -> Option<String> {
         KEY_CHANGE_REQUEST => return Some("key_change".into()),
         WAKE_LIMIT_REQUEST => return Some("wake_limit".into()),
         VISITOR_BLOCK_REQUEST => return Some("visitor_block".into()),
+        ACCESS_REQUEST => {
+            return Some(
+                if record.call.params["kind"] == "request" {
+                    "access_request"
+                } else {
+                    "access_change"
+                }
+                .into(),
+            )
+        }
         _ => {}
     }
     is_owner_task(&record.call).then(|| "owner_task".to_string())
@@ -1582,6 +1709,9 @@ pub async fn decide_request_via(
     }
     if id.starts_with(crate::principal::stops::REQUEST_ID_PREFIX) {
         return decide_stop(principal, id, decision);
+    }
+    if id.starts_with(crate::security::access_edit::REQUEST_ID_PREFIX) {
+        return decide_access(principal, id, decision);
     }
     let dir = approvals_dir(principal);
     // ADR-100 D2: work run as the owner is approved one brief at a time.
@@ -2078,6 +2208,7 @@ mod tests {
             agent_id: None,
             workspace: None,
             stamp: ActingFor {
+                origin_actor: None,
                 actor: "user:hub:alice".into(),
                 name: None,
                 trust: Trust::Untrusted,

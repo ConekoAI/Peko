@@ -390,6 +390,7 @@ impl ChannelSendTool {
             .with_msg_id(msg_id.clone())
             .with_options(options.clone());
         own_msg.via = via.clone();
+        own_msg.acted_for = acted_for_now();
         let own_line = match ctx
             .channel_port
             .post(&own_channel, &ActorRef::from(&caller.id), own_msg)
@@ -442,6 +443,7 @@ impl ChannelSendTool {
             .with_msg_id(msg_id)
             .with_options(options);
         target_msg.via = via;
+        target_msg.acted_for = acted_for_now();
         if target_channel != own_channel {
             if let Err(e) = ctx
                 .channel_port
@@ -567,6 +569,7 @@ impl ChannelSendTool {
             .with_msg_id(msg_id.clone())
             .with_options(options);
         msg.via = via;
+        msg.acted_for = acted_for_now();
         let line = match ctx
             .channel_port
             .post(&channel, &ActorRef::from(&caller.id), msg)
@@ -731,6 +734,37 @@ Result: to a principal `{success, kind: "principal", id, dm_channel, delivery, n
     }
 
     async fn execute_with_context(
+        &self,
+        params: serde_json::Value,
+        ctx: &peko_tools_core::exec::ToolContext,
+    ) -> anyhow::Result<serde_json::Value> {
+        // ADR-134 D9: every post this call makes says whom it acted for.
+        let acted_for = ctx.acting_for.as_ref().map(|s| {
+            if s.is_owner() && s.origin_actor.is_none() {
+                "owner"
+            } else {
+                "visitor"
+            }
+            .to_string()
+        });
+        ACTED_FOR
+            .scope(acted_for, self.execute_scoped(params, ctx))
+            .await
+    }
+}
+
+tokio::task_local! {
+    /// Whom the posting turn acts for, for the posts one call makes.
+    static ACTED_FOR: Option<String>;
+}
+
+/// [`ACTED_FOR`] in this call, if set.
+fn acted_for_now() -> Option<String> {
+    ACTED_FOR.try_with(Clone::clone).ok().flatten()
+}
+
+impl ChannelSendTool {
+    async fn execute_scoped(
         &self,
         params: serde_json::Value,
         ctx: &peko_tools_core::exec::ToolContext,
@@ -939,12 +973,53 @@ impl ChannelSendTool {
                 }
             }
         };
-        (!allowed).then(|| {
+        // ADR-134 D4: the owner may let this actor's runs post somewhere
+        // else (`post:<channel or address>`).
+        let granted = !allowed && self.post_granted(channel_id, ctx, &keys).await;
+        (!allowed && !granted).then(|| {
             format!(
                 "ChannelSend: while acting for {} this run posts only in their own conversation and sends notes only to your owner; `{}` is neither. Say you cannot do that here.",
                 stamp.name.as_deref().unwrap_or(&stamp.actor),
                 channel_id.as_str()
             )
+        })
+    }
+
+    /// Whether the owner's matrix lets this run's actor post to
+    /// `channel_id` (ADR-134 D4): a `post:` cell naming the channel, or
+    /// the actor it is a conversation with, that runs.
+    async fn post_granted(
+        &self,
+        channel_id: &ProtoChannelId,
+        ctx: &peko_tools_core::exec::ToolContext,
+        keys: &peko_channel::PortKeys<'_>,
+    ) -> bool {
+        let Some(workspace) = ctx.workspace.as_deref().filter(|w| !w.is_empty()) else {
+            return false;
+        };
+        let stamp = ctx.acting_for();
+        let same = |a: &str, b: &str| match (a.parse::<ActorRef>(), b.parse::<ActorRef>()) {
+            (Ok(a), Ok(b)) => peko_subject::ActorKeys::same_actor(keys, &a, &b),
+            _ => a == b,
+        };
+        let rule = crate::security::access::Access::load(std::path::Path::new(workspace)).rule_in(
+            &stamp.actor,
+            stamp.compartment.channel(),
+            false,
+            &same,
+        );
+        let target_address = self
+            .port
+            .resolve_actor(channel_id.as_str())
+            .await
+            .ok()
+            .map(|info| info.address);
+        rule.parts.iter().any(|(key, cell)| {
+            cell.runs()
+                && key.strip_prefix("post:").is_some_and(|to| {
+                    to == channel_id.as_str()
+                        || target_address.as_deref().is_some_and(|t| same(to, t))
+                })
         })
     }
 
@@ -992,6 +1067,7 @@ impl ChannelSendTool {
         let to = self.msg_id_of(channel_id, parent).await?;
         let mut msg = PostMsg::reaction(to, emoji, remove);
         msg.via = via_for_ctx(ctx).await;
+        msg.acted_for = acted_for_now();
         let sender = ActorRef::from(&PrincipalId(principal_str));
         match self.port.post(channel_id, &sender, msg).await {
             Ok(task_id) => Ok(json!({
@@ -1075,6 +1151,7 @@ impl ChannelSendTool {
         }
         .with_options(options);
         msg.via = via;
+        msg.acted_for = acted_for_now();
         let sender = ActorRef::from(&PrincipalId(principal_str.to_string()));
         match self.port.post(channel_id, &sender, msg).await {
             Ok(task_id) => Ok(serde_json::to_value(ChannelSendResult {
@@ -1401,6 +1478,7 @@ mod tests {
         let ctx = ToolContext::for_hook_run("run", "tc", CHANNEL_SEND_TOOL_NAME)
             .with_principal_id(fx.alice.0.clone())
             .with_acting_for(peko_tools_core::ActingFor {
+                origin_actor: None,
                 actor: "visitor:local:mallory".into(),
                 name: Some("Mallory".into()),
                 trust: peko_tools_core::Trust::Untrusted,
@@ -1778,6 +1856,7 @@ mod tests {
 
     fn stamp_for(actor: &str, trust: peko_tools_core::Trust) -> peko_tools_core::ActingFor {
         peko_tools_core::ActingFor {
+            origin_actor: None,
             actor: actor.into(),
             name: None,
             trust,

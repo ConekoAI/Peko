@@ -239,6 +239,7 @@ mod tests {
     async fn only_owner_runs_get_changes() {
         let h = ToolHarness::new().await;
         let visitor = Caller::acting_for(peko_tools_core::ActingFor {
+            origin_actor: None,
             actor: "visitor:local:x".into(),
             name: None,
             trust: peko_tools_core::Trust::Untrusted,

@@ -650,6 +650,7 @@ impl PrincipalManager {
             .write()
             .await
             .insert(id.clone(), principal.clone());
+        crate::security::owners::register(&id.0, &principal.config.read().await.owner);
         if let Some(port) = self.channel_port() {
             self.register_actor_identity(&principal, &port)
                 .await
@@ -807,6 +808,7 @@ impl PrincipalManager {
             .write()
             .await
             .insert(id.clone(), principal.clone());
+        crate::security::owners::register(&id.0, &principal.config.read().await.owner);
         if let Some(port) = self.channel_port() {
             self.register_actor_identity(&principal, &port)
                 .await
@@ -984,6 +986,7 @@ impl PrincipalManager {
         // Remove from in-memory indexes first.
         {
             self.principals.write().await.remove(&id);
+            crate::security::owners::forget(&id.0);
             self.principals_by_name.write().await.remove(name);
             self.session_creation_locks.write().await.remove(&id);
             // Phase 7: drop the cached peer-child turn bundle too.
@@ -1057,6 +1060,8 @@ impl PrincipalManager {
         principal.mcp.set_model(snapshot.preferred_model_id.clone());
         self.persist_config(&principal.workspace_path, &snapshot)
             .await?;
+        // ADR-134: `[mine]` and `@everyone` follow the owner.
+        crate::security::owners::register(&principal.id.0, &snapshot.owner);
         if let Some(port) = self.channel_port() {
             self.register_actor_identity(&principal, &port)
                 .await
@@ -3217,6 +3222,7 @@ mod tests {
             agent_id: None,
             workspace: None,
             stamp: ActingFor {
+                origin_actor: None,
                 actor: "user:hub:x".into(),
                 name: None,
                 trust: Trust::Untrusted,
@@ -3301,6 +3307,7 @@ mod tests {
             agent_id: None,
             workspace: None,
             stamp: ActingFor {
+                origin_actor: None,
                 actor: "user:hub:x".into(),
                 name: None,
                 trust: Trust::Untrusted,
@@ -3419,6 +3426,7 @@ mod tests {
             agent_id: None,
             workspace: None,
             stamp: ActingFor {
+                origin_actor: None,
                 actor: "user:local:owner".into(),
                 name: Some("Owner".into()),
                 trust: Trust::Untrusted,
@@ -3527,6 +3535,7 @@ mod tests {
             agent_id: None,
             workspace: None,
             stamp: ActingFor {
+                origin_actor: None,
                 actor: "principal:hub:5d0c".into(),
                 name: Some("juno".into()),
                 trust: Trust::Untrusted,
@@ -3685,6 +3694,7 @@ mod tests {
             agent_id: None,
             workspace: None,
             stamp: ActingFor {
+                origin_actor: None,
                 actor: "user:local:owner".into(),
                 name: Some("Owner".into()),
                 trust: Trust::Untrusted,
@@ -3816,6 +3826,7 @@ mod tests {
             max_retries: None,
             origin_session: None,
             created_by: Some(peko_tools_core::ActingFor {
+                origin_actor: None,
                 actor: "user:hub:alice".into(),
                 name: None,
                 trust: peko_tools_core::Trust::Trusted,
@@ -3858,6 +3869,7 @@ mod tests {
             ),
         ] {
             let stamp = ActingFor {
+                origin_actor: None,
                 actor: "user:hub:x".into(),
                 name: None,
                 trust,

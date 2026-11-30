@@ -564,6 +564,7 @@ mod tests {
         OutboxItem::Event {
             channel: ChannelId("chan_test0001".into()),
             event: ChannelEvent::Posted {
+                acted_for: None,
                 channel: ChannelId("chan_test0001".into()),
                 author: "prin_a".into(),
                 parent: None,

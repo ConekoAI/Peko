@@ -1997,6 +1997,7 @@ async fn a_worker_that_asks_returns_needs_input() {
         .with_session_id(sid("root-sess"))
         .with_workspace(workspace.path().to_string_lossy())
         .with_acting_for(ActingFor {
+            origin_actor: None,
             actor: "user:local:local".into(),
             name: None,
             trust: Trust::Owner,
@@ -3365,6 +3366,7 @@ async fn a_guests_spawn_stays_in_its_conversation_and_cannot_reach_out() {
     }
     let (owner_dm, guest_dm) = (ids[0].clone(), ids[1].clone());
     let guest = ActingFor {
+        origin_actor: None,
         actor: "user:hub:x".into(),
         name: None,
         trust: Trust::Untrusted,

@@ -1419,6 +1419,41 @@ pub enum RequestPacket {
         revoke: bool,
     },
 
+    /// The peko's access matrix (ADR-134 D15): with `actor`, that actor's
+    /// resolved column; without, the whole matrix with stops, cards
+    /// waiting and recent changes. The peko's owner only; answered with
+    /// `access_shown`.
+    #[serde(rename = "access_show")]
+    AccessShow {
+        request_id: u64,
+        principal_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
+    },
+
+    /// Change the peko's access matrix (ADR-134 D10/D11): `changes` as the
+    /// `Access` tool's `set` takes them. A change with a risk line needs
+    /// `confirm`; without it nothing is applied and the answer says why.
+    /// The peko's owner, on this computer; answered with `access_set_result`.
+    #[serde(rename = "access_set")]
+    AccessSet {
+        request_id: u64,
+        principal_name: String,
+        changes: serde_json::Value,
+        #[serde(default)]
+        confirm: bool,
+    },
+
+    /// Take back an applied change (newest when `id` is omitted). The
+    /// peko's owner, on this computer; answered with `access_set_result`.
+    #[serde(rename = "access_undo")]
+    AccessUndo {
+        request_id: u64,
+        principal_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+
     /// Take `member` out of a group (ADR-133 D11), at its home and as its
     /// owner peko. Only that peko's owner; the group's owner is never
     /// removed. Answered with `ChannelMemberLeft`.
@@ -1706,6 +1741,9 @@ impl RequestPacket {
             | Self::ChannelCreate { request_id, .. }
             | Self::ChannelInvite { request_id, .. }
             | Self::ChannelRemove { request_id, .. }
+            | Self::AccessShow { request_id, .. }
+            | Self::AccessSet { request_id, .. }
+            | Self::AccessUndo { request_id, .. }
             | Self::ChannelPost { request_id, .. }
             | Self::ChannelPeek { request_id, .. }
             | Self::ChannelEventsWatch { request_id, .. }
@@ -2443,6 +2481,30 @@ pub enum ResponsePacket {
         /// Its page on the website.
         page: String,
         visibility: String,
+    },
+
+    /// Response to `AccessShow` (ADR-134 D15).
+    #[serde(rename = "access_shown")]
+    AccessShown {
+        request_id: u64,
+        principal_name: String,
+        matrix: serde_json::Value,
+    },
+
+    /// Response to `AccessSet` / `AccessUndo` (ADR-134 D11): `applied`
+    /// is the log id of what was applied; `needs_confirm` with `risks`
+    /// when nothing was, for want of the owner's confirm.
+    #[serde(rename = "access_set_result")]
+    AccessSetResult {
+        request_id: u64,
+        principal_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        applied: Option<String>,
+        summary: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        risks: Vec<String>,
+        #[serde(default)]
+        needs_confirm: bool,
     },
 
     /// Response to `ChannelGroupLink` (ADR-092 D5): the new link and its
@@ -4473,6 +4535,8 @@ impl ResponsePacket {
             | Self::ChannelGroupJoined { request_id, .. }
             | Self::ChannelGroupRegistered { request_id, .. }
             | Self::ChannelGroupLinkResult { request_id, .. }
+            | Self::AccessShown { request_id, .. }
+            | Self::AccessSetResult { request_id, .. }
             | Self::ChannelWakeSet { request_id, .. }
             | Self::ChannelWakesResult { request_id, .. }
             | Self::VisitorBlocksResult { request_id, .. }
@@ -4598,6 +4662,8 @@ impl ResponsePacket {
             Self::ChannelGroupJoined { .. } => "ChannelGroupJoined",
             Self::ChannelGroupRegistered { .. } => "ChannelGroupRegistered",
             Self::ChannelGroupLinkResult { .. } => "ChannelGroupLinkResult",
+            Self::AccessShown { .. } => "AccessShown",
+            Self::AccessSetResult { .. } => "AccessSetResult",
             Self::ChannelWakeSet { .. } => "ChannelWakeSet",
             Self::ChannelWakesResult { .. } => "ChannelWakesResult",
             Self::VisitorBlocksResult { .. } => "VisitorBlocksResult",

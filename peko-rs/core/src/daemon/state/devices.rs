@@ -3086,6 +3086,7 @@ mod tests {
                     agent_id: None,
                     workspace: None,
                     stamp: ActingFor {
+                        origin_actor: None,
                         actor: "user:hub:noah".into(),
                         name: Some("Noah".into()),
                         trust: Trust::Untrusted,

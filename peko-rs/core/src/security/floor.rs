@@ -167,7 +167,7 @@ pub fn action_refusal(
 /// An actor address as a refusal message shows it: a peko's wire form
 /// `principal:<route>` reads as `peko:<route>` (models quote these
 /// messages to people).
-fn shown_actor(actor: &str) -> String {
+pub(crate) fn shown_actor(actor: &str) -> String {
     match actor.strip_prefix("principal:") {
         Some(rest) => format!("peko:{rest}"),
         None => actor.to_string(),
@@ -441,8 +441,12 @@ pub fn unlisted_tool(
             format!("`{tool_name}` (MCP server `{server}`)"),
             Grant::Mcp(server.to_string()),
         ),
+        // ADR-134: a tool whose part is allowed gets past here; the part's
+        // own cell decides (dispatcher). An `ask` tool goes to the owner.
         None => (
-            reach.rule.allows_tool(tool_name),
+            reach.rule.allows_tool(tool_name)
+                || reach.rule.has_runnable_part(tool_name)
+                || reach.rule.ask_tools.iter().any(|t| t == tool_name),
             format!("`{tool_name}`"),
             Grant::Tool(tool_name.to_string()),
         ),
@@ -537,6 +541,45 @@ pub enum PathDecision {
 /// - Untrusted runs: only this conversation's own folder and the paths
 ///   the owner's `ACCESS.toml` lists (`reach`, ADR-113 D4); without a
 ///   `reach`, [`Reach::none`].
+/// Local-state files the runtime alone writes (ADR-134 D7.2).
+const RUNTIME_KEPT_FILES: &[(&str, &str)] = &[
+    ("blocks.json", "the record of whom this peko stopped"),
+    (
+        crate::security::access_edit::PENDING_FILE,
+        "the access changes waiting for the owner",
+    ),
+    (
+        crate::security::access_edit::LOG_FILE,
+        "the log of access changes",
+    ),
+    (
+        crate::security::access_edit::LAST_FILE,
+        "the last access matrix the owner accepted",
+    ),
+];
+
+/// What `target` is, when only the runtime may write it: the workspace's
+/// `ACCESS.toml`, or a peko's approvals, change log, stops or access state.
+fn runtime_kept(workspace: Option<&Path>, target: &Path) -> Option<&'static str> {
+    if workspace.is_some_and(|ws| target == ws.join(super::access::ACCESS_FILE)) {
+        return Some("this peko's access matrix");
+    }
+    if !is_runtime_state(workspace, target) {
+        return None;
+    }
+    let name = target.file_name()?.to_string_lossy();
+    if let Some((_, what)) = RUNTIME_KEPT_FILES.iter().find(|(file, _)| name == *file) {
+        return Some(what);
+    }
+    target
+        .components()
+        .find_map(|c| match c.as_os_str().to_str() {
+            Some("approvals") => Some("the owner's approval requests"),
+            Some("changes") => Some("the log of what each turn changed"),
+            _ => None,
+        })
+}
+
 #[must_use]
 pub fn check_path(
     stamp: &ActingFor,
@@ -560,6 +603,16 @@ pub fn check_path(
         ));
     }
     let workspace = workspace.map(resolve);
+    // ADR-134 D7.2: what only the runtime writes, whoever the run acts for.
+    if write {
+        if let Some(what) = runtime_kept(workspace.as_deref(), &target) {
+            return PathDecision::Deny(format!(
+                "{} is {what}; only the runtime writes it. Change who may do what with \
+                 `Access` (`show`, `set`, `undo`).",
+                target.display()
+            ));
+        }
+    }
     if let Some(workspace) = &workspace {
         let principals_root = workspace
             .parent()
@@ -684,6 +737,7 @@ mod tests {
 
     fn stamp(trust: Trust) -> ActingFor {
         ActingFor {
+            origin_actor: None,
             actor: "user:hub:x".into(),
             name: None,
             trust,

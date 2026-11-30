@@ -6,8 +6,37 @@ All notable changes to Peko.
 
 ### Added
 
-- **A peko can stop someone who keeps attacking it** (ADR-133). The new
-  `Block` tool, which every visitor's conversation has, stops whoever the
+- **Who may do what is one access matrix, and you change it by saying so**
+  (ADR-134). `ACCESS.toml` version 2 has a column per actor (you, one
+  person or peko, a group's members, your other pekos, every visitor) and
+  a cell per resource: a tool, a part of one (`Workflow:triage`,
+  `Channel:invite`), an MCP server, a path, posting to a conversation.
+  Each cell is `allow`, `review`, `ask` (you decide each time), `propose`
+  or `deny`.
+  - **In words:** tell your peko "let Ana use the triage workflow", "turn
+    the computer off for yourself", or "this peko is your lead". It writes
+    the change with the new `Access` tool and tells you what changed;
+    `Access undo` or `peko access <peko> undo` takes it back.
+  - **Your clearance:** an actor you give it stands as you do, so a lead
+    peko can direct worker pekos without an approval per task. It can't
+    change your rules.
+  - **Confirm first:** a change that gives someone else your powers or
+    uncaps a conversation waits for your Confirm, with a plain risk line.
+    So does one that widens someone's reach after the conversation read
+    words you didn't write, and a hand edit of `ACCESS.toml` that widens
+    someone's reach. A file that doesn't parse leaves the last good copy in
+    force.
+  - **Requests and limits:** visitors can be put to you with
+    `Access request`. A group can let each turn run with the standing of
+    whoever started it (`cap = "driver"`). `@everyone` from you addresses
+    all your pekos in a group.
+  - **Where to change it:** `peko access <peko>` shows and changes the
+    matrix (IPC `access_show` / `access_set` / `access_undo`). Peko
+    Desktop shows the new cards (Confirm / Allow / Deny).
+  - **What stays the same:** existing `ACCESS.toml` files mean what they
+    did.
+- **A peko can stop someone who keeps attacking it** (ADR-133). `Access`
+  `stop`, which every visitor's conversation has, stops whoever the
   turn is for, never anyone else: for a while (`for`, at most 7 days) or
   until you decide. Their messages are kept but start nothing, here or in
   any group; they get one notice ("This conversation is paused…"); jobs
@@ -42,6 +71,13 @@ All notable changes to Peko.
   only the policy reviewer stood in the way.
 
 ### Fixed
+
+- **The engine's own turns no longer read as your request** (ADR-134 §6).
+  The keepalive, board check-ins and the jobs every peko starts with were
+  stamped as you. In a group you were in, such a turn counted as your own
+  request in a shared room, so it could hand a task to you with
+  `Agent as_owner` and post where only your requests may. They now act for
+  what they answer, or for the conversation itself.
 
 - **Windows: replies over 4 KB reach the app whole.** The Windows pipe hands
   a reply over in pieces of at most 4 KB, and the app, the command line and

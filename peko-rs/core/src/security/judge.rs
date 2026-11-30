@@ -30,7 +30,7 @@ pub const EXEMPT_TOOLS: &[&str] = &[
     "Ask",
     // Stops the visitor the run acts for (ADR-133 D2): it reaches
     // nothing, and the owner reviews every stop afterwards.
-    "Block",
+    "Access",
 ];
 
 /// Most argument text the reviewer sees per call.
@@ -303,6 +303,7 @@ mod tests {
 
     fn stamp(trust: Trust) -> ActingFor {
         ActingFor {
+            origin_actor: None,
             actor: "user:hub:alice".into(),
             name: Some("Alice".into()),
             trust,

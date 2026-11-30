@@ -28,6 +28,7 @@ Commands:
   block          Stop someone from reaching a peko: their messages are kept but no longer reach it, and it is not woken for them
   unblock        Let someone a peko stopped reach it again
   blocks         List whom a peko stopped, and until when
+  access         Who may do what with a peko: its access matrix (ADR-134)
   revoke         Revoke a permission from a peko
   permissions    List permissions on a peko
   invite         Mint a signed invite link for a peko (share with one friend)
@@ -394,6 +395,59 @@ Arguments:
 
 Options:
       --all                      Also list stops that ended
+```
+
+## `peko access`
+
+```text
+Who may do what with a peko: its access matrix (ADR-134)
+
+Without a change, shows the matrix (or one actor's column with `--actor`). With a column, sets one cell (`peko access ada set user:hub:ana Workflow:triage allow`) or one setting (`--setting clearance --value owner`). A change that gives someone else your powers asks you to confirm, or pass `--yes`. You can also just tell the peko in its DM.
+
+Usage: peko access [OPTIONS] <NAME> [COMMAND]
+
+Commands:
+  set   Set one cell or setting
+  undo  Take back a change (the newest, or the one `id` names)
+  help  Print this message or the help of the given subcommand(s)
+
+Arguments:
+  <NAME>
+          Peko name
+
+Options:
+      --actor <ACTOR>
+          Show one actor's column (an address)
+```
+
+### `peko access set`
+
+```text
+Set one cell or setting
+
+Usage: peko access <NAME> set [OPTIONS] <COLUMN> [RESOURCE] [CELL]
+
+Arguments:
+  <COLUMN>    `owner`, `visitors`, `mine`, an actor's address, `members:<group>`, or `conversation:<channel>`
+  [RESOURCE]  A resource such as `Fetch`, `Workflow:triage`, `mcp:orders`, `read:public/`, `post:group:x` (with a cell)
+  [CELL]      allow, review, ask, propose, deny, or default
+
+Options:
+      --setting <SETTING>        A setting instead: clearance, unlisted, unclear, cap
+      --value <VALUE>            The setting's value: owner/visitors, ask/deny, least/driver, or default
+      --yes                      Apply a change that carries a risk without asking
+```
+
+### `peko access undo`
+
+```text
+Take back a change (the newest, or the one `id` names)
+
+Usage: peko access <NAME> undo [OPTIONS] [ID]
+
+Arguments:
+  [ID]  The change's id, as `peko access <peko>` lists it
+
 ```
 
 ## `peko revoke`

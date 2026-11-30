@@ -5916,6 +5916,7 @@ mod tests {
         let kp = peko_identity::keys::KeyPair::generate();
         let source_runtime_id = crate::tunnel::verifying_key_to_did_key(&kp.verifying_key);
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            acted_for: None,
             channel: peko_protocol::channel::ChannelId("chan_abcdefgh".to_string()),
             author: "prin_alice".to_string(),
             parent: None,
@@ -5979,6 +5980,7 @@ mod tests {
         let claimed_source_runtime_id =
             crate::tunnel::verifying_key_to_did_key(&kp_claimed.verifying_key);
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            acted_for: None,
             channel: peko_protocol::channel::ChannelId("chan_abcdefgh".to_string()),
             author: "prin_alice".to_string(),
             parent: None,
@@ -6038,6 +6040,7 @@ mod tests {
         let (_handle, _rx) = mock_tunnel_handle();
 
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            acted_for: None,
             channel: peko_protocol::channel::ChannelId("chan_abcdefgh".to_string()),
             author: "prin_alice".to_string(),
             parent: None,
@@ -6103,6 +6106,7 @@ mod tests {
         let kp = peko_identity::keys::KeyPair::generate();
         let source_runtime_id = crate::tunnel::verifying_key_to_did_key(&kp.verifying_key);
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            acted_for: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".into(),
             parent: None,
@@ -6256,6 +6260,7 @@ mod tests {
         };
 
         let post = ChannelEvent::Posted {
+            acted_for: None,
             channel: channel.clone(),
             author: "user:hub:bob".into(),
             parent: None,
@@ -6360,6 +6365,7 @@ mod tests {
         let source_runtime_id = crate::tunnel::verifying_key_to_did_key(&kp.verifying_key);
         let bogus = peko_protocol::channel::ChannelId("chan_unknown01".into());
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            acted_for: None,
             channel: bogus.clone(),
             author: "prin_bob".into(),
             parent: None,
@@ -6462,6 +6468,7 @@ mod tests {
             .unwrap();
         let build = |request_id: &str| {
             let event = peko_protocol::channel::ChannelEvent::Posted {
+                acted_for: None,
                 channel: channel.clone(),
                 author: "principal:hub:author-hub".into(),
                 parent: None,
@@ -6802,6 +6809,7 @@ mod tests {
             ),
         ] {
             let event = ChannelEvent::Posted {
+                acted_for: None,
                 channel: channel.clone(),
                 author,
                 parent: None,
@@ -11470,6 +11478,7 @@ mod tests {
             agent_id: None,
             workspace: None,
             stamp: ActingFor {
+                origin_actor: None,
                 actor: "user:hub:noah".into(),
                 name: Some("Noah".into()),
                 trust: Trust::Untrusted,
@@ -11969,6 +11978,7 @@ mod tests {
         use peko_protocol::channel::{ChannelEvent, ChannelId, ReactOp};
         let post =
             |author: &str, parent: Option<&str>, react: Option<ReactOp>| ChannelEvent::Posted {
+                acted_for: None,
                 channel: ChannelId::parse("chan_abcd1234").unwrap(),
                 author: author.into(),
                 parent: parent.map(str::to_string),

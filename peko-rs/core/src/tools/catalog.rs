@@ -363,11 +363,6 @@ impl ToolCatalog {
                 .retain(|definition| definition.name != crate::computer::COMPUTER_TOOL_NAME);
         }
         if stamp.is_owner() {
-            // ADR-133: `Block` stops the visitor a turn acts for; an owner
-            // run has no one to stop.
-            snapshot.definitions.retain(|definition| {
-                definition.name != crate::tools::builtin::channel::BLOCK_TOOL_NAME
-            });
             return snapshot;
         }
         let Some(binding) = snapshot

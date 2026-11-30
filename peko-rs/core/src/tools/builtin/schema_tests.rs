@@ -49,7 +49,7 @@ fn parallel_safety_matches_each_tools_side_effects() {
         ("ChannelRead", true),
         ("Attach", false),
         ("Suggest", false),
-        ("Block", false),
+        ("Access", false),
         ("Ask", false),
         ("Channel", false),
         ("Contacts", true),

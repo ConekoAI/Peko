@@ -1683,6 +1683,7 @@ mod tests {
         h.set_current("guest-dm").await;
 
         let guest = h.runtime.as_ref().clone().with_acting_for(ActingFor {
+            origin_actor: None,
             actor: "user:hub:x".into(),
             name: None,
             trust: Trust::Untrusted,

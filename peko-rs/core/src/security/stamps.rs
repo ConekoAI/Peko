@@ -23,6 +23,11 @@ pub trait TrustSource: Send + Sync {
     async fn trust_of(&self, actor: &ActorRef, keys: &(dyn ActorKeys + Sync)) -> Trust;
     /// The principal's owner.
     async fn owner(&self) -> ActorRef;
+    /// How a conversation caps its runs (ADR-134 D9).
+    async fn cap(&self, channel: &str) -> super::matrix::Cap {
+        let _ = channel;
+        super::matrix::Cap::Least
+    }
 }
 
 /// Trust for `actor` (ADR-078 §2, ADR-081 D4, ADR-113 D1): `Owner`
@@ -205,6 +210,11 @@ impl Stamps {
             Compartment::Detached => return Trust::Untrusted,
             Compartment::Conversation { channel } => channel,
         };
+        // ADR-134 D9: a conversation the owner uncapped gives each run the
+        // standing of the actor it acts for.
+        if self.trust.cap(channel).await == super::matrix::Cap::Driver {
+            return Trust::Owner;
+        }
         let Some(port) = &self.channels else {
             return Trust::Untrusted;
         };
@@ -277,18 +287,34 @@ impl Stamps {
             _ => (driver.actor.clone(), driver.name.clone(), true),
         };
         let trust = driver.trust.min(ceiling);
-        // ADR-100: the owner speaking in a conversation others share.
+        // ADR-100: the owner speaking in a conversation others share. Only
+        // the owner's own words (ADR-134 D2), not an actor the owner gave
+        // their clearance.
         let owner_request = drives
             && driver.trust == Trust::Owner
             && trust < Trust::Owner
-            && matches!(compartment, Compartment::Conversation { .. });
+            && matches!(compartment, Compartment::Conversation { .. })
+            && self.is_owner_actor(&driver.actor).await;
         ActingFor {
+            origin_actor: None,
             actor,
             name,
             trust,
             compartment,
             origin,
             owner_request,
+        }
+    }
+
+    /// Whether `actor` (an address) is the principal's owner, by key.
+    async fn is_owner_actor(&self, actor: &str) -> bool {
+        let owner = self.trust.owner().await;
+        let Ok(actor) = actor.parse::<ActorRef>() else {
+            return false;
+        };
+        match &self.channels {
+            Some(port) => peko_channel::PortKeys(port.as_ref()).same_actor(&owner, &actor),
+            None => CanonicalKeys.same_actor(&owner, &actor),
         }
     }
 
@@ -299,8 +325,12 @@ impl Stamps {
             let ceiling = self.ceiling(&target).await;
             return caller.clone().capped(ceiling);
         }
-        self.enter(&Driver::from(caller), target, caller.origin.clone())
-            .await
+        let mut stamp = self
+            .enter(&Driver::from(caller), target, caller.origin.clone())
+            .await;
+        // ADR-134 D9: a run another run starts is on the same chain.
+        stamp.origin_actor.clone_from(&caller.origin_actor);
+        stamp
     }
 
     /// The stamp of a session continuing its own work (a completion
@@ -310,10 +340,17 @@ impl Stamps {
         match &compartment {
             Compartment::Conversation { channel } => {
                 let (actor, name) = self.counterpart(channel).await;
+                // The counterpart's own standing caps it too: an uncapped
+                // group (ADR-134 D9) does not make the group the owner.
+                let own = match actor.parse::<ActorRef>() {
+                    Ok(subject) => self.trust_of(&subject).await,
+                    Err(_) => Trust::Untrusted,
+                };
                 ActingFor {
+                    origin_actor: None,
                     actor,
                     name,
-                    trust: self.ceiling(&compartment).await,
+                    trust: self.ceiling(&compartment).await.min(own),
                     compartment,
                     origin,
                     owner_request: false,
@@ -432,6 +469,7 @@ mod tests {
             meta(4, Some(1), Some("dm_owner")),
         ];
         let guest = ActingFor {
+            origin_actor: None,
             actor: "user:hub:x".into(),
             name: None,
             trust: Trust::Untrusted,

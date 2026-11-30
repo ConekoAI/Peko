@@ -985,6 +985,7 @@ mod tests {
             max_retries: None,
             origin_session: Some("guest-session".into()),
             created_by: Some(peko_tools_core::ActingFor {
+                origin_actor: None,
                 actor: "user:hub:x".into(),
                 name: None,
                 trust,
