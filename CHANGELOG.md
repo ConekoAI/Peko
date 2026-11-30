@@ -4,6 +4,9 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
+
 ### Added
 
 - **Who may do what is one access matrix, and you change it by saying so**
@@ -74,6 +77,15 @@ All notable changes to Peko.
 - **Fewer pushes for visitors' requests** (ADR-133). Stop and access-request
   cards from one peko notify your phone at most once an hour. The ones that
   come in that hour arrive as one summary after it.
+- **Peko Desktop's title bar shows a download icon when a newer version is
+  ready**, in place of the banner above the page. It opens a short card
+  saying the pekos pause while the app restarts, with one button that
+  updates and restarts (or the download page, where the app can't replace
+  itself). It isn't there when there is nothing newer.
+- **"What's new" after an update.** The title bar offers this version's
+  notes from the changelog until they have been opened once; Settings →
+  About → What's new in this version opens them again. A new install
+  starts without it.
 
 ### Changed
 
@@ -81,6 +93,13 @@ All notable changes to Peko.
   (ADR-133 D9). `ChannelSend` from a run acting for a visitor to another
   customer's conversation, or to anyone else but you, is refused; before,
   only the policy reviewer stood in the way.
+- **Peko Desktop asks about privacy and walks through the first model and
+  peko only in first-run setup.** The separate privacy dialog and the
+  walkthrough that could appear on a later launch are gone; Settings → About
+  → Replay onboarding still opens the walkthrough. On a computer that never
+  went through setup, nothing is sent and Settings → Privacy shows both
+  switches off until one is turned on.
+- **The About page shows the Peko mark** instead of a dot.
 
 ### Fixed
 
@@ -129,28 +148,6 @@ All notable changes to Peko.
   engine on Windows are covered by the same fix.
 - **The add-model form says when it could not load the provider list**, with
   a retry, instead of quietly showing the fields for a custom endpoint.
-
-### Added
-
-- **Peko Desktop's title bar shows a download icon when a newer version is
-  ready**, in place of the banner above the page. It opens a short card
-  saying the pekos pause while the app restarts, with one button that
-  updates and restarts (or the download page, where the app can't replace
-  itself). It isn't there when there is nothing newer.
-- **"What's new" after an update.** The title bar offers this version's
-  notes from the changelog until they have been opened once; Settings →
-  About → What's new in this version opens them again. A new install
-  starts without it.
-
-### Changed
-
-- **Peko Desktop asks about privacy and walks through the first model and
-  peko only in first-run setup.** The separate privacy dialog and the
-  walkthrough that could appear on a later launch are gone; Settings → About
-  → Replay onboarding still opens the walkthrough. On a computer that never
-  went through setup, nothing is sent and Settings → Privacy shows both
-  switches off until one is turned on.
-- **The About page shows the Peko mark** instead of a dot.
 
 ## [0.8.3] - 2026-11-29
 
