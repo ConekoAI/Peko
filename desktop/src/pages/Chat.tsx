@@ -1,4 +1,4 @@
-import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo } from "react";
+import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Trans, useTranslation } from "react-i18next";
 import {
@@ -55,6 +55,7 @@ import {
   Clock,
   Moon,
   AlertTriangle,
+  FileClock,
 } from "lucide-react";
 import Markdown from "../components/chat/Markdown";
 import { copyText } from "../components/chat/copy";
@@ -79,7 +80,7 @@ import { showsQuote, type Reaction } from "../lib/reactions";
 import { principalReact } from "../lib/api";
 import PekoBrowser from "../components/chat/PekoBrowser";
 import SecretRequestCards from "../components/chat/SecretRequestCard";
-import TurnChangesStrip from "../components/chat/TurnChanges";
+import TurnChangesPanel, { recentTurns } from "../components/chat/TurnChanges";
 import { dmCardStates, type CardState } from "../lib/questions";
 import type { ChatStreamMsg } from "../lib/api";
 import { currentLocale, t as translate } from "../i18n";
@@ -684,12 +685,15 @@ function PrincipalToolbar({
   runtimeId,
   description,
   computer,
+  actions,
 }: {
   peko: PekoIdentity;
   runtimeId: string;
   description?: string | null;
   /** The other computer it runs on, when it isn't this one. */
   computer?: string | null;
+  /** Buttons at the header's end. */
+  actions?: ReactNode;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -711,6 +715,7 @@ function PrincipalToolbar({
           </p>
         </div>
       </button>
+      {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
       <PrincipalProfileModal
         open={profileOpen}
         principalName={peko.name}
@@ -1227,12 +1232,17 @@ export default function Chat() {
   }, [logData, ownsApprovals, selectedPrincipal, isStreaming, refetchBrowser]);
 
   // What the peko's last turns here changed in your files (runtime
-  // ADR-117), to undo: a peko on this computer only.
+  // ADR-117), to undo: a peko on this computer only. Shown when asked
+  // for from the header, not as a card after every change (issue #774).
   const turnChanges = usePrincipalTurnChanges(selectedPrincipal || undefined, ownsSecrets);
   const refetchTurnChanges = turnChanges.refetch;
   useEffect(() => {
     if (ownsSecrets && selectedPrincipal && !isStreaming) void refetchTurnChanges();
   }, [logData, ownsSecrets, selectedPrincipal, isStreaming, refetchTurnChanges]);
+  const [changesOpen, setChangesOpen] = useState(false);
+  useEffect(() => setChangesOpen(false), [selectedPrincipal, runtimeId]);
+  const changedTurns = ownsSecrets ? (turnChanges.data ?? []) : [];
+  const hasRecentChanges = recentTurns(changedTurns).length > 0;
 
   // Why the last run here didn't go through, shown beside the thread.
   const runFailure = !isStreaming ? (logData?.runFailure ?? null) : null;
@@ -1400,6 +1410,20 @@ export default function Chat() {
             : principals?.find((p) => p.name === selectedPrincipal)?.description
         }
         computer={remotePeko?.runtimeName}
+        actions={
+          ownsSecrets && (hasRecentChanges || changesOpen) ? (
+            <button
+              type="button"
+              onClick={() => setChangesOpen((o) => !o)}
+              aria-pressed={changesOpen}
+              aria-label={t("chat.changes.title")}
+              title={t("chat.changes.title")}
+              className="btn-icon"
+            >
+              <FileClock className="h-4 w-4" />
+            </button>
+          ) : undefined
+        }
       />
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto bg-surface px-3 py-4">
@@ -1518,8 +1542,8 @@ export default function Chat() {
         onChanged={() => void refetchBrowser()}
       />
 
-      {!isStreaming && (
-        <TurnChangesStrip peko={selectedPrincipal} turns={ownsSecrets ? (turnChanges.data ?? []) : []} />
+      {changesOpen && ownsSecrets && !isStreaming && (
+        <TurnChangesPanel peko={selectedPrincipal} turns={changedTurns} onClose={() => setChangesOpen(false)} />
       )}
 
       {hostOffline && (

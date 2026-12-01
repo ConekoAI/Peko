@@ -12,6 +12,12 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Peko Desktop no longer shows a card each time a peko changes a file.**
+  A peko saving a preference to its notes put a "changed 1 file" card with
+  Undo in the conversation. The changes are still kept: the file-clock
+  button in the chat's header lists the last day's changes with Undo for
+  each, and you can ask the peko in the chat to undo one.
+
 - **A peko gets through web pages in fewer steps.** After a click, typing
   or a key in its browser, the peko sees the page straight away instead
   of reading it again. It can fill in a whole form and submit it in one

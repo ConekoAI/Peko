@@ -109,6 +109,8 @@
     "hint": "O que você clica e digita vai direto para a página no computador onde {{peko}} roda. Não fica na conversa, e {{peko}} nunca vê."
   },
   "changes": {
+    "title": "Alterações recentes em arquivos",
+    "none": "{{peko}} não alterou nenhum arquivo aqui no último dia.",
     "summary_one": "{{peko}} alterou {{count}} arquivo",
     "summary_other": "{{peko}} alterou {{count}} arquivos",
     "summary_many": "{{peko}} alterou {{count}} arquivos",
@@ -120,6 +122,7 @@
       "deleted": "excluído"
     },
     "shell": "Também executou comandos de shell; o que eles alteraram fora do espaço de trabalho não é listado nem desfeito.",
+    "askInChat": "{{peko}} registra o que altera. Você também pode pedir no chat que desfaça algo.",
     "restored_one": "{{count}} arquivo restaurado.",
     "restored_other": "{{count}} arquivos restaurados.",
     "restored_many": "{{count}} arquivos restaurados.",

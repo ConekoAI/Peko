@@ -109,6 +109,8 @@
     "hint": "What you click and type goes straight to the page on the computer that runs {{peko}}. It isn't kept in the chat, and {{peko}} never sees it."
   },
   "changes": {
+    "title": "Recent file changes",
+    "none": "{{peko}} hasn't changed any files here in the last day.",
     "summary_one": "{{peko}} changed {{count}} file",
     "summary_other": "{{peko}} changed {{count}} files",
     "undo": "Undo",
@@ -119,6 +121,7 @@
       "deleted": "deleted"
     },
     "shell": "It also ran shell commands; files they changed outside its workspace aren't listed or undone.",
+    "askInChat": "{{peko}} keeps track of what it changes. You can also ask it in the chat to undo something.",
     "restored_one": "Put back {{count}} file.",
     "restored_other": "Put back {{count}} files.",
     "skipped": "Left {{path}} alone: {{why}}"

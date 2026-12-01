@@ -109,6 +109,8 @@
     "hint": "Was du klickst und tippst, geht direkt an die Seite auf dem Computer, auf dem {{peko}} läuft. Es wird nicht im Chat gespeichert, und {{peko}} sieht es nie."
   },
   "changes": {
+    "title": "Letzte Dateiänderungen",
+    "none": "{{peko}} hat hier am letzten Tag keine Dateien geändert.",
     "summary_one": "{{peko}} hat {{count}} Datei geändert",
     "summary_other": "{{peko}} hat {{count}} Dateien geändert",
     "undo": "Rückgängig",
@@ -119,6 +121,7 @@
       "deleted": "gelöscht"
     },
     "shell": "Es hat auch Shell-Befehle ausgeführt; was die außerhalb seines Arbeitsbereichs geändert haben, ist nicht aufgeführt und wird nicht rückgängig gemacht.",
+    "askInChat": "{{peko}} merkt sich, was es ändert. Du kannst es auch im Chat bitten, etwas rückgängig zu machen.",
     "restored_one": "{{count}} Datei wiederhergestellt.",
     "restored_other": "{{count}} Dateien wiederhergestellt.",
     "skipped": "{{path}} unverändert gelassen: {{why}}"

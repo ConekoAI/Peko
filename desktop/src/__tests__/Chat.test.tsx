@@ -43,7 +43,7 @@ vi.mock("../hooks/usePrincipals", () => ({
   useDecideApproval: () => decideMut,
   usePrincipalSecretRequests: () => ({ data: secretsState.data, refetch: vi.fn() }),
   useAnswerSecret: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  usePrincipalTurnChanges: () => ({ data: [], refetch: vi.fn() }),
+  usePrincipalTurnChanges: () => ({ data: turnChangesState.data, refetch: vi.fn() }),
   usePekoBrowser: () => ({ data: undefined, refetch: vi.fn() }),
   useUndoTurn: () => ({ mutateAsync: vi.fn(), isPending: false }),
   usePrincipalLogWatch: () => logWatch,
@@ -54,6 +54,8 @@ vi.mock("../hooks/usePrincipals", () => ({
 }));
 
 const fetchOlderMock = vi.fn();
+// What the peko's recent turns changed in its files (runtime ADR-117).
+const turnChangesState: { data: unknown[] } = { data: [] };
 const secretsState: { data: unknown[] } = { data: [] };
 
 const modelsState: { data: unknown } = { data: [] };
@@ -1157,5 +1159,39 @@ describe("Chat thread and peko lifecycle", () => {
     logState.data = { messages: [msg("m1", "user:local", "hi")], nextCursor: null, hasMore: false };
     render(<Chat />);
     expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
+  });
+});
+
+describe("Chat file changes", () => {
+  beforeEach(() => {
+    logState.data = undefined;
+    principalsState.data = [{ name: "alice", owner: "user:local", runtimeId: "local" }];
+    principalsState.isLoading = false;
+    turnChangesState.data = [
+      {
+        turn: "run-1",
+        updatedAt: new Date(Date.now() - 60_000).toISOString(),
+        files: [{ path: "memory/prefs.md", change: "modified" }],
+        shell: false,
+        undoneAt: null,
+      },
+    ];
+  });
+
+  it("shows no card when the peko changes a file, and lists the changes from the header", () => {
+    render(<Chat />);
+    // A peko saving a preference is routine: nothing appears in the chat.
+    expect(screen.queryByTestId("turn-changes")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Recent file changes" }));
+    expect(screen.getByTestId("turn-changes")).toHaveTextContent("alice changed 1 file");
+    expect(screen.getByRole("button", { name: /undo/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByTestId("turn-changes")).toBeNull();
+  });
+
+  it("offers no changes button when nothing recent changed", () => {
+    turnChangesState.data = [];
+    render(<Chat />);
+    expect(screen.queryByRole("button", { name: "Recent file changes" })).toBeNull();
   });
 });

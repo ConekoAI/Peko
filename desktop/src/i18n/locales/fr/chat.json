@@ -109,6 +109,8 @@
     "hint": "Ce que vous cliquez et saisissez va directement à la page, sur l'ordinateur où tourne {{peko}}. Ce n'est pas conservé dans la conversation et {{peko}} ne le voit jamais."
   },
   "changes": {
+    "title": "Modifications récentes des fichiers",
+    "none": "{{peko}} n'a modifié aucun fichier ici depuis un jour.",
     "summary_one": "{{peko}} a modifié {{count}} fichier",
     "summary_other": "{{peko}} a modifié {{count}} fichiers",
     "summary_many": "{{peko}} a modifié {{count}} fichiers",
@@ -120,6 +122,7 @@
       "deleted": "supprimé"
     },
     "shell": "Il a aussi lancé des commandes shell ; ce qu'elles ont modifié hors de son espace de travail n'est ni listé ni annulé.",
+    "askInChat": "{{peko}} garde trace de ce qu'il modifie. Vous pouvez aussi lui demander dans la conversation d'annuler quelque chose.",
     "restored_one": "{{count}} fichier restauré.",
     "restored_other": "{{count}} fichiers restaurés.",
     "restored_many": "{{count}} fichiers restaurés.",
