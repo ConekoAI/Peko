@@ -135,6 +135,7 @@
   "signInPrompt": "다른 컴퓨터에 peko가 있나요? <signIn>PekoHub로 로그인</signIn>하면 여기에서 볼 수 있습니다.",
   "dropFiles": "놓아서 첨부",
   "begin": "메시지를 보내 시작하세요…",
+  "historyFailed": "{{name}}와의 대화를 불러오지 못했습니다. 대화는 그대로 있으니 다시 시도하세요.",
   "working": "{{name}} 작업 중",
   "workingFor": "{{name}} 작업 중 · {{seconds}}초",
   "waitsSameNetwork": "같은 네트워크에 올 때까지 기다리는 중",

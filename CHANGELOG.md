@@ -28,6 +28,14 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **Your latest message and its reply no longer disappear in Peko
+  Desktop.** When a reply finished, the chat dropped its live copy of the
+  exchange as soon as it had re-read the conversation, even if that read
+  failed or came back without the exchange. Now the live copy stays until
+  the conversation on screen holds both. If the app can't read a
+  conversation, for example while the engine is still starting, it says
+  so and offers Retry instead of showing the conversation as empty.
+
 - **A web link in Peko Desktop opens in your browser.** Clicking a link in
   a peko's reply loaded the site in the app's window, in place of the
   conversation, with no way back. Links now open in your default browser

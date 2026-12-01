@@ -82,6 +82,7 @@ import PekoBrowser from "../components/chat/PekoBrowser";
 import SecretRequestCards from "../components/chat/SecretRequestCard";
 import TurnChangesPanel, { recentTurns } from "../components/chat/TurnChanges";
 import { dmCardStates, type CardState } from "../lib/questions";
+import { holdsExchange, newSent, type LiveExchange } from "../lib/liveHandoff";
 import type { ChatStreamMsg } from "../lib/api";
 import { currentLocale, t as translate } from "../i18n";
 
@@ -153,6 +154,20 @@ export function pekoNameFromPath(pathname: string): string | undefined {
 
 /** The error a stream ends with when the run was stopped (`peko stop`). */
 const STOPPED_BY_USER = "stopped by user";
+
+/** What the live items show: your messages, and replies with text. */
+function liveExchange(items: ChatItem[], queued: ChatItem[]): LiveExchange {
+  return {
+    sent: items.filter((i) => i.isUser).length + queued.length,
+    replies: items.filter((i) => !i.isUser && !!i.event.content).length,
+  };
+}
+
+/**
+ * When to read the thread after a reply ends, to hand the live exchange
+ * over to it: at once, then again if the read failed or didn't have it.
+ */
+const HANDOFF_LOOKS_MS = [0, 1000, 3000];
 
 function formatTime(ts?: string) {
   if (!ts) return "";
@@ -948,9 +963,29 @@ export default function Chat() {
   // Keeps the view on the same message while older ones are added above.
   const scrollAnchorRef = useRef<number | null>(null);
 
+  // The thread's rows when the live items began (their ids), to tell the
+  // exchange's own rows when the thread is read again; null with no live
+  // items. `withoutReply` lets them go once the thread holds your
+  // messages alone (a reply it never got). `liveGenRef` moves on when the
+  // chat changes or closes, which ends a handoff still waiting.
+  const [liveBefore, setLiveBefore] = useState<Set<string> | null>(null);
+  const [withoutReply, setWithoutReply] = useState(false);
+  const liveGenRef = useRef(0);
+  const liveRef = useRef({ chatItems, queuedItems, liveBefore });
+  liveRef.current = { chatItems, queuedItems, liveBefore };
+  useEffect(
+    () => () => {
+      liveGenRef.current += 1;
+    },
+    [],
+  );
+
   // Reset live items when the selected principal changes; the historical
   // half is re-derived from `logData` in the `displayItems` memo.
   useEffect(() => {
+    setLiveBefore(null);
+    setWithoutReply(false);
+    liveGenRef.current += 1;
     setChatItems([]);
     setQueuedItems([]);
     setPendingFiles([]);
@@ -1068,6 +1103,9 @@ export default function Chat() {
   async function sendText(message: string, files: string[] = [], answers?: Answers, replyTo?: string) {
     if ((!message && files.length === 0) || !selectedPrincipal) return;
     setError(null);
+    const shown = (logData?.messages ?? []).map((m) => m.id);
+    setLiveBefore((prev) => prev ?? new Set(shown));
+    setWithoutReply(false);
 
     const userItem: ChatItem = {
       event: { type: "chunk", content: message, timestamp: Date.now().toString() },
@@ -1173,13 +1211,37 @@ export default function Chat() {
         setWorkStartedAt(null);
         newIterationRef.current = false;
         logWatch.pausedRef.current = false;
-        // The DM channel is the record: once it has the exchange, the
-        // live copies go.
-        await logWatch.flush();
-        setChatItems([]);
-        setQueuedItems([]);
+        await handOffLive();
       }
     }
+  }
+
+  /**
+   * The DM channel is the record: read it once the reply ends, and the
+   * live copies go when the thread on screen holds their exchange
+   * (`handedOff` below). A read that fails, or comes back from before the
+   * exchange was written, leaves them up and looks again shortly (issue
+   * #778): the exchange must never vanish from both.
+   */
+  async function handOffLive() {
+    const gen = liveGenRef.current;
+    const ended = () => gen !== liveGenRef.current || activeSendsRef.current > 0;
+    let last = { holdsSent: false, failed: true };
+    for (const wait of HANDOFF_LOOKS_MS) {
+      if (wait > 0) await new Promise((resolve) => window.setTimeout(resolve, wait));
+      if (ended()) return;
+      await logWatch.flush();
+      if (ended()) return;
+      const { page, failed } = logWatch.read();
+      const { chatItems: items, queuedItems: queued, liveBefore: shown } = liveRef.current;
+      const before = shown ?? new Set<string>();
+      const live = liveExchange(items, queued);
+      if (!failed && holdsExchange(page?.messages, before, live)) return;
+      last = { holdsSent: newSent(page?.messages, before) >= live.sent, failed };
+    }
+    // A reply the record never got (a stopped run) can't be waited for:
+    // once the thread holds your messages, it is the record.
+    if (!last.failed && last.holdsSent) setWithoutReply(true);
   }
 
   // A first message handed over by onboarding (`?say=`): send it once,
@@ -1247,7 +1309,25 @@ export default function Chat() {
   // Why the last run here didn't go through, shown beside the thread.
   const runFailure = !isStreaming ? (logData?.runFailure ?? null) : null;
 
-  const displayItems = useMemo(() => [...historyItems, ...chatItems], [historyItems, chatItems]);
+  // The live items give way in the same render the thread shows their
+  // exchange: never both copies, never neither.
+  const liveNow = liveExchange(chatItems, queuedItems);
+  const handedOff =
+    !isStreaming &&
+    liveBefore !== null &&
+    holdsExchange(logData?.messages, liveBefore, withoutReply ? { ...liveNow, replies: 0 } : liveNow);
+  useEffect(() => {
+    if (!handedOff) return;
+    setChatItems([]);
+    setQueuedItems([]);
+    setLiveBefore(null);
+    setWithoutReply(false);
+  }, [handedOff]);
+  const displayItems = useMemo(
+    () => (handedOff ? historyItems : [...historyItems, ...chatItems]),
+    [handedOff, historyItems, chatItems],
+  );
+  const shownQueued = handedOff ? [] : queuedItems;
   const lastUserIdx = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i--) if (displayItems[i].isUser) return i;
     return -1;
@@ -1428,10 +1508,34 @@ export default function Chat() {
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto bg-surface px-3 py-4">
         {displayItems.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center text-fg-subtle">
-            <MessageCircle className="h-10 w-10" />
-            <p className="mt-2 text-sm">{t("chat.begin")}</p>
-          </div>
+          logQuery.isError ? (
+            // A read that failed is not an empty conversation (#778).
+            <div
+              data-testid="history-failed"
+              className="flex h-full flex-col items-center justify-center gap-3 text-center text-fg-subtle"
+            >
+              <AlertTriangle className="h-8 w-8" />
+              <p className="text-sm">{t("chat.historyFailed", { name: pekoFace.name })}</p>
+              <button
+                type="button"
+                onClick={() => void logQuery.refetch()}
+                disabled={logQuery.isFetching}
+                className="btn-secondary btn-sm"
+              >
+                {logQuery.isFetching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {t("common.retry")}
+              </button>
+            </div>
+          ) : logQuery.isPending && selectedPrincipal ? (
+            <div data-testid="history-loading" className="flex h-full items-center justify-center text-fg-subtle">
+              <Loader2 className="h-5 w-5 animate-spin" aria-label={t("common.loading")} />
+            </div>
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center text-fg-subtle">
+              <MessageCircle className="h-10 w-10" />
+              <p className="mt-2 text-sm">{t("chat.begin")}</p>
+            </div>
+          )
         ) : (
           <div className="space-y-1">
             {nextOlderCursor && (
@@ -1448,7 +1552,10 @@ export default function Chat() {
               </div>
             )}
             {displayItems.map((item, idx) => (
-              <Fragment key={item.event.timestamp ?? idx}>
+              // Unique per bubble: a message and its reply can share a
+              // timestamp, and React drops or repeats children whose keys
+              // collide — a bubble could vanish (issue #778).
+              <Fragment key={item.msgId ?? `${item.event.timestamp ?? ""}#${idx}`}>
                 <div data-msg-id={item.msgId}>
                 <ChatMessage
                   item={item}
@@ -1501,7 +1608,7 @@ export default function Chat() {
                 </span>
               </div>
             )}
-            {queuedItems.map((item, idx) => (
+            {shownQueued.map((item, idx) => (
               <ChatMessage key={`queued-${item.event.timestamp ?? idx}`} item={item} peko={pekoFace} />
             ))}
           </div>

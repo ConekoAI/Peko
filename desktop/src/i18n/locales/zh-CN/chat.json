@@ -135,6 +135,7 @@
   "signInPrompt": "在另一台电脑上有 peko？<signIn>登录 PekoHub</signIn>即可在这里看到它们。",
   "dropFiles": "松开即可添加附件",
   "begin": "发一条消息开始吧…",
+  "historyFailed": "无法加载你与 {{name}} 的对话。对话仍然在，请重试。",
   "working": "{{name}} 正在工作",
   "workingFor": "{{name}} 正在工作 · {{seconds}} 秒",
   "waitsSameNetwork": "等到你们在同一网络时发送",

@@ -1,6 +1,6 @@
 import { track, trackFirstReply } from "../lib/usage";
 import { t as translate } from "../i18n";
-import type { Answers, BrowserState } from "../types";
+import type { Answers, BrowserState, ChatLogPage } from "../types";
 import { useEffect, useRef } from "react";
 import {
   useMutation,
@@ -559,6 +559,11 @@ export function usePrincipalLogWatch(
     pausedRef,
     /** Refetch the thread now (rows that landed while paused included). */
     flush: () => qc.refetchQueries({ queryKey }),
+    /** The thread as last read, and whether that read failed. */
+    read: () => {
+      const state = qc.getQueryState<ChatLogPage>(queryKey);
+      return { page: state?.data, failed: state?.status === "error" || !!state?.error };
+    },
   };
 }
 
@@ -600,6 +605,11 @@ export function usePrincipalLog(
       return principalLog({ name, peer, limit: 100, runtimeId: rid });
     },
     enabled: !!name,
+    // At launch the engine may still be starting: keep trying for a
+    // while before saying the conversation couldn't be read, which the
+    // chat shows with Retry, never as an empty conversation (#778).
+    retry: 4,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
     // A run waiting out a disruption continues on its own; look again
     // now and then so its status (and its reply) show up.
     refetchInterval: (query) => (query.state.data?.runFailure?.nextAttemptAt ? 20_000 : false),

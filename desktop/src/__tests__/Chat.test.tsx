@@ -20,9 +20,15 @@ const sendMut = { mutateAsync: vi.fn() };
 const decideMut = { mutateAsync: vi.fn(), isPending: false };
 // The approval requests waiting for the owner.
 const approvalsState: { data: unknown; asked: unknown[][] } = { data: [], asked: [] };
-const logWatch = { pausedRef: { current: false }, flush: vi.fn() };
-// What the thread holds; a test sets it to simulate the refetch.
-const logState: { data: unknown } = { data: undefined };
+// What the thread holds; a test sets it to simulate the refetch, and
+// `failed` to make the read fail.
+const logState: { data: unknown; failed?: boolean } = { data: undefined };
+const logRefetch = vi.fn();
+const logWatch = {
+  pausedRef: { current: false },
+  flush: vi.fn(),
+  read: () => ({ page: logState.data, failed: !!logState.failed }),
+};
 
 const principalsState: { data: unknown; isLoading: boolean } = {
   data: [{ name: "alice", owner: "user:local", runtimeId: "local" }],
@@ -36,7 +42,14 @@ vi.mock("../hooks/useRuntimes", () => ({
 vi.mock("../hooks/usePrincipals", () => ({
   usePrincipals: () => principalsState,
   usePrincipalSend: () => sendMut,
-  usePrincipalLog: () => ({ data: logState.data, isSuccess: true, isError: false }),
+  usePrincipalLog: () => ({
+    data: logState.data,
+    isSuccess: !logState.failed,
+    isError: !!logState.failed,
+    isPending: false,
+    isFetching: false,
+    refetch: logRefetch,
+  }),
   usePrincipalApprovals: (...args: unknown[]) => (
     approvalsState.asked.push(args), { data: approvalsState.data, refetch: vi.fn() }
   ),
@@ -153,6 +166,7 @@ describe("Chat ToS gate", () => {
     logWatch.flush.mockReset();
     logWatch.pausedRef.current = false;
     logState.data = undefined;
+    logState.failed = false;
     for (const k of Object.keys(searchState)) delete searchState[k];
     modelsState.data = [];
     copyMock.mockClear();
@@ -180,6 +194,70 @@ describe("Chat ToS gate", () => {
 
     await waitFor(() => expect(logWatch.flush).toHaveBeenCalled());
     expect(screen.queryByText(/stopped by user/)).toBeNull();
+  });
+
+  it("keeps the exchange on screen until the thread's record has it", async () => {
+    const msg = (id: string, sender: string, text: string) => ({
+      id,
+      sender,
+      text,
+      timestamp: `2026-12-01T00:00:0${id.slice(-1)}Z`,
+      msgId: `m${id.slice(-1)}`,
+    });
+    const earlier = [msg("chan_1", "user:local", "earlier question"), msg("chan_2", "principal:alice", "earlier answer")];
+    logState.data = { messages: earlier };
+    sendMut.mutateAsync.mockImplementation(async (vars: { onEvent: (m: unknown) => void }) => {
+      vars.onEvent({ kind: "chunk", delta: "Hi there" });
+      return "Hi there";
+    });
+    // The first read after the reply comes back stale; the next has it.
+    logWatch.flush
+      .mockImplementationOnce(async () => {})
+      .mockImplementationOnce(async () => {
+        logState.data = {
+          messages: [...earlier, msg("chan_3", "user:local", "hello"), msg("chan_4", "principal:alice", "Hi there")],
+        };
+      });
+    const { rerender } = render(<Chat />);
+    sendMessage("hello");
+
+    await waitFor(() => expect(logWatch.flush).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(screen.getByText("hello")).toBeInTheDocument();
+    expect(screen.getByText("Hi there")).toBeInTheDocument();
+
+    // Shown from the thread once it has them: each once, never twice.
+    await waitFor(() => expect(logWatch.flush).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    // The thread's new page renders (the query's update, in the app).
+    rerender(<Chat />);
+    await waitFor(() => expect(document.querySelector('[data-msg-id="m4"]')).not.toBeNull());
+    expect(screen.getAllByText("Hi there")).toHaveLength(1);
+    expect(screen.getAllByText("hello")).toHaveLength(1);
+    expect(screen.getByText("earlier answer")).toBeInTheDocument();
+  }, 15_000);
+
+  it("keeps the exchange when the read after it fails", async () => {
+    sendMut.mutateAsync.mockImplementation(async (vars: { onEvent: (m: unknown) => void }) => {
+      vars.onEvent({ kind: "chunk", delta: "Hi there" });
+      return "Hi there";
+    });
+    logWatch.flush.mockImplementation(async () => {
+      logState.failed = true;
+    });
+    render(<Chat />);
+    sendMessage("hello");
+    await waitFor(() => expect(logWatch.flush).toHaveBeenCalled());
+    expect(screen.getByText("hello")).toBeInTheDocument();
+    expect(screen.getByText("Hi there")).toBeInTheDocument();
+    expect(screen.queryByTestId("history-failed")).toBeNull();
+  });
+
+  it("says a conversation that couldn't be read wasn't, instead of showing it empty", () => {
+    logState.failed = true;
+    render(<Chat />);
+    expect(screen.getByTestId("history-failed")).toHaveTextContent("Couldn't load your conversation with alice");
+    expect(screen.queryByText("Send a message to begin...")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(logRefetch).toHaveBeenCalled();
   });
 
   it("shows that the peko is working, with no Stop, while a reply streams", async () => {
