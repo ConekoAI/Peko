@@ -268,7 +268,7 @@ mod tests {
         assert!(transport.recv(&mut buf).await.is_err());
     }
 
-    /// A reply larger than the reader's 4 KiB piece comes back whole, and
+    /// A reply many times the reader's 4 KiB piece comes back whole, and
     /// the reply after it is not mixed into it.
     #[tokio::test]
     async fn a_reply_over_four_kib_comes_back_whole() {
@@ -295,7 +295,8 @@ mod tests {
         let mut buf = vec![0u8; 65536];
         transport.send(b"list").await.unwrap();
         let n = transport.recv(&mut buf).await.unwrap();
-        assert_eq!(&buf[..n], big.as_slice());
+        assert_eq!(n, big.len(), "the reply came back cut short");
+        assert!(buf[..n] == big[..]);
         let n = transport.recv(&mut buf).await.unwrap();
         assert_eq!(&buf[..n], br#"{"type":"pong"}"#);
         daemon.await.unwrap();
@@ -346,8 +347,13 @@ mod packet_tests {
         writer.await.unwrap();
     }
 
+    /// About 40 KB: well past two of mio's 4 KiB pieces. mio 1.2.1 lost
+    /// whatever followed the first piece when more than 4 KiB of the
+    /// message was already waiting (a read that finished at once with
+    /// `ERROR_MORE_DATA` came back empty, read as the pipe closing), so a
+    /// conversation over about 8 KB never loaded on Windows.
     pub(super) fn big_packet() -> Vec<u8> {
-        let providers: Vec<serde_json::Value> = (0..40)
+        let providers: Vec<serde_json::Value> = (0..240)
             .map(|i| {
                 serde_json::json!({
                     "id": format!("provider-{i}"),
@@ -364,7 +370,7 @@ mod packet_tests {
         })
         .to_string()
         .into_bytes();
-        assert!(packet.len() > 4096, "{}", packet.len());
+        assert!(packet.len() > 8 * 4096, "{}", packet.len());
         packet
     }
 }

@@ -21,8 +21,9 @@ const decideMut = { mutateAsync: vi.fn(), isPending: false };
 // The approval requests waiting for the owner.
 const approvalsState: { data: unknown; asked: unknown[][] } = { data: [], asked: [] };
 // What the thread holds; a test sets it to simulate the refetch, and
-// `failed` to make the read fail.
-const logState: { data: unknown; failed?: boolean } = { data: undefined };
+// `failed` to make the read fail, and `retrying` for a read that failed
+// before and is being tried again (pending, its error cleared).
+const logState: { data: unknown; failed?: boolean; retrying?: boolean } = { data: undefined };
 const logRefetch = vi.fn();
 const logWatch = {
   pausedRef: { current: false },
@@ -44,10 +45,11 @@ vi.mock("../hooks/usePrincipals", () => ({
   usePrincipalSend: () => sendMut,
   usePrincipalLog: () => ({
     data: logState.data,
-    isSuccess: !logState.failed,
+    isSuccess: !logState.failed && !logState.retrying,
     isError: !!logState.failed,
-    isPending: false,
-    isFetching: false,
+    isPending: !!logState.retrying,
+    isFetching: !!logState.retrying,
+    errorUpdatedAt: logState.failed || logState.retrying ? 1 : 0,
     refetch: logRefetch,
   }),
   usePrincipalApprovals: (...args: unknown[]) => (
@@ -167,6 +169,7 @@ describe("Chat ToS gate", () => {
     logWatch.pausedRef.current = false;
     logState.data = undefined;
     logState.failed = false;
+    logState.retrying = false;
     for (const k of Object.keys(searchState)) delete searchState[k];
     modelsState.data = [];
     copyMock.mockClear();
@@ -258,6 +261,16 @@ describe("Chat ToS gate", () => {
     expect(screen.queryByText("Send a message to begin...")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(logRefetch).toHaveBeenCalled();
+  });
+
+  // Reading it again puts a thread that never loaded back to pending: it
+  // stays shown as failed, its Retry busy, instead of a lasting spinner.
+  it("keeps a conversation that couldn't be read as failed while it is read again", () => {
+    logState.retrying = true;
+    render(<Chat />);
+    expect(screen.getByTestId("history-failed")).toBeInTheDocument();
+    expect(screen.queryByTestId("history-loading")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
   });
 
   it("shows that the peko is working, with no Stop, while a reply streams", async () => {

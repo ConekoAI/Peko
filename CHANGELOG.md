@@ -4,6 +4,21 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- **On Windows, a conversation over about 8 KB shows again in Peko
+  Desktop** instead of a spinner that never stops (or, in 0.9.0, an empty
+  chat). The pipe reader under the desktop's connection to the engine
+  (mio 1.2.1) dropped the rest of any reply after its first 4 KiB once
+  more than that was already waiting, so the thread read failed every
+  time. The desktop now uses mio 1.2.5, which reads it whole.
+- **A conversation that couldn't be read says so and offers Retry**,
+  instead of spinning. Each failed read started the thread's live watch
+  from the top; the watch replayed every row, each row read the thread
+  again, and the chat went back to loading. The watch now stays up once it
+  has started, and a read tried again after a failure keeps the
+  "Couldn't load" view with a busy Retry.
+
 ## [0.9.1] - 2026-12-01
 
 ### Added

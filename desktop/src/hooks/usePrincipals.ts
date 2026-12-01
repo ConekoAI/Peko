@@ -523,7 +523,15 @@ export function usePrincipalLogWatch(
   const rid = effectiveRuntimeId(runtimeId);
   const pausedRef = useRef(false);
   const queryKey = ["principal-log", rid, name, peer ?? "owner"];
-  const ready = sinceCursor !== undefined;
+  // Once the thread has been read (or failed to be), the watch stays up
+  // for this thread. A refetch puts a thread that never loaded back to
+  // pending; if that stopped the watch, its restart from the top would
+  // replay every row, each refetching the thread again: the chat spun
+  // for good on a thread it couldn't read, never reaching its Retry.
+  const thread = `${rid}\u0000${name ?? ""}\u0000${peer ?? "owner"}`;
+  const readyFor = useRef<string | null>(null);
+  if (sinceCursor !== undefined) readyFor.current = thread;
+  const ready = readyFor.current === thread;
   const sinceRef = useRef(sinceCursor);
   sinceRef.current = sinceCursor;
 
