@@ -139,6 +139,7 @@
   "signInPrompt": "Vous avez des pekos sur un autre ordinateur ? <signIn>Connectez-vous avec PekoHub</signIn> pour les voir ici.",
   "dropFiles": "Déposez les fichiers pour les joindre",
   "begin": "Envoyez un message pour commencer…",
+  "historyFailed": "Impossible de charger votre conversation avec {{name}}. Elle est toujours là ; réessayez.",
   "working": "{{name}} travaille",
   "workingFor": "{{name}} travaille · {{seconds}} s",
   "waitsSameNetwork": "Attend que vous soyez sur le même réseau",

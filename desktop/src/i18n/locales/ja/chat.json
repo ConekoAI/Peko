@@ -135,6 +135,7 @@
   "signInPrompt": "別のコンピューターに peko がいますか？<signIn>PekoHub でサインイン</signIn>すると、ここに表示されます。",
   "dropFiles": "ドロップして添付",
   "begin": "メッセージを送って始めましょう…",
+  "historyFailed": "{{name}} との会話を読み込めませんでした。会話は残っています。もう一度お試しください。",
   "working": "{{name}} が作業中",
   "workingFor": "{{name}} が作業中 · {{seconds}} 秒",
   "waitsSameNetwork": "同じネットワークに来るまで待っています",
