@@ -109,6 +109,8 @@
     "hint": "你的点击和输入会直接发送到运行 {{peko}} 的电脑上的页面，不会保存在聊天里，{{peko}} 也看不到。"
   },
   "changes": {
+    "title": "最近的文件更改",
+    "none": "{{peko}} 在过去一天里没有更改这里的文件。",
     "summary_other": "{{peko}} 修改了 {{count}} 个文件",
     "undo": "撤销",
     "dismiss": "隐藏",
@@ -118,6 +120,7 @@
       "deleted": "删除"
     },
     "shell": "它还运行了 shell 命令；它们在工作区之外修改的文件不会列出，也不会撤销。",
+    "askInChat": "{{peko}} 会记录自己更改了什么。你也可以在聊天里让它撤销某个更改。",
     "restored_other": "已恢复 {{count}} 个文件。",
     "skipped": "未改动 {{path}}：{{why}}"
   },

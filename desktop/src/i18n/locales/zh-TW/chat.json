@@ -109,6 +109,8 @@
     "hint": "你的點擊和輸入會直接傳到執行 {{peko}} 的電腦上的頁面，不會保存在聊天裡，{{peko}} 也看不到。"
   },
   "changes": {
+    "title": "最近的檔案變更",
+    "none": "{{peko}} 在過去一天裡沒有變更這裡的檔案。",
     "summary_other": "{{peko}} 修改了 {{count}} 個檔案",
     "undo": "復原",
     "dismiss": "隱藏",
@@ -118,6 +120,7 @@
       "deleted": "刪除"
     },
     "shell": "它也執行了 shell 指令；在工作區之外修改的檔案不會列出，也不會復原。",
+    "askInChat": "{{peko}} 會記錄自己變更了什麼。你也可以在聊天中請它復原某個變更。",
     "restored_other": "已還原 {{count}} 個檔案。",
     "skipped": "未變更 {{path}}：{{why}}"
   },

@@ -109,6 +109,8 @@
     "hint": "Lo que pulsas y escribes va directo a la página en el ordenador donde funciona {{peko}}. No se guarda en el chat y {{peko}} nunca lo ve."
   },
   "changes": {
+    "title": "Cambios recientes en archivos",
+    "none": "{{peko}} no ha cambiado ningún archivo aquí en el último día.",
     "summary_one": "{{peko}} cambió {{count}} archivo",
     "summary_other": "{{peko}} cambió {{count}} archivos",
     "summary_many": "{{peko}} cambió {{count}} archivos",
@@ -120,6 +122,7 @@
       "deleted": "borrado"
     },
     "shell": "También ejecutó comandos de shell; lo que cambiaron fuera de su espacio de trabajo no se lista ni se deshace.",
+    "askInChat": "{{peko}} lleva un registro de lo que cambia. También puedes pedirle en el chat que deshaga algo.",
     "restored_one": "Se restauró {{count}} archivo.",
     "restored_other": "Se restauraron {{count}} archivos.",
     "restored_many": "Se restauraron {{count}} archivos.",
