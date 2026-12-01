@@ -16,6 +16,24 @@ All notable changes to Peko.
   send it, so you can tell two `pasted.png` screenshots apart. Other files,
   and an image that can't be shown, keep their name and icon.
 
+- **A peko can work in an app while you keep using your computer**
+  (ADR-135). It reads a window as a list of its buttons, fields, lists
+  and checkboxes, and uses them directly: no window comes to the front,
+  the pointer doesn't move, and your typing elsewhere doesn't pause it.
+  It needs the screen (and pauses when you touch the mouse) only for apps
+  that don't describe their windows, such as canvases and games.
+  - **Cheaper and wider:** reading a window costs text instead of
+    screenshots, so models that can't see images can use apps too.
+  - **Several steps at once:** a form can be filled and submitted in one
+    go, since each round trip with the model is what costs most.
+  - **It says what worked:** each action reports whether its effect was
+    read back (`confirmed`), only sent, or changed nothing, so a peko
+    stops repeating clicks that did nothing.
+  - **Peko Desktop:** the strip says when a peko is working in the
+    background, with **Stop** as before.
+  - Macs read through Accessibility (no new permission); Windows through
+    UI Automation, not yet tried on a Windows machine.
+
 ### Changed
 
 - **Signing in with your ChatGPT plan looks the part.** The page your

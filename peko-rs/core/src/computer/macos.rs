@@ -11,6 +11,7 @@
 //!   `AXMain`), with System Events as the fallback.
 //! - Grants: Screen Recording and Accessibility, held by the app macOS
 //!   holds responsible for the engine.
+//! - A window's controls (ADR-135): [`ax`].
 
 // FFI out-parameters are passed as `&mut`, which the declarations take.
 #![allow(
@@ -33,6 +34,9 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
 
+mod ax;
+
+use super::controls::{ControlAction, ControlState, Element, Tree};
 use super::keys::{Chord, Key};
 use super::{
     Button, Front, Image, InputEvent, Permissions, Platform, Rect, Screen, Target, WindowInfo,
@@ -978,6 +982,22 @@ impl Platform for MacPlatform {
         } == 0;
         ok.then(|| Box::new(Assertion(id)) as Box<dyn Send>)
     }
+
+    fn tree(&self, window: &WindowInfo) -> Result<Tree> {
+        Self::ax_tree(window)
+    }
+
+    fn control_window(&self, element: &dyn Element) -> Option<u64> {
+        Self::ax_control_window(element)
+    }
+
+    fn control_act(&self, element: &dyn Element, action: &ControlAction) -> Result<()> {
+        Self::ax_act(element, action)
+    }
+
+    fn control_state(&self, element: &dyn Element) -> Result<Option<ControlState>> {
+        Self::ax_control_state(element)
+    }
 }
 
 /// A power assertion, released on drop.
@@ -1491,5 +1511,109 @@ mod real_screen {
         let image = mac.capture(Target::Window(win.id)).unwrap();
         assert!(image.width > 10);
         assert!(mac.obstruction().is_none());
+    }
+
+    /// Prints the controls of the first window of `PEKO_TEST_APP`, read
+    /// twice a second apart (an Electron app builds its tree once asked).
+    #[test]
+    fn print_an_apps_controls() {
+        use crate::computer::controls::{render, Numbered};
+        let Ok(app) = std::env::var("PEKO_TEST_APP") else {
+            return;
+        };
+        let mac = MacPlatform::new();
+        let win = mac
+            .windows()
+            .unwrap()
+            .into_iter()
+            .find(|w| w.app == app && !w.title.is_empty())
+            .expect("no such window");
+        let rounds: usize = std::env::var("PEKO_TEST_ROUNDS")
+            .ok()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(2);
+        for _ in 0..rounds {
+            let started = std::time::Instant::now();
+            let tree = mac.tree(&win).unwrap();
+            let text = render(&tree, &mut Numbered::default()).text;
+            eprintln!(
+                "{} nodes in {:?} (complete {}), {} lines:\n{}\n----",
+                tree.nodes.len(),
+                started.elapsed(),
+                tree.complete,
+                text.lines().count(),
+                text.lines().take(40).collect::<Vec<_>>().join("\n")
+            );
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// ADR-135 on a real app: Calculator's window read as controls, 7 × 6
+    /// pressed through Accessibility without bringing it forward, and the
+    /// display read back.
+    #[test]
+    fn calculator_by_its_controls() {
+        use crate::computer::controls::{render, Numbered};
+        if !wanted() {
+            return;
+        }
+        let mac = MacPlatform::new();
+        let front_before = mac.front().unwrap();
+        std::process::Command::new("/usr/bin/open")
+            .args(["-g", "-a", "Calculator"])
+            .status()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let calc = loop {
+            if let Some(w) = mac
+                .windows()
+                .unwrap()
+                .into_iter()
+                .find(|w| w.app == "Calculator")
+            {
+                break w;
+            }
+            assert!(std::time::Instant::now() < deadline, "no Calculator window");
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        let tree = mac.tree(&calc).unwrap();
+        let mut numbered = Numbered::default();
+        let rendered = render(&tree, &mut numbered);
+        eprintln!(
+            "read {} nodes in {:?} (complete: {}):\n{}",
+            tree.nodes.len(),
+            started.elapsed(),
+            tree.complete,
+            rendered.text
+        );
+        let press = |label: &str| {
+            let (_, node) = rendered
+                .shown
+                .iter()
+                .find(|(_, n)| n.label.eq_ignore_ascii_case(label))
+                .unwrap_or_else(|| panic!("no button {label:?}"));
+            let el = node.element.as_ref().unwrap();
+            assert_eq!(mac.control_window(el.as_ref()), Some(calc.id));
+            mac.control_act(el.as_ref(), &ControlAction::Press).unwrap();
+        };
+        for label in ["all clear", "7", "multiply", "6", "equals"] {
+            if rendered
+                .shown
+                .values()
+                .any(|n| n.label.eq_ignore_ascii_case(label))
+            {
+                press(label);
+            } else {
+                eprintln!("(no {label:?} button)");
+            }
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let after = render(&mac.tree(&calc).unwrap(), &mut numbered);
+        eprintln!("after:\n{}", after.text);
+        assert!(after.text.contains("42"), "{}", after.text);
+        // Calculator stayed in the background.
+        assert_eq!(mac.front().unwrap().pid, front_before.pid);
     }
 }

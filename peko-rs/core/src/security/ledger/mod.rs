@@ -241,6 +241,15 @@ pub fn ledger_params(tool_name: &str, params: &Value) -> Value {
     if tool_name != crate::computer::COMPUTER_TOOL_NAME {
         return params.clone();
     }
+    let mut kept = keep_computer_params(params);
+    // A batch of control actions (ADR-135) types in its steps.
+    if let Some(steps) = params.get("steps").and_then(Value::as_array) {
+        kept["steps"] = Value::Array(steps.iter().map(keep_computer_params).collect());
+    }
+    kept
+}
+
+fn keep_computer_params(params: &Value) -> Value {
     let mut kept = params.clone();
     if let Some(text) = params.get("text").and_then(Value::as_str) {
         kept["text"] = json!(format!("[{} characters]", text.chars().count()));
@@ -426,5 +435,17 @@ mod computer_params_tests {
         assert_eq!(redacted["secret_name"], "GITHUB");
         let other = json!({"text": "kept"});
         assert_eq!(ledger_params("Write", &other), other);
+        // Nor what a batch of control actions types (ADR-135).
+        let batch = json!({"action": "steps", "window": 7, "steps": [
+            {"action": "type", "ref": 2, "text": "Ada Lovelace"},
+            {"action": "type", "ref": 3, "secret": "SHOP"},
+            {"action": "click", "ref": 4}
+        ]});
+        let kept = ledger_params("Computer", &batch);
+        assert_eq!(kept["steps"][0]["text"], "[12 characters]");
+        assert_eq!(kept["steps"][1]["secret_name"], "SHOP");
+        assert!(kept["steps"][1].get("secret").is_none());
+        assert_eq!(kept["steps"][2]["ref"], 4);
+        assert!(!kept.to_string().contains("Lovelace"));
     }
 }

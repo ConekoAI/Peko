@@ -72,6 +72,7 @@
   "computer": {
     "strip": {
       "using": "{{peko}}이(가) 이 컴퓨터를 사용하고 있습니다",
+      "background": "{{peko}}: 백그라운드에서 작업 중",
       "paused": "{{peko}}이(가) 일시 정지됨: 컴퓨터를 사용하셨습니다",
       "stop": "중지",
       "continue": "계속하게 하기",

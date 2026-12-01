@@ -39,6 +39,9 @@ pub struct StripState {
     pub peko: Option<String>,
     pub action: Option<String>,
     pub paused: bool,
+    /// Working in a window by its controls, without the screen (runtime
+    /// ADR-135 D3).
+    pub background: bool,
 }
 
 fn strip_state(body: &serde_json::Value) -> Option<StripState> {
@@ -59,6 +62,11 @@ fn strip_state(body: &serde_json::Value) -> Option<StripState> {
             .and_then(|v| v.as_str())
             .map(str::to_string),
         paused: paused.is_some(),
+        background: paused.is_none()
+            && using
+                .and_then(|u| u.get("background"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
     })
 }
 
@@ -359,6 +367,13 @@ mod tests {
         assert!(!s.paused);
         let s = strip_state(&json!({"using": null, "paused": {"peko": "mochi"}})).unwrap();
         assert!(s.paused);
+        assert!(!s.background);
+        let s = strip_state(&json!({
+            "using": {"peko": "mochi", "action": "typing 3 characters in Numbers", "background": true},
+            "paused": null
+        }))
+        .unwrap();
+        assert!(s.background);
     }
 
     #[test]

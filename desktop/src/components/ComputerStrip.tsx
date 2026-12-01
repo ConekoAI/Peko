@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { MousePointer2, Pause } from "lucide-react";
+import { AppWindow, MousePointer2, Pause } from "lucide-react";
 import { computerResume, computerStop } from "../lib/api";
 
 /** What the native side reports (`computer::StripState`). */
@@ -9,12 +9,16 @@ export interface ComputerStripState {
   peko: string | null;
   action: string | null;
   paused: boolean;
+  /** Working in a window by its controls, without the screen (runtime ADR-135). */
+  background?: boolean;
 }
 
 /**
  * The strip a peko's use of this computer shows (runtime ADR-123 D5):
  * which peko, what it is doing, **Stop**, and when your mouse or keyboard
- * paused it, **Let it continue**. Its window is left out of screenshots,
+ * paused it, **Let it continue**. A peko working in a window by its
+ * controls (runtime ADR-135) is shown as working in the background: your
+ * mouse and keyboard stay yours. Its window is left out of screenshots,
  * so the peko never sees it.
  */
 export default function ComputerStrip({ initial }: { initial?: ComputerStripState }) {
@@ -43,6 +47,8 @@ export default function ComputerStrip({ initial }: { initial?: ComputerStripStat
     >
       {state?.paused ? (
         <Pause className="h-4 w-4 shrink-0 text-warn" />
+      ) : state?.background ? (
+        <AppWindow className="h-4 w-4 shrink-0 text-brand-text" />
       ) : (
         <MousePointer2 className="h-4 w-4 shrink-0 text-brand-text" />
       )}
@@ -50,7 +56,9 @@ export default function ComputerStrip({ initial }: { initial?: ComputerStripStat
         <span className="font-medium">
           {state?.paused
             ? t("layout.computer.strip.paused", { peko })
-            : t("layout.computer.strip.using", { peko })}
+            : state?.background
+              ? t("layout.computer.strip.background", { peko })
+              : t("layout.computer.strip.using", { peko })}
         </span>
         {!state?.paused && state?.action && (
           <span className="ml-1.5 text-fg-soft">· {state.action}</span>

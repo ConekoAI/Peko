@@ -738,3 +738,456 @@ fn the_result_names_the_window_as_the_input_left_it() {
         acted.done
     );
 }
+
+// ─── Controls (ADR-135) ────────────────────────────────────────────────
+
+use super::controls::Abilities;
+use super::fake::FakeControl;
+
+/// Finder's window (2, behind Peko's) gets a form: a name field, a
+/// password field, a Save button that shows "Saved", a checkbox, a canvas
+/// with no action, and a field that ignores what is put in it.
+fn form(fake: &FakePlatform) {
+    let press = Abilities {
+        press: true,
+        ..Abilities::default()
+    };
+    let value = Abilities {
+        set_value: true,
+        ..Abilities::default()
+    };
+    let mut name = FakeControl::new(21, 2, Role::Field, "Name");
+    name.abilities = Abilities {
+        set_value: true,
+        confirm: true,
+        ..Abilities::default()
+    };
+    let mut pw = FakeControl::new(22, 2, Role::Field, "Password");
+    pw.password = true;
+    pw.abilities = value;
+    let mut save = FakeControl::new(23, 2, Role::Button, "Save");
+    save.abilities = press;
+    save.shows = Some("Saved".into());
+    let mut paid = FakeControl::new(24, 2, Role::Checkbox, "Paid");
+    paid.abilities = press;
+    paid.checked = Some(false);
+    let canvas = FakeControl::new(25, 2, Role::Button, "Canvas");
+    let mut stubborn = FakeControl::new(26, 2, Role::Field, "Stubborn");
+    stubborn.abilities = value;
+    stubborn.ignores_values = true;
+    stubborn.value = Some("old".into());
+    let mut noop = FakeControl::new(27, 2, Role::Button, "Nothing");
+    noop.abilities = press;
+    for c in [name, pw, save, paid, canvas, stubborn, noop] {
+        fake.add_control(c);
+    }
+}
+
+fn read(desk: &ComputerDesk, who: &Caller, window: u64) -> Reading {
+    match desk.read(who, window).unwrap() {
+        Outcome::Done(r) => r,
+        Outcome::Refused(r) => panic!("read refused: {r:?}"),
+    }
+}
+
+fn number(text: &str, label: &str) -> u64 {
+    let line = text
+        .lines()
+        .find(|l| l.starts_with('[') && l.contains(&format!("\"{label}\"")))
+        .unwrap_or_else(|| panic!("no control {label:?} in:\n{text}"));
+    line[1..line.find(']').unwrap()].parse().unwrap()
+}
+
+fn control(
+    desk: &ComputerDesk,
+    who: &Caller,
+    window: u64,
+    n: u64,
+    verb: ControlVerb,
+) -> Outcome<Acted> {
+    desk.act_control(
+        who,
+        &ControlInput {
+            window,
+            reference: n,
+            verb,
+        },
+    )
+    .unwrap()
+}
+
+fn typing(text: &str) -> ControlVerb {
+    ControlVerb::Type {
+        text: text.into(),
+        secret: None,
+        submit: false,
+    }
+}
+
+fn done(outcome: Outcome<Acted>) -> Acted {
+    match outcome {
+        Outcome::Done(a) => a,
+        Outcome::Refused(r) => panic!("refused: {r:?}"),
+    }
+}
+
+#[test]
+fn a_window_is_read_and_its_controls_used_without_the_screen() {
+    let (fake, desk) = desk();
+    form(&fake);
+    let me = caller("r1");
+    let r = read(&desk, &me, 2);
+    assert!(r.complete);
+    assert!(r.text.contains("field \"Name\" = (empty)"), "{}", r.text);
+    assert!(
+        r.text.contains("checkbox \"Paid\" (not checked)"),
+        "{}",
+        r.text
+    );
+
+    let a = done(control(
+        &desk,
+        &me,
+        2,
+        number(&r.text, "Name"),
+        typing("Ada"),
+    ));
+    assert_eq!(
+        (a.effect, a.route, a.screen),
+        (Effect::Confirmed, Route::Control, ScreenUse::Background)
+    );
+    assert!(a.reading.unwrap().text.contains("\"Name\" = \"Ada\""));
+    let a = done(control(
+        &desk,
+        &me,
+        2,
+        number(&r.text, "Save"),
+        ControlVerb::Click,
+    ));
+    assert_eq!(a.effect, Effect::Confirmed);
+    assert!(a.reading.unwrap().text.contains("Saved"));
+    // Finder's window stayed behind Peko's: nothing was brought forward,
+    // and no event went through the screen.
+    assert!(fake.state().raised.is_empty());
+    assert!(fake.posted().is_empty());
+    assert_eq!(fake.front().unwrap().window, Some(1));
+}
+
+#[test]
+fn the_owners_input_pauses_the_screen_but_not_the_controls() {
+    let (fake, desk) = desk();
+    form(&fake);
+    let me = caller("r1");
+    assert!(matches!(desk.windows(&me, None).unwrap(), Outcome::Done(_)));
+    let r = read(&desk, &me, 2);
+    fake.owner_touches();
+    assert!(
+        desk.paused().is_none(),
+        "listing and reading take no screen"
+    );
+    let paid = number(&r.text, "Paid");
+    let a = done(control(&desk, &me, 2, paid, ControlVerb::Click));
+    assert_eq!(a.effect, Effect::Confirmed);
+    assert!(a.reading.unwrap().text.contains("(checked)"));
+    fake.owner_touches();
+    assert!(desk.paused().is_none());
+    // The strip shows the peko working in the background.
+    let view = desk.state_view();
+    assert_eq!(view["using"]["background"], true, "{view}");
+
+    // Taking the screen is still paused by the owner's hand.
+    let s = shot(&desk, &me, ShotRequest::default());
+    fake.owner_touches();
+    assert_eq!(
+        refused(act(&desk, &me, click(s.frame.id, 10.0, 10.0, 1))),
+        Refusal::Paused
+    );
+    // A pause leaves the controls alone.
+    let a = done(control(&desk, &me, 2, paid, ControlVerb::Click));
+    assert!(a.reading.unwrap().text.contains("(not checked)"));
+}
+
+#[test]
+fn what_did_not_take_effect_is_said() {
+    let (fake, desk) = desk();
+    form(&fake);
+    let me = caller("r1");
+    let r = read(&desk, &me, 2);
+    let a = done(control(
+        &desk,
+        &me,
+        2,
+        number(&r.text, "Stubborn"),
+        typing("new"),
+    ));
+    assert_eq!(a.effect, Effect::Unchanged);
+    assert!(
+        a.done.contains("nothing in the window changed"),
+        "{}",
+        a.done
+    );
+    let a = done(control(
+        &desk,
+        &me,
+        2,
+        number(&r.text, "Nothing"),
+        ControlVerb::Click,
+    ));
+    assert_eq!(a.effect, Effect::Unchanged);
+    // A control with no action of its own needs the screen; nothing is
+    // sent, and the peko is told what to do instead.
+    let canvas = number(&r.text, "Canvas");
+    let refusal = refused(control(&desk, &me, 2, canvas, ControlVerb::Click));
+    assert_eq!(refusal.status(), "needs_screen");
+    assert!(refusal.message().contains("screenshot"));
+    // Submitting a field that has no submit of its own is refused before
+    // the text is put in.
+    let save = number(&r.text, "Save");
+    let before = fake.acted().len();
+    let refusal = refused(control(
+        &desk,
+        &me,
+        2,
+        save,
+        ControlVerb::Type {
+            text: "x".into(),
+            secret: None,
+            submit: true,
+        },
+    ));
+    assert_eq!(refusal.status(), "needs_screen");
+    assert_eq!(fake.acted().len(), before);
+}
+
+#[test]
+fn a_secret_put_in_a_password_field_is_never_read_back() {
+    let (fake, desk) = desk();
+    form(&fake);
+    let me = caller("r1");
+    let r = read(&desk, &me, 2);
+    let a = done(control(
+        &desk,
+        &me,
+        2,
+        number(&r.text, "Password"),
+        ControlVerb::Type {
+            text: "correct-horse-battery".into(),
+            secret: Some("SHOP".into()),
+            submit: false,
+        },
+    ));
+    assert_eq!(a.effect, Effect::Sent);
+    assert!(a.done.contains("secret SHOP"));
+    let text = a.reading.unwrap().text;
+    assert!(text.contains("\"Password\" = (filled)"), "{text}");
+    assert!(!text.contains("correct-horse"));
+    // Shown anywhere else later, it is replaced by its name.
+    let name = number(&r.text, "Name");
+    let a = done(control(
+        &desk,
+        &me,
+        2,
+        name,
+        typing("correct-horse-battery"),
+    ));
+    assert!(a.reading.unwrap().text.contains("[secret:SHOP]"));
+}
+
+#[test]
+fn a_control_must_still_be_in_its_window() {
+    let (fake, desk) = desk();
+    form(&fake);
+    let me = caller("r1");
+    let r = read(&desk, &me, 2);
+    let name = number(&r.text, "Name");
+    // A number this run never read.
+    assert_eq!(
+        refused(control(&desk, &me, 2, 999, ControlVerb::Click)).status(),
+        "stale"
+    );
+    // A number read in another window does not reach this one.
+    assert_eq!(
+        refused(control(&desk, &me, 1, name, ControlVerb::Click)).status(),
+        "stale"
+    );
+    // The control moved to another window since it was read.
+    fake.control_mut(21, |c| c.window = 1);
+    let refusal = refused(control(&desk, &me, 2, name, typing("Ada")));
+    assert!(
+        refusal.message().contains("no longer in window 2"),
+        "{refusal:?}"
+    );
+    assert!(fake.acted().is_empty());
+    // Another run has not read the window: its numbers are its own.
+    assert_eq!(
+        refused(control(&desk, &caller("r2"), 2, name, ControlVerb::Click)).status(),
+        "stale"
+    );
+}
+
+#[test]
+fn one_run_at_a_time_works_in_a_window() {
+    let (fake, desk) = desk();
+    form(&fake);
+    let mut peko = FakeControl::new(31, 1, Role::Button, "Send");
+    peko.abilities.press = true;
+    fake.add_control(peko);
+    let (a, b) = (caller("r1"), caller("r2"));
+    let ra = read(&desk, &a, 2);
+    let rb = read(&desk, &b, 2);
+    done(control(
+        &desk,
+        &a,
+        2,
+        number(&ra.text, "Name"),
+        typing("Ada"),
+    ));
+    let refusal = refused(control(
+        &desk,
+        &b,
+        2,
+        number(&rb.text, "Name"),
+        typing("Bob"),
+    ));
+    assert_eq!(refusal, Refusal::WindowBusy("another of your runs".into()));
+    // Another window is free.
+    let rb1 = read(&desk, &b, 1);
+    done(control(
+        &desk,
+        &b,
+        1,
+        number(&rb1.text, "Send"),
+        ControlVerb::Click,
+    ));
+    // Once the first run ends, the window is free.
+    desk.run_ended("r1");
+    done(control(
+        &desk,
+        &b,
+        2,
+        number(&rb.text, "Name"),
+        typing("Bob"),
+    ));
+}
+
+#[test]
+fn an_app_that_comes_forward_takes_the_screen_and_is_said_to() {
+    let (fake, desk) = desk();
+    form(&fake);
+    fake.control_mut(23, |c| c.activates = true);
+    let me = caller("r1");
+    let r = read(&desk, &me, 2);
+    let a = done(control(
+        &desk,
+        &me,
+        2,
+        number(&r.text, "Save"),
+        ControlVerb::Click,
+    ));
+    assert_eq!(a.screen, ScreenUse::Foreground);
+    // From then on the owner's hand pauses it, as for the screen.
+    fake.owner_touches();
+    assert!(desk.paused().is_some());
+}
+
+#[test]
+fn stop_reaches_a_run_working_in_the_background() {
+    let (fake, desk) = desk();
+    form(&fake);
+    let me = caller("r1");
+    let r = read(&desk, &me, 2);
+    done(control(
+        &desk,
+        &me,
+        2,
+        number(&r.text, "Name"),
+        typing("Ada"),
+    ));
+    let stopped = desk.stop().expect("the background run is stopped");
+    assert_eq!(stopped.run_id, "r1");
+    assert_eq!(
+        refused(control(
+            &desk,
+            &me,
+            2,
+            number(&r.text, "Save"),
+            ControlVerb::Click
+        )),
+        Refusal::Stopped
+    );
+    assert!(matches!(
+        desk.read(&me, 2).unwrap(),
+        Outcome::Refused(Refusal::Stopped)
+    ));
+}
+
+#[test]
+fn several_actions_go_in_one_call_and_stop_at_the_first_refused() {
+    let (fake, desk) = desk();
+    form(&fake);
+    let me = caller("r1");
+    let r = read(&desk, &me, 2);
+    let (name, paid, save, canvas) = (
+        number(&r.text, "Name"),
+        number(&r.text, "Paid"),
+        number(&r.text, "Save"),
+        number(&r.text, "Canvas"),
+    );
+    let batch = match desk
+        .act_controls(
+            &me,
+            2,
+            &[
+                (name, typing("Ada")),
+                (paid, ControlVerb::Click),
+                (save, ControlVerb::Click),
+            ],
+        )
+        .unwrap()
+    {
+        Outcome::Done(b) => b,
+        Outcome::Refused(r) => panic!("refused: {r:?}"),
+    };
+    assert_eq!(batch.steps.len(), 3);
+    assert!(batch.stopped.is_none());
+    assert!(batch.steps.iter().all(|a| a.effect == Effect::Confirmed));
+    let text = batch.reading.unwrap().text;
+    assert!(text.contains("\"Name\" = \"Ada\""), "{text}");
+    assert!(
+        text.contains("(checked)") && text.contains("Saved"),
+        "{text}"
+    );
+    assert!(fake.posted().is_empty());
+
+    // A step that needs the screen stops the rest; what came before stays done.
+    let batch = match desk
+        .act_controls(
+            &me,
+            2,
+            &[
+                (paid, ControlVerb::Click),
+                (canvas, ControlVerb::Click),
+                (name, typing("Bob")),
+            ],
+        )
+        .unwrap()
+    {
+        Outcome::Done(b) => b,
+        Outcome::Refused(r) => panic!("refused: {r:?}"),
+    };
+    assert_eq!(batch.steps.len(), 1);
+    let stopped = batch.stopped.unwrap();
+    assert!(stopped.starts_with("step 2"), "{stopped}");
+    assert!(batch.reading.unwrap().text.contains("\"Name\" = \"Ada\""));
+    // A first step refused is a plain refusal: nothing was done.
+    assert_eq!(
+        match desk
+            .act_controls(&me, 2, &[(999, ControlVerb::Click)])
+            .unwrap()
+        {
+            Outcome::Refused(r) => r.status(),
+            Outcome::Done(_) => "done",
+        },
+        "stale"
+    );
+}
