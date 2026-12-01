@@ -3,6 +3,7 @@ use tauri::{AppHandle, Emitter, Listener, Manager};
 pub mod clients;
 pub mod commands;
 pub mod computer;
+pub mod external_links;
 pub mod fs;
 pub mod home;
 pub mod ipc;
@@ -45,6 +46,9 @@ pub fn run() {
             commands::attachments::serve_page(&request)
         })
         .plugin(tauri_plugin_opener::init())
+        // A link to a web page opens in the browser; the window stays on
+        // the app (issue #775).
+        .plugin(external_links::plugin())
         // The shortcut that stops a peko using the screen (runtime ADR-123).
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
