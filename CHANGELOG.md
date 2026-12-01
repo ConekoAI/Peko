@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-01
+
 ### Added
 
 - **A new peko says hello.** Once it has finished setting itself up (its
