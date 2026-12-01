@@ -36,7 +36,6 @@ import PrivacySettings from "../components/PrivacySettings";
 import AccountDevices from "../components/AccountDevices";
 import NetworkSetting from "../components/NetworkSetting";
 import {
-  Sparkles,
   Save,
   Key,
   Info,
@@ -370,24 +369,14 @@ function ModelsSection() {
               {t("settings.models.intro")}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              onClick={() => setShowPlan(true)}
-              data-testid="open-chatgpt-plan-modal"
-              className="btn-secondary btn-sm"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {t("settings.models.usePlan")}
-            </button>
-            <button
-              onClick={() => setShowAdd(true)}
-              data-testid="open-add-model-modal"
-              className="btn-primary btn-sm"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("settings.models.add")}
-            </button>
-          </div>
+          <button
+            onClick={() => setShowAdd(true)}
+            data-testid="open-add-model-modal"
+            className="btn-primary btn-sm shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t("settings.models.add")}
+          </button>
         </div>
 
         {isLoading && (
