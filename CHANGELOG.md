@@ -4,6 +4,16 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **A peko gets through web pages in fewer steps.** After a click, typing
+  or a key in its browser, the peko sees the page straight away instead
+  of reading it again. It can fill in a whole form and submit it in one
+  go (`Browser` `steps`, up to 20 actions), and wait for a page that
+  fills in after a click (`wait`). Controls keep their numbers while a
+  page stays open, so what it read a moment ago still points to the
+  right button.
+
 ## [0.9.0] - 2026-11-30
 
 
