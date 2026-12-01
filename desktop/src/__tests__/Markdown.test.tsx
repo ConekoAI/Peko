@@ -14,6 +14,8 @@ const api = vi.hoisted(() => ({
   attachmentOpen: vi.fn(async (_path: string) => {}),
 }));
 vi.mock("../lib/api", () => api);
+const openUrlMock = vi.hoisted(() => vi.fn(async (_url: string) => {}));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: (url: string) => openUrlMock(url) }));
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => `asset://localhost${path}`,
 }));
@@ -117,6 +119,17 @@ describe("Markdown", () => {
     expect(screen.getByRole("link", { name: /logo/ })).toHaveAttribute("href", "https://example.com/x.png");
     fireEvent.click(screen.getByRole("button", { name: "the report" }));
     expect(api.attachmentOpen).toHaveBeenCalledWith("/p/report.pdf");
+  });
+
+  it("opens web links in the browser, not in the app's window", () => {
+    md("See [the issue](https://github.com/ConekoAI/Peko/issues/775) or ![logo](https://example.com/x.png)");
+    const link = screen.getByRole("link", { name: "the issue" });
+    expect(link).toHaveAttribute("target", "_blank");
+    // A click the app didn't stop would load the page in place of the chat.
+    expect(fireEvent.click(link)).toBe(false);
+    expect(openUrlMock).toHaveBeenCalledWith("https://github.com/ConekoAI/Peko/issues/775");
+    expect(fireEvent.click(screen.getByRole("link", { name: /logo/ }))).toBe(false);
+    expect(openUrlMock).toHaveBeenCalledWith("https://example.com/x.png");
   });
 
   it("refuses non-image data: URLs", () => {

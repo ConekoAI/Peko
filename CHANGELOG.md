@@ -14,6 +14,13 @@ All notable changes to Peko.
   page stays open, so what it read a moment ago still points to the
   right button.
 
+### Fixed
+
+- **A web link in Peko Desktop opens in your browser.** Clicking a link in
+  a peko's reply loaded the site in the app's window, in place of the
+  conversation, with no way back. Links now open in your default browser
+  and the window stays where it was.
+
 ## [0.9.0] - 2026-11-30
 
 

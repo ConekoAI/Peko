@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Code, Copy, Image as ImageIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { t as translate } from "../../i18n";
 
@@ -255,7 +256,7 @@ function MarkdownImage({ src, alt }: { src: string; alt?: string }) {
   }
   if (/^https?:/i.test(src)) {
     return (
-      <a href={src} title={src} className="inline-flex items-center gap-1">
+      <a href={src} title={src} className="inline-flex items-center gap-1" {...inBrowser(src)}>
         <ImageIcon className="h-3.5 w-3.5 shrink-0" />
         {alt || src}
       </a>
@@ -280,7 +281,33 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
       </button>
     );
   }
+  if (href && EXTERNAL.test(href)) {
+    return (
+      <a href={href} {...inBrowser(href)}>
+        {children}
+      </a>
+    );
+  }
   return <a href={href}>{children}</a>;
+}
+
+/** Links a browser or the system opens, never the app's own window. */
+const EXTERNAL = /^(https?|mailto|tel):/i;
+
+/**
+ * Props that send a link to the system's default browser: loading a web
+ * page in the app's window would replace the conversation with no way
+ * back (issue #775).
+ */
+function inBrowser(href: string) {
+  return {
+    target: "_blank",
+    rel: "noopener noreferrer",
+    onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+      event.preventDefault();
+      void openUrl(href).catch(() => {});
+    },
+  };
 }
 
 // ─── Code blocks ─────────────────────────────────────────────────
