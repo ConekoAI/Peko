@@ -4,6 +4,12 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **Peko Desktop shows a thumbnail of each image you attach** before you
+  send it, so you can tell two `pasted.png` screenshots apart. Other files,
+  and an image that can't be shown, keep their name and icon.
+
 ### Changed
 
 - **A peko gets through web pages in fewer steps.** After a click, typing

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const api = vi.hoisted(() => ({
   attachmentPreview: vi.fn(),
+  attachmentPendingPreview: vi.fn(),
   attachmentOpen: vi.fn(),
 }));
 vi.mock("../hooks/useRemotePrincipals", () => ({
@@ -52,11 +53,44 @@ describe("attachments", () => {
   });
 
   it("lists files for the next message and removes one", () => {
+    api.attachmentPendingPreview.mockReset().mockRejectedValue(new Error("not an image"));
     const onRemove = vi.fn();
     render(<PendingAttachments paths={["/a/photo.png", "/a/voice.wav"]} onRemove={onRemove} />);
     expect(screen.getByText("photo.png")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove voice.wav" }));
     expect(onRemove).toHaveBeenCalledWith("/a/voice.wav");
+  });
+
+  it("shows a thumbnail of each image about to be sent, still removable", async () => {
+    api.attachmentPendingPreview
+      .mockReset()
+      .mockImplementation(async (path: string) => `data:image/png;base64,${path.includes("one") ? "ONE" : "TWO"}`);
+    const onRemove = vi.fn();
+    render(
+      <PendingAttachments
+        paths={["/tmp/peko-pasted/one/pasted.png", "/tmp/peko-pasted/two/pasted.png", "/a/notes.md"]}
+        onRemove={onRemove}
+      />,
+    );
+    const thumbs = await screen.findAllByRole("img", { name: "pasted.png" });
+    expect(thumbs.map((img) => img.getAttribute("src"))).toEqual([
+      "data:image/png;base64,ONE",
+      "data:image/png;base64,TWO",
+    ]);
+    // Only images are read for a thumbnail; other files keep their chip.
+    expect(api.attachmentPendingPreview).not.toHaveBeenCalledWith("/a/notes.md");
+    expect(screen.getByText("notes.md")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove pasted.png" })[1]);
+    expect(onRemove).toHaveBeenCalledWith("/tmp/peko-pasted/two/pasted.png");
+  });
+
+  it("falls back to the name when an image can't be shown", async () => {
+    api.attachmentPendingPreview.mockReset().mockResolvedValue("data:image/png;base64,BROKEN");
+    render(<PendingAttachments paths={["/a/photo.png"]} onRemove={() => {}} />);
+    fireEvent.error(await screen.findByRole("img", { name: "photo.png" }));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText("photo.png")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove photo.png" })).toBeInTheDocument();
   });
 
   it("shows an image as a thumbnail and opens other files", async () => {

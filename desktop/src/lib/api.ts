@@ -858,6 +858,11 @@ export async function attachmentPreview(path: string): Promise<string> {
   return invoke<string>("attachment_preview", { path });
 }
 
+/** A thumbnail, as a `data:` URL, for an image chosen for the next message. */
+export async function attachmentPendingPreview(path: string): Promise<string> {
+  return invoke<string>("attachment_pending_preview", { path });
+}
+
 /** Open an attached file with the system's default app. */
 export async function attachmentOpen(path: string): Promise<void> {
   await invoke("attachment_open", { path });
