@@ -74,6 +74,7 @@
   "computer": {
     "strip": {
       "using": "{{peko}} está usando este computador",
+      "background": "{{peko}} está trabalhando em segundo plano",
       "paused": "{{peko}} está em pausa: você usou o computador",
       "stop": "Parar",
       "continue": "Deixar continuar",

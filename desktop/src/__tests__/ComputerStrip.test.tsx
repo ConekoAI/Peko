@@ -31,6 +31,19 @@ describe("ComputerStrip", () => {
     expect(stop).toHaveBeenCalledOnce();
   });
 
+  it("says when the peko works in the background", () => {
+    render(
+      <ComputerStrip
+        initial={{ peko: "mochi", action: "typing 3 characters in Numbers", paused: false, background: true }}
+      />,
+    );
+    expect(screen.getByTestId("computer-strip").textContent).toContain("mochi is working in the background");
+    expect(screen.getByTestId("computer-strip").textContent).toContain("typing 3 characters in Numbers");
+    expect(screen.queryByTestId("computer-continue")).toBeNull();
+    fireEvent.click(screen.getByTestId("computer-stop"));
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it("offers Let it continue while paused", () => {
     render(<ComputerStrip initial={{ peko: "mochi", action: null, paused: true }} />);
     expect(screen.getByTestId("computer-strip").textContent).toContain("mochi is paused");

@@ -1,12 +1,74 @@
 //! A computer that exists only in memory, for the desk's tests: windows
 //! that can be moved, resized and put in front, a log of what was posted,
-//! and a way to play the owner touching the mouse.
+//! a way to play the owner touching the mouse, and controls in windows
+//! (ADR-135) that actions change.
 
+use std::any::Any;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
+use super::controls::{
+    Abilities, ControlAction, ControlState, Element, NeedsScreen, Node, Role, Tree,
+};
 use super::{Front, Image, InputEvent, Permissions, Platform, Rect, Screen, Target, WindowInfo};
+
+/// A control of a fake window.
+#[derive(Debug, Clone)]
+pub struct FakeControl {
+    pub id: u64,
+    pub window: u64,
+    pub role: Role,
+    pub label: String,
+    pub value: Option<String>,
+    pub checked: Option<bool>,
+    pub password: bool,
+    pub abilities: Abilities,
+    /// The app takes values put here but keeps the old one (D4).
+    pub ignores_values: bool,
+    /// Pressing it brings its app to the front (D3).
+    pub activates: bool,
+    /// Pressing it adds a line of text to the window.
+    pub shows: Option<String>,
+}
+
+impl FakeControl {
+    pub fn new(id: u64, window: u64, role: Role, label: &str) -> Self {
+        Self {
+            id,
+            window,
+            role,
+            label: label.into(),
+            value: None,
+            checked: None,
+            password: false,
+            abilities: Abilities::default(),
+            ignores_values: false,
+            activates: false,
+            shows: None,
+        }
+    }
+}
+
+/// A fake control's handle.
+#[derive(Debug)]
+pub struct FakeElement(pub u64);
+
+impl Element for FakeElement {
+    fn same(&self, other: &dyn Element) -> bool {
+        other
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|o| o.0 == self.0)
+    }
+    fn key(&self) -> u64 {
+        self.0
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
 
 #[derive(Default)]
 pub struct FakeState {
@@ -23,6 +85,12 @@ pub struct FakeState {
     owner_input: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Called after each post (to play the owner mid-action).
     pub after_post: Option<Arc<dyn Fn(usize) + Send + Sync>>,
+    /// Controls, in window order.
+    pub controls: Vec<FakeControl>,
+    /// Lines of text a window shows, by window.
+    pub texts: HashMap<u64, Vec<String>>,
+    /// Actions done to controls: `(control, action)`.
+    pub acted: Vec<(u64, ControlAction)>,
 }
 
 #[derive(Default)]
@@ -99,6 +167,22 @@ impl FakePlatform {
 
     pub fn posted(&self) -> Vec<InputEvent> {
         self.state().posted.clone()
+    }
+
+    /// Add a control.
+    pub fn add_control(&self, control: FakeControl) {
+        self.state().controls.push(control);
+    }
+
+    pub fn control_mut(&self, id: u64, f: impl FnOnce(&mut FakeControl)) {
+        let mut st = self.state();
+        if let Some(c) = st.controls.iter_mut().find(|c| c.id == id) {
+            f(c);
+        }
+    }
+
+    pub fn acted(&self) -> Vec<(u64, ControlAction)> {
+        self.state().acted.clone()
     }
 
     pub fn window_mut(&self, id: u64, f: impl FnOnce(&mut WindowInfo)) {
@@ -222,5 +306,105 @@ impl Platform for Arc<FakePlatform> {
     fn hold_display_awake(&self) -> Option<Box<dyn Send>> {
         self.state().awake_holds += 1;
         Some(Box::new(AwakeHold(Arc::clone(self))))
+    }
+
+    fn tree(&self, window: &WindowInfo) -> Result<Tree> {
+        let st = self.state();
+        let mut nodes = vec![Node::new(0, Role::Container)];
+        for c in st.controls.iter().filter(|c| c.window == window.id) {
+            nodes.push(Node {
+                label: c.label.clone(),
+                value: c.value.clone(),
+                checked: c.checked,
+                password: c.password,
+                abilities: c.abilities,
+                element: Some(Arc::new(FakeElement(c.id))),
+                ..Node::new(1, c.role)
+            });
+        }
+        for text in st.texts.get(&window.id).into_iter().flatten() {
+            nodes.push(Node {
+                value: Some(text.clone()),
+                ..Node::new(1, Role::Text)
+            });
+        }
+        Ok(Tree {
+            nodes,
+            complete: true,
+            note: None,
+        })
+    }
+
+    fn control_window(&self, element: &dyn Element) -> Option<u64> {
+        let id = element.as_any().downcast_ref::<FakeElement>()?.0;
+        let st = self.state();
+        let control = st.controls.iter().find(|c| c.id == id)?;
+        st.windows
+            .iter()
+            .any(|w| w.id == control.window)
+            .then_some(control.window)
+    }
+
+    fn control_act(&self, element: &dyn Element, action: &ControlAction) -> Result<()> {
+        let id = element
+            .as_any()
+            .downcast_ref::<FakeElement>()
+            .ok_or_else(|| anyhow::anyhow!("not a fake control"))?
+            .0;
+        let (activates, window) = {
+            let mut st = self.state();
+            let control = st
+                .controls
+                .iter_mut()
+                .find(|c| c.id == id)
+                .ok_or_else(|| anyhow::anyhow!("the control is gone"))?;
+            let can = control.abilities;
+            match action {
+                ControlAction::Press if can.press || can.select => {
+                    if let Some(checked) = control.checked.as_mut() {
+                        *checked = !*checked;
+                    }
+                }
+                ControlAction::SetValue(v) | ControlAction::Choose(v) if can.set_value => {
+                    if !control.ignores_values {
+                        control.value = Some(v.clone());
+                    }
+                }
+                ControlAction::Confirm if can.confirm => {}
+                ControlAction::ScrollIntoView if can.scroll => {}
+                _ => {
+                    return Err(
+                        NeedsScreen(format!("{} offers no way to do that", control.label)).into(),
+                    );
+                }
+            }
+            let shows = control.shows.clone();
+            let out = (control.activates, control.window);
+            st.acted.push((id, action.clone()));
+            if let (ControlAction::Press, Some(line)) = (action, shows) {
+                st.texts.entry(out.1).or_default().push(line);
+            }
+            out
+        };
+        if activates && matches!(action, ControlAction::Press) {
+            self.bring_front(window);
+        }
+        Ok(())
+    }
+
+    fn control_state(&self, element: &dyn Element) -> Result<Option<ControlState>> {
+        let Some(id) = element.as_any().downcast_ref::<FakeElement>().map(|e| e.0) else {
+            return Ok(None);
+        };
+        Ok(self
+            .state()
+            .controls
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| ControlState {
+                value: c.value.clone(),
+                checked: c.checked,
+                selected: false,
+            }))
     }
 }

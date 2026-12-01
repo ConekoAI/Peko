@@ -72,6 +72,7 @@
   "computer": {
     "strip": {
       "using": "{{peko}} 正在使用這台電腦",
+      "background": "{{peko}} 正在背景工作",
       "paused": "{{peko}} 已暫停：你使用了電腦",
       "stop": "停止",
       "continue": "讓它繼續",

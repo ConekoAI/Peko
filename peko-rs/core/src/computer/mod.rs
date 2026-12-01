@@ -15,7 +15,14 @@
 //!   prompt stops everything.
 //! - **Keep awake** (D2): the display stays on while a run uses the
 //!   computer, and for a minute after.
+//!
+//! ADR-135 adds a second way in: a window read as a list of its controls
+//! ([`controls`]), and actions on a control by its number that never take
+//! the screen. They are checked against their window instead of the focus
+//! guard, the owner's input does not pause them, and one run at a time
+//! works in a window. Every action says what took effect.
 
+pub mod controls;
 pub mod keys;
 pub mod picture;
 
@@ -41,6 +48,9 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+pub use controls::{
+    ControlAction, ControlState, Effect, Element, NeedsScreen, Node, Role, Route, ScreenUse, Tree,
+};
 pub use keys::{Chord, Key, Mods};
 pub use picture::Image;
 
@@ -87,6 +97,10 @@ const DRAG_STEPS: u32 = 12;
 /// How long after input the window is read again for the result, so its
 /// title shows what the input did.
 const SETTLE: Duration = Duration::from_millis(150);
+
+/// How long an action on a control waits for its effect to read back
+/// (ADR-135 D4).
+pub const READ_BACK: Duration = Duration::from_secs(1);
 
 /// Frames of runs that have done nothing for this long are dropped.
 const FRAMES_IDLE: Duration = Duration::from_mins(30);
@@ -258,6 +272,33 @@ pub trait Platform: Send + Sync {
     fn watch_input(&self, owner_input: Arc<dyn Fn() + Send + Sync>) -> Result<()>;
     /// Keep the display awake until the returned value is dropped.
     fn hold_display_awake(&self) -> Option<Box<dyn Send>>;
+
+    /// The window's accessibility tree, depth first, within
+    /// [`controls::MAX_NODES`], [`controls::MAX_DEPTH`] and
+    /// [`controls::READ_BUDGET`] (ADR-135 D1).
+    fn tree(&self, _window: &WindowInfo) -> Result<Tree> {
+        Err(anyhow!(
+            "reading a window's controls is not available on this system"
+        ))
+    }
+
+    /// The window a control belongs to now: the id of its top-level
+    /// window, if it is still there (ADR-135 D3).
+    fn control_window(&self, _element: &dyn Element) -> Option<u64> {
+        None
+    }
+
+    /// Do `action` to a control without taking the screen. A control that
+    /// offers no such action fails with [`NeedsScreen`] (ADR-135 D2).
+    fn control_act(&self, _element: &dyn Element, _action: &ControlAction) -> Result<()> {
+        Err(NeedsScreen("controls cannot be used on this system".into()).into())
+    }
+
+    /// What a control holds now (`None`: it is gone), read back after an
+    /// action (ADR-135 D4).
+    fn control_state(&self, _element: &dyn Element) -> Result<Option<ControlState>> {
+        Ok(None)
+    }
 }
 
 /// This system's platform.
@@ -304,6 +345,11 @@ pub enum Refusal {
     Stale(String),
     /// A locked screen, a system prompt, an unreachable window.
     Blocked(String),
+    /// Another run is working in that window (ADR-135 D3).
+    WindowBusy(String),
+    /// The control offers no action that leaves the screen alone; the
+    /// peko may act at a point instead (ADR-135 D2).
+    NeedsScreen(String),
 }
 
 impl Refusal {
@@ -316,6 +362,8 @@ impl Refusal {
             Self::Focus(_) => "not_in_front",
             Self::Stale(_) => "stale",
             Self::Blocked(_) => "blocked",
+            Self::WindowBusy(_) => "busy",
+            Self::NeedsScreen(_) => "needs_screen",
         }
     }
 
@@ -329,7 +377,13 @@ impl Refusal {
                 "{who} is using the screen; nothing was sent. Try again later or end your turn."
             ),
             Self::Stopped => "Your owner stopped your use of the computer. End your turn.".into(),
-            Self::Focus(why) | Self::Stale(why) | Self::Blocked(why) => why.clone(),
+            Self::WindowBusy(who) => format!(
+                "{who} is working in that window; nothing was sent. Try again later or end your \
+                 turn."
+            ),
+            Self::Focus(why) | Self::Stale(why) | Self::Blocked(why) | Self::NeedsScreen(why) => {
+                why.clone()
+            }
         }
     }
 
@@ -545,6 +599,59 @@ pub fn chord_name(chord: &Chord) -> String {
 pub struct Acted {
     pub window: Option<WindowInfo>,
     pub done: String,
+    /// Whether what it did was read back (ADR-135 D4).
+    pub effect: Effect,
+    pub route: Route,
+    pub screen: ScreenUse,
+    /// The window's controls afterwards, for an action on a control.
+    pub reading: Option<Reading>,
+}
+
+/// A window read as its controls (ADR-135 D1).
+#[derive(Debug, Clone)]
+pub struct Reading {
+    pub window: WindowInfo,
+    pub text: String,
+    /// False when the read stopped at a bound: more may be there.
+    pub complete: bool,
+    /// What the system says about this read (an app that has not built
+    /// its list of controls yet).
+    pub note: Option<String>,
+}
+
+/// What is done to a control, as the peko asks it (ADR-135 D2).
+#[derive(Debug, Clone)]
+pub enum ControlVerb {
+    Click,
+    Type {
+        text: String,
+        /// The secret's name, when `text` is a secret's value.
+        secret: Option<String>,
+        submit: bool,
+    },
+    Scroll,
+}
+
+/// An action on control `reference` of `window`.
+#[derive(Debug, Clone)]
+pub struct ControlInput {
+    pub window: u64,
+    pub reference: u64,
+    pub verb: ControlVerb,
+}
+
+/// Most actions one batch of controls takes.
+pub const MAX_STEPS: usize = 20;
+
+/// What a batch of actions on one window's controls did.
+#[derive(Debug, Clone)]
+pub struct Batch {
+    /// Each step done, in order.
+    pub steps: Vec<Acted>,
+    /// Why it stopped before the end, if it did.
+    pub stopped: Option<String>,
+    /// The window's controls after the last step done.
+    pub reading: Option<Reading>,
 }
 
 // ─── The desk ──────────────────────────────────────────────────────────
@@ -573,6 +680,8 @@ struct Activity {
     summary: String,
     at: DateTime<Utc>,
     when: Instant,
+    /// Working in a window without the screen (ADR-135 D3).
+    background: bool,
 }
 
 /// A run the owner stopped.
@@ -597,6 +706,10 @@ struct DeskState {
     stopped: HashMap<String, Instant>,
     frames: HashMap<String, RunFrames>,
     next_frame: u64,
+    /// Controls each run numbered, per window (ADR-135 D1).
+    controls: HashMap<String, controls::RunControls>,
+    /// Who works in each window by its controls (ADR-135 D3).
+    window_hands: HashMap<u64, Hand>,
     activity: Option<Activity>,
     awake: Option<Box<dyn Send>>,
     last_action: Option<Instant>,
@@ -869,7 +982,26 @@ impl ComputerDesk {
             summary,
             at: Utc::now(),
             when: Instant::now(),
+            background: false,
         });
+    }
+
+    /// What a run does in a window without the screen. It does not hide
+    /// that another run is using the screen.
+    fn note_background(&self, caller: &Caller, summary: String) {
+        let mut st = self.state();
+        let screen_in_use = st.activity.as_ref().is_some_and(|a| {
+            !a.background && a.caller.run_id != caller.run_id && a.when.elapsed() < IN_USE
+        });
+        if !screen_in_use {
+            st.activity = Some(Activity {
+                caller: caller.clone(),
+                summary,
+                at: Utc::now(),
+                when: Instant::now(),
+                background: true,
+            });
+        }
     }
 
     fn start_watch(&self) {
@@ -989,6 +1121,8 @@ impl ComputerDesk {
             st.activity = None;
         }
         st.frames.remove(run_id);
+        st.controls.remove(run_id);
+        st.window_hands.retain(|_, h| h.caller.run_id != run_id);
     }
 
     /// **Stop**: the run using the screen (or paused) is refused from now
@@ -997,7 +1131,18 @@ impl ComputerDesk {
         let stopped = {
             let mut st = self.state();
             let paused = st.paused.take();
-            let hand = st.hand.take();
+            // A run working in the background holds no screen hand: the
+            // strip's Stop reaches it through what it is doing.
+            let hand = st.hand.take().or_else(|| {
+                st.activity
+                    .as_ref()
+                    .filter(|a| a.when.elapsed() < IN_USE)
+                    .map(|a| Hand {
+                        caller: a.caller.clone(),
+                        last_used: a.when,
+                        last_input: None,
+                    })
+            });
             let who = match (paused, hand) {
                 (Some(p), _) => Stopped {
                     principal_id: p.principal_id,
@@ -1014,6 +1159,8 @@ impl ComputerDesk {
                 (None, None) => return None,
             };
             st.stopped.insert(who.run_id.clone(), Instant::now());
+            let run_id = who.run_id.clone();
+            st.window_hands.retain(|_, h| h.caller.run_id != run_id);
             st.activity = None;
             who
         };
@@ -1083,6 +1230,10 @@ impl ComputerDesk {
         st.frames
             .retain(|_, f| f.touched.is_some_and(|t| t.elapsed() < FRAMES_IDLE));
         st.stopped.retain(|_, at| at.elapsed() < STOPPED_FOR);
+        st.controls
+            .retain(|_, c| c.touched.is_some_and(|t| t.elapsed() < FRAMES_IDLE));
+        st.window_hands
+            .retain(|_, h| h.last_input.is_some_and(|t| t.elapsed() < HAND_IDLE));
     }
 
     /// Whether the display is being kept awake (tests).
@@ -1132,20 +1283,22 @@ impl ComputerDesk {
 
     /// The displays.
     pub fn screens(&self, caller: &Caller) -> Result<Outcome<Vec<Screen>>> {
-        if let Err(r) = self.claim(caller, false) {
+        // Listing shows nothing of the screen: it takes no screen hand, so
+        // the owner's input pauses nothing (ADR-135 D3).
+        if let Err(r) = self.claim_control(caller, 0, false) {
             return Ok(Outcome::Refused(r));
         }
-        self.note(caller, "looking at the screens".into());
+        self.note_background(caller, "looking at the screens".into());
         Ok(Outcome::Done(self.platform.screens()?))
     }
 
     /// Windows on screen, front to back; `app` filters by name or process
     /// id. The indicator strip is left out.
     pub fn windows(&self, caller: &Caller, app: Option<&str>) -> Result<Outcome<Vec<WindowInfo>>> {
-        if let Err(r) = self.claim(caller, false) {
+        if let Err(r) = self.claim_control(caller, 0, false) {
             return Ok(Outcome::Refused(r));
         }
-        self.note(caller, "listing windows".into());
+        self.note_background(caller, "listing windows".into());
         let wanted = app.map(str::trim).filter(|a| !a.is_empty());
         let pid = wanted.and_then(|a| a.parse::<u32>().ok());
         let list = self
@@ -1442,6 +1595,10 @@ impl ComputerDesk {
             return Ok(Outcome::Done(Acted {
                 window: None,
                 done: format!("moved the pointer to ({x}, {y}) in frame {frame}"),
+                effect: Effect::Sent,
+                route: Route::Point,
+                screen: ScreenUse::Foreground,
+                reading: None,
             }));
         }
         let window_id = input.window().unwrap_or_default();
@@ -1658,7 +1815,21 @@ impl ComputerDesk {
             title: self.scrub(&caller.principal_id, &w.title),
             ..w
         });
-        Ok(Outcome::Done(Acted { window, done }))
+        // Input at a point or by keys reaches the app; nothing reads back
+        // what it did (ADR-135 D4). `focus` is checked by the guard.
+        let (effect, route) = match input {
+            Input::Focus { .. } => (Effect::Confirmed, Route::Window),
+            Input::Type { .. } | Input::Key { .. } => (Effect::Sent, Route::Keys),
+            _ => (Effect::Sent, Route::Point),
+        };
+        Ok(Outcome::Done(Acted {
+            window,
+            done,
+            effect,
+            route,
+            screen: ScreenUse::Foreground,
+            reading: None,
+        }))
     }
 
     /// Input at a point no screen shows would land somewhere else: the
@@ -1701,6 +1872,461 @@ impl ComputerDesk {
         Ok(None)
     }
 
+    // ─── Controls (ADR-135) ────────────────────────────────────────
+
+    /// Work in `window` by its controls for `caller` (or only read it,
+    /// when not `input`). Never takes the screen hand, so the owner's input
+    /// pauses none of it; one run at a time acts in a window (D3).
+    fn claim_control(&self, caller: &Caller, window: u64, input: bool) -> Result<(), Refusal> {
+        let mut st = self.state();
+        if st.stopped.contains_key(&caller.run_id) {
+            return Err(Refusal::Stopped);
+        }
+        let now = Instant::now();
+        if input {
+            if let Some(h) = st.window_hands.get(&window) {
+                if h.caller.run_id != caller.run_id
+                    && h.last_input.is_some_and(|t| t.elapsed() < HAND_IDLE)
+                {
+                    return Err(Refusal::WindowBusy(
+                        if h.caller.principal_id == caller.principal_id {
+                            "another of your runs".to_string()
+                        } else {
+                            h.caller.peko.clone()
+                        },
+                    ));
+                }
+            }
+        }
+        st.last_action = Some(now);
+        if st.awake.is_none() {
+            st.awake = self.platform.hold_display_awake();
+        }
+        Ok(())
+    }
+
+    /// `caller` holds `window` from the first action actually sent, not
+    /// from a call refused before it sends any (as the screen hand).
+    fn hold_window(&self, caller: &Caller, window: u64) {
+        let now = Instant::now();
+        self.state().window_hands.insert(
+            window,
+            Hand {
+                caller: caller.clone(),
+                last_used: now,
+                last_input: Some(now),
+            },
+        );
+    }
+
+    /// Read `window` and write it out, numbering its controls for `run`.
+    fn render_window(&self, run: &str, window: &WindowInfo) -> Result<(Tree, controls::Rendered)> {
+        let tree = self.platform.tree(window)?;
+        let mut st = self.state();
+        let run_controls = st.controls.entry(run.to_string()).or_default();
+        run_controls.touched = Some(Instant::now());
+        let numbered = run_controls.windows.entry(window.id).or_default();
+        let rendered = controls::render(&tree, numbered);
+        numbered.remember(&rendered.shown);
+        Ok((tree, rendered))
+    }
+
+    /// The window's own refusals: a locked screen, a window gone or out of
+    /// reach.
+    fn control_window(&self, window_id: u64) -> Result<Outcome<WindowInfo>> {
+        if let Some(why) = self.platform.obstruction() {
+            return Ok(Refusal::Blocked(why).into());
+        }
+        let Some(window) = self.window(window_id)? else {
+            return Ok(Refusal::Stale(format!(
+                "window {window_id} is gone; list the windows again. Nothing was sent."
+            ))
+            .into());
+        };
+        if let Some(why) = self.platform.unreachable(&window) {
+            return Ok(Refusal::Blocked(why).into());
+        }
+        Ok(Outcome::Done(window))
+    }
+
+    /// `read`: the window as a list of its controls (D1). Takes no
+    /// screen and needs no picture.
+    pub fn read(&self, caller: &Caller, window_id: u64) -> Result<Outcome<Reading>> {
+        if let Err(r) = self.claim_control(caller, window_id, false) {
+            return Ok(r.into());
+        }
+        let window = match self.control_window(window_id)? {
+            Outcome::Done(w) => w,
+            Outcome::Refused(r) => return Ok(r.into()),
+        };
+        let (tree, rendered) = match self.render_window(&caller.run_id, &window) {
+            Ok(r) => r,
+            Err(e) => match e.downcast::<NeedsScreen>() {
+                Ok(ns) => return Ok(Refusal::NeedsScreen(ns.0).into()),
+                Err(e) => return Err(e),
+            },
+        };
+        self.note_background(caller, format!("reading {}", window.app));
+        Ok(Outcome::Done(
+            self.reading(caller, window, &tree, &rendered),
+        ))
+    }
+
+    fn reading(
+        &self,
+        caller: &Caller,
+        window: WindowInfo,
+        tree: &Tree,
+        rendered: &controls::Rendered,
+    ) -> Reading {
+        Reading {
+            text: self.scrub(&caller.principal_id, &rendered.text),
+            complete: tree.complete,
+            note: tree.note.clone(),
+            window: WindowInfo {
+                title: self.scrub(&caller.principal_id, &window.title),
+                ..window
+            },
+        }
+    }
+
+    /// An action on a control by its number (D2): checked against its
+    /// window, sent without the screen, read back (D4), and the window
+    /// read again for the result.
+    pub fn act_control(&self, caller: &Caller, input: &ControlInput) -> Result<Outcome<Acted>> {
+        if let Err(r) = self.claim_control(caller, input.window, true) {
+            return Ok(r.into());
+        }
+        let run = caller.run_id.as_str();
+        let n = input.reference;
+        let window = match self.control_window(input.window)? {
+            Outcome::Done(w) => w,
+            Outcome::Refused(r) => return Ok(r.into()),
+        };
+        let found = {
+            let st = self.state();
+            st.controls
+                .get(run)
+                .and_then(|c| c.windows.get(&window.id))
+                .and_then(|w| w.get(n).zip(w.last_seen(n)))
+        };
+        let Some((element, node)) = found else {
+            return Ok(Refusal::Stale(format!(
+                "there is no control [{n}] of window {} in this run; `read` the window first. \
+                 Nothing was sent.",
+                window.id
+            ))
+            .into());
+        };
+        // The control is still in the window it was read in (D3).
+        if self.platform.control_window(element.as_ref()) != Some(window.id) {
+            return Ok(Refusal::Stale(format!(
+                "control [{n}] is no longer in window {} (it closed, or moved to another \
+                 window); `read` the window again. Nothing was sent.",
+                window.id
+            ))
+            .into());
+        }
+        let (action, submit, secret) = match &input.verb {
+            ControlVerb::Click => (ControlAction::Press, false, None),
+            ControlVerb::Type {
+                text,
+                secret,
+                submit,
+            } => (
+                if node.role == Role::List {
+                    ControlAction::Choose(text.clone())
+                } else {
+                    ControlAction::SetValue(text.clone())
+                },
+                *submit,
+                secret.clone(),
+            ),
+            ControlVerb::Scroll => (ControlAction::ScrollIntoView, false, None),
+        };
+        if submit && !node.abilities.confirm {
+            return Ok(Refusal::NeedsScreen(format!(
+                "[{n}] has no submit of its own; click the form's button by its number instead. \
+                 Nothing was sent."
+            ))
+            .into());
+        }
+        let summary = match (&input.verb, &secret) {
+            (ControlVerb::Click, _) => format!("clicking in {}", window.app),
+            (ControlVerb::Type { .. }, Some(name)) => {
+                format!("typing the secret {name} in {}", window.app)
+            }
+            (ControlVerb::Type { text, .. }, None) => format!(
+                "typing {} characters in {}",
+                text.chars().count(),
+                window.app
+            ),
+            (ControlVerb::Scroll, _) => format!("scrolling in {}", window.app),
+        };
+        self.note_background(caller, summary);
+
+        let front_before = self.platform.front().ok();
+        let before = if action == ControlAction::Press {
+            self.render_window(run, &window).ok().map(|(_, r)| r.text)
+        } else {
+            None
+        };
+        self.hold_window(caller, window.id);
+        if let Err(e) = self.platform.control_act(element.as_ref(), &action) {
+            // Nothing reached the app: the window is not held for it.
+            self.state().window_hands.remove(&window.id);
+            return match e.downcast::<NeedsScreen>() {
+                Ok(ns) => Ok(Refusal::NeedsScreen(format!(
+                    "{}; nothing was sent. Take a screenshot and act at a point instead.",
+                    ns.0
+                ))
+                .into()),
+                Err(e) => Err(e),
+            };
+        }
+        if let Some(name) = &secret {
+            if let ControlAction::SetValue(value) = &action {
+                self.remember_typed(&caller.principal_id, name, value);
+            }
+        }
+
+        // What took effect (D4), and the window as the action left it.
+        let (effect, after) = match &action {
+            ControlAction::SetValue(wanted) | ControlAction::Choose(wanted) => {
+                let effect = if node.password || node.web {
+                    Effect::Sent
+                } else {
+                    self.value_effect(element.as_ref(), wanted)
+                };
+                (effect, None)
+            }
+            ControlAction::Press => self.press_effect(run, &window, before.as_deref()),
+            ControlAction::Confirm | ControlAction::ScrollIntoView => (Effect::Sent, None),
+        };
+        if submit {
+            if let Err(e) = self
+                .platform
+                .control_act(element.as_ref(), &ControlAction::Confirm)
+            {
+                return match e.downcast::<NeedsScreen>() {
+                    Ok(ns) => Ok(Refusal::NeedsScreen(format!(
+                        "the text was put in [{n}], but submitting it needs the screen ({}); \
+                         click the form's button by its number instead",
+                        ns.0
+                    ))
+                    .into()),
+                    Err(e) => Err(e),
+                };
+            }
+            std::thread::sleep(SETTLE);
+        }
+        let screen = self.screen_after(caller, &window, front_before.as_ref());
+        let reading = match after {
+            Some((w, t, r)) if !submit => Some(self.reading(caller, w, &t, &r)),
+            _ => self
+                .window(window.id)?
+                .and_then(|w| self.render_window(run, &w).ok().map(|(t, r)| (w, t, r)))
+                .map(|(w, t, r)| self.reading(caller, w, &t, &r)),
+        };
+        // The control by its kind and label, never its value: this is what
+        // the ledger keeps of it (D6).
+        let named = match controls::cut(&node.label, 60) {
+            label if label.is_empty() => format!("[{n}] {}", node.role.word()),
+            label => format!("[{n}] {} \"{label}\"", node.role.word()),
+        };
+        let named = self.scrub(&caller.principal_id, &named);
+        let what = match (&input.verb, &secret) {
+            (ControlVerb::Click, _) => format!("clicked {named}"),
+            (ControlVerb::Type { .. }, Some(name)) => {
+                format!("typed the secret {name} into {named}")
+            }
+            (ControlVerb::Type { text, .. }, None) if node.role == Role::List => {
+                format!("chose \"{}\" in {named}", text.trim())
+            }
+            (ControlVerb::Type { text, .. }, None) => {
+                format!("put {} characters into {named}", text.chars().count())
+            }
+            (ControlVerb::Scroll, _) => format!("scrolled {named} into view"),
+        };
+        let done = match (effect, reading.is_some()) {
+            (Effect::Confirmed, true) => format!("{what}; read back, it took effect"),
+            (Effect::Confirmed, false) => format!("{what}; window {} closed", window.id),
+            (Effect::Sent, _) => format!("{what}; sent, but it could not be read back"),
+            (Effect::Unchanged, _) => {
+                format!("{what}, but nothing in the window changed: look before you try again")
+            }
+        };
+        let done = if submit {
+            format!("{done}; then submitted")
+        } else {
+            done
+        };
+        Ok(Outcome::Done(Acted {
+            window: reading.as_ref().map(|r| r.window.clone()),
+            done,
+            effect,
+            route: Route::Control,
+            screen,
+            reading,
+        }))
+    }
+
+    /// Several actions on one window's controls, in order, in one call:
+    /// each checked and read back as on its own, stopping at the first that
+    /// is refused or fails. A first step refused is returned as the refusal
+    /// (nothing was done).
+    pub fn act_controls(
+        &self,
+        caller: &Caller,
+        window: u64,
+        steps: &[(u64, ControlVerb)],
+    ) -> Result<Outcome<Batch>> {
+        let mut done: Vec<Acted> = Vec::new();
+        let mut stopped = None;
+        for (i, (reference, verb)) in steps.iter().enumerate() {
+            let input = ControlInput {
+                window,
+                reference: *reference,
+                verb: verb.clone(),
+            };
+            let why = match self.act_control(caller, &input) {
+                Ok(Outcome::Done(acted)) => {
+                    done.push(acted);
+                    continue;
+                }
+                Ok(Outcome::Refused(r)) if i == 0 => return Ok(Outcome::Refused(r)),
+                Err(e) if i == 0 => return Err(e),
+                Ok(Outcome::Refused(r)) => r.message(),
+                Err(e) => format!("{e:#}"),
+            };
+            stopped = Some(format!(
+                "step {} ([{reference}]) did not run: {why}. The {i} steps before it were done.",
+                i + 1
+            ));
+            break;
+        }
+        let reading = match done.iter().rev().find_map(|a| a.reading.clone()) {
+            Some(r) => Some(r),
+            None => self
+                .window(window)?
+                .and_then(|w| {
+                    self.render_window(&caller.run_id, &w)
+                        .ok()
+                        .map(|(t, r)| (w, t, r))
+                })
+                .map(|(w, t, r)| self.reading(caller, w, &t, &r)),
+        };
+        Ok(Outcome::Done(Batch {
+            steps: done,
+            stopped,
+            reading,
+        }))
+    }
+
+    /// Whether a value put in a control reads back (D4): polled for up to
+    /// [`READ_BACK`], since apps publish changes a moment later.
+    fn value_effect(&self, element: &dyn Element, wanted: &str) -> Effect {
+        let deadline = Instant::now() + READ_BACK;
+        loop {
+            match self.platform.control_state(element) {
+                Ok(Some(state)) => {
+                    if state
+                        .value
+                        .as_deref()
+                        .is_some_and(|v| controls::same_text(v, wanted))
+                    {
+                        return Effect::Confirmed;
+                    }
+                }
+                Ok(None) => return Effect::Sent,
+                Err(e) => {
+                    tracing::debug!("computer: reading a control back: {e:#}");
+                    return Effect::Sent;
+                }
+            }
+            if Instant::now() >= deadline {
+                return Effect::Unchanged;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Whether a press changed the window (D4): a control gone or added, a
+    /// value or state changed, the window closed. Read again for up to
+    /// [`READ_BACK`]; the last read is the result's.
+    fn press_effect(
+        &self,
+        run: &str,
+        window: &WindowInfo,
+        before: Option<&str>,
+    ) -> (Effect, Option<(WindowInfo, Tree, controls::Rendered)>) {
+        let started = Instant::now();
+        let mut last = None;
+        for wait in [
+            SETTLE,
+            Duration::from_millis(350),
+            Duration::from_millis(500),
+        ] {
+            std::thread::sleep(wait);
+            let now = match self.window(window.id) {
+                Ok(Some(w)) => w,
+                // The press closed the window: that is its effect.
+                Ok(None) => return (Effect::Confirmed, None),
+                Err(_) => break,
+            };
+            let Ok((tree, rendered)) = self.render_window(run, &now) else {
+                break;
+            };
+            let changed = before.is_some_and(|b| b != rendered.text) || now.title != window.title;
+            last = Some((now, tree, rendered));
+            if changed {
+                return (Effect::Confirmed, last);
+            }
+            if started.elapsed() >= READ_BACK {
+                break;
+            }
+        }
+        match (before, last) {
+            (Some(_), Some(last)) => (Effect::Unchanged, Some(last)),
+            (_, last) => (Effect::Sent, last),
+        }
+    }
+
+    /// Whether the action took the screen after all: the window's app came
+    /// to the front in answer (D3). It is said, audited, and counts as the
+    /// screen from then on.
+    fn screen_after(
+        &self,
+        caller: &Caller,
+        window: &WindowInfo,
+        before: Option<&Front>,
+    ) -> ScreenUse {
+        let Ok(after) = self.platform.front() else {
+            return ScreenUse::Background;
+        };
+        let was_front = before.is_some_and(|b| b.pid == window.pid);
+        if after.pid != window.pid || was_front {
+            return ScreenUse::Background;
+        }
+        self.start_watch();
+        {
+            let mut st = self.state();
+            let now = Instant::now();
+            st.hand = Some(Hand {
+                caller: caller.clone(),
+                last_used: now,
+                last_input: Some(now),
+            });
+        }
+        self.note(caller, format!("working in {}", window.app));
+        self.audit(
+            "computer.took_screen",
+            &caller.principal_id,
+            json!({"app": window.app, "pid": window.pid, "session_id": caller.session_id}),
+        );
+        ScreenUse::Foreground
+    }
+
     // ─── What Peko Desktop and the CLI ask ─────────────────────────
 
     /// `computer_state`: who uses the screen, doing what, and whether the
@@ -1720,6 +2346,7 @@ impl ComputerDesk {
                     "session_id": a.caller.session_id,
                     "action": a.summary,
                     "at": a.at.to_rfc3339(),
+                    "background": a.background,
                 })
             });
         json!({

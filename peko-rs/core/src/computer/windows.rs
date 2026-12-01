@@ -19,6 +19,7 @@
 //! - Locked / secure desktop: `OpenInputDesktop` fails or names another
 //!   desktop than `Default`.
 //! - A service (session 0) has no desktop: the tool is unavailable there.
+//! - A window's controls (ADR-135): [`uia`].
 
 // FFI out-parameters are passed as `&mut`, which the bindings take.
 #![allow(
@@ -27,6 +28,8 @@
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap
 )]
+
+mod uia;
 
 use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
@@ -1012,6 +1015,26 @@ impl Platform for WindowsPlatform {
             })
             .ok()?;
         Some(Box::new(AwakeHold(release)))
+    }
+
+    fn tree(&self, window: &WindowInfo) -> Result<super::Tree> {
+        Self::uia_tree(window)
+    }
+
+    fn control_window(&self, element: &dyn super::Element) -> Option<u64> {
+        Self::uia_control_window(element)
+    }
+
+    fn control_act(
+        &self,
+        element: &dyn super::Element,
+        action: &super::ControlAction,
+    ) -> Result<()> {
+        Self::uia_act(element, action)
+    }
+
+    fn control_state(&self, element: &dyn super::Element) -> Result<Option<super::ControlState>> {
+        Self::uia_control_state(element)
     }
 }
 
