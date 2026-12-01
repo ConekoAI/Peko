@@ -279,17 +279,18 @@ impl PendingSignIn {
                         let Some(target) = read_request_target(&mut socket).await else { continue };
                         match self.sign_in.callback(&target) {
                             Ok(code) => {
-                                reply(&mut socket, 200, "Signed in to ChatGPT. You can close this tab and go back to Peko.").await;
+                                reply(&mut socket, 200, &Page::SignedIn).await;
                                 break Ok(code);
                             }
                             Err(e) => {
                                 // Not this sign-in's reply (a favicon, a stale tab): keep waiting,
                                 // unless OpenAI reported a failure for this one.
                                 let ours = target.contains(&format!("state={}", self.sign_in.state()));
-                                reply(&mut socket, if ours { 400 } else { 404 }, &format!("{e}")).await;
                                 if ours {
+                                    reply(&mut socket, 400, &Page::Failed(e.to_string())).await;
                                     break Err(e);
                                 }
+                                reply(&mut socket, 404, &Page::Elsewhere).await;
                             }
                         }
                     }
@@ -329,14 +330,132 @@ async fn read_request_target(socket: &mut tokio::net::TcpStream) -> Option<Strin
     parts.next().map(str::to_string)
 }
 
-async fn reply(socket: &mut tokio::net::TcpStream, status: u16, text: &str) {
-    let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Peko</title><p style=\"font:16px system-ui;margin:3em\">{}</p>",
-        text.replace('&', "&amp;").replace('<', "&lt;")
-    );
+/// What the browser shows when it comes back to the loopback port.
+enum Page {
+    /// The reply carried a code: the sign-in goes on in Peko.
+    SignedIn,
+    /// OpenAI reported a failure for this sign-in.
+    Failed(String),
+    /// Not this sign-in's reply (a stale tab, a favicon).
+    Elsewhere,
+}
+
+impl Page {
+    fn html(&self) -> String {
+        let (title, tone, heading, text, next) = match self {
+            Page::SignedIn => (
+                "Signed in to ChatGPT",
+                "ok",
+                "You're signed in",
+                "Peko is connecting your ChatGPT plan.".to_string(),
+                "You can close this tab and go back to Peko.",
+            ),
+            Page::Failed(why) => (
+                "ChatGPT sign-in failed",
+                "danger",
+                "Sign-in didn't work",
+                sentence(why),
+                "Go back to Peko and try again.",
+            ),
+            Page::Elsewhere => (
+                "Peko",
+                "muted",
+                "Nothing to see here",
+                "This address isn't waiting for a sign-in.".to_string(),
+                "If you were signing in, start again from Peko.",
+            ),
+        };
+        let badge = match tone {
+            "ok" => r#"<path d="M7 12.5l3.2 3.2L17 9"/>"#,
+            "danger" => r#"<path d="M12 7.5v5.5M12 16.5v.01"/>"#,
+            _ => r#"<path d="M8 12h8"/>"#,
+        };
+        format!(
+            r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{title} · Peko</title>
+<style>
+:root {{ --bg:#fafafa; --card:#fff; --line:#e4e4e4; --fg:#0a0a0a; --muted:#5f5f5f; --subtle:#8a8a8a;
+  --ok:#17845e; --danger:#c8344f;
+  --leaf-back:#b7dd6b; --leaf-front:#008880; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --bg:#17181b; --card:#1d1e22; --line:#2e2f35; --fg:#f5f5f5;
+  --muted:#a3a3a3; --subtle:#868686; --ok:#34d399; --danger:#fb7185;
+  --leaf-back:#4eb8af; --leaf-front:#fff; }} }}
+* {{ box-sizing:border-box; }}
+html, body {{ height:100%; margin:0; }}
+body {{ display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; padding:24px;
+  background:var(--bg); color:var(--fg);
+  font:15px/1.55 "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing:antialiased; }}
+main {{ width:100%; max-width:400px; padding:40px 32px 32px; text-align:center; background:var(--card);
+  border:1px solid var(--line); border-radius:16px; box-shadow:0 16px 40px -24px rgb(0 0 0/.35);
+  animation:rise .4s cubic-bezier(.22,1,.36,1) both; }}
+.mark {{ position:relative; width:64px; height:64px; margin:0 auto 20px; }}
+.mark > svg {{ width:64px; height:64px; }}
+.badge {{ position:absolute; right:-8px; bottom:-6px; width:28px; height:28px; border-radius:50%;
+  display:grid; place-items:center; border:3px solid var(--card); }}
+.badge svg {{ width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round; }}
+.ok {{ background:var(--ok); color:var(--card); }}
+.danger {{ background:var(--danger); color:var(--card); }}
+.muted {{ background:var(--subtle); color:var(--card); }}
+h1 {{ margin:0 0 8px; font-size:20px; line-height:1.3; font-weight:600; letter-spacing:-.01em; }}
+p {{ margin:0; color:var(--muted); }}
+.next {{ margin-top:20px; padding-top:16px; border-top:1px solid var(--line); font-size:13px; color:var(--subtle); }}
+footer {{ font-size:12px; color:var(--subtle); letter-spacing:.02em; }}
+@keyframes rise {{ from {{ opacity:0; transform:translateY(8px); }} to {{ opacity:1; transform:none; }} }}
+@media (prefers-reduced-motion: reduce) {{ main {{ animation:none; }} }}
+</style>
+</head>
+<body>
+<main>
+  <div class="mark">
+    <svg viewBox="14.67 17.29 65.02 72.56" aria-hidden="true">
+      <path fill="var(--leaf-back)" stroke="var(--leaf-back)" stroke-width="3" stroke-linejoin="round" transform="translate(50 88) rotate(-110)" d="M0 0 Q22.2 46 74 0 Q22.2 -46 0 0 Z"/>
+      <path fill="var(--leaf-front)" stroke="var(--leaf-front)" stroke-width="3" stroke-linejoin="round" transform="translate(50 88) rotate(-58)" d="M0 0 Q15 32 50 0 Q15 -32 0 0 Z"/>
+    </svg>
+    <span class="badge {tone}"><svg viewBox="0 0 24 24" aria-hidden="true">{badge}</svg></span>
+  </div>
+  <h1>{heading}</h1>
+  <p>{text}</p>
+  <p class="next">{next}</p>
+</main>
+<footer>Peko · ChatGPT plan</footer>
+</body>
+</html>"#,
+            text = escape(&text),
+        )
+    }
+}
+
+/// `why` as a sentence: capitalized, with a full stop.
+fn sentence(why: &str) -> String {
+    let why = why.trim().trim_end_matches('.');
+    let mut chars = why.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
+        None => "The sign-in didn't finish.".to_string(),
+    }
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+async fn reply(socket: &mut tokio::net::TcpStream, status: u16, page: &Page) {
+    let body = page.html();
+    let reason = match status {
+        200 => "OK",
+        404 => "Not Found",
+        _ => "Bad Request",
+    };
     let response = format!(
-        "HTTP/1.1 {status} {}\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        if status == 200 { "OK" } else { "Bad Request" },
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = socket.write_all(response.as_bytes()).await;
@@ -527,6 +646,18 @@ mod tests {
                 revocation_endpoint: None,
             },
         }
+    }
+
+    #[test]
+    fn the_browser_page_says_how_the_sign_in_went() {
+        let done = Page::SignedIn.html();
+        assert!(done.contains("You're signed in"));
+        assert!(done.contains("close this tab"));
+
+        let failed = Page::Failed("chatGPT sign-in failed: <b>&nope</b>".into()).html();
+        assert!(failed.contains("Sign-in didn't work"));
+        assert!(failed.contains("ChatGPT sign-in failed: &lt;b&gt;&amp;nope&lt;/b&gt;."));
+        assert!(!failed.contains("<b>"));
     }
 
     fn vault() -> (tempfile::TempDir, Arc<Vault>) {

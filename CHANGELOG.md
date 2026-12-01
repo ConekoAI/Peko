@@ -18,6 +18,15 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Signing in with your ChatGPT plan looks the part.** The page your
+  browser lands on afterwards is a proper Peko page that says whether the
+  sign-in worked and what to do next, in light or dark. In Peko Desktop
+  the sign-in window walks you through the steps while it waits, keeps the
+  "browser on another computer" box out of the way until you need it, and
+  shows clearly when your plan is connected or the sign-in failed. The
+  Models settings drop their separate "Use ChatGPT plan" button: pick
+  OpenAI (ChatGPT plan) under Add model instead.
+
 - **Peko Desktop no longer shows a card each time a peko changes a file.**
   A peko saving a preference to its notes put a "changed 1 file" card with
   Undo in the conversation. The changes are still kept: the file-clock

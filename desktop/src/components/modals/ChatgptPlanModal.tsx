@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ExternalLink, Loader2, Plus, Sparkles, X } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  ChevronRight,
+  ExternalLink,
+  Globe,
+  Loader2,
+  Plus,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
@@ -172,80 +182,119 @@ export default function ChatgptPlanModal({
           </button>
         </div>
 
-        <div className="space-y-4 overflow-y-auto p-5">
+        <div className="overflow-y-auto p-5">
           {phase.kind === "starting" && (
-            <p className="flex items-center gap-2 text-sm text-fg-muted">
-              <Loader2 className="h-4 w-4 animate-spin" />
+            <div className="flex flex-col items-center gap-3 py-10 text-sm text-fg-muted">
+              <Loader2 className="h-6 w-6 animate-spin text-brand-text" />
               {t("models.plan.starting")}
-            </p>
+            </div>
           )}
 
           {phase.kind === "waiting" && (
-            <>
-              <p className="text-sm text-fg-soft">{t("models.plan.waitingIntro")}</p>
-              <p
-                className="flex items-center gap-2 text-xs text-fg-muted"
-                data-testid="chatgpt-plan-waiting"
-              >
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {t("models.plan.waiting")}
-              </p>
-              <button
-                type="button"
-                onClick={() => void openUrl(phase.url).catch(() => {})}
-                className="btn-secondary btn-sm"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                {t("models.plan.openAgain")}
-              </button>
-              <div>
-                <label htmlFor="chatgpt-plan-pasted" className="field-label mb-1.5 block">
-                  {t("models.plan.pasteLabel")}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="chatgpt-plan-pasted"
-                    className="input font-mono text-xs"
-                    value={pasted}
-                    onChange={(e) => setPasted(e.target.value)}
-                    placeholder={PASTE_EXAMPLE}
-                    spellCheck={false}
-                  />
-                  <button
-                    type="button"
-                    onClick={usePasted}
-                    disabled={!pasted.trim()}
-                    className="btn-secondary btn-sm shrink-0"
-                  >
-                    {t("models.plan.usePasted")}
-                  </button>
+            <div className="space-y-5">
+              <div className="flex items-start gap-3.5">
+                <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-text">
+                  <Globe className="h-5 w-5" />
+                  <span className="absolute -right-1 -bottom-1 flex h-5 w-5 items-center justify-center rounded-full bg-surface-card">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  </span>
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-fg">{t("models.plan.waitingTitle")}</h3>
+                  <p className="mt-0.5 text-xs text-fg-muted" data-testid="chatgpt-plan-waiting">
+                    {t("models.plan.waiting")}
+                  </p>
                 </div>
-                <p className="field-hint mt-1">{t("models.plan.pasteHint")}</p>
               </div>
-            </>
+
+              <ol className="space-y-2.5 rounded-xl border border-line bg-surface-raised p-4">
+                {(["step1", "step2", "step3"] as const).map((step, n) => (
+                  <li key={step} className="flex items-start gap-3 text-sm text-fg-soft">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface-card text-2xs font-semibold text-fg-muted">
+                      {n + 1}
+                    </span>
+                    <span className="leading-5">{t(`models.plan.${step}`)}</span>
+                  </li>
+                ))}
+              </ol>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-fg-subtle">{t("models.plan.pageNotOpen")}</p>
+                <button
+                  type="button"
+                  onClick={() => void openUrl(phase.url).catch(() => {})}
+                  className="btn-secondary btn-sm"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {t("models.plan.openAgain")}
+                </button>
+              </div>
+
+              <details className="group border-t border-line pt-4">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-fg-muted hover:text-fg [&::-webkit-details-marker]:hidden">
+                  <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+                  {t("models.plan.pasteLabel")}
+                </summary>
+                <div className="mt-3 pl-5">
+                  <div className="flex gap-2">
+                    <input
+                      id="chatgpt-plan-pasted"
+                      aria-label={t("models.plan.pasteLabel")}
+                      className="input input-sm font-mono"
+                      value={pasted}
+                      onChange={(e) => setPasted(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && usePasted()}
+                      placeholder={PASTE_EXAMPLE}
+                      spellCheck={false}
+                    />
+                    <button
+                      type="button"
+                      onClick={usePasted}
+                      disabled={!pasted.trim()}
+                      className="btn-secondary btn-sm shrink-0"
+                    >
+                      {t("models.plan.usePasted")}
+                    </button>
+                  </div>
+                  <p className="field-hint mt-1.5">{t("models.plan.pasteHint")}</p>
+                </div>
+              </details>
+
+              <p className="field-hint">{t("models.plan.billing")}</p>
+            </div>
           )}
 
           {phase.kind === "done" && (
-            <>
-              <p className="flex items-center gap-2 text-sm text-fg-soft" data-testid="chatgpt-plan-done">
-                <Check className="h-4 w-4 text-ok" />
-                {t("models.plan.signedIn", { account: phase.account })}
-              </p>
+            <div className="space-y-4">
+              <div
+                className="flex items-center gap-3 rounded-xl bg-ok-soft px-3.5 py-3"
+                data-testid="chatgpt-plan-done"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ok text-surface-card">
+                  <Check className="h-4 w-4" strokeWidth={2.5} />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-fg">{t("models.plan.signedInTitle")}</p>
+                  <p className="truncate text-xs text-fg-muted">
+                    {t("models.plan.signedIn", { account: phase.account })}
+                  </p>
+                </div>
+              </div>
               {phase.models.length > 0 ? (
-                <>
-                  <p className="text-xs text-fg-muted">{t("models.plan.pickModels")}</p>
-                  <ul className="divide-y divide-line rounded-lg border border-line">
+                <div>
+                  <p className="field-label mb-2">{t("models.plan.pickModels")}</p>
+                  <ul className="rows">
                     {phase.models.map((m) => {
                       const existing = addedAs(m.slug, phase.credentialId);
                       return (
-                        <li key={m.slug} className="flex items-center justify-between gap-3 px-3 py-2">
+                        <li key={m.slug} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                           <div className="min-w-0">
-                            <p className="truncate text-sm text-fg">{m.displayName}</p>
-                            <p className="truncate font-mono text-[11px] text-fg-muted">{m.slug}</p>
+                            <p className="truncate text-sm font-medium text-fg">{m.displayName}</p>
+                            <p className="truncate font-mono text-[11px] text-fg-subtle">{m.slug}</p>
                           </div>
                           {existing ? (
                             <span
-                              className="flex min-w-0 items-center gap-1 text-xs text-ok"
+                              className="flex min-w-0 items-center gap-1 text-xs font-medium text-ok"
                               data-testid={`chatgpt-plan-added-${m.slug}`}
                             >
                               <Check className="h-3.5 w-3.5 shrink-0" />
@@ -261,7 +310,11 @@ export default function ChatgptPlanModal({
                               data-testid={`chatgpt-plan-add-${m.slug}`}
                               className="btn-secondary btn-sm shrink-0"
                             >
-                              <Plus className="h-3.5 w-3.5" />
+                              {adding === m.slug ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Plus className="h-3.5 w-3.5" />
+                              )}
                               {adding === m.slug ? t("models.add.adding") : t("common.add")}
                             </button>
                           )}
@@ -269,31 +322,42 @@ export default function ChatgptPlanModal({
                       );
                     })}
                   </ul>
-                </>
+                </div>
               ) : (
-                <p className="text-xs text-fg-muted">{t("models.plan.noModels")}</p>
+                <p className="rounded-xl border border-line bg-surface-raised p-3.5 text-xs leading-relaxed text-fg-muted">
+                  {t("models.plan.noModels")}
+                </p>
               )}
-              <p className="field-hint">{t("models.plan.limits")}</p>
               {addError && <div className="note-danger text-xs">{addError}</div>}
-            </>
+              <p className="field-hint">{t("models.plan.limits")}</p>
+            </div>
           )}
 
           {phase.kind === "failed" && (
-            <div className="note-danger text-xs" data-testid="chatgpt-plan-failed">
-              {phase.message}
+            <div className="flex flex-col items-center px-2 py-6 text-center">
+              <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-danger-soft text-danger">
+                <AlertCircle className="h-5 w-5" />
+              </span>
+              <h3 className="text-sm font-semibold text-fg">{t("models.plan.failedTitle")}</h3>
+              <p
+                className="mt-1 max-w-sm text-xs leading-relaxed text-fg-muted"
+                data-testid="chatgpt-plan-failed"
+              >
+                {phase.message}
+              </p>
             </div>
           )}
         </div>
 
         <div className="modal-footer shrink-0">
-          {phase.kind === "failed" && (
-            <button onClick={() => setAttempt((n) => n + 1)} className="btn-secondary">
-              {t("models.plan.tryAgain")}
-            </button>
-          )}
           <button onClick={close} className={phase.kind === "done" ? "btn-primary" : "btn-secondary"}>
             {phase.kind === "done" ? t("common.done") : t("common.cancel")}
           </button>
+          {phase.kind === "failed" && (
+            <button onClick={() => setAttempt((n) => n + 1)} className="btn-primary">
+              {t("models.plan.tryAgain")}
+            </button>
+          )}
         </div>
       </div>
     </div>
