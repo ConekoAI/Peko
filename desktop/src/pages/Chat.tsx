@@ -1508,7 +1508,10 @@ export default function Chat() {
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto bg-surface px-3 py-4">
         {displayItems.length === 0 ? (
-          logQuery.isError ? (
+          // A refetch puts a thread that never loaded back to pending:
+          // one that failed before stays shown as failed while it is
+          // tried again, its Retry spinning, not as a first load.
+          logQuery.isError || (logQuery.isPending && logQuery.errorUpdatedAt > 0) ? (
             // A read that failed is not an empty conversation (#778).
             <div
               data-testid="history-failed"
