@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 
-import { attachmentOpen, attachmentPreview } from "../../lib/api";
+import { attachmentOpen, attachmentPendingPreview, attachmentPreview } from "../../lib/api";
 import type { ChatLogAttachment } from "../../types";
 
 /** At most this many files per message (the engine's limit). */
@@ -89,7 +89,12 @@ const ICONS: Record<Kind, typeof File> = {
 const CHIP =
   "inline-flex max-w-[16rem] items-center gap-1.5 rounded-lg border border-line bg-surface-card px-2 py-1 text-xs text-fg-soft";
 
-/** Files chosen for the next message, each removable. */
+/**
+ * Files chosen for the next message, each removable. An image shows as a
+ * small thumbnail, so the right one is easy to confirm before sending
+ * (issue #776); other files, and an image that can't be shown, as a chip
+ * with its name.
+ */
 export function PendingAttachments({
   paths,
   onRemove,
@@ -100,27 +105,75 @@ export function PendingAttachments({
   const { t } = useTranslation();
   if (paths.length === 0) return null;
   return (
-    <ul aria-label={t("chat.attachments.listLabel")} className="flex flex-wrap gap-1.5 px-3 pt-3">
-      {paths.map((path) => {
-        const name = baseName(path);
-        const Icon = ICONS[attachmentKind(name)];
-        return (
-          <li key={path} className={CHIP} title={path}>
-            <Icon className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
-            <span className="truncate">{name}</span>
-            <button
-              type="button"
-              onClick={() => onRemove(path)}
-              aria-label={t("chat.attachments.remove", { name })}
-              className="-mr-0.5 rounded p-0.5 text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </li>
-        );
-      })}
+    <ul aria-label={t("chat.attachments.listLabel")} className="flex flex-wrap items-end gap-1.5 px-3 pt-3">
+      {paths.map((path) => (
+        <PendingAttachment key={path} path={path} onRemove={() => onRemove(path)} />
+      ))}
     </ul>
   );
+}
+
+function PendingAttachment({ path, onRemove }: { path: string; onRemove: () => void }) {
+  const { t } = useTranslation();
+  const name = baseName(path);
+  const kind = attachmentKind(name);
+  const preview = usePendingPreview(kind === "image" ? path : null);
+  const [broken, setBroken] = useState(false);
+  const remove = (
+    <button
+      type="button"
+      onClick={onRemove}
+      aria-label={t("chat.attachments.remove", { name })}
+      className={
+        preview && !broken
+          ? "absolute right-0.5 top-0.5 rounded-full bg-surface-card/90 p-0.5 text-fg-soft shadow-sm hover:bg-surface-sunken hover:text-fg"
+          : "-mr-0.5 rounded p-0.5 text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
+      }
+    >
+      <X className="h-3 w-3" />
+    </button>
+  );
+  if (preview && !broken) {
+    return (
+      <li
+        title={path}
+        className="relative h-16 w-16 overflow-hidden rounded-lg border border-line bg-surface-card"
+      >
+        <img
+          src={preview}
+          alt={name}
+          onError={() => setBroken(true)}
+          className="h-full w-full object-cover"
+        />
+        {remove}
+      </li>
+    );
+  }
+  const Icon = ICONS[kind];
+  return (
+    <li className={CHIP} title={path}>
+      <Icon className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
+      <span className="truncate">{name}</span>
+      {remove}
+    </li>
+  );
+}
+
+/** A thumbnail for an image about to be sent, once it is read; null until then or when it can't be. */
+function usePendingPreview(path: string | null): string | null {
+  const [preview, setPreview] = useState<{ path: string; url: string } | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    attachmentPendingPreview(path).then(
+      (url) => live && setPreview({ path, url }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  return preview && preview.path === path ? preview.url : null;
 }
 
 function Thumbnail({ attachment }: { attachment: ChatLogAttachment }) {

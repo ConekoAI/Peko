@@ -101,13 +101,20 @@ fn image_mime(path: &Path) -> Option<&'static str> {
 }
 
 fn read_preview(path: &str, root: &Path) -> Result<String, String> {
-    let path = confined(path, root)?;
-    let mime = image_mime(&path).ok_or("not an image")?;
-    let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-    if size > MAX_PREVIEW_BYTES {
+    image_data_url(&confined(path, root)?)
+}
+
+/// An image file as a `data:` URL, if it is one and small enough to show.
+fn image_data_url(path: &Path) -> Result<String, String> {
+    let mime = image_mime(path).ok_or("not an image")?;
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a file".to_string());
+    }
+    if meta.len() > MAX_PREVIEW_BYTES {
         return Err("image is too large to preview".to_string());
     }
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     Ok(format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -170,6 +177,24 @@ pub async fn attachment_stage(name: String, data: String) -> Result<String, Stri
 #[tauri::command]
 pub async fn attachment_preview(path: String) -> Result<String, String> {
     read_preview(&path, &peko_root()?)
+}
+
+/// A thumbnail for an image about to be sent: one chosen, dropped or
+/// pasted into the composer, which can be anywhere on this computer
+/// (issue #776). Images only, as for [`attachment_preview`]. It is not
+/// confined to the pekos' folder: the file is one the person is sending,
+/// and sending it copies it there anyway.
+#[tauri::command]
+pub async fn attachment_pending_preview(path: String) -> Result<String, String> {
+    pending_preview(&path)
+}
+
+fn pending_preview(path: &str) -> Result<String, String> {
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return Err("not a file on this computer".to_string());
+    }
+    image_data_url(path)
 }
 
 /// Open an attached file with the system's default app.
@@ -238,6 +263,28 @@ mod tests {
                 .unwrap(),
         );
         assert!(read_preview(&climb.display().to_string(), root.path()).is_err());
+    }
+
+    #[test]
+    fn previews_an_image_about_to_be_sent_wherever_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("pasted.png");
+        std::fs::write(&image, b"png-bytes").unwrap();
+        let text = dir.path().join("notes.txt");
+        std::fs::write(&text, b"hi").unwrap();
+
+        let url = pending_preview(&image.display().to_string()).unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
+        // Images only, and only files named in full.
+        assert!(pending_preview(&text.display().to_string()).is_err());
+        assert!(pending_preview("pasted.png").is_err());
+        assert!(pending_preview(&dir.path().display().to_string()).is_err());
+        let big = dir.path().join("big.png");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_PREVIEW_BYTES + 1)
+            .unwrap();
+        assert!(pending_preview(&big.display().to_string()).is_err());
     }
 
     #[test]

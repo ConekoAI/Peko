@@ -146,6 +146,7 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         crate::home::setup_finish,
         crate::tray::tray_set_labels,
         attachments::attachment_preview,
+        attachments::attachment_pending_preview,
         attachments::attachment_open,
         attachments::attachment_stage,
         system::system_doctor,
