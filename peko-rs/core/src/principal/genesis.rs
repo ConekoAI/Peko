@@ -457,6 +457,81 @@ pub fn setup_job(
     Ok(job)
 }
 
+/// Job id of the one-shot welcome turn: once its first turns are done, a
+/// new peko says hello to its owner instead of waiting to be spoken to.
+/// Seeded once per peko (see [`seed_welcome_job`]).
+pub const WELCOME_JOB_ID: &str = "welcome";
+
+/// The brief of the welcome turn. It runs in the owner's direct
+/// conversation, where the reply is posted as the peko's first message.
+#[must_use]
+pub fn welcome_brief() -> String {
+    use crate::principal::seed::SETUP_REPORT_PATH;
+    format!(
+        "[welcome] You have finished setting yourself up, and your owner has not heard from you yet. This is your direct conversation with them: write your first message to them, a short welcome of two to four sentences. Say who you are and what you are here for, from your definition. Offer one simple next step they can take with you, based on your goals and setup; if a setup step failed (see `{SETUP_REPORT_PATH}`, if it exists), name the one thing they need to do. Write to them as yourself, in plain words. Don't mention your files, jobs, roles or this message, and do nothing else in this turn."
+    )
+}
+
+/// Build the one-shot welcome job. Fires a few seconds after `now` and
+/// deletes itself after running; the cron engine runs it in the owner's
+/// direct conversation.
+pub fn welcome_job(config: &PrincipalConfig, now: DateTime<Utc>) -> Result<CronJob> {
+    let at = now + chrono::Duration::seconds(GENESIS_DELAY_SECS as i64);
+    let mut job = job_base(
+        config,
+        now,
+        WELCOME_JOB_ID,
+        "welcome",
+        ScheduleKind::At {
+            at: at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        },
+    );
+    job.delete_after_run = true;
+    job.action = CronJobAction::Send {
+        message: welcome_brief(),
+        target: Some("trunk".to_string()),
+        model: None,
+        when: None,
+    };
+    job.next_run = at;
+    Ok(job)
+}
+
+/// Seed the welcome job into the schedule at `schedule_path`, once per
+/// peko: it is recorded in [`SeededJobs`], so a restart, a second setup
+/// run or a job the peko deleted never brings it back. Returns whether a
+/// job was added.
+pub fn seed_welcome_job(
+    schedule_path: &std::path::Path,
+    config: &PrincipalConfig,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let marker = SeededJobs::path_for(schedule_path);
+    let mut seeded = SeededJobs::load(&marker)?;
+    if seeded.jobs.iter().any(|id| id == WELCOME_JOB_ID) {
+        return Ok(false);
+    }
+    let scheduler = peko_cron::CronScheduler::new(schedule_path)
+        .with_context(|| format!("cron scheduler init at {}", schedule_path.display()))?;
+    let added = if scheduler.get_job(WELCOME_JOB_ID)?.is_some() {
+        false
+    } else {
+        scheduler.add_job(&welcome_job(config, now)?)?;
+        true
+    };
+    seeded.jobs.push(WELCOME_JOB_ID.to_string());
+    seeded.save(&marker)?;
+    Ok(added)
+}
+
+/// Whether a peko's first turns are over once its genesis turn is: true
+/// when its creator listed no setup steps (ADR-106), which otherwise run
+/// in a turn of their own after genesis.
+#[must_use]
+pub fn first_turns_end_with_genesis(config: &PrincipalConfig) -> bool {
+    crate::principal::seed::tidy_setup(&config.intent.setup).is_empty()
+}
+
 /// The recurring supervision tick (P4). Deliberately minimal: after
 /// genesis, the trunk knows what it is; the tick only keeps it an
 /// active actor.
@@ -2073,6 +2148,39 @@ mod tests {
             !rearm_first_turn(&scheduler, &config, now).unwrap(),
             "set up"
         );
+    }
+
+    /// The welcome is said once: a second seeding (a restart, a second
+    /// setup run) adds nothing, even after the job ran and deleted itself.
+    #[test]
+    fn welcome_job_is_seeded_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let schedule = dir.path().join("cron").join("schedule.toml");
+        let config = defined_config();
+        let now = Utc::now();
+
+        assert!(seed_welcome_job(&schedule, &config, now).unwrap());
+        let scheduler = peko_cron::CronScheduler::new(&schedule).unwrap();
+        let job = scheduler.get_job(WELCOME_JOB_ID).unwrap().unwrap();
+        assert!(job.delete_after_run);
+        assert!(job.origin_session.is_none());
+        assert!(matches!(
+            &job.action,
+            CronJobAction::Send { message, .. } if message.starts_with("[welcome]")
+        ));
+        assert!(!seed_welcome_job(&schedule, &config, now).unwrap());
+        scheduler.delete_job(WELCOME_JOB_ID).unwrap();
+        assert!(!seed_welcome_job(&schedule, &config, now).unwrap());
+        assert!(scheduler.get_job(WELCOME_JOB_ID).unwrap().is_none());
+    }
+
+    #[test]
+    fn first_turns_end_with_genesis_only_without_setup_steps() {
+        let mut config = defined_config();
+        config.intent.setup = vec![];
+        assert!(first_turns_end_with_genesis(&config));
+        config.intent.setup = vec!["Install ripgrep".into()];
+        assert!(!first_turns_end_with_genesis(&config));
     }
 
     /// Seeded once, then the principal's: deleting it never brings it

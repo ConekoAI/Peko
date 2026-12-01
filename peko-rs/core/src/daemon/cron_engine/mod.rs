@@ -948,6 +948,11 @@ impl CronEngine {
                     // they start setup themselves (`peko setup`).
                     if status == "success" {
                         let config = principal.config.read().await.clone();
+                        // Issue #777: with no setup steps, the first
+                        // turns end here, and the peko says hello.
+                        if crate::principal::genesis::first_turns_end_with_genesis(&config) {
+                            self.seed_welcome(&name, &config);
+                        }
                         match crate::principal::setup_status::start(
                             &scheduler,
                             &config,
@@ -966,6 +971,22 @@ impl CronEngine {
                     manager
                         .persist_boot_state(&name, crate::principal::config::BootState::Organized)
                         .await?;
+                }
+            }
+        }
+
+        // Issue #777: the setup turn ends a new peko's first turns; it
+        // says hello once that is done. Seeded once ever, so a later
+        // `peko setup` run says nothing.
+        if status == "success"
+            && job.id == crate::principal::genesis::SETUP_JOB_ID
+            && job.origin_session.is_none()
+        {
+            if let Some(manager) = &self.principal_manager {
+                if let Some(principal) = resolve_principal(manager, &job.principal_id).await {
+                    let name = principal.name().await;
+                    let config = principal.config.read().await.clone();
+                    self.seed_welcome(&name, &config);
                 }
             }
         }
@@ -1047,6 +1068,25 @@ impl CronEngine {
         let origin = self
             .resolve_origin_session(&principal, job, &trunk_key)
             .await;
+        // Issue #777: the welcome is the peko's first message to its owner,
+        // so it runs in their direct conversation, opened here if the owner
+        // has not written yet; the reply is posted there.
+        let origin = if job.id == crate::principal::genesis::WELCOME_JOB_ID && origin == trunk_key {
+            let owner = principal.config.read().await.owner.clone();
+            match pm.ensure_peer_child_ingress(&principal, &owner).await {
+                Ok(ingress) => ingress.child_id,
+                Err(e) => {
+                    return Ok((
+                        "failed".to_string(),
+                        Some(format!(
+                            "could not open the conversation with the owner: {e}"
+                        )),
+                    ))
+                }
+            }
+        } else {
+            origin
+        };
         let model = match &job.action {
             CronJobAction::Send { model, .. } => model.clone(),
             _ => None,
@@ -1728,6 +1768,22 @@ impl CronEngine {
     /// ORIGIN session the job was created from, when it still exists
     /// and is not archived; otherwise the trunk. `None` origin (legacy
     /// jobs) is the trunk by definition.
+    /// Seed the one-shot welcome turn for `name` (issue #777), once ever.
+    fn seed_welcome(&self, name: &str, config: &crate::principal::config::PrincipalConfig) {
+        let path = match self.authority.local_cron_schedule_runtime_for_name(name) {
+            Ok(path) => path.to_path_buf(),
+            Err(e) => {
+                warn!("no schedule for the welcome of '{name}': {e}");
+                return;
+            }
+        };
+        match crate::principal::genesis::seed_welcome_job(&path, config, chrono::Utc::now()) {
+            Ok(true) => info!("👋 Scheduled the welcome for '{name}'"),
+            Ok(false) => {}
+            Err(e) => warn!("could not schedule the welcome for '{name}': {e:#}"),
+        }
+    }
+
     async fn resolve_origin_session(
         &self,
         principal: &Arc<crate::principal::Principal>,
@@ -2584,6 +2640,11 @@ mod tests {
                 expected_status == "success",
                 "{name}"
             );
+            // Issue #777: with setup steps, the welcome waits for them.
+            assert!(scheduler
+                .get_job(crate::principal::genesis::WELCOME_JOB_ID)
+                .unwrap()
+                .is_none());
             let persisted: PrincipalConfig = toml::from_str(
                 &std::fs::read_to_string(principal.workspace_path.join("peko.toml")).unwrap(),
             )
@@ -2598,6 +2659,105 @@ mod tests {
                 expected_status == "failed"
             );
         }
+    }
+
+    /// Issue #777: a new peko with no setup steps says hello once its
+    /// first turn is done, in its owner's direct conversation, which it
+    /// opens though the owner has not written yet.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_new_peko_welcomes_its_owner_once_its_first_turns_are_done() {
+        use crate::principal::genesis::{GENESIS_JOB_ID, SETUP_JOB_ID, WELCOME_JOB_ID};
+        use peko_channel::ChannelPort;
+        const WELCOME: &str = "Hi! I'm ada. Tell me what to look into first.";
+
+        peko_identity::init_test_env();
+        let tmp = TempDir::new().unwrap();
+        let paths = PathResolver::with_dirs(
+            tmp.path().join("config"),
+            tmp.path().join("data"),
+            tmp.path().join("cache"),
+        );
+        let tool_runtime = ToolRuntime::with_workspace(paths.clone(), tmp.path())
+            .await
+            .expect("tool runtime should initialize");
+        let (llm, adapter) =
+            LlmResolver::mock(MockAdapter::new(), tmp.path().join("models.toml")).await;
+        let store = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: tmp.path().join("channels"),
+                shared_dir: None,
+            },
+        ));
+        let port = Arc::clone(&store) as Arc<dyn ChannelPort>;
+        let manager = Arc::new(
+            PrincipalManager::with_path_resolver(
+                paths.clone(),
+                Arc::new(DefaultPrincipalMemoryFactory),
+                Arc::new(DefaultPrincipalRouterFactory),
+                crate::async_exec::executor::standalone_inbox_registry(),
+            )
+            .with_tooling(tool_runtime.tooling().clone())
+            .with_resolver(llm)
+            .with_channel_port(Arc::clone(&port)),
+        );
+        let tooling = manager.tooling();
+        tooling.services().set_channel_port(Arc::clone(&port));
+        let engine = CronEngine::new(
+            paths.clone(),
+            Arc::new(IdleDetector::new()),
+            Arc::new(Observability::new("daemon")),
+            Some(manager.clone()),
+            Arc::downgrade(&tooling),
+        );
+
+        let principal = manager.create(test_config("ada")).await.unwrap();
+        crate::principal::genesis::seed_boot_defaults(&manager, &paths)
+            .await
+            .unwrap();
+        let scheduler = CronScheduler::new(paths.cron_schedule("ada")).unwrap();
+        assert!(scheduler.get_job(WELCOME_JOB_ID).unwrap().is_none());
+
+        adapter.queue_text("Organized.");
+        let genesis = scheduler.get_job(GENESIS_JOB_ID).unwrap().unwrap();
+        engine.execute_job(genesis).await.unwrap();
+        assert!(scheduler.get_job(SETUP_JOB_ID).unwrap().is_none());
+        let welcome = scheduler
+            .get_job(WELCOME_JOB_ID)
+            .unwrap()
+            .expect("no setup steps: the first turns end with genesis");
+
+        adapter.queue_text(WELCOME);
+        engine.execute_job(welcome).await.unwrap();
+        let runs = scheduler.get_run_history(WELCOME_JOB_ID, 1).unwrap();
+        assert_eq!(runs[0].status, "success", "{runs:?}");
+        assert!(scheduler.get_job(WELCOME_JOB_ID).unwrap().is_none());
+        let asked = format!("{:?}", adapter.recorded_requests().last().unwrap().messages);
+        assert!(asked.contains("[welcome]"), "{asked}");
+
+        // The owner reads it in their DM with ada, from ada.
+        let owner = principal.config.read().await.owner.clone();
+        let me = port.actor_info(&ActorRef::from(&principal.id)).await;
+        let them = port.actor_info(&owner).await;
+        let dm = peko_channel::dm_channel_id(&me.dm_key(), &them.dm_key());
+        let posts = store
+            .peek_with_ids(&dm, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap();
+        assert!(
+            posts.iter().any(|(_, ev)| matches!(ev,
+                peko_channel::ChannelEvent::Posted { author, text, .. }
+                    if text == WELCOME && author.contains(&principal.id.0))),
+            "{posts:?}"
+        );
+
+        // Once: a later boot or setup run schedules no second welcome.
+        crate::principal::genesis::seed_boot_defaults(&manager, &paths)
+            .await
+            .unwrap();
+        let config = principal.config.read().await.clone();
+        engine.seed_welcome("ada", &config);
+        assert!(scheduler.get_job(WELCOME_JOB_ID).unwrap().is_none());
     }
 
     /// ADR-104 D5: the owner stops a first turn. The fire is recorded as

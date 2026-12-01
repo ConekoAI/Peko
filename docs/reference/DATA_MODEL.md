@@ -637,6 +637,14 @@ still carrying the full brief text an earlier build stored is read the same
 way; any other message is the principal's own and is sent as written. Such a
 job with no `when` is read as `quiet` (rev 3).
 
+**Welcome.** When a new principal's first turns are done (its `genesis` turn,
+or the `setup` turn after it when its definition lists setup steps), the cron
+engine seeds a one-shot `welcome` job (trunk `Send`, runtime stamp, deleted
+after it runs) and records `welcome` in `seeded_jobs.json`, so it is never
+seeded again. When it fires, the engine opens the owner's DM with the principal
+if the owner hasn't written yet and runs the turn there; the reply is posted to
+that DM as the principal's first message.
+
 **Per-job model.** A `Send` action may carry `model` (a configured model id,
 omitted when unset); each fire's turn runs on it instead of the principal's
 pinned model. `SpawnTool` actions have no model. Older schedules read

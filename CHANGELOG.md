@@ -6,6 +6,12 @@ All notable changes to Peko.
 
 ### Added
 
+- **A new peko says hello.** Once it has finished setting itself up (its
+  first turn, and its setup steps if you listed any), a new peko sends you a
+  short welcome in your direct conversation: who it is and one simple next
+  step. You don't have to write first. It does this once; restarting the
+  app or running setup again doesn't repeat it.
+
 - **Peko Desktop shows a thumbnail of each image you attach** before you
   send it, so you can tell two `pasted.png` screenshots apart. Other files,
   and an image that can't be shown, keep their name and icon.
