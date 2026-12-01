@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-01
+
 ### Fixed
 
 - **On Windows, a conversation over about 8 KB shows again in Peko
