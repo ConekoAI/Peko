@@ -606,7 +606,7 @@ impl Browser {
     }
 
     /// What a page dialog said since the last time this was asked.
-    async fn take_dialog(&self, id: &str) -> Option<String> {
+    pub async fn take_dialog(&self, id: &str) -> Option<String> {
         let tab = self.tab(id).await.ok()?;
         self.dialogs
             .lock()
@@ -739,6 +739,29 @@ impl Browser {
         self.key(&tab.session, key).await?;
         self.settle(id).await;
         Ok(())
+    }
+
+    /// Wait until tab `id` shows `text` (ignoring case and spacing), at
+    /// most `within`.
+    pub async fn wait_for_text(&self, id: &str, text: &str, within: Duration) -> Result<()> {
+        let wanted = json!(text);
+        let until = Instant::now() + within;
+        loop {
+            let found = self
+                .eval(id, &format!("({SHOWS_JS})({wanted})"))
+                .await
+                .unwrap_or(Value::Bool(false));
+            if found == Value::Bool(true) {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                bail!(
+                    "the page did not show \"{text}\" within {} seconds",
+                    within.as_secs()
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     /// A JPEG of what tab `id` shows.
@@ -1143,10 +1166,15 @@ async fn wait_for_port(port_file: &Path) -> Result<String> {
 
 /// The page as text, with a numbered reference on each control. Runs in
 /// the tab's isolated context; the references live there until the page
-/// navigates.
+/// navigates. A control keeps its number across reads of the same page,
+/// so references from an earlier read stay good while their control is
+/// still there.
 const SNAPSHOT_JS: &str = r#"(() => {
-  const refs = [];
+  const refs = globalThis.__pekoRefs instanceof Map ? globalThis.__pekoRefs : new Map();
+  const ids = globalThis.__pekoIds instanceof WeakMap ? globalThis.__pekoIds : new WeakMap();
   globalThis.__pekoRefs = refs;
+  globalThis.__pekoIds = ids;
+  for (const [n, el] of refs) if (!el.isConnected) refs.delete(n);
   const out = [];
   const push = s => { out.push(s); };
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
@@ -1190,8 +1218,14 @@ const SNAPSHOT_JS: &str = r#"(() => {
     return null;
   };
   const control = (el, kind) => {
-    refs.push(el);
-    let line = '[' + refs.length + '] ' + kind;
+    let n = ids.get(el);
+    if (n === undefined) {
+      n = (globalThis.__pekoNext || 0) + 1;
+      globalThis.__pekoNext = n;
+      ids.set(el, n);
+    }
+    refs.set(n, el);
+    let line = '[' + n + '] ' + kind;
     const label = labelOf(el);
     if (label) line += ' "' + label + '"';
     const tag = el.tagName;
@@ -1240,8 +1274,7 @@ const SNAPSHOT_JS: &str = r#"(() => {
 
 /// Scroll a control into view and say where its middle is.
 const LOCATE_JS: &str = r#"(n) => {
-  const refs = globalThis.__pekoRefs;
-  const el = refs && refs[n - 1];
+  const el = globalThis.__pekoRefs && globalThis.__pekoRefs.get(n);
   if (!el || !el.isConnected) return { error: 'stale' };
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const r = el.getBoundingClientRect();
@@ -1258,7 +1291,7 @@ const LOCATE_JS: &str = r#"(n) => {
 
 /// Focus a control and select what it holds, so typed text replaces it.
 const FOCUS_JS: &str = r#"(n) => {
-  const el = globalThis.__pekoRefs && globalThis.__pekoRefs[n - 1];
+  const el = globalThis.__pekoRefs && globalThis.__pekoRefs.get(n);
   if (!el) return false;
   el.focus();
   if (typeof el.select === 'function') { try { el.select(); } catch (_) {} }
@@ -1272,9 +1305,25 @@ const FOCUS_JS: &str = r#"(n) => {
   return true;
 }"#;
 
+/// Whether the page shows `wanted`, ignoring case and spacing: its text,
+/// what its fields hold, and same-origin frames.
+const SHOWS_JS: &str = r#"(wanted) => {
+  const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const target = norm(wanted);
+  if (!target) return true;
+  const look = doc => {
+    if (!doc || !doc.body) return false;
+    if (norm(doc.body.innerText).includes(target)) return true;
+    for (const el of doc.querySelectorAll('input:not([type=password]), textarea')) if (norm(el.value).includes(target)) return true;
+    for (const frame of doc.querySelectorAll('iframe')) { try { if (look(frame.contentDocument)) return true; } catch (_) {} }
+    return false;
+  };
+  return look(document);
+}"#;
+
 /// Choose the option of a list whose text or value is `wanted`.
 const SELECT_JS: &str = r#"(n, wanted) => {
-  const el = globalThis.__pekoRefs && globalThis.__pekoRefs[n - 1];
+  const el = globalThis.__pekoRefs && globalThis.__pekoRefs.get(n);
   if (!el) return { error: 'stale' };
   const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const option = Array.from(el.options).find(o => norm(o.text) === norm(wanted) || o.value === wanted);

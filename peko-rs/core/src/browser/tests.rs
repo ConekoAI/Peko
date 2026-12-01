@@ -115,12 +115,37 @@ async fn reads_clicks_and_types(transport: Transport) {
     assert_eq!(format!("{}{}", head.text, rest.text), page.text);
 
     // A click the page handles itself.
+    let count = reference(&page.text, "Count");
+    browser.click(&tab, count).await.unwrap();
+    let again = browser.read(&tab, 0, 30_000).await.unwrap();
+    assert!(
+        again.text.contains("button \"Clicked 1\""),
+        "{}",
+        again.text
+    );
+    // A control keeps its number across reads, so a reference from an
+    // earlier read still reaches it after the page changed.
+    assert_eq!(reference(&again.text, "Clicked 1"), count);
+    assert_eq!(
+        reference(&again.text, "Search"),
+        reference(&page.text, "Search")
+    );
+    browser.click(&tab, count).await.unwrap();
     browser
-        .click(&tab, reference(&page.text, "Count"))
+        .wait_for_text(&tab, "clicked   2", Duration::from_secs(5))
         .await
         .unwrap();
+    let waited = browser
+        .wait_for_text(&tab, "Clicked 9", Duration::from_secs(1))
+        .await
+        .unwrap_err();
+    assert!(waited.to_string().contains("did not show"), "{waited}");
+    // What a password field holds is not something to wait for.
+    assert!(browser
+        .wait_for_text(&tab, "hunter2", Duration::from_secs(1))
+        .await
+        .is_err());
     let page = browser.read(&tab, 0, 30_000).await.unwrap();
-    assert!(page.text.contains("button \"Clicked 1\""), "{}", page.text);
 
     // A page dialog is accepted and reported.
     browser
@@ -233,7 +258,7 @@ async fn a_viewer_gets_pictures_and_its_input_reaches_the_page() {
     let at = browser
         .eval_for_tests(
             &tab,
-            &format!("(() => {{ const r = globalThis.__pekoRefs[{count} - 1].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()"),
+            &format!("(() => {{ const r = globalThis.__pekoRefs.get({count}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()"),
         )
         .await;
     browser

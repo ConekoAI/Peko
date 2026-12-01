@@ -583,19 +583,21 @@ The peko's own browser (ADR-119): a headless Chromium with a profile of the peko
 
 | Parameter | Type | Required | Schema default / bounds |
 |---|---|---|---|
-| `action` | `open` \| `read` \| `click` \| `type` \| `press` \| `screenshot` \| `tabs` \| `close` \| `handoff` | yes | — |
+| `action` | `open` \| `read` \| `click` \| `type` \| `press` \| `wait` \| `steps` \| `screenshot` \| `tabs` \| `close` \| `handoff` | yes | — |
 | `url` | string | open | `http` or `https` |
 | `tab` | string | all but `open`, `tabs` | a tab id (`t1`) from `open` or `tabs`; on `open`, reuses that tab |
-| `ref` | integer | click, type | a control's number from the last `read` of that page |
-| `text` | string | type (or `secret`) | replaces what the field holds; for a list, the option to choose |
+| `ref` | integer | click, type | a control's number from the page text |
+| `text` | string | type (or `secret`), wait | type: replaces what the field holds; for a list, the option to choose. wait: the text to wait for |
 | `secret` | string | type (or `text`) | the name of a peko secret (ADR-116) to put in the field |
 | `submit` | boolean | no | false; true presses Enter after typing |
 | `key` | string | press | Enter, Tab, Escape, Backspace, Delete, Space, the arrows, PageUp, PageDown, Home, End |
+| `seconds` | integer | no | wait: 10; 1–30 |
+| `steps` | array | steps | 1–20 objects, each `{action: click \| type \| press \| wait}` with that action's fields |
 | `offset` | integer | no | 0; `read` continues a long page from this character |
 | `max_chars` | integer | no | 30000; 1000–100000 |
 | `why` | string | handoff | 1–300 characters, shown to the owner |
 
-`open` and `read` return `{success, tab, url, title, text}` and `more` when the page continues. The text is the page as it is drawn (scripts have run), with each visible control on a line of its own, `[n] kind "label"`, where `n` is the reference `click` and `type` take; a password field says only whether it is filled. References live until the page navigates. `click`, `type` and `press` return `{success, tab, url, title}` after the action, and `dialog` when the page showed an alert (it is accepted). `screenshot` returns the page as an image for models that take images. `tabs` lists `{tab, url, title}`; at most 12 tabs are open.
+`open` and `read` return `{success, tab, url, title, text}` and `more` when the page continues. The text is the page as it is drawn (scripts have run), with each visible control on a line of its own, `[n] kind "label"`, where `n` is the reference `click` and `type` take; a password field says only whether it is filled. A control keeps its number across reads of the same page (the isolated world maps each element to the number it was first given), so a reference from an earlier read still reaches its control while it is on the page; references end when the page navigates. `click`, `type`, `press` and `wait` return the page afterwards, as `read` does, plus `dialog` when the page showed an alert (it is accepted), so an action needs no second call to see what it did. `wait` returns once the page shows its text (ignoring case and spacing; page text, fields other than passwords, and same-origin frames) and fails after `seconds`; text already on the page matches at once, so the description tells the peko to wait for words only the finished result has. `steps` runs up to 20 of those actions in order in one call and returns the page once, after the last, with `done` (how many ran) and `stopped` naming the first that failed; every step is checked before any runs. `screenshot` returns the page as an image for models that take images. `tabs` lists `{tab, url, title}`; at most 12 tabs are open.
 
 **The browser.** One per peko, started on first use from an installed Chrome, Edge, Brave or Chromium (or `PEKO_BROWSER_PATH`), else from the Chrome for Testing build `peko browser install` downloads into `<runtime>/browser/`. Its profile is `<local>/browser/profile`, outside snapshots. It is driven over a pipe it inherits (a loopback port on Windows), and stops after 15 minutes without a call or a viewer, unless a hand-off waits. No downloads or uploads.
 
