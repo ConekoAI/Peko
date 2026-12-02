@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Loader2, LogIn, LogOut, RefreshCw, Unplug, User } from "lucide-react";
+import { Check, ImageUp, Loader2, LogIn, LogOut, RefreshCw, Undo2, Unplug, User } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -9,7 +9,14 @@ import {
   runOAuthFlow,
 } from "../hooks/useRuntimes";
 import { useSettings } from "../hooks/useSettings";
-import { configuredHubUrl, hubAccount, runtimeHubDisconnect } from "../lib/api";
+import {
+  configuredHubUrl,
+  hubAccount,
+  hubAccountAvatarReset,
+  hubAccountAvatarSet,
+  runtimeHubDisconnect,
+} from "../lib/api";
+import AvatarCropper, { type CroppedPicture } from "./peko/AvatarCropper";
 import ConfirmModal from "./modals/ConfirmModal";
 import { PEKOHUB_SIGN_IN_EVENT } from "../lib/pekohubSignIn";
 
@@ -49,6 +56,12 @@ export default function ProfileMenu() {
   const [disconnect, setDisconnect] = useState<DisconnectStep | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  // Your own picture (runtime ADR-137 D7): the file being cropped, and
+  // whether the change is on its way.
+  const [pictureFile, setPictureFile] = useState<File | null>(null);
+  const [pictureBusy, setPictureBusy] = useState(false);
+  const [pictureError, setPictureError] = useState<string | null>(null);
+  const pictureInput = useRef<HTMLInputElement>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   // The latest sign-in attempt. Pressing Sign in again while one waits
@@ -106,6 +119,22 @@ export default function ProfileMenu() {
       document.removeEventListener("keydown", handleKey);
     };
   }, [open]);
+
+  /** Upload a cropped picture, or (`null`) go back to the sign-in picture. */
+  async function changePicture(picture: CroppedPicture | null) {
+    setPictureBusy(true);
+    setPictureError(null);
+    try {
+      if (picture) await hubAccountAvatarSet(pekohubBaseUrl, picture.image);
+      else await hubAccountAvatarReset(pekohubBaseUrl);
+      await queryClient.invalidateQueries({ queryKey: ["hub-account", pekohubBaseUrl] });
+    } catch (err) {
+      setPictureError(err instanceof Error ? err.message : String(err));
+      setOpen(true);
+    } finally {
+      setPictureBusy(false);
+    }
+  }
 
   async function handleSignIn() {
     const mine = ++attempt.current;
@@ -219,6 +248,30 @@ export default function ProfileMenu() {
         )}
       </button>
 
+      <input
+        ref={pictureInput}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          e.target.value = "";
+          if (picked) setPictureFile(picked);
+        }}
+      />
+      {pictureFile && (
+        <AvatarCropper
+          file={pictureFile}
+          onCancel={() => setPictureFile(null)}
+          onDone={(picture) => {
+            setPictureFile(null);
+            void changePicture(picture);
+          }}
+        />
+      )}
+
       {open && (
         <div
           role="menu"
@@ -248,6 +301,48 @@ export default function ProfileMenu() {
               )}
               {signingIn ? t("hub.menu.signInAgain") : t("hub.menu.signInWith")}
             </button>
+          )}
+
+          {signedIn && account && (
+            <button
+              role="menuitem"
+              data-testid="pekohub-picture-upload"
+              onClick={() => {
+                pictureInput.current?.click();
+                setOpen(false);
+              }}
+              disabled={pictureBusy}
+              className="menu-item"
+            >
+              {pictureBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ImageUp className="h-4 w-4" />
+              )}
+              {t("hub.menu.uploadPicture")}
+            </button>
+          )}
+
+          {signedIn && account?.avatarUploaded && (
+            <button
+              role="menuitem"
+              data-testid="pekohub-picture-reset"
+              onClick={() => {
+                void changePicture(null);
+                setOpen(false);
+              }}
+              disabled={pictureBusy}
+              className="menu-item"
+            >
+              <Undo2 className="h-4 w-4" />
+              {t("hub.menu.useSignInPicture")}
+            </button>
+          )}
+
+          {pictureError && (
+            <div className="note-danger mx-1 mb-1 mt-1 block text-xs" data-testid="pekohub-picture-error">
+              {t("hub.menu.pictureFailed", { error: pictureError })}
+            </div>
           )}
 
           {signedIn && (

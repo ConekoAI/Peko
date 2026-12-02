@@ -1,9 +1,11 @@
 /**
- * How a peko looks in the app: its name, its avatar (an emoji or short
- * monogram the owner chose, `identity.avatar` in the runtime) or its
- * initials, and an accent hue picked from its id so it stays the same
- * through renames.
+ * How a peko looks in the app: its name, its avatar (`identity.avatar` in
+ * the runtime: a bundled preset such as `garden:aloe`, see `avatarPresets`,
+ * or a legacy emoji or monogram) or its initials, and an accent hue picked
+ * from its id so it stays the same through renames.
  */
+
+import type { AvatarSource } from "./api";
 
 export const PEKO_ACCENTS = [
   "emerald",
@@ -20,8 +22,10 @@ export type PekoAccent = (typeof PEKO_ACCENTS)[number];
 
 export interface PekoIdentity {
   name: string;
-  /** The chosen emoji or monogram, if any. */
+  /** The chosen preset, picture (`img:<hash>`), emoji or monogram, if any. */
   avatar: string | null;
+  /** Where the engine finds an uploaded picture (runtime ADR-137 D4). */
+  source?: AvatarSource;
   /** Up to two letters from the name, for pekos without an avatar. */
   initials: string;
   accent: PekoAccent;
@@ -53,10 +57,13 @@ export function pekoIdentity(peko: {
   name: string;
   localId?: string;
   avatar?: string | null;
+  /** For a peko elsewhere; a peko on this computer is found by name. */
+  source?: AvatarSource;
 }): PekoIdentity {
   return {
     name: peko.name,
     avatar: peko.avatar?.trim() || null,
+    source: peko.source ?? { name: peko.name },
     initials: pekoInitials(peko.name),
     // The local id survives renames; older runtimes don't send it.
     accent: pekoAccent(peko.localId || peko.name),
@@ -70,9 +77,3 @@ export function accentStyle(accent: PekoAccent): { backgroundColor: string; colo
     color: `var(--peko-${accent}-fg)`,
   };
 }
-
-/** Emoji / monogram suggestions for the avatar picker. */
-export const AVATAR_SUGGESTIONS = [
-  "🦊", "🐱", "🐼", "🦉", "🐙", "🐝", "🦄", "🐢",
-  "🤖", "🧠", "🌱", "🔭", "📚", "🛠️", "🎨", "⚡",
-];

@@ -67,6 +67,7 @@ const ANSWERS: &[(&str, &str)] = &[
         "tunnel_peko_approval_decided",
     ),
     ("tunnel_peko_browser_request", "tunnel_peko_browser"),
+    ("tunnel_avatar_get", "tunnel_avatar"),
 ];
 
 fn is_answer_type(ty: &str) -> bool {
@@ -102,6 +103,11 @@ fn request_route(msg: &TunnelMessage) -> Option<(&str, &str)> {
             ..
         }
         | TunnelMessage::TunnelPekoBrowserRequest {
+            request_id,
+            recipient_runtime_id,
+            ..
+        }
+        | TunnelMessage::TunnelAvatarGet {
             request_id,
             recipient_runtime_id,
             ..

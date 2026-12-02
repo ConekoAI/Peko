@@ -11,5 +11,6 @@
   "oauthNoActiveFlow": "進行中の OAuth フローがありません。先にサインインを開始してください。",
   "oauthStateMismatch": "OAuth の state が一致しません。CSRF 攻撃の可能性があります。",
   "oauthNoAccessToken": "トークンエンドポイントから access_token を受け取れませんでした",
-  "hubRequestFailed": "PekoHub へのリクエストに失敗しました（{{status}}）: {{text}}"
+  "hubRequestFailed": "PekoHub へのリクエストに失敗しました（{{status}}）: {{text}}",
+  "hubStatus": "PekoHub の応答: HTTP {{status}}"
 }

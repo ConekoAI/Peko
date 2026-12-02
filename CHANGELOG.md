@@ -6,6 +6,16 @@ All notable changes to Peko.
 
 ### Added
 
+- **Your own pictures (ADR-137).** In Peko Desktop, "Upload…" in a peko's
+  avatar picker takes a PNG, JPEG or WebP, lets you crop it to a square,
+  and makes it the peko's picture; `peko avatar <peko> <file>` does the
+  same from the CLI. The picture is kept by the peko's own computer, in
+  its folder, and travels in `.peko` snapshots. Other computers ask that
+  computer for it directly over a local link, or sealed through PekoHub,
+  and only when they may see the peko's profile. PekoHub keeps a copy only
+  of a public peko's picture. Your PekoHub account can have an uploaded
+  picture too ("Upload a picture" in the account menu), and a picture can
+  be reported from another person's peko.
 - **`Computer` `wait`**: a peko waits for an app to change on its own (a
   save finishing, a dialog opening, a button turning on) instead of
   guessing a delay. With `window` and `text` it waits until a line of the
@@ -22,6 +32,11 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Pekos have picture avatars.** Peko Desktop offers a set of original
+  garden avatars (plants, fruit and small animals) in place of the emoji
+  when you create a peko or edit its profile. A new peko starts with one
+  picked at random, also when it is made from the CLI. Pekos that already
+  have an emoji or monogram keep it.
 - **`Computer` never presses a shortcut that quits the app, logs the owner
   out or locks the screen**: Cmd+Q, Shift+Cmd+Q, Ctrl+Cmd+Q and
   Option+Cmd+Esc on macOS; Alt+F4, Win+L, Ctrl+Alt+Del and Ctrl+Shift+Esc on

@@ -558,6 +558,21 @@ impl PrincipalManager {
         // Persist the generated id so daemon restarts load the same
         // principal identity (peer DM channels are keyed by it).
         config.id = Some(id.clone());
+        // A peko made without an avatar (the CLI, a seed without one)
+        // starts with a bundled preset picked at random. So does one
+        // naming a picture it doesn't have (ADR-137 D9: a seed carries
+        // no picture; a snapshot brings its file along).
+        let missing_picture = config
+            .identity
+            .avatar
+            .as_deref()
+            .and_then(crate::principal::avatar::hash_in)
+            .is_some_and(|hash| {
+                crate::principal::avatar::load(&layout.shared.root, hash).is_none()
+            });
+        if config.identity.avatar.is_none() || missing_picture {
+            config.identity.avatar = Some(crate::principal::config::random_avatar_preset());
+        }
 
         // ADR-054: stamp the genesis boot state. A config that arrives
         // with definition content (e.g. a `.peko` package import)
@@ -2512,6 +2527,41 @@ mod tests {
             kind: ChannelKind::Cli,
             streaming: false,
         }
+    }
+
+    /// A peko made without an avatar starts with a random preset; one
+    /// that names its own keeps it; one naming a missing picture gets a
+    /// preset.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn create_picks_a_preset_avatar_only_when_none_is_given() {
+        let (_temp, manager, _adapter, id) = setup().await;
+        let principal = manager.get(id).await.expect("principal should exist");
+        let avatar = principal.config.read().await.identity.avatar.clone();
+        assert!(
+            avatar
+                .as_deref()
+                .is_some_and(|a| crate::principal::config::AVATAR_PRESETS.contains(&a)),
+            "expected a preset, got {avatar:?}"
+        );
+
+        let mut config = test_config("foxy");
+        config.identity.avatar = Some("🦊".into());
+        let principal = manager.create(config).await.unwrap();
+        assert_eq!(
+            principal.config.read().await.identity.avatar.as_deref(),
+            Some("🦊")
+        );
+
+        // A picture it doesn't have (from a seed) gives way to a preset.
+        let mut config = test_config("seeded");
+        config.identity.avatar = Some(format!(
+            "img:{}",
+            crate::principal::avatar::hash_of(b"not here")
+        ));
+        let principal = manager.create(config).await.unwrap();
+        let avatar = principal.config.read().await.identity.avatar.clone();
+        assert!(avatar.as_deref().is_some_and(|a| a.starts_with("garden:")));
     }
 
     #[tokio::test(flavor = "multi_thread")]

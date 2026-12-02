@@ -155,7 +155,6 @@
     "removeNamed": "Excluir {{name}}",
     "removeHint": "Excluir este peko e tudo o que ele sabe.",
     "removeEllipsis": "Excluir…",
-    "avatarPlaceholder": "Um emoji ou duas letras",
     "avatarSuggestions": "Sugestões de avatar",
     "descriptionPlaceholder": "O que este peko faz",
     "quickStatus": "Status rápido",
@@ -220,5 +219,25 @@
     "own": "Cada conversa também guarda as próprias notas, que só ela acessa.",
     "saved": "Salvo",
     "discard": "Descartar alterações"
+  },
+  "avatar": {
+    "upload": "Enviar uma imagem",
+    "cropTitle": "Recortar a imagem",
+    "zoom": "Zoom",
+    "use": "Usar esta imagem",
+    "tooLarge": "Este arquivo é grande demais. Escolha um com menos de 20 MB.",
+    "unreadable": "Este arquivo não é uma imagem que possa ser usada. Escolha um PNG, JPEG ou WebP.",
+    "tooDetailed": "Esta imagem tem detalhes demais. Tente outra ou aproxime.",
+    "report": "Denunciar imagem",
+    "reportReason": "Motivo",
+    "reportSend": "Enviar denúncia",
+    "reportSent": "Obrigado. Os moderadores do PekoHub vão analisar.",
+    "reasons": {
+      "harassment": "Assédio ou ódio",
+      "illegal": "Conteúdo ilegal",
+      "impersonation": "Falsidade ideológica",
+      "spam": "Spam",
+      "other": "Outra coisa"
+    }
   }
 }

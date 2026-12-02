@@ -1,0 +1,222 @@
+{
+  "name": "Peko Garden",
+  "size": 512,
+  "palette": {
+    "background": "#E2F3F1",
+    "ink": "#1D2A0B",
+    "teal": "#008880",
+    "lime": "#B7DD6B"
+  },
+  "avatars": [
+    {
+      "id": "aloe",
+      "name": "Aloe",
+      "file": "aloe.png",
+      "accent": "teal"
+    },
+    {
+      "id": "sage",
+      "name": "Sage",
+      "file": "sage.png",
+      "accent": "lime"
+    },
+    {
+      "id": "dill",
+      "name": "Dill",
+      "file": "dill.png",
+      "accent": "teal"
+    },
+    {
+      "id": "kale",
+      "name": "Kale",
+      "file": "kale.png",
+      "accent": "teal"
+    },
+    {
+      "id": "leek",
+      "name": "Leek",
+      "file": "leek.png",
+      "accent": "lime"
+    },
+    {
+      "id": "chard",
+      "name": "Chard",
+      "file": "chard.png",
+      "accent": "teal"
+    },
+    {
+      "id": "yuzu",
+      "name": "Yuzu",
+      "file": "yuzu.png",
+      "accent": "lime"
+    },
+    {
+      "id": "pear",
+      "name": "Pear",
+      "file": "pear.png",
+      "accent": "lime"
+    },
+    {
+      "id": "peach",
+      "name": "Peach",
+      "file": "peach.png",
+      "accent": "lime"
+    },
+    {
+      "id": "maize",
+      "name": "Maize",
+      "file": "maize.png",
+      "accent": "lime"
+    },
+    {
+      "id": "cacao",
+      "name": "Cacao",
+      "file": "cacao.png",
+      "accent": "teal"
+    },
+    {
+      "id": "strawberry",
+      "name": "Strawberry",
+      "file": "strawberry.png",
+      "accent": "teal"
+    },
+    {
+      "id": "acorn",
+      "name": "Acorn",
+      "file": "acorn.png",
+      "accent": "lime"
+    },
+    {
+      "id": "iris",
+      "name": "Iris",
+      "file": "iris.png",
+      "accent": "teal"
+    },
+    {
+      "id": "rose",
+      "name": "Rose",
+      "file": "rose.png",
+      "accent": "teal"
+    },
+    {
+      "id": "poppy",
+      "name": "Poppy",
+      "file": "poppy.png",
+      "accent": "lime"
+    },
+    {
+      "id": "tulip",
+      "name": "Tulip",
+      "file": "tulip.png",
+      "accent": "teal"
+    },
+    {
+      "id": "pansy",
+      "name": "Pansy",
+      "file": "pansy.png",
+      "accent": "lime"
+    },
+    {
+      "id": "lotus",
+      "name": "Lotus",
+      "file": "lotus.png",
+      "accent": "lime"
+    },
+    {
+      "id": "daisy",
+      "name": "Daisy",
+      "file": "daisy.png",
+      "accent": "teal"
+    },
+    {
+      "id": "lupin",
+      "name": "Lupin",
+      "file": "lupin.png",
+      "accent": "teal"
+    },
+    {
+      "id": "moss",
+      "name": "Moss",
+      "file": "moss.png",
+      "accent": "lime"
+    },
+    {
+      "id": "fern",
+      "name": "Fern",
+      "file": "fern.png",
+      "accent": "teal"
+    },
+    {
+      "id": "bunny-ear-cactus",
+      "name": "Bunny Ear Cactus",
+      "file": "bunny-ear-cactus.png",
+      "accent": "lime"
+    },
+    {
+      "id": "maple",
+      "name": "Maple",
+      "file": "maple.png",
+      "accent": "lime"
+    },
+    {
+      "id": "hosta",
+      "name": "Hosta",
+      "file": "hosta.png",
+      "accent": "teal"
+    },
+    {
+      "id": "kudzu",
+      "name": "Kudzu",
+      "file": "kudzu.png",
+      "accent": "lime"
+    },
+    {
+      "id": "venus-flytrap",
+      "name": "Venus Flytrap",
+      "file": "venus-flytrap.png",
+      "accent": "teal"
+    },
+    {
+      "id": "tree-frog",
+      "name": "Tree Frog",
+      "file": "tree-frog.png",
+      "accent": "teal"
+    },
+    {
+      "id": "rabbit",
+      "name": "Rabbit",
+      "file": "rabbit.png",
+      "accent": "lime"
+    },
+    {
+      "id": "hedgehog",
+      "name": "Hedgehog",
+      "file": "hedgehog.png",
+      "accent": "lime"
+    },
+    {
+      "id": "squirrel",
+      "name": "Squirrel",
+      "file": "squirrel.png",
+      "accent": "lime"
+    },
+    {
+      "id": "field-mouse",
+      "name": "Field Mouse",
+      "file": "field-mouse.png",
+      "accent": "teal"
+    },
+    {
+      "id": "duckling",
+      "name": "Duckling",
+      "file": "duckling.png",
+      "accent": "lime"
+    },
+    {
+      "id": "tortoise",
+      "name": "Tortoise",
+      "file": "tortoise.png",
+      "accent": "teal"
+    }
+  ]
+}

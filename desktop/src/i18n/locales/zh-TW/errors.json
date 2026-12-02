@@ -11,5 +11,6 @@
   "oauthNoActiveFlow": "沒有進行中的 OAuth 流程。請先開始登入。",
   "oauthStateMismatch": "OAuth state 不相符。可能是 CSRF 攻擊。",
   "oauthNoAccessToken": "權杖端點沒有傳回 access_token",
-  "hubRequestFailed": "PekoHub 請求失敗（{{status}}）：{{text}}"
+  "hubRequestFailed": "PekoHub 請求失敗（{{status}}）：{{text}}",
+  "hubStatus": "PekoHub 回應 HTTP {{status}}"
 }

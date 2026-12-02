@@ -227,6 +227,9 @@ pub struct HubAccount {
     /// security policy loads no image from another host, so the backend
     /// fetches it (an `https` image of at most [`AVATAR_MAX_BYTES`]).
     pub avatar: Option<String>,
+    /// The picture is one the person uploaded (ADR-137 D7), not their
+    /// sign-in picture.
+    pub avatar_uploaded: bool,
 }
 
 const AVATAR_MAX_BYTES: usize = 512 * 1024;
@@ -268,6 +271,8 @@ pub async fn hub_account(
         avatar_url: Option<String>,
         /// What usage events name the account by (pekohub ADR-014).
         analytics_id: Option<String>,
+        #[serde(default)]
+        avatar_uploaded: bool,
     }
     let me: Me = serde_json::from_str(&answer.body).map_err(|e| e.to_string())?;
     if let Some(analytics_id) = me.analytics_id.as_deref() {
@@ -281,6 +286,7 @@ pub async fn hub_account(
         handle: me.namespace,
         display_name: me.display_name,
         avatar,
+        avatar_uploaded: me.avatar_uploaded,
     }))
 }
 
@@ -346,6 +352,92 @@ pub async fn hub_notifications(
         &host,
     )
     .await
+}
+
+/// ADR-137 D7: upload `image` (standard base64 of the cropped picture)
+/// as the signed-in person's own picture. The engine makes the picture
+/// (256×256, encoded again), so PekoHub gets the same bytes a peko's
+/// picture would be.
+#[tauri::command]
+pub async fn hub_account_avatar_set(
+    state: tauri::State<'_, AppState>,
+    hub: String,
+    image: String,
+) -> Result<HubResponse, String> {
+    let api = crate::clients::hub_origin::hub_api_base(&hub);
+    let token = crate::clients::hub_auth::access_token(&state.http, &api)
+        .await
+        .ok_or_else(|| "Sign in to PekoHub first.".to_string())?;
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let made = client
+        .avatar_prepare(&image)
+        .await
+        .map_err(|e| format!("Couldn't make the picture: {e}"))?;
+    if let Some(message) = super::avatar::error_of(&made) {
+        return Err(message);
+    }
+    let (content_type, image) =
+        super::avatar::picture_of(&made).ok_or_else(|| "Couldn't make the picture".to_string())?;
+    let url = hub_url(&hub, "/v1/me/avatar")?;
+    let host = host_of(&url);
+    let body = serde_json::json!({ "image": image, "contentType": content_type });
+    send(state.http.put(url).bearer_auth(token).json(&body), &host).await
+}
+
+/// ADR-137 D7: the person's sign-in picture again.
+#[tauri::command]
+pub async fn hub_account_avatar_reset(
+    state: tauri::State<'_, AppState>,
+    hub: String,
+) -> Result<HubResponse, String> {
+    let api = crate::clients::hub_origin::hub_api_base(&hub);
+    let token = crate::clients::hub_auth::access_token(&state.http, &api)
+        .await
+        .ok_or_else(|| "Sign in to PekoHub first.".to_string())?;
+    let url = hub_url(&hub, "/v1/me/avatar")?;
+    let host = host_of(&url);
+    send(state.http.delete(url).bearer_auth(token), &host).await
+}
+
+/// ADR-137 D8: report the picture named `hash`. The picture shown here
+/// goes with the report (PekoHub never holds a private peko's picture;
+/// it checks the bytes against the name).
+#[tauri::command]
+pub async fn hub_report_picture(
+    state: tauri::State<'_, AppState>,
+    hub: String,
+    hash: String,
+    reason: String,
+    note: Option<String>,
+) -> Result<HubResponse, String> {
+    let api = crate::clients::hub_origin::hub_api_base(&hub);
+    let token = crate::clients::hub_auth::access_token(&state.http, &api)
+        .await
+        .ok_or_else(|| "Sign in to PekoHub first.".to_string())?;
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let shown = client
+        .avatar_get(&hash, None, None, None, None, false)
+        .await
+        .ok()
+        .and_then(|v| super::avatar::picture_of(&v));
+    let mut body = serde_json::json!({
+        "target": format!("avatar:{hash}"),
+        "reason": reason,
+    });
+    if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
+        body["note"] = serde_json::Value::String(note);
+    }
+    if let Some((content_type, image)) = shown {
+        body["image"] = serde_json::Value::String(image);
+        body["contentType"] = serde_json::Value::String(content_type);
+    }
+    let url = hub_url(&hub, "/v1/reports")?;
+    let host = host_of(&url);
+    send(state.http.post(url).bearer_auth(token).json(&body), &host).await
 }
 
 /// Mark notifications read (`POST /v1/me/notifications/read`): `ids`, or

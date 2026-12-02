@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { useRemotePeko, useRemotePrincipalRemove } from "../../hooks/useRemotePrincipals";
 import { statusBadge } from "../../hooks/usePrincipalStatus";
 import PekoAvatar from "../peko/PekoAvatar";
+import ReportPicture from "../peko/ReportPicture";
+import { pictureHash } from "../../lib/avatarPresets";
 import { hubWebOrigin } from "../../lib/api";
 import { IdentityCodeRow } from "../IdentityCode";
 
@@ -151,6 +153,9 @@ export default function RemotePekoProfile({
                     ? t("peko.remote.accessPrivate")
                     : t("peko.remote.accessPublic")}
               </Row>
+              {!record.fromAccount && pictureHash(identity.avatar) && (
+                <ReportPicture hub={record.hubUrl} hash={pictureHash(identity.avatar) as string} />
+              )}
               {shareUrl && (
                 <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-sunken px-3 py-2">
                   <code className="min-w-0 flex-1 truncate text-xs text-fg-soft">{shareUrl}</code>

@@ -605,6 +605,20 @@ pub async fn principal_update(req: PrincipalUpdateRequest) -> Result<PrincipalSu
     project_principal_update_envelope(&value, &runtime_id)
 }
 
+/// ADR-137 D3: make `image` (standard base64 of the cropped picture)
+/// the peko's own picture. Local runtime only, like `principal_update`.
+#[tauri::command]
+pub async fn principal_avatar_set(name: String, image: String) -> Result<PrincipalSummary, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .principal_avatar_set(&name, &image)
+        .await
+        .map_err(|e| format!("Couldn't set the picture: {e}"))?;
+    project_principal_update_envelope(&value, "local")
+}
+
 /// Remove a Principal and its on-disk workspace. Mirror of the runtime's
 /// `RequestPacket::PrincipalRemove`. Returns `true` if the principal was
 /// actually deleted, `false` if it was already gone.

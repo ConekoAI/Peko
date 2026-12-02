@@ -692,14 +692,46 @@ last activity, so it fires once per quiet stretch.
 
 ## Principal avatar (`identity.avatar`)
 
-`peko.toml` `[identity] avatar` is an emoji or a short monogram
-(`"🦊"`, `"AB"`): at most 32 bytes, no whitespace or control characters,
-and never an image URL — clients must not fetch remote content to draw a
-peko. `principal_update { avatar }` sets it (`""` clears it; anything else
-is checked by `principal::config::validate_avatar` and refused with
-`[bad_request]`), and `principal_list` / `principal_get` summaries carry it
-as `avatar` (omitted when unset). It travels in `.peko` snapshots with the
-rest of `peko.toml`. Clients draw a peko without one from its name.
+`peko.toml` `[identity] avatar` names one of the bundled avatar presets as
+`<set>:<id>` (`"garden:aloe"`; the pictures ship with Peko Desktop under
+`desktop/public/avatars/garden/`, listed in its `index.json` and in
+`principal::config::AVATAR_PRESETS`), or holds a legacy emoji or short
+monogram (`"🦊"`, `"AB"`). Either way it is at most 32 bytes, no whitespace
+or control characters, and never an image URL — clients must not fetch
+remote content to draw a peko. A peko created without an avatar (from the
+CLI, or a seed that has none) gets a preset picked at random by
+`PrincipalManager::create`. `principal_update { avatar }` sets it (`""`
+clears it; anything else is checked by `principal::config::validate_avatar`
+and refused with `[bad_request]`), and `principal_list` / `principal_get`
+summaries carry it as `avatar` (omitted when unset). It travels in `.peko`
+snapshots with the rest of `peko.toml`. Clients draw a preset they know as
+its picture, any other value as text, and a peko without one from its name.
+
+An avatar may also name an uploaded picture as `img:<hash>` (ADR-137): the
+first 16 bytes of the picture's SHA-256 in lowercase base32 without
+padding, 26 characters. The picture is a 256×256 PNG, or a JPEG when the
+PNG would be over 40 KB, kept as `avatar/<hash>.png` or `.jpg` in the
+peko's shared folder; only the current one is kept, and it travels in
+`.peko` snapshots (`avatar` is in `WORKSPACE_DIRS`). IPC:
+
+- `principal_avatar_set { name, image }` takes base64 image bytes (PNG,
+  JPEG or WebP; one packet, so at most about 56 000 characters), makes the
+  picture (`principal::avatar::make`), keeps it and answers
+  `principal_updated`. `principal_update { avatar: "img:…" }` is refused
+  unless the peko keeps that picture; setting any other avatar deletes the
+  kept picture.
+- `avatar_prepare { image }` makes a picture without keeping it and
+  answers `avatar_picture { hash, content_type, image }` (for the PekoHub
+  account picture).
+- `avatar_get { hash, name?, principal_did?, runtime_id?, hub_id?, public }`
+  answers `avatar_picture` from this computer's pekos, then
+  `cache/avatars/` (50 MB, least recently used out first), then the peko's
+  computer (`tunnel_avatar_get` / `tunnel_avatar`), then PekoHub's copy
+  when `public`. A miss is remembered for 10 minutes and answered
+  `[unavailable]`. Both requests are for callers on this computer only.
+
+`PrincipalManager::create` and a snapshot import replace an `img:` avatar
+whose picture is missing with a random preset; a seed never carries one.
 
 ## Principal agent run limit (ADR-067)
 

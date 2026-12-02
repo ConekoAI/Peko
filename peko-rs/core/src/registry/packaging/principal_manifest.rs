@@ -71,8 +71,9 @@ impl PrincipalManifest {
     }
 }
 
-/// Workspace directories a snapshot carries (ADR-056, ADR-081 D5).
-pub const WORKSPACE_DIRS: [&str; 7] = [
+/// Workspace directories a snapshot carries (ADR-056, ADR-081 D5;
+/// `avatar`: the peko's own picture, ADR-137 D9).
+pub const WORKSPACE_DIRS: [&str; 8] = [
     "tools",
     "skills",
     "mcp",
@@ -80,6 +81,7 @@ pub const WORKSPACE_DIRS: [&str; 7] = [
     "kb",
     "workflows",
     "plugins",
+    "avatar",
 ];
 
 pub(crate) fn is_workspace_payload(path: &str) -> bool {

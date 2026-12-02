@@ -11,5 +11,6 @@
   "oauthNoActiveFlow": "No active OAuth flow. Start the flow first.",
   "oauthStateMismatch": "OAuth state mismatch. Possible CSRF attack.",
   "oauthNoAccessToken": "No access_token received from token endpoint",
-  "hubRequestFailed": "PekoHub request failed ({{status}}): {{text}}"
+  "hubRequestFailed": "PekoHub request failed ({{status}}): {{text}}",
+  "hubStatus": "PekoHub answered HTTP {{status}}"
 }

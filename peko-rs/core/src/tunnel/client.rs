@@ -723,6 +723,7 @@ impl TunnelClient {
             | TunnelMessage::InstanceDeregister { .. }
             | TunnelMessage::InstanceList { .. }
             | TunnelMessage::InstanceAnnounce { .. }
+            | TunnelMessage::AvatarPut { .. }
             | TunnelMessage::InstanceHeartbeat { .. }
             | TunnelMessage::ExposureUpdate { .. }
             | TunnelMessage::StatusUpdate { .. }
@@ -757,6 +758,9 @@ impl TunnelClient {
             | TunnelMessage::TunnelDmRoute { .. }
             | TunnelMessage::TunnelPekoModelsRequest { .. }
             | TunnelMessage::TunnelPekoModels { .. }
+            | TunnelMessage::TunnelAvatarGet { .. }
+            | TunnelMessage::TunnelAvatar { .. }
+            | TunnelMessage::AvatarPutRejected { .. }
             | TunnelMessage::TunnelPekoApprovalsRequest { .. }
             | TunnelMessage::TunnelPekoApprovals { .. }
             | TunnelMessage::TunnelPekoApprovalDecide { .. }

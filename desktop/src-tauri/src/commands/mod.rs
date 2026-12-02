@@ -1,4 +1,5 @@
 pub mod attachments;
+pub mod avatar;
 pub mod channel;
 pub mod daemon;
 pub mod device;
@@ -177,6 +178,11 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         hub_http::hub_notifications,
         hub_http::hub_account,
         hub_http::hub_notifications_read,
+        hub_http::hub_account_avatar_set,
+        hub_http::hub_account_avatar_reset,
+        hub_http::hub_report_picture,
+        avatar::avatar_get,
+        principal::principal_avatar_set,
         oauth_callback::start_oauth_callback_listener,
     ]
 }

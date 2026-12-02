@@ -47,6 +47,7 @@ const linkedAccountState: { data: { id: string; name: string | null } | null } =
 vi.mock("../hooks/usePrincipals", () => ({
   usePrincipal: () => principalState,
   usePrincipalUpdate: () => updateState,
+  usePrincipalAvatarSet: () => idleMut(),
   usePrincipalRemove: () => removeState,
   usePrincipalExport: () => exportState,
   useLocalUserAccount: () => linkedAccountState,
@@ -218,9 +219,9 @@ describe("PrincipalProfileModal", () => {
     expect(updateState.mutate.mock.calls[0][0]).toMatchObject({ avatar: undefined });
 
     // The mocked update never succeeds, so the form stays open.
-    fireEvent.click(screen.getByRole("button", { name: "Use 🦉" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use Hedgehog" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(updateState.mutate.mock.calls[1][0]).toMatchObject({ avatar: "🦉" });
+    expect(updateState.mutate.mock.calls[1][0]).toMatchObject({ avatar: "garden:hedgehog" });
   });
 
   it("clears the avatar with an empty value", () => {

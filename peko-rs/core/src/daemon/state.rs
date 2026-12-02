@@ -2461,6 +2461,17 @@ impl crate::tunnel::TunnelHost for AppState {
         self.owner_models(principal_did, person).await
     }
 
+    async fn peko_avatar_for(
+        &self,
+        principal_did: &str,
+        hash: &str,
+        person: &str,
+        from_runtime: &str,
+    ) -> Result<crate::principal::avatar::Picture, &'static str> {
+        self.peer_avatar(principal_did, hash, person, from_runtime)
+            .await
+    }
+
     async fn peko_approvals_for_owner(
         &self,
         principal_did: &str,
@@ -2626,6 +2637,60 @@ impl AppState {
         peko_channel::PortKeys(port)
             .same_actor(&owner, &person)
             .then_some(principal)
+    }
+
+    /// ADR-137 D5: see [`crate::tunnel::TunnelHost::peko_avatar_for`].
+    /// The picture goes to the owner's computers, to anyone for a public
+    /// peko, and to a computer of a person or peko in a conversation with
+    /// it; never a picture the peko no longer shows.
+    pub(crate) async fn peer_avatar(
+        &self,
+        principal_did: &str,
+        hash: &str,
+        person: &str,
+        from_runtime: &str,
+    ) -> Result<crate::principal::avatar::Picture, &'static str> {
+        use crate::principal::avatar;
+        if !avatar::peer_may_ask(from_runtime) {
+            return Err("refused");
+        }
+        let shown = format!("{}{hash}", avatar::PREFIX);
+        let principal = if principal_did.is_empty() {
+            let mut found = None;
+            for p in self.principal_manager.list_all().await {
+                if p.config.read().await.identity.avatar.as_deref() == Some(shown.as_str()) {
+                    found = Some(p);
+                    break;
+                }
+            }
+            found
+        } else {
+            self.principal_manager.find_by_did(principal_did).await
+        };
+        let Some(principal) = principal else {
+            return Err("not_found");
+        };
+        let (current, public) = {
+            let config = principal.config.read().await;
+            (
+                config.identity.avatar.as_deref() == Some(shown.as_str()),
+                config.exposure == crate::principal::config::Exposure::Public,
+            )
+        };
+        if !current {
+            return Err("not_found");
+        }
+        let did = principal.did().await.0;
+        let allowed = public
+            || self.owned_principal(&did, person).await.is_some()
+            || self
+                .tunnel_channel_port
+                .shares_conversation(&principal.id, person, from_runtime)
+                .await;
+        if !allowed {
+            return Err("refused");
+        }
+        avatar::load(&principal.workspace_path, hash).ok_or("not_found")
     }
 
     /// ADR-097 D1: see [`crate::tunnel::TunnelHost::peko_models_for_owner`].
@@ -3804,6 +3869,10 @@ impl crate::ipc::handlers::credential::BindingHost for AppState {
 impl crate::ipc::handlers::principal::PrincipalHost for AppState {
     fn principal_manager(&self) -> &Arc<PrincipalManager> {
         AppState::principal_manager(self)
+    }
+
+    fn tunnel_channel_port(&self) -> Option<Arc<crate::tunnel::TunnelChannelPort>> {
+        Some(Arc::clone(&self.tunnel_channel_port))
     }
 
     fn streaming_runs(

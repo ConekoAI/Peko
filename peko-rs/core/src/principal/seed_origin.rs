@@ -247,6 +247,12 @@ pub fn origin_diff(origin: &str, current: &str, with_mcp: bool) -> Result<Origin
         if let Some(toml::Value::Table(routing)) = table.get_mut("routing") {
             routing.remove("root_prompt");
         }
+        // ADR-137: the avatar is the peko's face, not what it does. A
+        // peko grown without one gets a preset at random, which is not
+        // a change from its seed.
+        if let Some(toml::Value::Table(identity)) = table.get_mut("identity") {
+            identity.remove("avatar");
+        }
         Ok(toml::to_string_pretty(&table)?)
     };
     push_part(
@@ -496,6 +502,17 @@ description = "Reads papers"
         let diff = origin_diff(origin, same, false).unwrap();
         assert!(diff.parts.is_empty(), "{:?}", diff.parts);
         assert_eq!(diff.not_exported, ["kb/faq.md"]);
+        // Nor does the avatar a peko was given or chose (ADR-137).
+        let faced = same.replace(
+            "[identity]
+",
+            "[identity]
+avatar = \"garden:peach\"
+",
+        );
+        assert!(faced.contains("garden:peach"));
+        let diff = origin_diff(origin, &faced, false).unwrap();
+        assert!(diff.parts.is_empty(), "{:?}", diff.parts);
 
         let grown = r#"
 name = "sprout"

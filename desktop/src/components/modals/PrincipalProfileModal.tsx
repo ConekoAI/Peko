@@ -46,7 +46,10 @@ import RemotePekoProfile from "./RemotePekoProfile";
 import { IdentityCodeRow } from "../IdentityCode";
 import SharingPanel from "../peko/SharingPanel";
 import UsagePanel from "../peko/UsagePanel";
-import { AVATAR_SUGGESTIONS, pekoIdentity } from "../../lib/pekoIdentity";
+import { pekoIdentity } from "../../lib/pekoIdentity";
+import AvatarPicker from "../peko/AvatarPicker";
+import type { CroppedPicture } from "../peko/AvatarCropper";
+import { usePrincipalAvatarSet } from "../../hooks/usePrincipals";
 import { currentLocale, t as translate } from "../../i18n";
 
 interface PrincipalProfileModalProps {
@@ -182,6 +185,9 @@ function LocalPekoProfile({
   }, [confirmingRemove]);
   const [description, setDescription] = useState("");
   const [avatar, setAvatar] = useState("");
+  // A picture of the owner's own, cropped here, set on Save (runtime ADR-137).
+  const [upload, setUpload] = useState<CroppedPicture | null>(null);
+  const pictureMut = usePrincipalAvatarSet();
   const [status, setStatus] = useState("");
   const [exposure, setExposure] = useState("");
   const [registerError, setRegisterError] = useState<string | null>(null);
@@ -302,6 +308,7 @@ function LocalPekoProfile({
     if (principal) {
       setDescription(principal.description ?? "");
       setAvatar(principal.avatar ?? "");
+      setUpload(null);
       setStatus(principal.status ?? "");
       setExposure(effectiveRegistration(principal));
       setModelId(principal.preferredModelId ?? "");
@@ -318,8 +325,9 @@ function LocalPekoProfile({
     const payload = {
       name: principalName,
       description: description.trim() || undefined,
-      // Sent only when changed; "" clears it.
-      avatar: avatar.trim() !== (principal.avatar ?? "") ? avatar.trim() : undefined,
+      // Sent only when changed; "" clears it. A picture goes on its own.
+      avatar:
+        !upload && avatar.trim() !== (principal.avatar ?? "") ? avatar.trim() : undefined,
       status: status || undefined,
       preferredModelId: modelId || undefined,
     };
@@ -329,6 +337,15 @@ function LocalPekoProfile({
       !isRemote && !!exposure && exposure !== effectiveRegistration(principal);
     updateMut.mutate(payload, {
       onSuccess: async () => {
+        if (upload) {
+          try {
+            await pictureMut.mutateAsync({ name: principalName, image: upload.image });
+            setUpload(null);
+          } catch {
+            // Shown with the other errors.
+            return;
+          }
+        }
         if (registrationChanged) {
           setRegistering(true);
           try {
@@ -410,11 +427,12 @@ function LocalPekoProfile({
     }
   }
 
+  const saveFailure = updateMut.error ?? pictureMut.error;
   const updateError =
-    updateMut.error instanceof Error
-      ? updateMut.error.message
-      : updateMut.error
-        ? String(updateMut.error)
+    saveFailure instanceof Error
+      ? saveFailure.message
+      : saveFailure
+        ? String(saveFailure)
         : null;
 
   const removeError =
@@ -466,6 +484,7 @@ function LocalPekoProfile({
                   ? { ...principal, avatar: isEditing ? avatar : principal.avatar }
                   : { name: principalName },
               )}
+              picture={isEditing ? upload?.dataUrl : undefined}
               size="lg"
             />
             {isLoading ? (
@@ -819,50 +838,31 @@ function LocalPekoProfile({
             <>
               {!isRemote && (
                 <div>
-                  <label
-                    htmlFor="principal-avatar"
-                    className="field-label mb-1.5 block"
-                  >
-                    {t("peko.new.avatar")}
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      id="principal-avatar"
-                      value={avatar}
-                      onChange={(e) => setAvatar(e.target.value)}
-                      placeholder={t("peko.profile.avatarPlaceholder")}
-                      maxLength={16}
-                      className="input w-40"
-                    />
-                    {avatar && (
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="field-label block">{t("peko.new.avatar")}</span>
+                    {(avatar || upload) && (
                       <button
                         type="button"
-                        onClick={() => setAvatar("")}
+                        onClick={() => {
+                          setAvatar("");
+                          setUpload(null);
+                        }}
                         className="text-xs text-fg-muted hover:text-fg-soft"
                       >
                         {t("common.clear")}
                       </button>
                     )}
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-1" role="group" aria-label={t("peko.profile.avatarSuggestions")}>
-                    {AVATAR_SUGGESTIONS.map((emoji) => (
-                      <button
-                        key={emoji}
-                        type="button"
-                        onClick={() => setAvatar(emoji)}
-                        aria-label={t("peko.new.useAvatar", { emoji })}
-                        aria-pressed={avatar === emoji}
-                        className={[
-                          "flex h-8 w-8 items-center justify-center rounded-lg text-lg transition-colors",
-                          avatar === emoji
-                            ? "bg-brand-soft ring-1 ring-fg"
-                            : "hover:bg-surface-sunken",
-                        ].join(" ")}
-                      >
-                        {emoji}
-                      </button>
-                    ))}
-                  </div>
+                  <AvatarPicker
+                    value={avatar}
+                    label={t("peko.profile.avatarSuggestions")}
+                    onPick={(value) => {
+                      setAvatar(value);
+                      setUpload(null);
+                    }}
+                    uploaded={upload?.dataUrl}
+                    onUpload={setUpload}
+                  />
                 </div>
               )}
               <div>
@@ -1022,22 +1022,23 @@ function LocalPekoProfile({
                   if (principal) {
                     setDescription(principal.description ?? "");
                     setAvatar(principal.avatar ?? "");
+      setUpload(null);
                     setStatus(principal.status ?? "");
                     setExposure(effectiveRegistration(principal));
                     setModelId(principal.preferredModelId ?? "");
                   }
                 }}
-                disabled={updateMut.isPending || registering}
+                disabled={updateMut.isPending || pictureMut.isPending || registering}
                 className="btn-secondary"
               >
                 {t("common.cancel")}
               </button>
               <button
                 onClick={handleSave}
-                disabled={updateMut.isPending || registering}
+                disabled={updateMut.isPending || pictureMut.isPending || registering}
                 className="btn-primary"
               >
-                {updateMut.isPending || registering ? (
+                {updateMut.isPending || pictureMut.isPending || registering ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : null}
                 {t("common.save")}

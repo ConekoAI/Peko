@@ -16,7 +16,10 @@
     "connectFailed": "Angemeldet, aber dieser Computer konnte sich nicht mit PekoHub verbinden: {{error}}",
     "unknownError": "unbekannter Fehler",
     "signInFailed": "Anmeldung fehlgeschlagen. Prüfe deinen Browser und versuch es erneut.",
-    "disconnectFailed": "Dieser Computer konnte nicht getrennt werden: {{error}}"
+    "disconnectFailed": "Dieser Computer konnte nicht getrennt werden: {{error}}",
+    "uploadPicture": "Bild hochladen",
+    "useSignInPicture": "Mein Anmeldebild verwenden",
+    "pictureFailed": "Dein Bild konnte nicht geändert werden: {{error}}"
   },
   "disconnect": {
     "title": "Diesen Computer trennen?",

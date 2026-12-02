@@ -79,6 +79,26 @@ impl From<crate::principal::config::Status> for InstanceStatus {
     }
 }
 
+/// ADR-137 D6: a public peko's picture for PekoHub's copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AvatarPutPayload {
+    /// The picture's name (`img:<hash>` without the prefix).
+    pub hash: String,
+    /// `image/png` or `image/jpeg`.
+    pub content_type: String,
+    /// Standard base64 of the bytes.
+    pub image: String,
+}
+
+/// ADR-137 D6: why PekoHub refused an `avatar_put`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AvatarPutRejectedPayload {
+    pub hash: String,
+    pub message: String,
+}
+
 /// Payload for `instance_announce` messages.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -734,6 +754,53 @@ pub enum TunnelMessage {
         models: Vec<PekoModel>,
         signature: String,
     },
+
+    /// ADR-137 D5: the person (`source_principal_did`, `user:hub:<id>`),
+    /// from this computer, asks the computer hosting the peko whose
+    /// signing DID is `principal_did` for its picture named `hash`.
+    /// Sealed; PekoHub relays it between any two runtimes, only from the
+    /// asker's own account and only with a remembered answer coming back.
+    /// `signature` covers every other field (`AvatarRequestPayload`).
+    #[serde(rename = "tunnel_avatar_get", rename_all = "camelCase")]
+    TunnelAvatarGet {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        source_principal_did: String,
+        principal_did: String,
+        hash: String,
+        signature: String,
+    },
+
+    /// ADR-137 D5: the host's answer: the picture (`image`, standard
+    /// base64, and `content_type`), or `error` (`not_found`, `refused`).
+    /// The bytes are checked against `hash` by the asker; `signature`
+    /// covers every other field (`AvatarPayload`).
+    #[serde(rename = "tunnel_avatar", rename_all = "camelCase")]
+    TunnelAvatar {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        principal_did: String,
+        hash: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content_type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        signature: String,
+    },
+
+    /// ADR-137 D6: a public peko's picture, sent to PekoHub before the
+    /// `instance_announce` that names it, so strangers see it while the
+    /// peko's computer sleeps. Not sealed: it is for PekoHub.
+    #[serde(rename = "avatar_put")]
+    AvatarPut { payload: AvatarPutPayload },
+
+    /// ADR-137 D6: PekoHub refused an `avatar_put`.
+    #[serde(rename = "avatar_put_rejected")]
+    AvatarPutRejected { payload: AvatarPutRejectedPayload },
 
     /// ADR-099 D1: the person (`source_principal_did`, `user:hub:<id>`)
     /// asks the runtime hosting the peko whose signing DID is

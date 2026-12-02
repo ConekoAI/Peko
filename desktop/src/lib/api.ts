@@ -341,9 +341,44 @@ export interface PrincipalUpdateRequest {
   status?: string;
   exposure?: string;
   preferredModelId?: string;
-  /** An emoji or short monogram; `""` clears it. */
+  /** A preset (`garden:aloe`), an emoji or short monogram; `""` clears it. */
   avatar?: string;
   runtimeId?: RuntimeId;
+}
+
+/**
+ * Make `image` (standard base64 of the cropped picture) the peko's own
+ * picture (runtime ADR-137): the engine scales it to 256×256, keeps it,
+ * and names it in the peko's avatar as `img:<hash>`.
+ */
+export async function principalAvatarSet(name: string, image: string): Promise<PrincipalSummary> {
+  return invoke<PrincipalSummary>("principal_avatar_set", { name, image });
+}
+
+/** Where the engine may find a picture (runtime ADR-137 D4). */
+export interface AvatarSource {
+  /** A peko on this computer. */
+  name?: string | null;
+  /** A peko elsewhere: its signing DID, its computer, its PekoHub ID. */
+  principalDid?: string | null;
+  runtimeId?: string | null;
+  hubId?: string | null;
+  /** A public peko: PekoHub's copy may stand in. */
+  public?: boolean;
+}
+
+/** The picture named `hash` as a `data:` URL, or `null` when it can't be had now. */
+export function avatarGet(hash: string, source: AvatarSource = {}): Promise<string | null> {
+  return invoke<string | null>("avatar_get", {
+    req: {
+      hash,
+      name: source.name ?? null,
+      principalDid: source.principalDid ?? null,
+      runtimeId: source.runtimeId ?? null,
+      hubId: source.hubId ?? null,
+      public: source.public ?? false,
+    },
+  });
 }
 
 export async function principalUpdate(
@@ -1865,11 +1900,60 @@ export interface HubAccount {
   handle: string;
   displayName: string | null;
   avatar: string | null;
+  /** The picture is one they uploaded, not their sign-in picture (runtime ADR-137 D7). */
+  avatarUploaded?: boolean;
 }
 
 /** The signed-in PekoHub account at `hub`, or `null` when not signed in. */
 export function hubAccount(hub: string): Promise<HubAccount | null> {
   return invoke<HubAccount | null>("hub_account", { hub });
+}
+
+/** The error PekoHub gave, else a generic one. */
+async function hubError(resp: Response): Promise<Error> {
+  const text = await resp.text().catch(() => "");
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown };
+    if (typeof parsed.error === "string" && parsed.error) return new Error(parsed.error);
+  } catch {
+    // Not JSON: use the status.
+  }
+  return new Error(t("errors.hubStatus", { status: resp.status }));
+}
+
+/** Upload `image` (standard base64 of the cropped picture) as your own picture. */
+export async function hubAccountAvatarSet(hub: string, image: string): Promise<void> {
+  const resp = await hubAnswer(invoke<HubAnswer>("hub_account_avatar_set", { hub, image }));
+  if (!resp.ok) throw await hubError(resp);
+}
+
+/** Use your sign-in picture again. */
+export async function hubAccountAvatarReset(hub: string): Promise<void> {
+  const resp = await hubAnswer(invoke<HubAnswer>("hub_account_avatar_reset", { hub }));
+  if (!resp.ok) throw await hubError(resp);
+}
+
+/** Why a picture is reported (PekoHub's report reasons). */
+export const PICTURE_REPORT_REASONS = [
+  "harassment",
+  "illegal",
+  "impersonation",
+  "spam",
+  "other",
+] as const;
+export type PictureReportReason = (typeof PICTURE_REPORT_REASONS)[number];
+
+/** Report the picture named `hash`; the picture shown here goes with it. */
+export async function hubReportPicture(
+  hub: string,
+  hash: string,
+  reason: PictureReportReason,
+  note?: string,
+): Promise<void> {
+  const resp = await hubAnswer(
+    invoke<HubAnswer>("hub_report_picture", { hub, hash, reason, note: note ?? null }),
+  );
+  if (!resp.ok) throw await hubError(resp);
 }
 
 /** Something the PekoHub account should hear about (the Hub sends no email). */

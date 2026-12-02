@@ -63,6 +63,7 @@ use tracing::warn;
 use peko_session::SteeringMessage;
 
 mod access;
+mod avatar;
 mod sent_watch;
 
 // ─── Principal log / preview types (privately owned by this handler) ──
@@ -224,6 +225,13 @@ pub(crate) trait PrincipalHost: Send + Sync {
     /// `https://pekohub.org` if the runtime has no configured hub.
     fn pekohub_base_url(&self) -> String;
 
+    /// ADR-137 D5: the port that asks other computers for a peko's
+    /// picture. `None` (test hosts) leaves only this computer's pictures
+    /// and PekoHub's copies.
+    fn tunnel_channel_port(&self) -> Option<Arc<crate::tunnel::TunnelChannelPort>> {
+        None
+    }
+
     /// Observability hub for the ADR-066 D9 `Security` audit event a
     /// denied cross-principal write emits. Default `None` (test hosts)
     /// skips the event — the denial still fails closed.
@@ -322,6 +330,9 @@ impl RequestHandler for PrincipalHandler {
                 | RequestPacket::PrincipalReload { .. }
                 | RequestPacket::PrincipalUpdate { .. }
                 | RequestPacket::PrincipalRemove { .. }
+                | RequestPacket::PrincipalAvatarSet { .. }
+                | RequestPacket::AvatarPrepare { .. }
+                | RequestPacket::AvatarGet { .. }
         )
     }
 
@@ -1954,6 +1965,30 @@ impl RequestHandler for PrincipalHandler {
                     }
                 };
 
+                // ADR-137 D3: a picture is set with `principal_avatar_set`;
+                // naming one here only goes back to the one it keeps.
+                if let Some(Some(value)) = &avatar {
+                    if let Some(hash) = crate::principal::avatar::hash_in(value) {
+                        if crate::principal::avatar::load(&principal.workspace_path, hash).is_none()
+                        {
+                            let response = ResponsePacket::Error {
+                                request_id,
+                                message: "[bad_request] this peko has no such picture; upload it with principal_avatar_set"
+                                    .into(),
+                            };
+                            send_response(sink, response).await?;
+                            return Ok(());
+                        }
+                    }
+                }
+                // Any other avatar retires the peko's picture once saved.
+                let drop_picture = matches!(
+                    &avatar,
+                    Some(value) if value
+                        .as_deref()
+                        .and_then(crate::principal::avatar::hash_in)
+                        .is_none()
+                );
                 let avatar_changed = avatar.is_some();
                 let model_changed = preferred_model_id.is_some();
                 match host
@@ -1978,6 +2013,13 @@ impl RequestHandler for PrincipalHandler {
                     .await
                 {
                     Ok(principal) => {
+                        if drop_picture {
+                            if let Err(e) =
+                                crate::principal::avatar::clear(&principal.workspace_path)
+                            {
+                                warn!(principal = %name, "old picture not removed: {e}");
+                            }
+                        }
                         // A first turn that failed for want of a model
                         // runs again with the new one, not at the next boot.
                         if model_changed {
@@ -2122,6 +2164,32 @@ impl RequestHandler for PrincipalHandler {
                         send_response(sink, response).await?;
                     }
                 }
+            }
+            RequestPacket::PrincipalAvatarSet {
+                request_id,
+                name,
+                image,
+            } => {
+                avatar::set(host, caller, sink, request_id, name, image).await?;
+            }
+            RequestPacket::AvatarPrepare { request_id, image } => {
+                avatar::prepare(caller, sink, request_id, image).await?;
+            }
+            RequestPacket::AvatarGet {
+                request_id,
+                hash,
+                name,
+                principal_did,
+                runtime_id,
+                hub_id,
+                public,
+            } => {
+                let peko = crate::tunnel::AvatarPeko {
+                    principal_did,
+                    runtime_id,
+                    hub_id,
+                };
+                avatar::get(host, caller, sink, request_id, hash, name, peko, public).await?;
             }
             RequestPacket::PrincipalRemove { request_id, name } => {
                 // Validate name before `load_principal` and `manager.remove`.
@@ -4777,10 +4845,40 @@ async fn import_principal_package(
             result.name, e
         );
     } else {
+        replace_missing_picture(host, &result.name).await;
         restore_carried_dms(host, &result.name).await;
     }
 
     Ok(result)
+}
+
+/// ADR-137 D9: a snapshot made without its peko's picture (the file is
+/// missing) gets a random preset instead of an avatar nothing can draw.
+async fn replace_missing_picture(host: &dyn PrincipalHost, name: &str) {
+    let manager = host.principal_manager();
+    let Some(principal) = manager.get_by_name(name).await else {
+        return;
+    };
+    let missing = {
+        let config = principal.config.read().await;
+        config
+            .identity
+            .avatar
+            .as_deref()
+            .and_then(crate::principal::avatar::hash_in)
+            .is_some_and(|hash| {
+                crate::principal::avatar::load(&principal.workspace_path, hash).is_none()
+            })
+    };
+    if missing {
+        let preset = crate::principal::config::random_avatar_preset();
+        if let Err(e) = manager
+            .update_config(name, |config| config.identity.avatar = Some(preset))
+            .await
+        {
+            warn!(principal = %name, "could not replace a missing picture: {e}");
+        }
+    }
 }
 
 /// ADR-095 D4: once the imported principal is loaded (its actor key is

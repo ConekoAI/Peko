@@ -48,7 +48,7 @@ const pekos = [
   {
     name: "aria",
     localId: "prin_aria",
-    avatar: "🦊",
+    avatar: "garden:hedgehog",
     hubId: "11111111-1111-1111-1111-111111111111",
     exposure: "public",
     status: "online",
@@ -401,8 +401,25 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       (setupPekos ?? pekos).push(made);
       return made;
     }
-    case "principal_update":
-      return (setupPekos ?? pekos).find((p) => p.name === args.name) ?? null;
+    case "principal_update": {
+      const peko = (setupPekos ?? pekos).find((p) => p.name === args.name);
+      const req = args.req as { name?: string; avatar?: string | null } | undefined;
+      const target = peko ?? (setupPekos ?? pekos).find((p) => p.name === req?.name);
+      if (target && typeof req?.avatar === "string") target.avatar = req.avatar || (undefined as never);
+      return target ?? null;
+    }
+    // Runtime ADR-137: an uploaded picture is kept by "hash" for avatar_get.
+    case "principal_avatar_set": {
+      const peko = (setupPekos ?? pekos).find((p) => p.name === args.name);
+      const hash = mockPictureHash(String(args.image));
+      mockPictures.set(hash, `data:image/png;base64,${String(args.image)}`);
+      if (peko) peko.avatar = `img:${hash}`;
+      return peko ?? null;
+    }
+    case "avatar_get": {
+      const req = args.req as { hash: string };
+      return mockPictures.get(req.hash) ?? null;
+    }
     case "remote_principal_list":
       return remotePekos;
     case "seed_contents":
@@ -706,6 +723,20 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
 
 /** What the mock engine calls you (runtime ADR-124). */
 let mockPersonName = "mira";
+
+/** Pictures "uploaded" in the mock, by a made-up 26-character name. */
+const mockPictures = new Map<string, string>();
+function mockPictureHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+  let out = "";
+  for (let i = 0; i < 26; i++) {
+    out += alphabet[(h >>> (i % 27)) & 31];
+    h = Math.imul(h ^ i, 0x01000193) >>> 0;
+  }
+  return out;
+}
 
 export function installMockIpc() {
   mockWindows("main");

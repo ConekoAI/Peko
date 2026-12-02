@@ -12,10 +12,10 @@
 //! `UPDATE_TUNNEL_FIXTURE=1 cargo test -p peko --lib tunnel::contract`.
 
 use super::protocol::{
-    AccountDm, AccountGroup, AccountPersonDm, DmBlock, DmRoute, ExposureUpdatePayload,
-    InstanceAnnouncePayload, InstanceDeregisterPayload, InstanceExposure, InstanceHeartbeatPayload,
-    InstanceListPayload, InstanceStatus, InstanceType, PekoApproval, PekoModel, RuntimeKeyEntry,
-    StatusUpdatePayload, TunnelMessage, VisitorCounts,
+    AccountDm, AccountGroup, AccountPersonDm, AvatarPutPayload, AvatarPutRejectedPayload, DmBlock,
+    DmRoute, ExposureUpdatePayload, InstanceAnnouncePayload, InstanceDeregisterPayload,
+    InstanceExposure, InstanceHeartbeatPayload, InstanceListPayload, InstanceStatus, InstanceType,
+    PekoApproval, PekoModel, RuntimeKeyEntry, StatusUpdatePayload, TunnelMessage, VisitorCounts,
 };
 use peko_protocol::channel::{
     Attachment, ChannelEvent, ChannelId, ConversationKind, InitialMember,
@@ -70,6 +70,10 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::TunnelDmRoute { .. } => "tunnel_dm_route",
         TunnelMessage::TunnelPekoModelsRequest { .. } => "tunnel_peko_models_request",
         TunnelMessage::TunnelPekoModels { .. } => "tunnel_peko_models",
+        TunnelMessage::TunnelAvatarGet { .. } => "tunnel_avatar_get",
+        TunnelMessage::TunnelAvatar { .. } => "tunnel_avatar",
+        TunnelMessage::AvatarPut { .. } => "avatar_put",
+        TunnelMessage::AvatarPutRejected { .. } => "avatar_put_rejected",
         TunnelMessage::TunnelPekoApprovalsRequest { .. } => "tunnel_peko_approvals_request",
         TunnelMessage::TunnelPekoApprovals { .. } => "tunnel_peko_approvals",
         TunnelMessage::TunnelPekoApprovalDecide { .. } => "tunnel_peko_approval_decide",
@@ -143,6 +147,10 @@ const ALL_VARIANTS: &[&str] = &[
     "tunnel_dm_route",
     "tunnel_peko_models_request",
     "tunnel_peko_models",
+    "tunnel_avatar_get",
+    "tunnel_avatar",
+    "avatar_put",
+    "avatar_put_rejected",
     "tunnel_peko_approvals_request",
     "tunnel_peko_approvals",
     "tunnel_peko_approval_decide",
@@ -612,6 +620,39 @@ fn samples() -> Vec<TunnelMessage> {
                 display_name: "Work model".into(),
             }],
             signature: "runtime-signature".into(),
+        },
+        TunnelMessage::TunnelAvatarGet {
+            request_id: "avatar-1".into(),
+            source_runtime_id: RUNTIME_B.into(),
+            recipient_runtime_id: RUNTIME_A.into(),
+            source_principal_did: format!("user:hub:{ACCOUNT}"),
+            principal_did: "did:key:z6MkPrincipal".into(),
+            hash: "mzxw6ytboimzxw6ytboimzxw6y".into(),
+            signature: "runtime-signature".into(),
+        },
+        TunnelMessage::TunnelAvatar {
+            request_id: "avatar-1".into(),
+            source_runtime_id: RUNTIME_A.into(),
+            recipient_runtime_id: RUNTIME_B.into(),
+            principal_did: "did:key:z6MkPrincipal".into(),
+            hash: "mzxw6ytboimzxw6ytboimzxw6y".into(),
+            image: Some("iVBORw0KGgo=".into()),
+            content_type: Some("image/png".into()),
+            error: Some("not_found".into()),
+            signature: "runtime-signature".into(),
+        },
+        TunnelMessage::AvatarPut {
+            payload: AvatarPutPayload {
+                hash: "mzxw6ytboimzxw6ytboimzxw6y".into(),
+                content_type: "image/png".into(),
+                image: "iVBORw0KGgo=".into(),
+            },
+        },
+        TunnelMessage::AvatarPutRejected {
+            payload: AvatarPutRejectedPayload {
+                hash: "mzxw6ytboimzxw6ytboimzxw6y".into(),
+                message: "the picture is not 256x256".into(),
+            },
         },
         TunnelMessage::TunnelPekoApprovalsRequest {
             request_id: "approvals-1".into(),

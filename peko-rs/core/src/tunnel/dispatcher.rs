@@ -169,6 +169,11 @@ fn own_account_speaker(msg: &TunnelMessage) -> Option<(&str, &str, Option<&str>)
             source_principal_did,
             ..
         }
+        | TunnelMessage::TunnelAvatarGet {
+            source_runtime_id,
+            source_principal_did,
+            ..
+        }
         | TunnelMessage::TunnelPekoApprovalsRequest {
             source_runtime_id,
             source_principal_did,
@@ -677,6 +682,7 @@ impl TunnelDispatcher {
             );
             drop(state);
 
+            self.put_public_picture(handle, &principal).await;
             if let Err(e) = handle.send(TunnelMessage::InstanceAnnounce { payload }) {
                 warn!("Failed to announce instance {}: {}", name, e);
             } else {
@@ -764,6 +770,42 @@ impl TunnelDispatcher {
         }
     }
 
+    /// ADR-137 D6: PekoHub keeps a copy of a public peko's own picture,
+    /// sent before the announce that names it.
+    async fn put_public_picture(
+        &self,
+        handle: &TunnelHandle,
+        principal: &crate::principal::Principal,
+    ) {
+        let (public, avatar) = {
+            let config = principal.config.read().await;
+            (
+                config.exposure == crate::principal::config::Exposure::Public,
+                config.identity.avatar.clone(),
+            )
+        };
+        let Some(hash) = avatar
+            .as_deref()
+            .and_then(crate::principal::avatar::hash_in)
+        else {
+            return;
+        };
+        if !public {
+            return;
+        }
+        let Some(picture) = crate::principal::avatar::load(&principal.workspace_path, hash) else {
+            return;
+        };
+        let payload = super::protocol::AvatarPutPayload {
+            hash: picture.hash.clone(),
+            content_type: picture.content_type.to_string(),
+            image: base64::engine::general_purpose::STANDARD.encode(&picture.bytes),
+        };
+        if let Err(e) = handle.send(TunnelMessage::AvatarPut { payload }) {
+            warn!("Failed to send a peko's picture to PekoHub: {e}");
+        }
+    }
+
     pub async fn announce_single_instance(&self, principal_name: &str) -> anyhow::Result<()> {
         self.announce_registration(principal_name, None).await
     }
@@ -843,6 +885,7 @@ impl TunnelDispatcher {
         );
         drop(state);
 
+        self.put_public_picture(&handle, &principal).await;
         if let Err(e) = handle.send(TunnelMessage::InstanceAnnounce { payload }) {
             warn!("Failed to announce instance {}: {}", principal_name, e);
         } else {
@@ -1344,6 +1387,70 @@ impl TunnelDispatcher {
                         .await;
                     port.answer_peko_models(&handle, &request, models).await;
                 }
+            }
+            TunnelMessage::TunnelAvatarGet {
+                request_id,
+                source_runtime_id,
+                recipient_runtime_id,
+                source_principal_did,
+                principal_did,
+                hash,
+                signature,
+            } => {
+                // ADR-137 D5: a peko's picture, to whoever may see it.
+                let port = self.host.tunnel_channel_port();
+                let envelope = crate::tunnel::AvatarRequestPayload {
+                    v: crate::tunnel::AVATAR_REQUEST_VERSION.into(),
+                    request_id,
+                    source_runtime_id,
+                    recipient_runtime_id,
+                    source_principal_did,
+                    principal_did,
+                    hash,
+                    iat: 0,
+                    exp: 0,
+                };
+                if let Some(request) = port.verified_avatar_request(envelope, &signature).await {
+                    let answer = self
+                        .host
+                        .peko_avatar_for(
+                            &request.principal_did,
+                            &request.hash,
+                            &request.source_principal_did,
+                            &request.source_runtime_id,
+                        )
+                        .await;
+                    port.answer_avatar(&handle, &request, answer).await;
+                }
+            }
+            TunnelMessage::TunnelAvatar {
+                request_id,
+                source_runtime_id,
+                recipient_runtime_id,
+                principal_did,
+                hash,
+                image,
+                content_type,
+                error,
+                signature,
+            } => {
+                self.host
+                    .tunnel_channel_port()
+                    .on_avatar(
+                        request_id,
+                        source_runtime_id,
+                        recipient_runtime_id,
+                        principal_did,
+                        hash,
+                        image,
+                        content_type,
+                        error,
+                        signature,
+                    )
+                    .await;
+            }
+            TunnelMessage::AvatarPutRejected { payload } => {
+                warn!(hash = %payload.hash, "PekoHub refused a peko's picture: {}", payload.message);
             }
             TunnelMessage::TunnelPekoModels {
                 request_id,
@@ -2664,6 +2771,7 @@ impl TunnelDispatcher {
                         avatar: principal.config.read().await.identity.avatar.clone(),
                         // B5: `runtime_direct_endpoint` field dropped from payload.
                     };
+                    self.put_public_picture(&handle, &principal).await;
                     if let Err(e) = handle.send(TunnelMessage::InstanceAnnounce {
                         payload: announce_payload,
                     }) {

@@ -6,6 +6,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const createMock = vi.fn(async (_req: unknown) => ({ name: "juno" }));
 const updateMock = vi.fn(async (_req: unknown) => ({}));
+const pictureMock = vi.fn(async (_req: unknown) => ({}));
 const principalsSignal: { value: unknown } = { value: [] };
 const modelsSignal: { value: unknown } = { value: [] };
 
@@ -17,6 +18,15 @@ vi.mock("../hooks/usePrincipals", () => ({
   usePrincipals: () => ({ data: principalsSignal.value }),
   usePrincipalCreate: () => mutation(createMock as never),
   usePrincipalUpdate: () => mutation(updateMock as never),
+  usePrincipalAvatarSet: () => mutation(pictureMock as never),
+}));
+// The cropper draws on a canvas jsdom lacks: stand in with its result.
+vi.mock("../components/peko/AvatarCropper", () => ({
+  default: ({ onDone }: { onDone: (p: { image: string; dataUrl: string }) => void }) => (
+    <button type="button" onClick={() => onDone({ image: "AAAA", dataUrl: "data:image/png;base64,AAAA" })}>
+      crop
+    </button>
+  ),
 }));
 type Contents = {
   steps: string[];
@@ -36,6 +46,7 @@ import CreatePrincipalModal from "../components/modals/CreatePrincipalModal";
 beforeEach(() => {
   createMock.mockClear();
   updateMock.mockClear();
+  pictureMock.mockClear();
   setupStepsMock.mockReset();
   setupStepsMock.mockResolvedValue(nothing);
   principalsSignal.value = [{ name: "nova" }];
@@ -58,13 +69,28 @@ describe("CreatePrincipalModal", () => {
     // A free name is suggested; taken ones are not.
     expect(screen.getByRole("textbox", { name: /name/i })).toHaveValue("pip");
     fireEvent.change(screen.getByRole("textbox", { name: /name/i }), { target: { value: "juno" } });
-    fireEvent.click(screen.getByRole("button", { name: "Use 🦉" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use Hedgehog" }));
     fireEvent.click(screen.getByRole("button", { name: /create juno/i }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith("juno"));
     expect(createMock).toHaveBeenCalledWith({ name: "juno", modelId: "fast" });
-    expect(updateMock).toHaveBeenCalledWith({ name: "juno", avatar: "🦉" });
+    expect(updateMock).toHaveBeenCalledWith({ name: "juno", avatar: "garden:hedgehog" });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("gives the new peko a picture of its own instead of a preset", async () => {
+    const onCreated = vi.fn();
+    render(<CreatePrincipalModal open onClose={vi.fn()} onCreated={onCreated} />);
+    fireEvent.change(screen.getByRole("textbox", { name: /name/i }), { target: { value: "juno" } });
+    const file = new File(["png"], "me.png", { type: "image/png" });
+    fireEvent.change(screen.getByTestId("avatar-upload-file"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "crop" }));
+    expect(screen.getByTestId("avatar-upload")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: /create juno/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith("juno"));
+    expect(pictureMock).toHaveBeenCalledWith({ name: "juno", image: "AAAA" });
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("keeps the description and model under Advanced", async () => {

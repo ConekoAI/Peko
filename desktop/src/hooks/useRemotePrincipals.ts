@@ -58,6 +58,12 @@ export function useRemotePeko(runtimeId: string | undefined, name: string) {
     name,
     localId: profile?.localId ?? undefined,
     avatar: profile?.avatar,
+    // Runtime ADR-137 D4: its own picture comes from its computer, found
+    // by its PekoHub ID; PekoHub's copy stands in for a public one.
+    source: {
+      hubId: record?.hubId ?? null,
+      public: record?.exposure === "public",
+    },
   });
   return {
     record,

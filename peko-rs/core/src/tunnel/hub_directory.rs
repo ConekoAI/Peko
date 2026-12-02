@@ -171,6 +171,13 @@ pub trait AgentDirectory: Send + Sync {
     ) -> Result<AgentResolution, DirectoryError>;
     /// Resolve a `did:peko:agent:...` to its host.
     async fn resolve_by_hub_id(&self, did: &str) -> Result<AgentResolution, DirectoryError>;
+    /// ADR-137 D6: the bytes of PekoHub's copy of the public picture
+    /// named `hash`, unchecked. `None` when PekoHub has none (or this
+    /// directory can't ask).
+    async fn public_avatar(&self, hash: &str) -> Option<Vec<u8>> {
+        let _ = hash;
+        None
+    }
 
     /// Resolve a `{owner, principal_name}` handle to its host. The
     /// `owner` segment is a user namespace today.
@@ -463,6 +470,22 @@ impl AgentDirectory for HubAgentDirectoryClient {
     ) -> Result<AgentResolution, DirectoryError> {
         self.request_as(&format!("/v1/principals/by-handle/{owner}/{name}"), caller)
             .await
+    }
+    async fn public_avatar(&self, hash: &str) -> Option<Vec<u8>> {
+        if !crate::principal::avatar::is_hash(hash) {
+            return None;
+        }
+        let url = format!("{}/v1/avatars/{hash}", self.base_url.trim_end_matches('/'));
+        let response = self.http.get(url).send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let limit = crate::principal::avatar::MAX_BYTES as u64;
+        if response.content_length().is_some_and(|n| n > limit) {
+            return None;
+        }
+        let bytes = response.bytes().await.ok()?;
+        (bytes.len() as u64 <= limit).then(|| bytes.to_vec())
     }
     async fn resolve_by_hub_id(&self, did: &str) -> Result<AgentResolution, DirectoryError> {
         // The hub regex accepts `[\w:.\-]{1,512}` for the :did segment;

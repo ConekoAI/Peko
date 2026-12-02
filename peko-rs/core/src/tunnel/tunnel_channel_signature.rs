@@ -1363,6 +1363,81 @@ pub fn verify_peko_models(runtime_key: &VerifyingKey, compact: &str) -> Result<P
     Ok(payload)
 }
 
+/// Version tag of [`AvatarRequestPayload`] (ADR-137 D5).
+pub const AVATAR_REQUEST_VERSION: &str = "peko-avatar-request/1";
+/// Version tag of [`AvatarPayload`] (ADR-137 D5).
+pub const AVATAR_VERSION: &str = "peko-avatar/1";
+
+/// The signed payload of a `TunnelAvatarGet`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AvatarRequestPayload {
+    pub v: String,
+    pub request_id: String,
+    pub source_runtime_id: String,
+    pub recipient_runtime_id: String,
+    /// `user:hub:<account>`: the person asking.
+    pub source_principal_did: String,
+    /// The peko's signing DID.
+    pub principal_did: String,
+    /// The picture's name.
+    pub hash: String,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+/// The signed payload of a `TunnelAvatar`. The bytes are not in it:
+/// they are checked against `hash`, which it signs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AvatarPayload {
+    pub v: String,
+    pub request_id: String,
+    pub source_runtime_id: String,
+    pub recipient_runtime_id: String,
+    pub principal_did: String,
+    pub hash: String,
+    pub content_type: Option<String>,
+    pub error: Option<String>,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+/// Verify an avatar request: runtime signature, version, freshness.
+///
+/// # Errors
+///
+/// The JWS does not verify, the version tag differs, or it expired.
+pub fn verify_avatar_request(
+    runtime_key: &VerifyingKey,
+    compact: &str,
+) -> Result<AvatarRequestPayload> {
+    let (_, bytes) = jws_verify(runtime_key, compact)?;
+    let payload: AvatarRequestPayload = serde_json::from_slice(&bytes)
+        .map_err(|e| anyhow!("avatar request payload is not valid JSON: {e}"))?;
+    if payload.v != AVATAR_REQUEST_VERSION {
+        return Err(anyhow!(
+            "avatar request version must be {AVATAR_REQUEST_VERSION:?}"
+        ));
+    }
+    check_freshness(payload.iat, payload.exp)?;
+    Ok(payload)
+}
+
+/// Verify an avatar answer: runtime signature, version, freshness.
+///
+/// # Errors
+///
+/// The JWS does not verify, the version tag differs, or it expired.
+pub fn verify_avatar(runtime_key: &VerifyingKey, compact: &str) -> Result<AvatarPayload> {
+    let (_, bytes) = jws_verify(runtime_key, compact)?;
+    let payload: AvatarPayload = serde_json::from_slice(&bytes)
+        .map_err(|e| anyhow!("avatar payload is not valid JSON: {e}"))?;
+    if payload.v != AVATAR_VERSION {
+        return Err(anyhow!("avatar version must be {AVATAR_VERSION:?}"));
+    }
+    check_freshness(payload.iat, payload.exp)?;
+    Ok(payload)
+}
+
 /// Version tag of [`PekoApprovalsRequestPayload`] (ADR-099 D1).
 pub const PEKO_APPROVALS_REQUEST_VERSION: &str = "peko-peko-approvals-request/1";
 /// Version tag of [`PekoApprovalsPayload`] (ADR-099 D1).

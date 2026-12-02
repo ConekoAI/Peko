@@ -11,5 +11,6 @@
   "oauthNoActiveFlow": "Nessun flusso OAuth attivo. Avvia prima l'accesso.",
   "oauthStateMismatch": "Lo state di OAuth non corrisponde. Possibile attacco CSRF.",
   "oauthNoAccessToken": "L'endpoint dei token non ha restituito alcun access_token",
-  "hubRequestFailed": "Richiesta a PekoHub non riuscita ({{status}}): {{text}}"
+  "hubRequestFailed": "Richiesta a PekoHub non riuscita ({{status}}): {{text}}",
+  "hubStatus": "PekoHub ha risposto HTTP {{status}}"
 }

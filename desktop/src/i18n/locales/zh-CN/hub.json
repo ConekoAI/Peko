@@ -16,7 +16,10 @@
     "connectFailed": "已登录，但这台电脑无法连接到 PekoHub：{{error}}",
     "unknownError": "未知错误",
     "signInFailed": "登录失败。请检查浏览器后重试。",
-    "disconnectFailed": "这台电脑无法断开连接：{{error}}"
+    "disconnectFailed": "这台电脑无法断开连接：{{error}}",
+    "uploadPicture": "上传图片",
+    "useSignInPicture": "使用登录时的图片",
+    "pictureFailed": "无法更换你的图片：{{error}}"
   },
   "disconnect": {
     "title": "断开这台电脑？",

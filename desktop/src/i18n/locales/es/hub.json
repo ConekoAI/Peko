@@ -16,7 +16,10 @@
     "connectFailed": "Has iniciado sesión, pero este ordenador no pudo conectarse a PekoHub: {{error}}",
     "unknownError": "error desconocido",
     "signInFailed": "No se pudo iniciar sesión. Revisa el navegador e inténtalo de nuevo.",
-    "disconnectFailed": "Este ordenador no pudo desconectarse: {{error}}"
+    "disconnectFailed": "Este ordenador no pudo desconectarse: {{error}}",
+    "uploadPicture": "Subir una imagen",
+    "useSignInPicture": "Usar mi imagen de inicio de sesión",
+    "pictureFailed": "No se pudo cambiar tu imagen: {{error}}"
   },
   "disconnect": {
     "title": "¿Desconectar este ordenador?",

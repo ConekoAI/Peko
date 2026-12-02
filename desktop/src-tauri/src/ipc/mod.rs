@@ -1470,6 +1470,57 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// ADR-137 D3: make `image` (standard base64) the peko's own picture.
+    pub async fn principal_avatar_set(&self, name: &str, image: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "principal_avatar_set",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "name": name,
+            "image": image,
+        });
+        self.request_response(req).await
+    }
+
+    /// ADR-137 D7: make a picture from `image` without keeping it.
+    pub async fn avatar_prepare(&self, image: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "avatar_prepare",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "image": image,
+        });
+        self.request_response(req).await
+    }
+
+    /// ADR-137 D4: the picture named `hash`, through the engine.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn avatar_get(
+        &self,
+        hash: &str,
+        name: Option<&str>,
+        principal_did: Option<&str>,
+        runtime_id: Option<&str>,
+        hub_id: Option<&str>,
+        public: bool,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "avatar_get",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "hash": hash,
+            "name": name,
+            "principal_did": principal_did,
+            "runtime_id": runtime_id,
+            "hub_id": hub_id,
+            "public": public,
+        });
+        self.request_response(req).await
+    }
+
     /// Remove a Principal and its on-disk workspace. Mirror of
     /// `RequestPacket::PrincipalRemove`. The daemon checks
     /// `Permission::ManageSettings` before deleting.
