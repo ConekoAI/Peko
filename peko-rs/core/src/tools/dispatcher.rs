@@ -1540,6 +1540,53 @@ impl ToolDispatcher {
         } else {
             (existing, candidate)
         };
+        // ADR-136 D1: a scheduled run only adds to `kb/MEMORY.md`; the
+        // tidy-up after the nightly pass takes entries out.
+        if hot == memory_gate::HOT_MEMORY {
+            let gone = memory_gate::removed(&existing, &candidate);
+            if !gone.is_empty() {
+                let mut listed = String::new();
+                for entry in gone.iter().take(12) {
+                    listed.push_str(&format!("\n- {}", memory_gate::flatten(entry)));
+                }
+                let text = format!(
+                    "Nothing was written: this {tool_name} removes or rewrites entries already in \
+                     `{hot}`. A scheduled turn only adds there: when a fact changed, add the whole \
+                     fact as it now stands, with its source and every detail of the old entry that \
+                     still holds, and leave the old entry. The tidy-up after the memory pass takes \
+                     out what is superseded. Entries this {tool_name} would remove or change:{listed}"
+                );
+                return MemoryScreen::Done(Dispatched::refused(text, Outcome::PolicyDenied));
+            }
+            // ADR-136 D5: what a tidy-up took out lately stays out.
+            let archive = read_archive(&workspace).await;
+            let today = chrono::Utc::now().date_naive();
+            let back = memory_gate::readded(
+                &memory_gate::added_entries(&existing, &candidate),
+                &archive,
+                today,
+            );
+            if !back.is_empty() {
+                let mut listed = String::new();
+                for (entry, line) in &back {
+                    listed.push_str(&format!(
+                        "\n- {} — taken out on {} ({})",
+                        memory_gate::flatten(entry),
+                        line.date,
+                        line.how
+                    ));
+                }
+                let text = format!(
+                    "Nothing was written: this {tool_name} puts back entries the tidy-up took out of \
+                     `{hot}` in the last {} days (`{}/` says why). Add one again only when something \
+                     newer than that says it holds, citing it; otherwise repeat the change without \
+                     them:{listed}",
+                    memory_gate::READD_GUARD_DAYS,
+                    memory_gate::ARCHIVE_DIR
+                );
+                return MemoryScreen::Done(Dispatched::refused(text, Outcome::PolicyDenied));
+            }
+        }
         let gate = self.policy_gate();
         let mut classes = std::collections::HashMap::new();
         for source in memory_gate::cited(&existing, &candidate) {
@@ -1632,6 +1679,11 @@ impl ToolDispatcher {
             success: true,
             outcome: Outcome::Proposed,
         })
+    }
+
+    /// The audit sink, for events the runtime raises outside a call.
+    pub(crate) fn audit(&self) -> Option<&Arc<peko_observability::Observability>> {
+        self.audit.as_ref()
     }
 
     /// Fire an observe-only hook point for the call (PreToolUse /
@@ -1782,6 +1834,28 @@ impl Dispatched {
             outcome,
         }
     }
+}
+
+/// Every entry in `kb/archive/`, newest files last (ADR-136 D4).
+async fn read_archive(workspace: &std::path::Path) -> Vec<crate::security::memory_gate::Archived> {
+    let dir = workspace.join(crate::security::memory_gate::ARCHIVE_DIR);
+    let mut names = Vec::new();
+    if let Ok(mut read) = tokio::fs::read_dir(&dir).await {
+        while let Ok(Some(entry)) = read.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with(".md") {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    let mut out = Vec::new();
+    for name in names {
+        if let Ok(text) = tokio::fs::read_to_string(dir.join(&name)).await {
+            out.extend(crate::security::memory_gate::parse_archive(&text));
+        }
+    }
+    out
 }
 
 /// What both logs say about a call before it runs.

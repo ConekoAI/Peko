@@ -411,6 +411,19 @@ registered to, while the computer is on their device list; the answer is
   with the frontmatter's sources (ADR-080 D4, ADR-085). Symbolic links are
   not followed; depth is limited to 4 directories. The scaffold seeds
   `kb/memory/README.md`, which has no `description` and is not listed.
+- `<workspace>/kb/archive/YYYY-MM.md` (ADR-136 D4): what the tidy-up after the
+  nightly pass took out of `kb/MEMORY.md`, appended by the runtime, one line
+  per entry: `- YYYY-MM-DD | merged into E<n>#<hash> | <entry>`,
+  `- YYYY-MM-DD | retired (<reason>[, <by ref or owner event>]) | <entry>`
+  (reasons `superseded`, `changed`, `wrong`, `done`), or
+  `- YYYY-MM-DD | retracted (by "<the Retracted line's words>")`, which keeps
+  no words of the entry. `<entry>` is the entry flattened to one line, its
+  sources included. Entries moved to a memory file are not listed. Protected
+  (only owner runs write it); never in a prompt; the tidy-up reads its last
+  4 KiB, and for 14 days a scheduled run's write that adds back an archived
+  entry (character-pair similarity ≥ 0.8) is refused. The tidy-up's write is
+  recorded in the change log as a turn `memory-tidy-<timestamp>` (ADR-117),
+  and as a `memory.tidy` audit event.
 - `<workspace>/kb/dreams/YYYY-MM-DD.md` (ADR-080 D7): the nightly memory pass's
   reflections on how the principal worked, one file per night, each lesson
   ending with `(source: …)`. Cold: never injected into a prompt. Protected (only

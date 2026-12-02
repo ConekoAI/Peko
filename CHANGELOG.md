@@ -16,6 +16,19 @@ All notable changes to Peko.
   of a public peko's picture. Your PekoHub account can have an uploaded
   picture too ("Upload a picture" in the account menu), and a picture can
   be reported from another person's peko.
+- **`Computer` `wait`**: a peko waits for an app to change on its own (a
+  save finishing, a dialog opening, a button turning on) instead of
+  guessing a delay. With `window` and `text` it waits until a line of the
+  window contains the text; with `enabled`, until a control containing it is
+  there and not disabled; with `title` (and optional `app`), until such a
+  window opens. It reads every 300 ms, returns the moment that holds with the
+  matching lines (their numbers usable at once) or the window, and gives up
+  with `status: timeout` after `timeout_ms` (default 10 s, at most 60 s). It
+  only reads and takes no screen.
+- **`Computer` `read` with `query`**: only the lines of a window that
+  contain some text, each under the nearest heading, with their usual
+  numbers, so finding one control in a large window does not cost the whole
+  window.
 
 ### Changed
 
@@ -24,6 +37,41 @@ All notable changes to Peko.
   when you create a peko or edit its profile. A new peko starts with one
   picked at random, also when it is made from the CLI. Pekos that already
   have an emoji or monogram keep it.
+- **`Computer` never presses a shortcut that quits the app, logs the owner
+  out or locks the screen**: Cmd+Q, Shift+Cmd+Q, Ctrl+Cmd+Q and
+  Option+Cmd+Esc on macOS; Alt+F4, Win+L, Ctrl+Alt+Del and Ctrl+Shift+Esc on
+  Windows. Nothing is sent, and the peko is told to use the app's own menu or
+  close button, or to ask its owner. Closing a window or tab stays allowed.
+- **A peko starts the apps it will use without bringing them forward** on
+  macOS (`open -g -a`), so the owner keeps their screen; the `Computer`
+  description and the `computer-use` skill say so.
+- **The memory tidy-up acts on a ref it was given slightly wrong** (ADR-136
+  open question 5). A ref that matches no entry exactly falls back to its
+  hash when that names one entry, then to its number. In a live pass on
+  Claude Haiku, 2 of 18 operations had been skipped this way.
+- **Quoted text in the memory reviewer's and the tidy-up's prompts cannot end
+  its block early**: the `<<<` / `>>>` markers grow past the longest run of
+  `>` in the text.
+
+### Changed
+
+- **The nightly memory pass no longer deletes or rewords what a peko
+  remembers; a tidy-up after it takes entries out, and keeps them**
+  (ADR-136). A scheduled turn only adds to `kb/MEMORY.md` now: a write that
+  removes or rewords an entry is refused, and a changed fact is added whole,
+  with every detail that still holds. After the pass, one model call with no
+  tools sees the file as numbered entries, the memory list and what the
+  owner typed since the last pass (nothing anyone else wrote), and answers
+  with operations the runtime checks one by one: merge duplicates, retire an
+  entry that a newer one, the owner's words, a finished commitment or a
+  `Retracted` line replaced, or move entries into a memory file. No
+  operation adds or rewords an entry; at most a quarter of the entries leave
+  in one night; an entry is retired as superseded only when the newer one
+  keeps its handles, emails and codes. What leaves is kept in
+  `kb/archive/YYYY-MM.md` with the date and why (a retracted entry's words
+  are not kept), the night can be undone, and for 14 days a scheduled turn
+  cannot add an archived entry back. In a ten-night test on Claude Haiku,
+  the rewriting pass lost facts in most runs; this lost none.
 
 ## [0.9.2] - 2026-12-01
 

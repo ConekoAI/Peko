@@ -1099,21 +1099,36 @@ impl CronEngine {
             .tooling
             .upgrade()
             .and_then(|core| core.services().channel_port());
+        // The nightly pass: when the last one ran, and `kb/MEMORY.md` as
+        // this one starts (ADR-136 D2 marks what the pass adds).
+        let memory_pass = if crate::principal::genesis::carries_memory_brief(job) {
+            let since = self
+                .scheduler_for(&job.principal_id)
+                .await
+                .ok()
+                .and_then(|s| s.get_run_history(&job.id, 10).ok())
+                .and_then(|runs| {
+                    runs.into_iter()
+                        .find(|r| r.status == "success")
+                        .map(|r| r.started_at)
+                })
+                .unwrap_or_else(|| chrono::Utc::now() - chrono::Duration::days(1));
+            let before = tokio::fs::read_to_string(
+                principal
+                    .workspace_path
+                    .join(crate::security::memory_gate::HOT_MEMORY),
+            )
+            .await
+            .unwrap_or_default();
+            Some((since, before))
+        } else {
+            None
+        };
         // ADR-126 D4: the nightly pass is handed the owner's reactions on
         // the peko's posts since the last pass.
-        if crate::principal::genesis::carries_memory_brief(job) {
+        if let Some((since, _)) = &memory_pass {
             if let Some(port) = &channels {
-                let since = self
-                    .scheduler_for(&job.principal_id)
-                    .await
-                    .ok()
-                    .and_then(|s| s.get_run_history(&job.id, 10).ok())
-                    .and_then(|runs| {
-                        runs.into_iter()
-                            .find(|r| r.status == "success")
-                            .map(|r| r.started_at)
-                    })
-                    .unwrap_or_else(|| chrono::Utc::now() - chrono::Duration::days(1));
+                let since = *since;
                 let owner = principal.config.read().await.owner.clone();
                 if let Some(brief) = crate::principal::reactions_prompt::owner_reactions_brief(
                     port,
@@ -1172,7 +1187,7 @@ impl CronEngine {
         }
 
         let result = pm
-            .receive_trunk(principal.id.clone(), message, model, acting_for)
+            .receive_trunk(principal.id.clone(), message, model.clone(), acting_for)
             .await;
         // ADR-104 D5: the owner stopped this turn. Whatever the loop
         // returned on its way out, the fire is recorded as stopped.
@@ -1183,7 +1198,37 @@ impl CronEngine {
             ));
         }
         match result {
-            Ok(response) => Ok(("success".to_string(), Some(response.content))),
+            Ok(response) => {
+                // ADR-136 D2: the tidy-up runs after a pass that succeeded.
+                // Its own failure is logged and never fails the pass.
+                if let Some((since, before)) = memory_pass {
+                    let dispatcher = self.tooling.upgrade().map(|core| core.dispatcher().clone());
+                    match crate::principal::memory_tidy::run(
+                        pm,
+                        &principal,
+                        model.as_deref(),
+                        &before,
+                        since,
+                        dispatcher.as_ref(),
+                    )
+                    .await
+                    {
+                        Ok(outcome) => info!(
+                            principal = %principal.id.0,
+                            applied = outcome.applied,
+                            skipped = outcome.skipped.len(),
+                            archived = outcome.archived,
+                            filed = outcome.filed,
+                            note = outcome.note.as_deref().unwrap_or(""),
+                            "memory tidy-up"
+                        ),
+                        Err(e) => {
+                            warn!(principal = %principal.id.0, "memory tidy-up failed: {e:#}")
+                        }
+                    }
+                }
+                Ok(("success".to_string(), Some(response.content)))
+            }
             Err(e) => Ok((
                 "failed".to_string(),
                 Some(format!("Scheduled turn failed: {e}")),

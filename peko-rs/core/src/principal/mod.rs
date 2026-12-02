@@ -41,6 +41,7 @@ pub mod kb;
 pub mod main_run;
 pub mod manager;
 pub mod memory;
+pub mod memory_tidy;
 pub mod messenger;
 pub mod parking;
 pub mod peer;

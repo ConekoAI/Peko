@@ -203,6 +203,8 @@ pub const PROTECTED_DIRS: &[&str] = &[
     "kb/groups",
     "kb/dreams",
     "kb/memory",
+    // ADR-136 D4: what the tidy-up took out of `kb/MEMORY.md`.
+    "kb/archive",
 ];
 
 /// Where proposals land. The runtime writes here; no run may.

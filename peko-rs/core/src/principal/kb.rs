@@ -60,6 +60,12 @@ pub const DREAMS_README_MD: &str = "dreams/README.md";
 pub const MEMORY_README_MD: &str = "memory/README.md";
 
 const MEMORY_BODY: &str = include_str!("../resources/kb/MEMORY.md");
+
+/// The `MEMORY.md` a new peko starts with; its entries are the runtime's,
+/// and the tidy-up leaves them alone (ADR-136 D3).
+pub(crate) fn seed_memory() -> &'static str {
+    MEMORY_BODY
+}
 const INDEX_BODY: &str = include_str!("../resources/kb/index.md");
 const CONVENTIONS_BODY: &str = include_str!("../resources/kb/CONVENTIONS.md");
 const KB_README_BODY: &str = include_str!("../resources/kb/README.md");
