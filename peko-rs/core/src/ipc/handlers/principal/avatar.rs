@@ -20,7 +20,7 @@ use crate::tunnel::AvatarPeko;
 
 /// A picture that could not be found is not looked for again sooner
 /// than this (D4).
-const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
+const RETRY_AFTER: Duration = Duration::from_mins(10);
 
 async fn error(sink: &dyn ResponseSink, request_id: u64, message: String) -> anyhow::Result<()> {
     send_response(

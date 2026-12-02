@@ -65,6 +65,7 @@ pub mod setup_status;
 // `/Users/rlsn/.claude/plans/goofy-humming-wall.md`).
 // `seen_models.json` persistence + the `PrincipalContext::mark_model_seen`
 // helper that powers the first-use-per-model audit-warning UX.
+pub mod owner_name;
 pub mod seen_models;
 pub mod stopped_view;
 pub mod stops;

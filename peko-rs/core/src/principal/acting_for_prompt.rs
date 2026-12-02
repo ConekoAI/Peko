@@ -36,6 +36,7 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ActingForPromptHan
             .acting_for
             .clone()
             .unwrap_or_else(ActingFor::unattributed);
+        let owner_name = owner_name_note(input, &stamp).await;
         let keys = crate::security::actor_keys(input.channel_port.as_deref());
         let workspace = (!input.workspace.as_os_str().is_empty()).then_some(&input.workspace);
         let policy = workspace.and_then(|w| policy::load(w));
@@ -64,8 +65,60 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ActingForPromptHan
                 }
             }
         }
+        if let Some(note) = owner_name {
+            text = with_lines(&text, &note);
+        }
         Some(text)
     }
+}
+
+/// ADR-124: a recent change of the owner's name, for runs that act for
+/// the owner themself or for the runtime on their behalf (the memory
+/// pass among them). Not for an actor the owner gave their clearance, and
+/// not for the owner capped by a room others share.
+async fn owner_name_note(
+    input: &crate::tools::prompt_sections::PromptSectionInput,
+    stamp: &ActingFor,
+) -> Option<String> {
+    if input.workspace.as_os_str().is_empty() {
+        return None;
+    }
+    let name = owner_name_for(input, stamp).await?;
+    let peko = input.workspace.file_name()?.to_string_lossy().to_string();
+    let local = crate::common::paths::PathResolver::new()
+        .principal_layout(&peko)
+        .local
+        .root;
+    if !local.is_dir() {
+        return None;
+    }
+    super::owner_name::observe(&local, &name, chrono::Utc::now().date_naive())
+}
+
+/// The owner's name as this runtime knows it, when `stamp` is a run of
+/// the owner themself or of the runtime on their behalf.
+async fn owner_name_for(
+    input: &crate::tools::prompt_sections::PromptSectionInput,
+    stamp: &ActingFor,
+) -> Option<String> {
+    if !stamp.is_owner() {
+        return None;
+    }
+    let owner = crate::security::owners::owner_of(&input.principal_id)?
+        .parse::<peko_subject::ActorRef>()
+        .ok()?;
+    let port = input.channel_port.as_ref()?;
+    let owners_own = stamp.actor == ActingFor::runtime().actor || {
+        let keys = crate::security::actor_keys(Some(port.as_ref()));
+        stamp
+            .actor
+            .parse::<peko_subject::ActorRef>()
+            .is_ok_and(|actor| keys.same_actor(&owner, &actor))
+    };
+    if !owners_own {
+        return None;
+    }
+    port.actor_info(&owner).await.name
 }
 
 /// Says which hot kb files a visitor's run may see (ADR-113 D6): the
@@ -537,6 +590,58 @@ mod tests {
         assert!(text.contains("the owner of this peko"));
         assert!(text.contains("2 proposed change(s)"));
         assert!(!text.contains("Public only."));
+    }
+
+    /// ADR-124: the owner's name is looked up for the owner's own runs and
+    /// the runtime's, never for an actor the owner cleared, a visitor, or
+    /// the owner capped by a room.
+    #[tokio::test]
+    async fn only_the_owners_own_runs_learn_the_owners_name() {
+        use peko_channel::{ChannelPort, ChannelStore};
+        use std::sync::Arc;
+        let tmp = tempfile::tempdir().unwrap();
+        let store = ChannelStore::new(peko_channel::ChannelConfig {
+            runtime_dir: tmp.path().to_path_buf(),
+            shared_dir: None,
+        });
+        store.ensure_local_user("did:key:zRuntime").await.unwrap();
+        store.name_local_user("Maya").await.unwrap();
+        let port: Arc<dyn ChannelPort> = Arc::new(store);
+        let principal = "prin-owner-name";
+        crate::security::owners::register(principal, &peko_subject::ActorRef::User("local".into()));
+        let name_for = |actor: &str, trust: Trust, owner_request: bool| {
+            let mut stamp = stamp(trust);
+            stamp.actor = actor.into();
+            stamp.owner_request = owner_request;
+            let input = crate::tools::prompt_sections::PromptSectionInput {
+                principal_id: principal.into(),
+                workspace: tmp.path().to_path_buf(),
+                session_id: String::new(),
+                channel_port: Some(port.clone()),
+                acting_for: Some(stamp.clone()),
+            };
+            async move { owner_name_for(&input, &stamp).await }
+        };
+        assert_eq!(
+            name_for("user:local:local", Trust::Owner, false)
+                .await
+                .as_deref(),
+            Some("Maya")
+        );
+        assert_eq!(
+            name_for("runtime", Trust::Owner, false).await.as_deref(),
+            Some("Maya")
+        );
+        assert_eq!(name_for("user:hub:helper", Trust::Owner, false).await, None);
+        assert_eq!(
+            name_for("user:hub:guest", Trust::Untrusted, false).await,
+            None
+        );
+        assert_eq!(
+            name_for("user:local:local", Trust::Untrusted, true).await,
+            None
+        );
+        crate::security::owners::forget(principal);
     }
 
     fn input(
