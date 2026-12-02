@@ -191,6 +191,13 @@ fn redact_text(text: &str, known: &[(String, String)]) -> String {
     out
 }
 
+/// Whether `text` holds something the ledger would redact: a key, a
+/// token, a password assignment (ADR-136 D3 leaves such entries alone).
+#[must_use]
+pub fn looks_secret(text: &str) -> bool {
+    redact_text(text, &[]) != text
+}
+
 /// The first `cap` bytes of `text`, on a char boundary, marked when cut.
 #[must_use]
 pub fn head(text: &str, cap: usize) -> String {
