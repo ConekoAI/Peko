@@ -63,6 +63,20 @@ pub(crate) trait TunnelHost: Send + Sync {
 
     /// Set what this computer's person is called (ADR-124).
     async fn set_person_name(&self, name: &str) -> anyhow::Result<crate::tunnel::people::Person>;
+
+    /// Set the bio and picture of their profile here
+    /// (`people::set_person_profile`).
+    async fn set_person_profile(
+        &self,
+        bio: Option<&str>,
+        avatar: Option<&str>,
+    ) -> anyhow::Result<crate::tunnel::people::Person>;
+
+    /// Make `image` their own picture here (`people::set_person_picture`).
+    async fn set_person_picture(
+        &self,
+        image: &str,
+    ) -> anyhow::Result<crate::tunnel::people::Person>;
     /// Publish a seed on PekoHub as this computer's person (ADR-127 D10).
     async fn publish_seed(
         &self,
@@ -101,6 +115,8 @@ impl RequestHandler for TunnelHandler {
                 | RequestPacket::RuntimeRegister { .. }
                 | RequestPacket::RuntimeUnregister { .. }
                 | RequestPacket::PersonNameSet { .. }
+                | RequestPacket::PersonProfileSet { .. }
+                | RequestPacket::PersonAvatarSet { .. }
                 | RequestPacket::SeedPublish { .. }
         )
     }
@@ -138,6 +154,9 @@ impl RequestHandler for TunnelHandler {
                     account: account.map(|a| a.id),
                     person_name: person.name,
                     person_handle: person.handle,
+                    person_avatar: person.avatar,
+                    person_avatar_chosen: person.avatar_chosen,
+                    person_bio: person.bio,
                     connection: Some(self.host.connection().await),
                 };
                 send_response(sink, response).await?;
@@ -157,8 +176,13 @@ impl RequestHandler for TunnelHandler {
                 send_response(sink, response).await?;
             }
 
-            // ADR-124: only this computer's person names themself.
-            RequestPacket::PersonNameSet { request_id, .. } if !caller.is_local() => {
+            // ADR-124: only this computer's person names themself, or
+            // sets their profile.
+            RequestPacket::PersonNameSet { request_id, .. }
+            | RequestPacket::PersonProfileSet { request_id, .. }
+            | RequestPacket::PersonAvatarSet { request_id, .. }
+                if !caller.is_local() =>
+            {
                 let response = ResponsePacket::Error {
                     request_id,
                     message: "[permission_denied] only the local user sets their name".to_string(),
@@ -207,18 +231,25 @@ impl RequestHandler for TunnelHandler {
             }
 
             RequestPacket::PersonNameSet { request_id, name } => {
-                let response = match self.host.set_person_name(&name).await {
-                    Ok(_) => ResponsePacket::Done {
-                        request_id,
-                        success: true,
-                        error: None,
-                    },
-                    Err(e) => ResponsePacket::Error {
-                        request_id,
-                        message: format!("{e:#}"),
-                    },
-                };
-                send_response(sink, response).await?;
+                let set = self.host.set_person_name(&name).await;
+                send_response(sink, done_or_error(request_id, set)).await?;
+            }
+
+            RequestPacket::PersonProfileSet {
+                request_id,
+                bio,
+                avatar,
+            } => {
+                let set = self
+                    .host
+                    .set_person_profile(bio.as_deref(), avatar.as_deref())
+                    .await;
+                send_response(sink, done_or_error(request_id, set)).await?;
+            }
+
+            RequestPacket::PersonAvatarSet { request_id, image } => {
+                let set = self.host.set_person_picture(&image).await;
+                send_response(sink, done_or_error(request_id, set)).await?;
             }
 
             RequestPacket::RuntimeRegister {
@@ -269,6 +300,21 @@ impl RequestHandler for TunnelHandler {
 }
 
 /// Read the seed (and README) a local caller named, then publish it.
+/// `Done`, or the error that stopped it.
+fn done_or_error<T>(request_id: u64, result: anyhow::Result<T>) -> ResponsePacket {
+    match result {
+        Ok(_) => ResponsePacket::Done {
+            request_id,
+            success: true,
+            error: None,
+        },
+        Err(e) => ResponsePacket::Error {
+            request_id,
+            message: format!("{e:#}"),
+        },
+    }
+}
+
 async fn publish_seed_files(
     host: &dyn TunnelHost,
     path: &str,
@@ -363,6 +409,27 @@ mod tests {
             let mut person = self.person.lock().unwrap();
             person.name = Some(name);
             Ok(person.clone())
+        }
+        async fn set_person_profile(
+            &self,
+            bio: Option<&str>,
+            avatar: Option<&str>,
+        ) -> anyhow::Result<crate::tunnel::people::Person> {
+            let mut person = self.person.lock().unwrap();
+            if let Some(bio) = bio {
+                person.bio = Some(bio.to_string()).filter(|b| !b.is_empty());
+            }
+            if let Some(avatar) = avatar {
+                person.avatar_chosen = !avatar.is_empty();
+                person.avatar = Some(avatar.to_string()).filter(|a| !a.is_empty());
+            }
+            Ok(person.clone())
+        }
+        async fn set_person_picture(
+            &self,
+            _image: &str,
+        ) -> anyhow::Result<crate::tunnel::people::Person> {
+            anyhow::bail!("not in this test")
         }
         async fn connection(&self) -> crate::common::types::config::Connection {
             crate::common::types::config::Connection::Automatic
@@ -500,7 +567,7 @@ mod tests {
         };
         *host.person.lock().unwrap() = crate::tunnel::people::Person {
             name: Some("maya".into()),
-            handle: None,
+            ..Default::default()
         };
         assert_eq!(
             status(host.clone()).await,
@@ -514,6 +581,7 @@ mod tests {
         *host.person.lock().unwrap() = crate::tunnel::people::Person {
             name: Some("Alice".into()),
             handle: Some("alice".into()),
+            ..Default::default()
         };
         assert_eq!(
             status(host).await,

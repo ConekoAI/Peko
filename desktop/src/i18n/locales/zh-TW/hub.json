@@ -17,9 +17,16 @@
     "unknownError": "未知的錯誤",
     "signInFailed": "登入失敗。請檢查瀏覽器後再試一次。",
     "disconnectFailed": "這台電腦無法中斷連線：{{error}}",
-    "uploadPicture": "上傳圖片",
     "useSignInPicture": "使用登入時的圖片",
-    "pictureFailed": "無法更換你的圖片：{{error}}"
+    "editProfile": "編輯個人檔案"
+  },
+  "profile": {
+    "title": "你的個人檔案",
+    "onHub": "你的 PekoHub 個人檔案 @{{handle}}：變更會儲存到 PekoHub。",
+    "local": "儲存在這台電腦上。登入 PekoHub 後，會改用你的 PekoHub 個人檔案。",
+    "name": "名字",
+    "bioPlaceholder": "用幾行介紹一下你自己",
+    "saveFailed": "無法儲存個人檔案：{{error}}"
   },
   "disconnect": {
     "title": "中斷這台電腦的連線？",

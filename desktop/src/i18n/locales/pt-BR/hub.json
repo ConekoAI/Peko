@@ -17,9 +17,16 @@
     "unknownError": "erro desconhecido",
     "signInFailed": "Falha no login. Verifique o navegador e tente novamente.",
     "disconnectFailed": "Este computador não conseguiu se desconectar: {{error}}",
-    "uploadPicture": "Enviar uma imagem",
     "useSignInPicture": "Usar minha imagem de login",
-    "pictureFailed": "Não foi possível mudar sua imagem: {{error}}"
+    "editProfile": "Editar perfil"
+  },
+  "profile": {
+    "title": "Seu perfil",
+    "onHub": "Seu perfil no PekoHub, @{{handle}}: as mudanças são salvas lá.",
+    "local": "Neste computador. Conectado ao PekoHub, o seu perfil do PekoHub é usado no lugar.",
+    "name": "Nome",
+    "bioPlaceholder": "Algumas linhas sobre você",
+    "saveFailed": "Não foi possível salvar seu perfil: {{error}}"
   },
   "disconnect": {
     "title": "Desconectar este computador?",

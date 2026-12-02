@@ -44,6 +44,16 @@ All notable changes to Peko.
   that is unset or gone. A host lists its peko's own model first, so your
   other computer starts on it too.
 
+- **You have a profile too.** The account button shows your face, and its
+  menu opens on your card (picture, name, handle, bio) with Edit profile.
+  Signed out, the profile is this computer's: it starts with a garden
+  preset picked at random, and you can pick another or use a picture of
+  your own (`person_profile_set`, `person_avatar_set`; `tunnel_status`
+  reports `person_avatar`, `person_avatar_chosen` and `person_bio`).
+  Signed in, it is your PekoHub profile and edits go there, a garden
+  preset included; on signing in, a picture you chose and a bio you
+  wrote here go to PekoHub when it has none.
+
 - **A peko knows its bio is its description.** Its prompt shows the field
   as `bio (`[identity] description` in peko.toml)`, and its manual says
   the two are one field, so "update your bio" edits it. A bio may have

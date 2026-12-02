@@ -20,9 +20,11 @@ vi.mock("../hooks/useRuntimes", () => ({
 
 const runtimeHubDisconnectMock = vi.fn();
 const hubAccountMock = vi.fn();
+const localPersonMock = vi.fn();
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   hubAccount: (hub: string) => hubAccountMock(hub),
+  localPerson: () => localPersonMock(),
   // The spy resolves; a `{ reject }` answer is thrown here, the way Tauri's
   // `invoke` rejects (with the message string).
   runtimeHubDisconnect: async (hub: string, discard: boolean) => {
@@ -75,6 +77,8 @@ beforeEach(() => {
   afterSignInMock.mockReset();
   hubAccountMock.mockReset();
   hubAccountMock.mockResolvedValue(null);
+  localPersonMock.mockReset();
+  localPersonMock.mockRejectedValue(new Error("no runtime in this test"));
   navigateMock.mockReset();
   useSettingsMock.mockReturnValue(defaultSettings());
 });
@@ -209,9 +213,9 @@ describe("ProfileMenu", () => {
       avatar: "data:image/png;base64,iVBORw0KGgo=",
     });
     const { unmount } = render(<ProfileMenu />, { wrapper: makeWrapper() });
-    expect(await screen.findByTestId("pekohub-avatar")).toHaveAttribute(
-      "src",
-      "data:image/png;base64,iVBORw0KGgo=",
+    const face = screen.getByTestId("your-face");
+    await waitFor(() =>
+      expect(face.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,iVBORw0KGgo="),
     );
     expect(screen.getByRole("button", { name: /PekoHub account menu/i })).toHaveAttribute(
       "title",
@@ -222,7 +226,57 @@ describe("ProfileMenu", () => {
 
     hubAccountMock.mockResolvedValue({ handle: "yumo1996", displayName: "Yumo", avatar: null });
     render(<ProfileMenu />, { wrapper: makeWrapper() });
-    expect(await screen.findByTestId("pekohub-initial")).toHaveTextContent("Y");
+    await waitFor(() => expect(screen.getByTestId("your-face")).toHaveTextContent("Y"));
+  });
+
+  it("signed-in: the card is the PekoHub profile, with its preset and bio", async () => {
+    usePekohubBundleMock.mockReturnValue({ isPending: false, data: { access_token: "abc" } });
+    localPersonMock.mockResolvedValue({ name: "Here", handle: null, avatar: "garden:moss", bio: "Local bio" });
+    hubAccountMock.mockResolvedValue({
+      handle: "rlsn",
+      displayName: "Ray",
+      avatar: null,
+      preset: "garden:fern",
+      bio: "Hub bio\nsecond line",
+    });
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    await waitFor(() =>
+      expect(screen.getByTestId("your-face").querySelector("[data-preset]")).toHaveAttribute(
+        "data-preset",
+        "garden:fern",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    const card = screen.getByTestId("your-profile-card");
+    expect(card).toHaveTextContent("Ray");
+    expect(card).toHaveTextContent("@rlsn");
+    expect(card).toHaveTextContent("Hub bio");
+    expect(card).not.toHaveTextContent("Local bio");
+  });
+
+  it("signed-out: you have a face and a card from this computer, and can edit it", async () => {
+    localPersonMock.mockResolvedValue({
+      name: "Mira",
+      handle: null,
+      avatar: "garden:tortoise",
+      avatarChosen: false,
+      bio: null,
+    });
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    await waitFor(() =>
+      expect(screen.getByTestId("your-face").querySelector("[data-preset]")).toHaveAttribute(
+        "data-preset",
+        "garden:tortoise",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    expect(screen.getByTestId("your-profile-card")).toHaveTextContent("Mira");
+    fireEvent.click(screen.getByTestId("edit-your-profile"));
+    expect(screen.getByTestId("your-profile-modal")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveValue("Mira");
+    expect(screen.getByRole("button", { name: "Use Tortoise" })).toHaveAttribute("aria-pressed", "true");
+    // No sign-in picture to go back to while signed out.
+    expect(screen.queryByTestId("use-sign-in-picture")).toBeNull();
   });
 
   it("signed-out: no account is fetched", () => {

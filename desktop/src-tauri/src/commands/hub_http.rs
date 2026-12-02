@@ -230,6 +230,10 @@ pub struct HubAccount {
     /// The picture is one the person uploaded (ADR-137 D7), not their
     /// sign-in picture.
     pub avatar_uploaded: bool,
+    /// The garden preset that is their picture (`garden:aloe`), if it is one.
+    pub preset: Option<String>,
+    /// Their bio on PekoHub (a few lines).
+    pub bio: Option<String>,
 }
 
 const AVATAR_MAX_BYTES: usize = 512 * 1024;
@@ -273,6 +277,11 @@ pub async fn hub_account(
         analytics_id: Option<String>,
         #[serde(default)]
         avatar_uploaded: bool,
+        /// `garden:<id>`, `img:<hash>`, or none (the sign-in picture).
+        #[serde(default)]
+        avatar: Option<String>,
+        #[serde(default)]
+        bio: Option<String>,
     }
     let me: Me = serde_json::from_str(&answer.body).map_err(|e| e.to_string())?;
     if let Some(analytics_id) = me.analytics_id.as_deref() {
@@ -287,6 +296,8 @@ pub async fn hub_account(
         display_name: me.display_name,
         avatar,
         avatar_uploaded: me.avatar_uploaded,
+        preset: me.avatar.filter(|a| a.starts_with("garden:")),
+        bio: me.bio.filter(|b| !b.trim().is_empty()),
     }))
 }
 
@@ -383,6 +394,41 @@ pub async fn hub_account_avatar_set(
     let url = hub_url(&hub, "/v1/me/avatar")?;
     let host = host_of(&url);
     let body = serde_json::json!({ "image": image, "contentType": content_type });
+    send(state.http.put(url).bearer_auth(token).json(&body), &host).await
+}
+
+/// Make the garden preset `preset` (`garden:aloe`) the signed-in person's
+/// picture on PekoHub.
+#[tauri::command]
+pub async fn hub_account_avatar_preset(
+    state: tauri::State<'_, AppState>,
+    hub: String,
+    preset: String,
+) -> Result<HubResponse, String> {
+    let api = crate::clients::hub_origin::hub_api_base(&hub);
+    let token = crate::clients::hub_auth::access_token(&state.http, &api)
+        .await
+        .ok_or_else(|| "Sign in to PekoHub first.".to_string())?;
+    let url = hub_url(&hub, "/v1/me/avatar")?;
+    let host = host_of(&url);
+    let body = serde_json::json!({ "preset": preset });
+    send(state.http.put(url).bearer_auth(token).json(&body), &host).await
+}
+
+/// Set (or, with `""`, clear) the signed-in person's bio on PekoHub.
+#[tauri::command]
+pub async fn hub_account_bio_set(
+    state: tauri::State<'_, AppState>,
+    hub: String,
+    bio: String,
+) -> Result<HubResponse, String> {
+    let api = crate::clients::hub_origin::hub_api_base(&hub);
+    let token = crate::clients::hub_auth::access_token(&state.http, &api)
+        .await
+        .ok_or_else(|| "Sign in to PekoHub first.".to_string())?;
+    let url = hub_url(&hub, "/v1/people/me/bio")?;
+    let host = host_of(&url);
+    let body = serde_json::json!({ "bio": bio });
     send(state.http.put(url).bearer_auth(token).json(&body), &host).await
 }
 

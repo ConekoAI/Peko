@@ -225,6 +225,12 @@ pub(super) async fn get(
         }
     }
 
+    // This computer's person's own picture.
+    let person_dir = crate::tunnel::registration::actor_store(&host.path_resolver()).person_dir();
+    if let Some(found) = avatar::load(&person_dir, &hash) {
+        return picture(sink, request_id, &found).await;
+    }
+
     // 2. The cache.
     let cache = avatar::Cache::new(&host.cache_dir());
     if let Some(found) = cache.get(&hash) {

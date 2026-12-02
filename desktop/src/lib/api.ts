@@ -1711,6 +1711,15 @@ export interface LocalPerson {
   name: string | null;
   /** Their PekoHub handle, while signed in. */
   handle: string | null;
+  /**
+   * Their picture here: a garden preset, or `img:<hash>` of their own
+   * (served by `avatarGet`). Absent from older runtimes.
+   */
+  avatar?: string | null;
+  /** Whether they chose it, not the preset picked for them at random. */
+  avatarChosen?: boolean;
+  /** The bio they wrote here (a few lines). */
+  bio?: string | null;
 }
 
 export async function localPerson(): Promise<LocalPerson> {
@@ -1723,6 +1732,21 @@ export async function localPerson(): Promise<LocalPerson> {
  */
 export async function setPersonName(name: string): Promise<void> {
   await invoke("person_name_set", { name });
+}
+
+/**
+ * Set the bio and picture of your profile on this computer (signed in,
+ * your PekoHub profile is edited instead). `bio` `""` clears it; `avatar`
+ * is a garden preset, your own picture kept here (`img:<hash>`), or `""`
+ * for the preset picked for you. An absent field is left as it is.
+ */
+export async function setPersonProfile(profile: { bio?: string; avatar?: string }): Promise<void> {
+  await invoke("person_profile_set", { bio: profile.bio ?? null, avatar: profile.avatar ?? null });
+}
+
+/** Make `image` (standard base64 of the cropped picture) your own picture on this computer. */
+export async function setPersonPicture(image: string): Promise<void> {
+  await invoke("person_avatar_set", { image });
 }
 
 /**
@@ -1902,6 +1926,10 @@ export interface HubAccount {
   avatar: string | null;
   /** The picture is one they uploaded, not their sign-in picture (runtime ADR-137 D7). */
   avatarUploaded?: boolean;
+  /** The garden preset that is their picture (`garden:aloe`), if it is one. */
+  preset?: string | null;
+  /** Their bio on PekoHub (a few lines). */
+  bio?: string | null;
 }
 
 /** The signed-in PekoHub account at `hub`, or `null` when not signed in. */
@@ -1930,6 +1958,18 @@ export async function hubAccountAvatarSet(hub: string, image: string): Promise<v
 /** Use your sign-in picture again. */
 export async function hubAccountAvatarReset(hub: string): Promise<void> {
   const resp = await hubAnswer(invoke<HubAnswer>("hub_account_avatar_reset", { hub }));
+  if (!resp.ok) throw await hubError(resp);
+}
+
+/** Make the garden preset `preset` (`garden:aloe`) your picture on PekoHub. */
+export async function hubAccountAvatarPreset(hub: string, preset: string): Promise<void> {
+  const resp = await hubAnswer(invoke<HubAnswer>("hub_account_avatar_preset", { hub, preset }));
+  if (!resp.ok) throw await hubError(resp);
+}
+
+/** Set (or, with `""`, clear) your bio on PekoHub. */
+export async function hubAccountBioSet(hub: string, bio: string): Promise<void> {
+  const resp = await hubAnswer(invoke<HubAnswer>("hub_account_bio_set", { hub, bio }));
   if (!resp.ok) throw await hubError(resp);
 }
 

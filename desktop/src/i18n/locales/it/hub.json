@@ -17,9 +17,16 @@
     "unknownError": "errore sconosciuto",
     "signInFailed": "Accesso non riuscito. Controlla il browser e riprova.",
     "disconnectFailed": "Impossibile scollegare questo computer: {{error}}",
-    "uploadPicture": "Carica un'immagine",
     "useSignInPicture": "Usa la mia immagine di accesso",
-    "pictureFailed": "Impossibile cambiare la tua immagine: {{error}}"
+    "editProfile": "Modifica profilo"
+  },
+  "profile": {
+    "title": "Il tuo profilo",
+    "onHub": "Il tuo profilo PekoHub, @{{handle}}: le modifiche vengono salvate lì.",
+    "local": "Su questo computer. Con l'accesso a PekoHub si usa invece il tuo profilo PekoHub.",
+    "name": "Nome",
+    "bioPlaceholder": "Qualche riga su di te",
+    "saveFailed": "Impossibile salvare il profilo: {{error}}"
   },
   "disconnect": {
     "title": "Scollegare questo computer?",

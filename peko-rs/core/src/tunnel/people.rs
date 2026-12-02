@@ -28,11 +28,19 @@ pub const NAME_MAX: usize = 64;
 /// The most accounts one `POST /v1/people/names` asks about.
 const NAMES_PER_ASK: usize = 200;
 
-/// What this computer's person is called, and their handle once signed in.
+/// What this computer's person is called, and their handle once signed in,
+/// with the picture and bio of their profile here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Person {
     pub name: Option<String>,
     pub handle: Option<String>,
+    /// Their picture here: the one they chose (a preset or `img:<hash>`),
+    /// else a preset picked at random for them.
+    pub avatar: Option<String>,
+    /// Whether they chose `avatar` (not the random preset).
+    pub avatar_chosen: bool,
+    /// The bio they wrote here.
+    pub bio: Option<String>,
 }
 
 /// A name as it is kept: whitespace runs folded to one space, trimmed;
@@ -61,14 +69,32 @@ pub fn person_name(hub_name: Option<String>, chosen: Option<String>) -> Option<S
     hub_name.or(chosen).or_else(HostInfo::login_name)
 }
 
-/// This computer's person as `store` knows them.
+/// This computer's person as `store` knows them. A person with no picture
+/// gets a garden preset at random, kept so it stays theirs.
 pub async fn person_in(store: &ChannelStore) -> Person {
+    let chosen = store.person_avatar().await;
+    let avatar = match &chosen {
+        Some(_) => chosen.clone(),
+        None => match store.person_default_avatar().await {
+            Some(preset) => Some(preset),
+            None => {
+                let preset = crate::principal::config::random_avatar_preset();
+                if let Err(e) = store.set_person_default_avatar(Some(&preset)).await {
+                    tracing::warn!("couldn't keep your picture: {e:#}");
+                }
+                Some(preset)
+            }
+        },
+    };
     Person {
         name: person_name(
             store.person_display_name().await,
             store.person_chosen_name().await,
         ),
         handle: store.person_handle().await,
+        avatar,
+        avatar_chosen: chosen.is_some(),
+        bio: store.person_bio().await,
     }
 }
 
@@ -79,6 +105,70 @@ pub async fn name_local_user(store: &ChannelStore) -> Result<()> {
         store.name_local_user(&name).await?;
     }
     Ok(())
+}
+
+/// Set the bio and picture of this computer's person's profile here (the
+/// app edits a signed-in person's profile on PekoHub). `bio`: `""` clears
+/// it. `avatar`: a garden preset, their own picture already kept here
+/// (`img:<hash>`), or `""` for the random preset again. `None` leaves
+/// either as it is.
+pub async fn set_person_profile(
+    resolver: &PathResolver,
+    bio: Option<&str>,
+    avatar: Option<&str>,
+) -> Result<Person> {
+    let store = actor_store(resolver);
+    let bio = bio
+        .map(crate::principal::config::validate_description)
+        .transpose()
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let avatar = match avatar.map(str::trim) {
+        None => None,
+        Some("") => Some(None),
+        Some(value) => {
+            let own = crate::principal::avatar::hash_in(value);
+            let known = match own {
+                Some(hash) => crate::principal::avatar::load(&store.person_dir(), hash).is_some(),
+                None => crate::principal::config::AVATAR_PRESETS.contains(&value),
+            };
+            anyhow::ensure!(
+                known,
+                "a picture is one of the garden presets or one you uploaded here"
+            );
+            Some(Some(value.to_string()))
+        }
+    };
+    if let Some(bio) = bio {
+        store.set_person_bio(bio.as_deref()).await?;
+    }
+    if let Some(avatar) = avatar {
+        store.set_person_avatar(avatar.as_deref()).await?;
+        // Only the chosen picture is kept.
+        if !avatar
+            .as_deref()
+            .is_some_and(|a| a.starts_with(crate::principal::avatar::PREFIX))
+        {
+            crate::principal::avatar::clear(&store.person_dir())?;
+        }
+    }
+    Ok(person_in(&store).await)
+}
+
+/// Make `image` (standard base64 of the picture the app cropped) this
+/// computer's person's own picture here, as a peko's is made (256×256,
+/// encoded again).
+pub async fn set_person_picture(resolver: &PathResolver, image: &str) -> Result<Person> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let bytes = STANDARD
+        .decode(image.trim())
+        .map_err(|_| anyhow::anyhow!("the picture is not base64"))?;
+    let picture = tokio::task::spawn_blocking(move || crate::principal::avatar::make(&bytes))
+        .await?
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let store = actor_store(resolver);
+    crate::principal::avatar::store(&store.person_dir(), &picture)?;
+    store.set_person_avatar(Some(&picture.avatar())).await?;
+    Ok(person_in(&store).await)
 }
 
 /// This computer's person.
@@ -313,11 +403,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            after,
-            Person {
-                name: Some("Maya".into()),
-                handle: None
-            }
+            (after.name.as_deref(), after.handle.as_deref()),
+            (Some("Maya"), None)
         );
         assert_eq!(person(&resolver).await.name.as_deref(), Some("Maya"));
         assert_eq!(store.actor_info(&local).await.name.as_deref(), Some("Maya"));
@@ -326,6 +413,84 @@ mod tests {
             .is_err());
         // Signed out, nothing to ask PekoHub.
         assert_eq!(refresh_people_names(&resolver, vault).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_profile_here_has_a_garden_picture_until_one_is_chosen() {
+        let home = tempfile::tempdir().unwrap();
+        let resolver = PathResolver::with_dirs(
+            home.path().to_path_buf(),
+            home.path().join("data"),
+            home.path().join("cache"),
+        );
+        let first = person(&resolver).await;
+        let picked = first.avatar.clone().expect("a preset is picked");
+        assert!(crate::principal::config::AVATAR_PRESETS.contains(&picked.as_str()));
+        assert!(!first.avatar_chosen);
+        // It stays theirs.
+        assert_eq!(person(&resolver).await.avatar, Some(picked.clone()));
+
+        let set = set_person_profile(
+            &resolver,
+            Some(" Makes seeds.\nAnd tea. "),
+            Some("garden:fern"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(set.bio.as_deref(), Some("Makes seeds.\nAnd tea."));
+        assert_eq!(set.avatar.as_deref(), Some("garden:fern"));
+        assert!(set.avatar_chosen);
+
+        // Not a preset, a picture not kept here, a bio too long: refused.
+        assert!(set_person_profile(&resolver, None, Some("garden:nope"))
+            .await
+            .is_err());
+        let missing = format!("img:{}", "a".repeat(crate::principal::avatar::HASH_LEN));
+        assert!(set_person_profile(&resolver, None, Some(&missing))
+            .await
+            .is_err());
+        assert!(set_person_profile(&resolver, Some(&"x".repeat(301)), None)
+            .await
+            .is_err());
+
+        // Cleared: the random preset again, no bio.
+        let cleared = set_person_profile(&resolver, Some(""), Some(""))
+            .await
+            .unwrap();
+        assert_eq!(cleared.bio, None);
+        assert_eq!(cleared.avatar, Some(picked));
+        assert!(!cleared.avatar_chosen);
+    }
+
+    #[tokio::test]
+    async fn a_person_keeps_their_own_picture_here() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let home = tempfile::tempdir().unwrap();
+        let resolver = PathResolver::with_dirs(
+            home.path().to_path_buf(),
+            home.path().join("data"),
+            home.path().join("cache"),
+        );
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(300, 300, image::Rgba([40, 160, 90, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let me = set_person_picture(&resolver, &STANDARD.encode(&png))
+            .await
+            .unwrap();
+        let avatar = me.avatar.clone().unwrap();
+        let hash = crate::principal::avatar::hash_in(&avatar).expect("img:<hash>");
+        let store = actor_store(&resolver);
+        assert!(crate::principal::avatar::load(&store.person_dir(), hash).is_some());
+        assert!(me.avatar_chosen);
+        // Choosing it again is fine; a preset drops it.
+        assert!(set_person_profile(&resolver, None, Some(&avatar))
+            .await
+            .is_ok());
+        set_person_profile(&resolver, None, Some("garden:moss"))
+            .await
+            .unwrap();
+        assert!(crate::principal::avatar::load(&store.person_dir(), hash).is_none());
     }
 
     /// A PekoHub that answers each request in turn with the next body,
@@ -402,11 +567,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            named,
-            Person {
-                name: Some("Maya Lin".into()),
-                handle: Some("maya".into())
-            }
+            (named.name.as_deref(), named.handle.as_deref()),
+            (Some("Maya Lin"), Some("maya"))
         );
         let request = requests.recv().await.unwrap();
         assert!(request.starts_with("PUT /v1/people/me/name "), "{request}");

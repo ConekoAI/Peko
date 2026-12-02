@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ImageUp, Loader2, LogIn, LogOut, RefreshCw, Undo2, Unplug, User } from "lucide-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2, LogIn, LogOut, Pencil, RefreshCw, Unplug, User } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   afterPekohubSignIn,
@@ -9,15 +9,10 @@ import {
   runOAuthFlow,
 } from "../hooks/useRuntimes";
 import { useSettings } from "../hooks/useSettings";
-import {
-  configuredHubUrl,
-  hubAccount,
-  hubAccountAvatarReset,
-  hubAccountAvatarSet,
-  runtimeHubDisconnect,
-} from "../lib/api";
-import AvatarCropper, { type CroppedPicture } from "./peko/AvatarCropper";
+import { configuredHubUrl, hubAccount, localPerson, runtimeHubDisconnect } from "../lib/api";
+import { carryProfileToHub, useYourProfile } from "../hooks/useYourProfile";
 import ConfirmModal from "./modals/ConfirmModal";
+import { YourFace, YourProfileCard, YourProfileModal } from "./YourProfile";
 import { PEKOHUB_SIGN_IN_EVENT } from "../lib/pekohubSignIn";
 
 /** The disconnect confirmation on screen, if any. */
@@ -56,12 +51,7 @@ export default function ProfileMenu() {
   const [disconnect, setDisconnect] = useState<DisconnectStep | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
-  // Your own picture (runtime ADR-137 D7): the file being cropped, and
-  // whether the change is on its way.
-  const [pictureFile, setPictureFile] = useState<File | null>(null);
-  const [pictureBusy, setPictureBusy] = useState(false);
-  const [pictureError, setPictureError] = useState<string | null>(null);
-  const pictureInput = useRef<HTMLInputElement>(null);
+  const [editing, setEditing] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   // The latest sign-in attempt. Pressing Sign in again while one waits
@@ -76,15 +66,10 @@ export default function ProfileMenu() {
     "runtimes:read";
 
   const signedIn = bundle !== null && bundle !== undefined && !isPending;
-  // Who is signed in, with their picture, for the rail button.
-  const { data: account } = useQuery({
-    queryKey: ["hub-account", pekohubBaseUrl],
-    queryFn: () => hubAccount(pekohubBaseUrl),
-    enabled: signedIn,
-    staleTime: 10 * 60_000,
-    retry: false,
-  });
-  const accountName = account ? (account.displayName ?? `@${account.handle}`) : null;
+  // You, for the rail button and the card: your PekoHub profile while
+  // signed in, else the one on this computer.
+  const { profile } = useYourProfile();
+  const handle = profile?.onHub ? profile.handle : null;
 
   // Elsewhere in the app (a fresh computer's empty chat page) asks to
   // sign in: open the menu and start, so this menu stays the one owner
@@ -120,19 +105,18 @@ export default function ProfileMenu() {
     };
   }, [open]);
 
-  /** Upload a cropped picture, or (`null`) go back to the sign-in picture. */
-  async function changePicture(picture: CroppedPicture | null) {
-    setPictureBusy(true);
-    setPictureError(null);
+  /**
+   * Just signed in: a picture or bio you set up on this computer goes to
+   * PekoHub when it has none, so your profile carries over.
+   */
+  async function carryProfile() {
     try {
-      if (picture) await hubAccountAvatarSet(pekohubBaseUrl, picture.image);
-      else await hubAccountAvatarReset(pekohubBaseUrl);
-      await queryClient.invalidateQueries({ queryKey: ["hub-account", pekohubBaseUrl] });
-    } catch (err) {
-      setPictureError(err instanceof Error ? err.message : String(err));
-      setOpen(true);
-    } finally {
-      setPictureBusy(false);
+      const [account, person] = await Promise.all([hubAccount(pekohubBaseUrl), localPerson()]);
+      if (!account) return;
+      await carryProfileToHub(pekohubBaseUrl, person, account);
+      await queryClient.invalidateQueries({ queryKey: ["hub-account"] });
+    } catch {
+      // Best effort: PekoHub's profile stays as it is.
     }
   }
 
@@ -149,6 +133,7 @@ export default function ProfileMenu() {
       // The token is stored now: show it (the cached "not signed in"
       // would otherwise stand until something refetched it).
       await afterPekohubSignIn(queryClient);
+      void carryProfile();
       if (!result.registered) {
         setOauthError(
           t("hub.menu.connectFailed", { error: result.error ?? t("hub.menu.unknownError") }),
@@ -212,80 +197,63 @@ export default function ProfileMenu() {
           isPending
             ? t("hub.menu.loading")
             : signedIn
-              ? account
-                ? t("hub.menu.signedInAs", { handle: account.handle })
+              ? handle
+                ? t("hub.menu.signedInAs", { handle })
                 : t("hub.menu.signedIn")
               : t("hub.menu.signIn")
         }
         className={[
-          "flex h-11 w-11 items-center justify-center overflow-hidden transition-all duration-200",
+          "flex h-11 w-11 items-center justify-center overflow-hidden rounded-full transition-all duration-200",
           isPending
-            ? "animate-pulse rounded-full bg-surface-sunken"
-            : signedIn
-              ? "rounded-full bg-brand text-brand-fg ring-2 ring-transparent hover:ring-fg-subtle/60"
-              : "rounded-[22px] bg-surface-sunken text-fg-soft hover:rounded-xl hover:bg-brand hover:text-white",
+            ? "animate-pulse bg-surface-sunken"
+            : "ring-2 ring-transparent hover:ring-fg-subtle/60",
+          !isPending && !profile ? "bg-surface-sunken text-fg-soft" : "",
         ].join(" ")}
+        data-testid="your-face"
       >
-        {isPending ? null : signedIn ? (
-          account?.avatar ? (
-            <img
-              src={account.avatar}
-              alt=""
-              data-testid="pekohub-avatar"
-              className="h-full w-full object-cover"
-            />
-          ) : accountName ? (
-            <span className="text-sm font-semibold" data-testid="pekohub-initial">
-              {accountName.replace(/^@/, "").charAt(0).toUpperCase()}
-            </span>
-          ) : (
-            <Check className="h-5 w-5" />
-          )
-        ) : signingIn ? (
+        {isPending ? null : signingIn ? (
           <Loader2 className="h-5 w-5 animate-spin" />
+        ) : profile ? (
+          <YourFace profile={profile} size="xl" />
         ) : (
           <User className="h-5 w-5" />
         )}
       </button>
 
-      <input
-        ref={pictureInput}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        className="sr-only"
-        tabIndex={-1}
-        aria-hidden="true"
-        onChange={(e) => {
-          const picked = e.target.files?.[0];
-          e.target.value = "";
-          if (picked) setPictureFile(picked);
-        }}
-      />
-      {pictureFile && (
-        <AvatarCropper
-          file={pictureFile}
-          onCancel={() => setPictureFile(null)}
-          onDone={(picture) => {
-            setPictureFile(null);
-            void changePicture(picture);
-          }}
-        />
+      {editing && profile && (
+        <YourProfileModal profile={profile} onClose={() => setEditing(false)} />
       )}
 
       {open && (
         <div
           role="menu"
-          className="popover absolute bottom-0 left-full z-50 ml-3 w-64"
+          className="popover absolute bottom-0 left-full z-50 ml-3 w-72"
         >
-          <div className="px-2.5 pb-1.5 pt-2 text-xs font-medium text-fg-muted">
+          {profile && (
+            <>
+              <YourProfileCard profile={profile} />
+              <button
+                role="menuitem"
+                data-testid="edit-your-profile"
+                onClick={() => {
+                  setEditing(true);
+                  setOpen(false);
+                }}
+                className="menu-item"
+              >
+                <Pencil className="h-4 w-4" />
+                {t("hub.menu.editProfile")}
+              </button>
+              <div className="my-1 h-px bg-line" />
+            </>
+          )}
+          <div className="px-2.5 pb-1.5 pt-1 text-xs font-medium text-fg-muted">
             {signedIn
-              ? account
-                ? t("hub.menu.headerHandle", { handle: account.handle })
+              ? handle
+                ? t("hub.menu.headerHandle", { handle })
                 : t("hub.menu.signedIn")
               : t("hub.menu.notSignedIn")}
           </div>
-
-          <div className="my-1 h-px bg-line" />
 
           {!signedIn && (
             <button
@@ -301,48 +269,6 @@ export default function ProfileMenu() {
               )}
               {signingIn ? t("hub.menu.signInAgain") : t("hub.menu.signInWith")}
             </button>
-          )}
-
-          {signedIn && account && (
-            <button
-              role="menuitem"
-              data-testid="pekohub-picture-upload"
-              onClick={() => {
-                pictureInput.current?.click();
-                setOpen(false);
-              }}
-              disabled={pictureBusy}
-              className="menu-item"
-            >
-              {pictureBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <ImageUp className="h-4 w-4" />
-              )}
-              {t("hub.menu.uploadPicture")}
-            </button>
-          )}
-
-          {signedIn && account?.avatarUploaded && (
-            <button
-              role="menuitem"
-              data-testid="pekohub-picture-reset"
-              onClick={() => {
-                void changePicture(null);
-                setOpen(false);
-              }}
-              disabled={pictureBusy}
-              className="menu-item"
-            >
-              <Undo2 className="h-4 w-4" />
-              {t("hub.menu.useSignInPicture")}
-            </button>
-          )}
-
-          {pictureError && (
-            <div className="note-danger mx-1 mb-1 mt-1 block text-xs" data-testid="pekohub-picture-error">
-              {t("hub.menu.pictureFailed", { error: pictureError })}
-            </div>
           )}
 
           {signedIn && (

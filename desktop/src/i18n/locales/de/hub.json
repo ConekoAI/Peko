@@ -17,9 +17,16 @@
     "unknownError": "unbekannter Fehler",
     "signInFailed": "Anmeldung fehlgeschlagen. Prüfe deinen Browser und versuch es erneut.",
     "disconnectFailed": "Dieser Computer konnte nicht getrennt werden: {{error}}",
-    "uploadPicture": "Bild hochladen",
     "useSignInPicture": "Mein Anmeldebild verwenden",
-    "pictureFailed": "Dein Bild konnte nicht geändert werden: {{error}}"
+    "editProfile": "Profil bearbeiten"
+  },
+  "profile": {
+    "title": "Dein Profil",
+    "onHub": "Dein PekoHub-Profil, @{{handle}}: Änderungen werden dort gespeichert.",
+    "local": "Auf diesem Computer. Angemeldet bei PekoHub gilt stattdessen dein PekoHub-Profil.",
+    "name": "Name",
+    "bioPlaceholder": "Ein paar Zeilen über dich",
+    "saveFailed": "Dein Profil konnte nicht gespeichert werden: {{error}}"
   },
   "disconnect": {
     "title": "Diesen Computer trennen?",

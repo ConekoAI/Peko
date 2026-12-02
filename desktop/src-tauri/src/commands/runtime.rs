@@ -166,8 +166,8 @@ fn local_user_account_from(status: &serde_json::Value) -> Option<LocalUserAccoun
 }
 
 /// What this computer's person is called, and their PekoHub handle
-/// (runtime ADR-124).
-#[derive(Debug, Serialize, PartialEq, Eq)]
+/// (runtime ADR-124), with their profile's picture and bio here.
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalPerson {
     /// Their PekoHub name once signed in, else the name they chose here,
@@ -175,6 +175,12 @@ pub struct LocalPerson {
     pub name: Option<String>,
     /// Their PekoHub handle, while signed in.
     pub handle: Option<String>,
+    /// Their picture here: a garden preset or `img:<hash>`.
+    pub avatar: Option<String>,
+    /// Whether they chose it (not the preset picked at random).
+    pub avatar_chosen: bool,
+    /// The bio they wrote here.
+    pub bio: Option<String>,
 }
 
 #[tauri::command]
@@ -200,14 +206,49 @@ pub async fn person_name_set(name: String) -> Result<(), String> {
         .person_name_set(&name)
         .await
         .map_err(|e| format!("person_name_set failed: {e}"))?;
+    done_or(value, "the runtime did not take the name")
+}
+
+/// Set the bio and picture of this computer's person's profile here
+/// (runtime `person_profile_set`). Signed in, the app edits their PekoHub
+/// profile instead.
+#[tauri::command]
+pub async fn person_profile_set(bio: Option<String>, avatar: Option<String>) -> Result<(), String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .person_profile_set(bio.as_deref(), avatar.as_deref())
+        .await
+        .map_err(|e| format!("person_profile_set failed: {e}"))?;
+    done_or(value, "the runtime did not take your profile")
+}
+
+/// Make `image` (standard base64 of the cropped picture) this computer's
+/// person's own picture here (runtime `person_avatar_set`).
+#[tauri::command]
+pub async fn person_avatar_set(image: String) -> Result<(), String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .person_avatar_set(&image)
+        .await
+        .map_err(|e| format!("person_avatar_set failed: {e}"))?;
+    done_or(value, "the runtime did not take the picture")
+}
+
+/// `Ok` for a runtime's `done`, its message for an `error`, else that it
+/// is too old.
+fn done_or(value: serde_json::Value, refused: &str) -> Result<(), String> {
     match value.get("type").and_then(|t| t.as_str()) {
         Some("done") => Ok(()),
         Some("error") => Err(value
             .get("message")
             .and_then(|m| m.as_str())
-            .unwrap_or("the runtime did not take the name")
+            .unwrap_or(refused)
             .to_string()),
-        _ => Err("This runtime is too old to set your name. Update Peko.".to_string()),
+        _ => Err("This runtime is too old for this. Update Peko.".to_string()),
     }
 }
 
@@ -223,6 +264,13 @@ fn person_from(status: &serde_json::Value) -> LocalPerson {
     LocalPerson {
         name: text("person_name").or_else(|| text("account_name")),
         handle: text("person_handle"),
+        avatar: text("person_avatar"),
+        avatar_chosen: status
+            .get("person_avatar_chosen")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        // Lines kept; only the ends are trimmed.
+        bio: text("person_bio"),
     }
 }
 
@@ -692,7 +740,7 @@ mod hub_registration_tests {
             person_from(&signed_out),
             LocalPerson {
                 name: Some("maya".into()),
-                handle: None
+                ..Default::default()
             }
         );
         let signed_in = serde_json::json!({
@@ -706,7 +754,8 @@ mod hub_registration_tests {
             person_from(&signed_in),
             LocalPerson {
                 name: Some("Maya Lin".into()),
-                handle: Some("maya".into())
+                handle: Some("maya".into()),
+                ..Default::default()
             }
         );
         // A runtime that predates `person_name`.
@@ -714,5 +763,26 @@ mod hub_registration_tests {
         assert_eq!(person_from(&older).name.as_deref(), Some("Maya Lin"));
         let nameless = serde_json::json!({"type": "tunnel_status", "person_name": "  "});
         assert_eq!(person_from(&nameless).name, None);
+    }
+
+    #[test]
+    fn the_person_has_a_picture_and_a_bio_here() {
+        let status = serde_json::json!({
+            "type": "tunnel_status",
+            "person_name": "maya",
+            "person_avatar": "garden:fern",
+            "person_avatar_chosen": true,
+            "person_bio": "Makes seeds.\nAnd tea.",
+        });
+        let person = person_from(&status);
+        assert_eq!(person.avatar.as_deref(), Some("garden:fern"));
+        assert!(person.avatar_chosen);
+        assert_eq!(person.bio.as_deref(), Some("Makes seeds.\nAnd tea."));
+        // A runtime that predates them.
+        let older = person_from(&serde_json::json!({"type": "tunnel_status"}));
+        assert_eq!(
+            (older.avatar, older.avatar_chosen, older.bio),
+            (None, false, None)
+        );
     }
 }

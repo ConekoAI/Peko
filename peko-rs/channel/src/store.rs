@@ -1481,6 +1481,45 @@ impl ChannelStore {
         self.set_person_text("person_chosen_name", name).await
     }
 
+    /// The picture this runtime's person chose here: a preset
+    /// (`garden:aloe`) or their own picture (`img:<hash>`, kept beside
+    /// this store). Theirs while not signed in.
+    pub async fn person_avatar(&self) -> Option<String> {
+        self.person_text("person_avatar").await
+    }
+
+    /// Keep (or forget) the picture this runtime's person chose here.
+    pub async fn set_person_avatar(&self, avatar: Option<&str>) -> Result<()> {
+        self.set_person_text("person_avatar", avatar).await
+    }
+
+    /// The preset picked at random for this runtime's person, shown until
+    /// they choose one.
+    pub async fn person_default_avatar(&self) -> Option<String> {
+        self.person_text("person_default_avatar").await
+    }
+
+    /// Keep the preset picked at random for this runtime's person.
+    pub async fn set_person_default_avatar(&self, avatar: Option<&str>) -> Result<()> {
+        self.set_person_text("person_default_avatar", avatar).await
+    }
+
+    /// The bio this runtime's person wrote here (a few lines). Theirs
+    /// while not signed in.
+    pub async fn person_bio(&self) -> Option<String> {
+        self.person_text("person_bio").await
+    }
+
+    /// Keep (or forget) the bio this runtime's person wrote here.
+    pub async fn set_person_bio(&self, bio: Option<&str>) -> Result<()> {
+        self.set_person_text("person_bio", bio).await
+    }
+
+    /// The folder beside this store where a person's own picture is kept.
+    pub fn person_dir(&self) -> std::path::PathBuf {
+        self.cfg.runtime_dir.join("person")
+    }
+
     /// This runtime's person's PekoHub handle while signed in (ADR-124).
     pub async fn person_handle(&self) -> Option<String> {
         self.person_text("person_handle").await

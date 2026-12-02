@@ -17,9 +17,16 @@
     "unknownError": "未知错误",
     "signInFailed": "登录失败。请检查浏览器后重试。",
     "disconnectFailed": "这台电脑无法断开连接：{{error}}",
-    "uploadPicture": "上传图片",
     "useSignInPicture": "使用登录时的图片",
-    "pictureFailed": "无法更换你的图片：{{error}}"
+    "editProfile": "编辑个人资料"
+  },
+  "profile": {
+    "title": "你的个人资料",
+    "onHub": "你的 PekoHub 个人资料 @{{handle}}：更改会保存到 PekoHub。",
+    "local": "保存在这台电脑上。登录 PekoHub 后，将改用你的 PekoHub 个人资料。",
+    "name": "名字",
+    "bioPlaceholder": "用几行介绍一下你自己",
+    "saveFailed": "无法保存个人资料：{{error}}"
   },
   "disconnect": {
     "title": "断开这台电脑？",
