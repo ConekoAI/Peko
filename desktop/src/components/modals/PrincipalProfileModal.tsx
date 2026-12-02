@@ -52,6 +52,7 @@ import SharingPanel from "../peko/SharingPanel";
 import UsagePanel from "../peko/UsagePanel";
 import { pekoIdentity } from "../../lib/pekoIdentity";
 import AvatarPicker from "../peko/AvatarPicker";
+import BioField from "../peko/BioField";
 import type { CroppedPicture } from "../peko/AvatarCropper";
 import { usePrincipalAvatarSet } from "../../hooks/usePrincipals";
 import { useAvatarPicture } from "../../hooks/useAvatarPicture";
@@ -364,7 +365,11 @@ function LocalPekoProfile({
     setRegisterError(null);
     const payload = {
       name: principalName,
-      description: description.trim() || undefined,
+      // Sent only when changed; "" clears it.
+      description:
+        description.trim() !== (principal.description ?? "").trim()
+          ? description.trim()
+          : undefined,
       // Sent only when changed; "" clears it. A picture goes on its own.
       avatar:
         !upload && avatar.trim() !== (principal.avatar ?? "") ? avatar.trim() : undefined,
@@ -545,7 +550,7 @@ function LocalPekoProfile({
                   {principal.name}
                 </h2>
                 {principal.description && !isEditing && !showManage && (
-                  <p className="mt-0.5 text-xs text-fg-muted">
+                  <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-xs text-fg-muted">
                     {principal.description}
                   </p>
                 )}
@@ -579,7 +584,12 @@ function LocalPekoProfile({
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
           {principal && !isEditing && !showManage && (
             <>
-              <Row label={t("peko.new.bio")} value={principal.description || "—"} />
+              <div className="space-y-1">
+                <span className="block text-sm text-fg-muted">{t("peko.new.bio")}</span>
+                <p className="whitespace-pre-line break-words text-sm text-fg">
+                  {principal.description || "—"}
+                </p>
+              </div>
               {/* PR #9: live status badge, polled via usePrincipalStatus.
                   For local principals we also surface a "Quick status"
                   dropdown inside `isEditing` (PR #3 added the
@@ -944,13 +954,11 @@ function LocalPekoProfile({
                 >
                   {t("peko.new.bio")}
                 </label>
-                <textarea
+                <BioField
                   id="principal-description"
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={setDescription}
                   placeholder={t("peko.profile.descriptionPlaceholder")}
-                  rows={2}
-                  className="input"
                 />
               </div>
 

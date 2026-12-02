@@ -26,6 +26,13 @@ All notable changes to Peko.
   that is unset or gone. A host lists its peko's own model first, so your
   other computer starts on it too.
 
+- **A peko knows its bio is its description.** Its prompt shows the field
+  as `bio (`[identity] description` in peko.toml)`, and its manual says
+  the two are one field, so "update your bio" edits it. A bio may have
+  several lines and is at most 300 characters, the same as a person's on
+  PekoHub: `principal_create` and `principal_update` refuse a longer one,
+  the app's box stops there, and an empty one now clears it.
+
 - **A friendlier Windows installer, and updates without it.** The setup
   wizard shows the Peko sprout and icon instead of NSIS's stock art, today's
   Windows fonts (Segoe UI, Microsoft YaHei UI and the Japanese, Korean and

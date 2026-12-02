@@ -243,6 +243,25 @@ describe("PrincipalProfileModal", () => {
     expect(updateState.mutate.mock.calls[0][0]).toMatchObject({ avatar: "" });
   });
 
+  it("saves a bio of several lines, clears it with an empty one, and stops at 300 characters", () => {
+    renderModal();
+    fireEvent.click(screen.getByTitle("Edit"));
+    const bio = screen.getByLabelText("Bio");
+    fireEvent.change(bio, { target: { value: "Reads papers.\nKeeps notes." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateState.mutate.mock.calls[0][0]).toMatchObject({
+      description: "Reads papers.\nKeeps notes.",
+    });
+
+    fireEvent.change(bio, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateState.mutate.mock.calls[1][0]).toMatchObject({ description: "" });
+
+    fireEvent.change(bio, { target: { value: "猫".repeat(305) } });
+    expect([...(bio as HTMLTextAreaElement).value]).toHaveLength(300);
+    expect(screen.getByTestId("bio-count")).toHaveTextContent("300/300");
+  });
+
   it("edit mode uses peko copy for the description placeholder", () => {
     renderModal();
     fireEvent.click(screen.getByTitle("Edit"));

@@ -1689,6 +1689,22 @@ impl RequestHandler for PrincipalHandler {
                     send_response(sink, response).await?;
                     return Ok(());
                 }
+                // Its bio: blank leaves it for the peko to write.
+                let description = match description
+                    .as_deref()
+                    .map(crate::principal::config::validate_description)
+                    .transpose()
+                {
+                    Ok(description) => description.flatten(),
+                    Err(e) => {
+                        let response = ResponsePacket::Error {
+                            request_id,
+                            message: format!("[bad_request] {e}"),
+                        };
+                        send_response(sink, response).await?;
+                        return Ok(());
+                    }
+                };
 
                 // ADR-127 D10: where the seed came from, for its origin.
                 // A file the engine read is that file; otherwise what the
@@ -1948,6 +1964,23 @@ impl RequestHandler for PrincipalHandler {
                     },
                 };
 
+                // The bio: `Some(None)` clears it; `None` leaves it.
+                let description = match description
+                    .as_deref()
+                    .map(crate::principal::config::validate_description)
+                {
+                    None => None,
+                    Some(Ok(description)) => Some(description),
+                    Some(Err(e)) => {
+                        let response = ResponsePacket::Error {
+                            request_id,
+                            message: format!("[bad_request] {e}"),
+                        };
+                        send_response(sink, response).await?;
+                        return Ok(());
+                    }
+                };
+
                 // `Some(None)` clears the avatar; `None` leaves it.
                 let avatar = match avatar
                     .as_deref()
@@ -1995,7 +2028,7 @@ impl RequestHandler for PrincipalHandler {
                     .principal_manager()
                     .update_config(&name, |config| {
                         if let Some(description) = description {
-                            config.identity.description = Some(description);
+                            config.identity.description = description;
                         }
                         if let Some(avatar) = avatar {
                             config.identity.avatar = avatar;
