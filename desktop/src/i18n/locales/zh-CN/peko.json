@@ -59,7 +59,9 @@
     "budget": "预算",
     "none": "无",
     "budgetPeriod": "预算周期",
-    "budgetInvalid": "请输入大于 $0 的金额。"
+    "budgetInvalid": "请输入大于 $0 的金额。",
+    "budgetSlider": "选择预算",
+    "noBudget": "不限"
   },
   "import": {
     "title": "导入 .peko 包",
@@ -237,5 +239,12 @@
       "spam": "垃圾信息",
       "other": "其他"
     }
+  },
+  "meter": {
+    "ofBudget": "{{spent}} / {{budget}}",
+    "spent": "{{spent}}（{{period}}）",
+    "tokens": "{{n}} token（{{period}}）",
+    "hint": "点击查看用量并设置预算。",
+    "overHint": "已超出预算：在重置或你调高预算前不会再调用模型。点击修改。"
   }
 }

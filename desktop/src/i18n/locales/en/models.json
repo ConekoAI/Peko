@@ -65,8 +65,12 @@
   },
   "left": {
     "balance": "Balance: {{amount}}",
-    "requests": "Requests left: {{left}}",
-    "tokens": "Tokens left: {{left}}"
+    "requests": "Requests",
+    "tokens": "Tokens",
+    "leftOf": "{{left}} of {{limit}} left",
+    "leftOnly": "{{left}} left",
+    "resets": "resets {{when}}",
+    "asOf": "As of the last reply, {{when}}"
   },
   "inputs": {
     "legend": "Understands",

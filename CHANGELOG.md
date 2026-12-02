@@ -17,6 +17,23 @@ All notable changes to Peko.
 
 ### Changed
 
+- **See where a model's account stands, and your peko's spend in chat.**
+  Each model card in Settings → Models shows the requests and tokens left
+  of its limits as meters, amber when a fifth is left and red near none,
+  with when each fills up again, as of the model's last reply (Anthropic
+  and OpenAI API keys report these; a balance still shows for providers
+  that have one). The cards ask again every five minutes while shown.
+  `peko model show <id>` prints the same under `standing:` when the engine
+  is running. `model_balance_result` `limits` gained `requests_reset_at`
+  and `tokens_reset_at`. A ChatGPT plan does not say how much of it is
+  used to Peko's sign-in, so a plan model shows nothing here.
+- **A spend meter in a peko's chat header**: what it spent this cycle of
+  its budget, amber from 80% and red at the budget, or what it spent when
+  there is no budget; the tooltip says when it resets. Clicking it opens
+  the peko's usage settings, where a slider now sets the budget (no limit,
+  $0.50 up to $1,000; the field still takes any amount) and the reset time
+  says how long until it comes.
+
 - **A `Computer` action on a control returns only what changed in the
   window** (ADR-137), instead of the whole window again. The runtime keeps
   what each run last saw of each window; after `click`, `type`, `scroll` by

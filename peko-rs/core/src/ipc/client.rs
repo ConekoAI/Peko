@@ -195,6 +195,17 @@ impl DaemonClient {
     /// `peko credential {set,delete}` after their on-disk writes
     /// succeed, so the long-running daemon observes CLI mutations
     /// without a restart.
+    /// What is left on the model's account: a plan's usage windows, a
+    /// provider balance, the rate limits its last reply reported.
+    pub async fn model_balance(&self, id: &str) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        self.request_response(RequestPacket::ModelBalance {
+            request_id,
+            id: id.to_string(),
+        })
+        .await
+    }
+
     pub async fn reload_providers(&self) -> anyhow::Result<ResponsePacket> {
         let request_id = self.next_id();
         let packet = RequestPacket::ModelReload { request_id };

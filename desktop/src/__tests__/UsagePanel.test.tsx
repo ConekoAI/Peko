@@ -8,7 +8,9 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../lib/api", () => api);
 
-import UsagePanel, { formatTokens, formatUsd } from "../components/peko/UsagePanel";
+import UsagePanel, { BUDGET_STEPS, formatTokens, formatUsd, nearestStep } from "../components/peko/UsagePanel";
+import UsageMeter from "../components/peko/UsageMeter";
+import { spendTone } from "../hooks/usePekoUsage";
 
 function usage(cost: number, budget?: number) {
   return {
@@ -55,6 +57,63 @@ describe("UsagePanel", () => {
     });
     wrap(<UsagePanel name="seer" priced />);
     expect(await screen.findByTestId("usage-cached")).toHaveTextContent("(75.0K cached)");
+  });
+
+  it("puts a typed budget at the nearest slider stop", () => {
+    expect(nearestStep(undefined)).toBe(0);
+    expect(nearestStep(5)).toBe(BUDGET_STEPS.indexOf(5));
+    expect(nearestStep(7)).toBe(BUDGET_STEPS.indexOf(5));
+    expect(nearestStep(8)).toBe(BUDGET_STEPS.indexOf(10));
+    expect(nearestStep(5000)).toBe(BUDGET_STEPS.length - 1);
+  });
+
+  it("sets a budget with the slider, and clears it at the first stop", async () => {
+    api.principalUsage.mockResolvedValue(usage(0.01, 5));
+    api.principalSetLimits.mockResolvedValue(usage(0.01, 20));
+    wrap(<UsagePanel name="seer" priced />);
+    const slider = await screen.findByTestId("usage-budget-slider");
+    expect(slider).toHaveValue(String(BUDGET_STEPS.indexOf(5)));
+    fireEvent.change(slider, { target: { value: String(BUDGET_STEPS.indexOf(20)) } });
+    expect(screen.getByLabelText("Budget")).toHaveValue("20");
+    fireEvent.change(slider, { target: { value: "0" } });
+    expect(screen.getByLabelText("Budget")).toHaveValue("");
+    fireEvent.change(slider, { target: { value: String(BUDGET_STEPS.indexOf(20)) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(api.principalSetLimits).toHaveBeenCalledWith("seer", { cycle: "daily", budget_per_cycle: 20 }),
+    );
+  });
+
+  it("colours spend amber from 80% of the budget and red at it", () => {
+    expect(spendTone(1, undefined)).toBe("ok");
+    expect(spendTone(0.79, 1)).toBe("ok");
+    expect(spendTone(0.8, 1)).toBe("near");
+    expect(spendTone(1, 1)).toBe("over");
+  });
+
+  it("shows the chat meter against the budget and opens usage on click", async () => {
+    api.principalUsage.mockResolvedValue(usage(1.27, 1.5));
+    const open = vi.fn();
+    wrap(<UsageMeter name="seer" onOpen={open} />);
+    const meter = await screen.findByTestId("usage-meter");
+    expect(meter).toHaveTextContent("$1.27 / $1.50");
+    expect(meter).toHaveAttribute("data-tone", "near");
+    fireEvent.click(meter);
+    expect(open).toHaveBeenCalled();
+  });
+
+  it("shows the chat meter's spend without a budget, and nothing when nothing was used", async () => {
+    api.principalUsage.mockResolvedValue(usage(0.42));
+    const { unmount } = wrap(<UsageMeter name="seer" onOpen={() => {}} />);
+    expect(await screen.findByTestId("usage-meter")).toHaveTextContent("$0.42 today");
+    unmount();
+    api.principalUsage.mockResolvedValue({
+      ...usage(0),
+      state: { ...usage(0).state, input_tokens: 0, output_tokens: 0 },
+    });
+    wrap(<UsageMeter name="seer" onOpen={() => {}} />);
+    await waitFor(() => expect(api.principalUsage).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("usage-meter")).not.toBeInTheDocument();
   });
 
   it("sets a budget, keeping the other limits", async () => {

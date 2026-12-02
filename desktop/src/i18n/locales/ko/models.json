@@ -64,8 +64,12 @@
   },
   "left": {
     "balance": "잔액: {{amount}}",
-    "requests": "남은 요청: {{left}}",
-    "tokens": "남은 토큰: {{left}}"
+    "requests": "요청",
+    "tokens": "토큰",
+    "leftOf": "{{limit}} 중 {{left}} 남음",
+    "leftOnly": "{{left}} 남음",
+    "resets": "{{when}} 초기화",
+    "asOf": "마지막 응답 기준 ({{when}})"
   },
   "inputs": {
     "legend": "이해하는 입력",

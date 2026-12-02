@@ -16,6 +16,11 @@ pub struct Limits {
     pub requests_limit: Option<u64>,
     pub tokens_remaining: Option<u64>,
     pub tokens_limit: Option<u64>,
+    /// When the request and token limits fill up again, where the reply
+    /// says: Anthropic's `*-reset` (RFC 3339) and OpenAI's
+    /// `x-ratelimit-reset-*` (a wait such as `6m0s`).
+    pub requests_reset_at: Option<SystemTime>,
+    pub tokens_reset_at: Option<SystemTime>,
 }
 
 impl Limits {
@@ -48,9 +53,37 @@ pub fn key(base_url: &str, model_id: &str) -> String {
 /// `anthropic-ratelimit-{requests,tokens}-{remaining,limit}`.
 #[must_use]
 pub fn read<'a>(headers: impl IntoIterator<Item = (&'a str, &'a str)>) -> Limits {
+    read_at(headers, SystemTime::now())
+}
+
+/// [`read`], with waits counted from `now`.
+#[must_use]
+pub fn read_at<'a>(
+    headers: impl IntoIterator<Item = (&'a str, &'a str)>,
+    now: SystemTime,
+) -> Limits {
     let mut out = Limits::default();
     for (name, value) in headers {
         let name = name.to_ascii_lowercase();
+        let reset = match name.as_str() {
+            "anthropic-ratelimit-requests-reset" | "x-ratelimit-reset-requests" => {
+                Some(&mut out.requests_reset_at)
+            }
+            "anthropic-ratelimit-tokens-reset" | "x-ratelimit-reset-tokens" => {
+                Some(&mut out.tokens_reset_at)
+            }
+            // Anthropic splits tokens into input and output; the first
+            // stands for both when no combined reset is sent.
+            "anthropic-ratelimit-input-tokens-reset"
+            | "anthropic-ratelimit-output-tokens-reset" => Some(&mut out.tokens_reset_at),
+            _ => None,
+        };
+        if let Some(slot) = reset {
+            if slot.is_none() {
+                *slot = reset_time(value.trim(), now);
+            }
+            continue;
+        }
         let slot = match name.as_str() {
             "x-ratelimit-remaining-requests" | "anthropic-ratelimit-requests-remaining" => {
                 &mut out.requests_remaining
@@ -71,6 +104,40 @@ pub fn read<'a>(headers: impl IntoIterator<Item = (&'a str, &'a str)>) -> Limits
         }
     }
     out
+}
+
+/// A reset header's value as a moment: an RFC 3339 time (Anthropic) or
+/// a wait such as `1s`, `6m0s`, `20ms`, `1h2m3.5s` (OpenAI).
+fn reset_time(value: &str, now: SystemTime) -> Option<SystemTime> {
+    if let Ok(at) = chrono::DateTime::parse_from_rfc3339(value) {
+        let secs = at.timestamp();
+        return u64::try_from(secs)
+            .ok()
+            .map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
+    }
+    let mut rest = value;
+    let mut total = 0.0_f64;
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len());
+        let number: f64 = rest[..digits].parse().ok()?;
+        rest = &rest[digits..];
+        let unit = rest
+            .find(|c: char| c.is_ascii_digit() || c == '.')
+            .unwrap_or(rest.len());
+        total += number
+            * match &rest[..unit] {
+                "ms" => 0.001,
+                "s" => 1.0,
+                "m" => 60.0,
+                "h" => 3_600.0,
+                "d" => 86_400.0,
+                _ => return None,
+            };
+        rest = &rest[unit..];
+    }
+    (total.is_finite() && total >= 0.0).then(|| now + std::time::Duration::from_secs_f64(total))
 }
 
 fn kept() -> &'static Mutex<HashMap<String, Seen>> {
@@ -132,6 +199,47 @@ mod tests {
         assert_eq!(anthropic.tokens_limit, Some(400_000));
 
         assert!(read([("x-ratelimit-remaining-requests", "many")]).is_empty());
+    }
+
+    #[test]
+    fn reset_times_are_read_from_both_families() {
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
+        let openai = read_at(
+            [
+                ("x-ratelimit-remaining-requests", "499"),
+                ("x-ratelimit-reset-requests", "6m0s"),
+                ("x-ratelimit-reset-tokens", "120ms"),
+            ],
+            now,
+        );
+        assert_eq!(
+            openai.requests_reset_at,
+            Some(now + std::time::Duration::from_secs(360))
+        );
+        assert_eq!(
+            openai.tokens_reset_at,
+            Some(now + std::time::Duration::from_millis(120))
+        );
+        let anthropic = read_at(
+            [
+                ("anthropic-ratelimit-requests-remaining", "49"),
+                ("anthropic-ratelimit-requests-reset", "2025-12-06T05:46:40Z"),
+                (
+                    "anthropic-ratelimit-input-tokens-reset",
+                    "2025-12-06T05:47:40Z",
+                ),
+            ],
+            now,
+        );
+        assert_eq!(anthropic.requests_reset_at, Some(now));
+        assert_eq!(
+            anthropic.tokens_reset_at,
+            Some(now + std::time::Duration::from_secs(60))
+        );
+        assert_eq!(
+            read_at([("x-ratelimit-reset-requests", "soon")], now).requests_reset_at,
+            None
+        );
     }
 
     #[test]

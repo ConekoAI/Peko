@@ -64,8 +64,12 @@
   },
   "left": {
     "balance": "残高: {{amount}}",
-    "requests": "残りリクエスト数: {{left}}",
-    "tokens": "残りトークン数: {{left}}"
+    "requests": "リクエスト",
+    "tokens": "トークン",
+    "leftOf": "残り {{left}} / {{limit}}",
+    "leftOnly": "残り {{left}}",
+    "resets": "{{when}}にリセット",
+    "asOf": "最後の応答時点（{{when}}）"
   },
   "inputs": {
     "legend": "理解できる入力",

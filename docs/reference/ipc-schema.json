@@ -5965,6 +5965,13 @@
             "null"
           ]
         },
+        "requests_reset_at": {
+          "description": "When the request limit fills up again, RFC 3339, where the reply said.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "seen_at": {
           "description": "When the reply arrived, RFC 3339.",
           "type": "string"
@@ -5982,6 +5989,13 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "tokens_reset_at": {
+          "description": "When the token limit fills up again, RFC 3339, where the reply said.",
+          "type": [
+            "string",
             "null"
           ]
         }

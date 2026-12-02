@@ -67,8 +67,12 @@
   },
   "left": {
     "balance": "Баланс: {{amount}}",
-    "requests": "Осталось запросов: {{left}}",
-    "tokens": "Осталось токенов: {{left}}"
+    "requests": "Запросы",
+    "tokens": "Токены",
+    "leftOf": "осталось {{left}} из {{limit}}",
+    "leftOnly": "осталось {{left}}",
+    "resets": "обновится {{when}}",
+    "asOf": "По последнему ответу, {{when}}"
   },
   "inputs": {
     "legend": "Понимает",

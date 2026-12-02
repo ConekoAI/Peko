@@ -40,6 +40,7 @@ import { useNetworkStatus } from "../hooks/useNetwork";
 import PekoAvatar from "../components/peko/PekoAvatar";
 import SetupPanel from "../components/peko/SetupPanel";
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
+import UsageMeter from "../components/peko/UsageMeter";
 import { pekoIdentity, type PekoIdentity } from "../lib/pekoIdentity";
 import { shownAddress, timeAgo } from "../lib/format";
 import {
@@ -712,12 +713,13 @@ function PrincipalToolbar({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState<false | "profile" | "usage">(false);
+  const local = !runtimeId || runtimeId === "local";
   return (
     <div className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface px-4">
       <button
         type="button"
-        onClick={() => setProfileOpen(true)}
+        onClick={() => setProfileOpen("profile")}
         title={t("peko.remote.profileLabel", { name: peko.name })}
         className="-mx-1.5 flex min-w-0 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-surface-sunken"
       >
@@ -730,9 +732,13 @@ function PrincipalToolbar({
           </p>
         </div>
       </button>
-      {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+      <div className="flex shrink-0 items-center gap-2">
+        {local && <UsageMeter name={peko.name} onOpen={() => setProfileOpen("usage")} />}
+        {actions && <div className="flex items-center gap-1">{actions}</div>}
+      </div>
       <PrincipalProfileModal
-        open={profileOpen}
+        open={profileOpen !== false}
+        focus={profileOpen === "usage" ? "usage" : undefined}
         principalName={peko.name}
         runtimeId={runtimeId}
         onClose={() => setProfileOpen(false)}

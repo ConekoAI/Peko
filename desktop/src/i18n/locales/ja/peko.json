@@ -59,7 +59,9 @@
     "budget": "予算",
     "none": "なし",
     "budgetPeriod": "予算の期間",
-    "budgetInvalid": "$0 より大きい金額を入力してください。"
+    "budgetInvalid": "$0 より大きい金額を入力してください。",
+    "budgetSlider": "予算を選ぶ",
+    "noBudget": "上限なし"
   },
   "import": {
     "title": ".peko パッケージを読み込む",
@@ -237,5 +239,12 @@
       "spam": "スパム",
       "other": "その他"
     }
+  },
+  "meter": {
+    "ofBudget": "{{spent}} / {{budget}}",
+    "spent": "{{spent}}（{{period}}）",
+    "tokens": "{{n}} トークン（{{period}}）",
+    "hint": "クリックで使用量と予算を設定。",
+    "overHint": "予算に達しました。リセットされるか予算を上げるまでモデルを呼びません。クリックで変更。"
   }
 }

@@ -1147,7 +1147,80 @@ async fn show_cmd(id: &str, paths: &GlobalPaths, json: bool, copy_as_cli: bool) 
     }
 
     print_detail(&entry);
+    print_standing(id).await;
     Ok(())
+}
+
+/// What the running engine knows is left on the model's account: a
+/// balance, the limits its last reply reported and when they reset.
+/// Nothing when the engine is not running or knows nothing.
+async fn print_standing(id: &str) {
+    let Ok(client) = peko_core::ipc::DaemonClient::connect().await else {
+        return;
+    };
+    let Ok(peko_core::ipc::ResponsePacket::ModelBalanceResult {
+        balance,
+        balance_error,
+        limits,
+        ..
+    }) = client.model_balance(id).await
+    else {
+        return;
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let when = |at: &str| {
+        chrono::DateTime::parse_from_rfc3339(at)
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%a %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_else(|_| at.to_string())
+    };
+    if let Some(b) = balance {
+        lines.push(format!(
+            "balance:         {} {}",
+            b.remaining,
+            b.currency.unwrap_or_default()
+        ));
+    }
+    if let Some(e) = balance_error {
+        lines.push(format!("balance:         not available ({e})"));
+    }
+    if let Some(l) = limits {
+        let part = |left: Option<u64>, of: Option<u64>, reset: &Option<String>, what: &str| {
+            left.map(|n| {
+                let of = of.map(|o| format!(" of {o}")).unwrap_or_default();
+                let reset = reset
+                    .as_deref()
+                    .map(|r| format!(", resets {}", when(r)))
+                    .unwrap_or_default();
+                format!("{what:<17}{n}{of} left{reset}")
+            })
+        };
+        lines.extend(part(
+            l.requests_remaining,
+            l.requests_limit,
+            &l.requests_reset_at,
+            "requests:",
+        ));
+        lines.extend(part(
+            l.tokens_remaining,
+            l.tokens_limit,
+            &l.tokens_reset_at,
+            "tokens:",
+        ));
+        lines.push(format!(
+            "                 (as of the last reply, {})",
+            when(&l.seen_at)
+        ));
+    }
+    if !lines.is_empty() {
+        println!("    standing:");
+        for line in lines {
+            println!("      {line}");
+        }
+    }
 }
 
 fn print_detail(e: &ModelConfig) {

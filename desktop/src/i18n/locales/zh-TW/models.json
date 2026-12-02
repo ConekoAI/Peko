@@ -64,8 +64,12 @@
   },
   "left": {
     "balance": "餘額：{{amount}}",
-    "requests": "剩餘請求數：{{left}}",
-    "tokens": "剩餘 token 數：{{left}}"
+    "requests": "請求",
+    "tokens": "Token",
+    "leftOf": "剩餘 {{left}} / {{limit}}",
+    "leftOnly": "剩餘 {{left}}",
+    "resets": "{{when}}重置",
+    "asOf": "截至最近一次回覆（{{when}}）"
   },
   "inputs": {
     "legend": "可理解",

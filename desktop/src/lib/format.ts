@@ -75,6 +75,22 @@ export function timeAgo(iso: string, now: number = Date.now()): string {
   return t("time.daysAgo", { count: Math.floor(hours / 24) });
 }
 
+/**
+ * How long until `iso`, in words: "in under a minute", "in 5 minutes",
+ * "in 3 hours", "in 2 days". Empty for a time that has passed or cannot
+ * be read.
+ */
+export function timeUntil(iso: string, now: number = Date.now()): string {
+  const then = Date.parse(iso);
+  if (isNaN(then) || then <= now) return "";
+  const mins = Math.floor((then - now) / 60_000);
+  if (mins < 1) return t("time.inUnderMinute");
+  if (mins < 60) return t("time.inMinutes", { count: mins });
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return t("time.inHours", { count: hours });
+  return t("time.inDays", { count: Math.floor(hours / 24) });
+}
+
 /** Up to two letters standing for a group's name. */
 export function groupMonogram(name: string): string {
   const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
