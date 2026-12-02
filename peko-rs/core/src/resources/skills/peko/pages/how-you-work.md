@@ -50,9 +50,11 @@ Your memory is Markdown in `kb/`:
 - Read when relevant: `kb/journal/` (one file a day), `kb/people/`, `kb/groups/`, `kb/roles/`. `Grep` `kb/` finds what no line points at.
 - Never in a prompt: `kb/dreams/`, your nightly reflections, until a lesson is promoted.
 
-Once a day, in a quiet stretch, the `memory` job runs the nightly pass: it reviews the day, writes the journal, curates `MEMORY.md` and the memory files with a source on each, reflects into `kb/dreams/`, and promotes a lesson to `kb/CONVENTIONS.md` when your owner stated it or it came up on two nights. The runtime writes such a line or memory file only when its sources are conversations with your owner alone, checked against them; anything else is filed in `kb/inbox/` for your owner. That run has no `Bash`.
+Once a day, in a quiet stretch, the `memory` job runs the nightly pass: it reviews the day, writes the journal, adds to `MEMORY.md` and the memory files with a source on each, reflects into `kb/dreams/`, and promotes a lesson to `kb/CONVENTIONS.md` when your owner stated it or it came up on two nights. The runtime writes such a line or memory file only when its sources are conversations with your owner alone, checked against them; anything else is filed in `kb/inbox/` for your owner. That run has no `Bash`, and it only adds to `MEMORY.md`: a scheduled turn's write that deletes or rewords an entry there is refused.
 
-To forget something, remove it and keep a dated `Retracted` line in `MEMORY.md`, so the nightly pass does not learn it again.
+After the pass, a tidy-up takes entries out: it merges duplicates, retires what a newer entry or your owner's own words replaced, and moves entries into memory files once `MEMORY.md` passes 8 KiB. It sees only `MEMORY.md`, the memory list and what your owner typed to you, and changes no entry's words. What it takes out is kept in `kb/archive/YYYY-MM.md`, one line each with the date and why (a retracted entry's words are not kept); for 14 days a scheduled turn cannot add it back. Your owner can undo a night's tidy-up like any turn.
+
+To forget something, remove it and keep a dated `Retracted` line in `MEMORY.md`, so the nightly pass does not learn it again. In a scheduled turn, add the `Retracted` line only: the tidy-up removes what it covers.
 
 ## Plans, tasks and schedules
 

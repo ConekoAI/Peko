@@ -4,6 +4,26 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **The nightly memory pass no longer deletes or rewords what a peko
+  remembers; a tidy-up after it takes entries out, and keeps them**
+  (ADR-136). A scheduled turn only adds to `kb/MEMORY.md` now: a write that
+  removes or rewords an entry is refused, and a changed fact is added whole,
+  with every detail that still holds. After the pass, one model call with no
+  tools sees the file as numbered entries, the memory list and what the
+  owner typed since the last pass (nothing anyone else wrote), and answers
+  with operations the runtime checks one by one: merge duplicates, retire an
+  entry that a newer one, the owner's words, a finished commitment or a
+  `Retracted` line replaced, or move entries into a memory file. No
+  operation adds or rewords an entry; at most a quarter of the entries leave
+  in one night; an entry is retired as superseded only when the newer one
+  keeps its handles, emails and codes. What leaves is kept in
+  `kb/archive/YYYY-MM.md` with the date and why (a retracted entry's words
+  are not kept), the night can be undone, and for 14 days a scheduled turn
+  cannot add an archived entry back. In a ten-night test on Claude Haiku,
+  the rewriting pass lost facts in most runs; this lost none.
+
 ## [0.9.2] - 2026-12-01
 
 ### Fixed

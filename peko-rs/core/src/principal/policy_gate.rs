@@ -250,50 +250,15 @@ impl PrincipalPolicyGate {
         prompt: &str,
         max_tokens: u32,
     ) -> Result<(String, bool)> {
-        let resolver = manager
-            .llm_resolver()
-            .context("no model resolver on this runtime")?;
-        let preferred = principal.config.read().await.preferred_model_id.clone();
-        let choice = resolver
-            .resolve(peko_providers::resolver::ResolveRequest {
-                override_model: policy.judge_model.as_deref(),
-                agent_model: preferred.as_deref(),
-                ..Default::default()
-            })
-            .await
-            .map_err(|e| anyhow::anyhow!("reviewer model: {e}"))?;
-        crate::tools::builtin::model_call::refuse_if_exhausted(&principal.quota_meter)?;
-        let provider = resolver.build_provider(&choice.config).await?;
-        let options = peko_provider_api::ChatOptions {
-            max_tokens: Some(max_tokens),
-            ..Default::default()
-        };
-        let response = provider
-            .chat_response_with_options(Some(system), prompt, &choice.model_id, &options)
-            .await?;
-        let cost = peko_engine::compute_cost_usd(
-            choice.config.spec.and_then(|s| s.pricing),
-            response.usage.input,
-            response.usage.output,
-        );
-        // The review is made and paid for: recorded, and its verdict kept.
-        if let Err(e) = principal
-            .quota_meter
-            .charge_with_cost(&response.usage, cost)
-            .await
-        {
-            tracing::info!("policy review crossed a limit ({e}); the next call is refused");
-        }
-        let text = response
-            .content
-            .iter()
-            .filter_map(|block| match block {
-                peko_message::ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect();
-        let truncated = response.stop_reason == peko_provider_api::StopReason::Length;
-        Ok((text, truncated))
+        complete_once(
+            manager,
+            principal,
+            policy.judge_model.as_deref(),
+            system,
+            prompt,
+            max_tokens,
+        )
+        .await
     }
 
     /// Store a request for the owner and tell them.
@@ -753,6 +718,64 @@ async fn resolve_session(
         .iter()
         .any(|m| m.session_id == id)
         .then_some((id, metas))
+}
+
+/// One completion with no tools on `override_model` (else the
+/// principal's own model), charged to the principal's quota, and whether
+/// the answer stopped at `max_tokens`. The policy reviewer (ADR-078 D7)
+/// and the memory tidy-up (ADR-136 D2) both ask this way.
+pub(crate) async fn complete_once(
+    manager: &PrincipalManager,
+    principal: &Principal,
+    override_model: Option<&str>,
+    system: &str,
+    prompt: &str,
+    max_tokens: u32,
+) -> Result<(String, bool)> {
+    let resolver = manager
+        .llm_resolver()
+        .context("no model resolver on this runtime")?;
+    let preferred = principal.config.read().await.preferred_model_id.clone();
+    let choice = resolver
+        .resolve(peko_providers::resolver::ResolveRequest {
+            override_model,
+            agent_model: preferred.as_deref(),
+            ..Default::default()
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("model: {e}"))?;
+    crate::tools::builtin::model_call::refuse_if_exhausted(&principal.quota_meter)?;
+    let provider = resolver.build_provider(&choice.config).await?;
+    let options = peko_provider_api::ChatOptions {
+        max_tokens: Some(max_tokens),
+        ..Default::default()
+    };
+    let response = provider
+        .chat_response_with_options(Some(system), prompt, &choice.model_id, &options)
+        .await?;
+    let cost = peko_engine::compute_cost_usd(
+        choice.config.spec.and_then(|s| s.pricing),
+        response.usage.input,
+        response.usage.output,
+    );
+    // The review is made and paid for: recorded, and its verdict kept.
+    if let Err(e) = principal
+        .quota_meter
+        .charge_with_cost(&response.usage, cost)
+        .await
+    {
+        tracing::info!("policy review crossed a limit ({e}); the next call is refused");
+    }
+    let text = response
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            peko_message::ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let truncated = response.stop_reason == peko_provider_api::StopReason::Length;
+    Ok((text, truncated))
 }
 
 /// What `source` says that bears on `claim` (ADR-085), capped at

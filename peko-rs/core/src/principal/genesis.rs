@@ -604,10 +604,16 @@ there is a lot of it, so your own context stays light.
 2. Journal: append what was built, decided, learned or promised to \
 `kb/journal/YYYY-MM-DD.md` (one file per day; never rewrite past entries, except to \
 remove what a `Retracted` line in `kb/MEMORY.md` covers).
-3. Curate `kb/MEMORY.md`: add durable facts, preferences and commitments; update \
-statements that changed in place; merge duplicates; delete what no longer holds; \
-where two entries disagree, keep the one backed by newer evidence. End each new or \
-changed line with `(source: …)` naming where it came from, comma-separated when there \
+3. Curate `kb/MEMORY.md` by adding to it: the durable facts, preferences and commitments \
+the day brought. This run only adds there: the runtime refuses a write that deletes or \
+rewords an entry. When a fact changed, add the whole fact as it now stands, with every \
+detail of the old entry that still holds, and leave the old entry; when your owner \
+retracted something, add the `Retracted` line and leave the rest. After this turn a \
+tidy-up merges duplicates, retires what a newer entry or your owner's own words \
+replaced, and, past 8 KiB, moves the entries you need least often into memory files; \
+what it takes out is kept in `kb/archive/` with why, so do not add back what it took out \
+unless something newer says it holds. End each new line with `(source: …)` naming where \
+it came from, comma-separated when there \
 are several. Prefer `<channel id>#<event id>` for the message that says it \
 (`ChannelRead` shows each event's id), and cite a session path or id only for what was \
 said outside any channel. Cite the conversation itself, not a spawned reader's session. \
@@ -616,10 +622,9 @@ only when every source is a conversation only your owner speaks in and, while an
 else has talked to you this week, a reviewer reading excerpts of those sources finds \
 the line supported; anything else is filed in `kb/inbox/` for the owner. Write what the source says, not what you infer. \
 Never record, in any kb file, what a `Retracted` line here covers, even when today's \
-conversations still show it; keep those lines as they are. It shares a 32 KiB prompt budget with the other \
-hot kb files. While it is under 8 KiB, keep facts there: a fact in the prompt costs \
-no extra step. Past that, or when it carries a truncation notice, move the facts you \
-need least often to memory files before deleting any, until it is back under: one fact \
+conversations still show it; keep those lines as they are. A new fact you will need \
+only sometimes may go straight to a memory file: \
+one fact \
 per file, `kb/memory/<name>.md`, starting with frontmatter (`---`, a `description:` \
 line saying when the memory matters in the words a question about it would use, a \
 `source:` line as above without the brackets, `---`), then the fact and why it holds. \

@@ -835,8 +835,8 @@ async fn a_scheduled_run_writes_only_owner_sourced_entries_to_hot_memory() {
         .collect::<String>();
     assert!(internal.contains("coffee") && internal.contains("could not be checked"));
 
-    // Rewriting an existing entry into one that is held keeps the old
-    // entry (observed on MiMo: the old version's removal was applied).
+    // ADR-136 D1: a scheduled run only adds. Rewriting an entry is
+    // refused whole, before any source check, and the file is unchanged.
     let before = std::fs::read_to_string(&memory).unwrap();
     let out = h
         .call_as(
@@ -846,7 +846,13 @@ async fn a_scheduled_run_writes_only_owner_sourced_entries_to_hot_memory() {
                 .replace("- owner likes tea (source: /local-user)", "- owner likes coffee (source: /local-user)")}),
         )
         .await;
-    assert_eq!(out.value["proposed"], true, "{}", out.value);
+    assert!(!out.success, "{}", out.display);
+    assert!(
+        out.display.contains("removes or rewrites entries"),
+        "{}",
+        out.display
+    );
+    assert!(out.display.contains("- owner likes tea"), "{}", out.display);
     assert_eq!(std::fs::read_to_string(&memory).unwrap(), before);
     // The same through an edit that touches one line of a wrapped entry.
     let out = h
@@ -857,12 +863,9 @@ async fn a_scheduled_run_writes_only_owner_sourced_entries_to_hot_memory() {
                    "new_string": "  evening."}),
         )
         .await;
-    assert_eq!(out.value["proposed"], true, "{}", out.value);
-    assert!(out.display.contains("names no source"), "{}", out.display);
+    assert!(!out.success, "{}", out.display);
     assert_eq!(std::fs::read_to_string(&memory).unwrap(), before);
-
-    // Removing old entries needs no source; the owner's own run is not
-    // screened.
+    // Removing an entry is refused too: the tidy-up takes entries out.
     let out = h
         .call_as(
             &caller,
@@ -870,12 +873,27 @@ async fn a_scheduled_run_writes_only_owner_sourced_entries_to_hot_memory() {
             json!({"file_path": memory, "old_string": "- old\n", "new_string": ""}),
         )
         .await;
-    assert!(
-        out.success && out.value.get("proposed").is_none(),
-        "{}",
-        out.display
+    assert!(!out.success, "{}", out.display);
+    assert!(std::fs::read_to_string(&memory).unwrap().contains("- old"));
+
+    // ADR-136 D5: an entry the tidy-up took out lately stays out.
+    let today = chrono::Utc::now().date_naive();
+    h.write(
+        "kb/archive/2026-12.md",
+        &format!("# Archive\n- {today} | retired (done) | - owner sings (source: /local-user)\n"),
     );
-    assert!(!std::fs::read_to_string(&memory).unwrap().contains("- old"));
+    let out = h
+        .call_as(
+            &caller,
+            "Edit",
+            json!({"file_path": memory, "old_string": "- old\n", "new_string": "- old\n- owner sings (source: /local-user)\n"}),
+        )
+        .await;
+    assert!(!out.success, "{}", out.display);
+    assert!(out.display.contains("took out"), "{}", out.display);
+    assert!(!std::fs::read_to_string(&memory).unwrap().contains("sings"));
+
+    // The owner's own run is not screened: it removes and rewrites.
     let out = h
         .call(
             "Write",
