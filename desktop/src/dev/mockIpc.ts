@@ -25,6 +25,30 @@ function mockCode(): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 8} ${n + 8}"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">${cells}</g></svg>`;
 }
 /** A peko's sharing (runtime ADR-113), changed by `principal_set_access`. */
+// A peko's spend this day, near its budget so the chat meter shows amber.
+let mockLimits: { cycle: "hourly" | "daily" | "weekly" | "monthly"; budget_per_cycle?: number } = {
+  cycle: "daily",
+  budget_per_cycle: 1.5,
+};
+function mockUsage() {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start.getTime() + 24 * 3600_000);
+  return {
+    state: {
+      window_start: start.toISOString(),
+      window_end: end.toISOString(),
+      cycle: mockLimits.cycle,
+      input_tokens: 182_000,
+      output_tokens: 21_400,
+      request_count: 64,
+      cost_usd: 1.27,
+      cache_read_tokens: 96_000,
+    },
+    config: mockLimits,
+  };
+}
+
 let mockAccess = {
   visitors: {
     tools: ["Read", "Glob", "Grep", "Fetch", "Attach", "Suggest"],
@@ -508,10 +532,10 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     case "principal_log_watch_start":
       return 1;
     case "principal_usage":
-      return {
-        state: { tokens_used: 182_000, requests_used: 64, cost_usd: 1.42, cycle_start: ago(60 * 24 * 3) },
-        config: { tokens_per_cycle: 1_000_000, requests_per_cycle: 500, budget_per_cycle: 10 },
-      };
+      return mockUsage();
+    case "principal_set_limits":
+      mockLimits = (args as { config: typeof mockLimits }).config;
+      return mockUsage();
     case "principal_access":
       return mockAccess;
     case "principal_set_access": {
@@ -689,7 +713,17 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     case "model_balance":
       return String((args as { id?: string }).id ?? "").includes("deepseek")
         ? { balance: { remaining: 18.4, currency: "USD" } }
-        : { limits: { requestsRemaining: 4980, tokensRemaining: 1960000, seenAt: new Date().toISOString() } };
+        : {
+            limits: {
+              requestsRemaining: 41,
+              requestsLimit: 50,
+              tokensRemaining: 6_200,
+              tokensLimit: 40_000,
+              requestsResetAt: new Date(Date.now() + 40_000).toISOString(),
+              tokensResetAt: new Date(Date.now() + 3 * 60_000).toISOString(),
+              seenAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+            },
+          };
     case "model_discover":
       // One model the endpoint describes, one models.dev knows, one neither.
       return [

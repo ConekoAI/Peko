@@ -6,6 +6,13 @@
   "hoursAgo_other": "vor {{count}} Stunden",
   "daysAgo_one": "vor {{count}} Tag",
   "daysAgo_other": "vor {{count}} Tagen",
+  "inUnderMinute": "in unter einer Minute",
+  "inMinutes_one": "in {{count}} Minute",
+  "inMinutes_other": "in {{count}} Minuten",
+  "inHours_one": "in {{count}} Stunde",
+  "inHours_other": "in {{count}} Stunden",
+  "inDays_one": "in {{count}} Tag",
+  "inDays_other": "in {{count}} Tagen",
   "duration": {
     "seconds": "{{s}} s",
     "minutes": "{{m}} min {{s}} s",

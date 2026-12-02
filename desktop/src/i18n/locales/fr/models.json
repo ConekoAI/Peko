@@ -66,8 +66,12 @@
   },
   "left": {
     "balance": "Solde : {{amount}}",
-    "requests": "Requêtes restantes : {{left}}",
-    "tokens": "Tokens restants : {{left}}"
+    "requests": "Requêtes",
+    "tokens": "Tokens",
+    "leftOf": "{{left}} sur {{limit}} restants",
+    "leftOnly": "{{left}} restants",
+    "resets": "se renouvelle {{when}}",
+    "asOf": "D’après la dernière réponse, {{when}}"
   },
   "inputs": {
     "legend": "Comprend",

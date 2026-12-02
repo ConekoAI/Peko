@@ -60,7 +60,9 @@
     "budget": "Budget",
     "none": "none",
     "budgetPeriod": "Budget period",
-    "budgetInvalid": "Enter an amount above $0."
+    "budgetInvalid": "Enter an amount above $0.",
+    "budgetSlider": "Choose a budget",
+    "noBudget": "No limit"
   },
   "import": {
     "title": "Import a .peko package",
@@ -238,5 +240,12 @@
       "spam": "Spam",
       "other": "Something else"
     }
+  },
+  "meter": {
+    "ofBudget": "{{spent}} / {{budget}}",
+    "spent": "{{spent}} {{period}}",
+    "tokens": "{{n}} tokens {{period}}",
+    "hint": "Click to see usage and set a budget.",
+    "overHint": "Over budget: no more model calls until it resets or you raise it. Click to change."
   }
 }

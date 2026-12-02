@@ -1050,10 +1050,15 @@ entry; `ModelAdd` is unchanged.
 
 `ModelBalance { id }` answers `model_balance_result { id, balance?,
 balance_error?, limits? }` (ADR-132 D4). `limits { requests_remaining?,
-requests_limit?, tokens_remaining?, tokens_limit?, seen_at }` is what the
-model's last successful reply reported in its `x-ratelimit-*` or
-`anthropic-ratelimit-*` headers, kept in memory per endpoint and wire model
-id for the life of the engine (`peko_providers::limits`). `balance {
+requests_limit?, tokens_remaining?, tokens_limit?, requests_reset_at?,
+tokens_reset_at?, seen_at }` is what the model's last successful reply
+reported in its `x-ratelimit-*` or `anthropic-ratelimit-*` headers, kept in
+memory per endpoint and wire model id for the life of the engine
+(`peko_providers::limits`). The reset times are RFC 3339: Anthropic's
+`*-reset` headers are times already; OpenAI's `x-ratelimit-reset-*` are
+durations (`6m0s`, `120ms`) added to when the reply arrived. A ChatGPT plan
+reply reports none of these, and the plan's usage is not readable with
+Peko's sign-in, so a plan model's answer is empty. `balance {
 remaining, currency? }` is asked of the provider when the request arrives,
 only when the model's base URL is a bundled entry with a `balance` (a GET
 path under the entry's base URL and the field that holds the amount) and the

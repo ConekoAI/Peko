@@ -166,12 +166,20 @@ impl RequestHandler for ProviderEditHandler {
                             currency: b.currency,
                         }),
                         balance_error: left.balance_error,
-                        limits: left.limits.map(|seen| ModelLimitsWire {
-                            requests_remaining: seen.limits.requests_remaining,
-                            requests_limit: seen.limits.requests_limit,
-                            tokens_remaining: seen.limits.tokens_remaining,
-                            tokens_limit: seen.limits.tokens_limit,
-                            seen_at: chrono::DateTime::<chrono::Utc>::from(seen.at).to_rfc3339(),
+                        limits: left.limits.map(|seen| {
+                            let at = |t: Option<std::time::SystemTime>| {
+                                t.map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
+                            };
+                            ModelLimitsWire {
+                                requests_remaining: seen.limits.requests_remaining,
+                                requests_limit: seen.limits.requests_limit,
+                                tokens_remaining: seen.limits.tokens_remaining,
+                                tokens_limit: seen.limits.tokens_limit,
+                                requests_reset_at: at(seen.limits.requests_reset_at),
+                                tokens_reset_at: at(seen.limits.tokens_reset_at),
+                                seen_at: chrono::DateTime::<chrono::Utc>::from(seen.at)
+                                    .to_rfc3339(),
+                            }
                         }),
                     },
                     Err(e) => ResponsePacket::Error {
@@ -265,6 +273,9 @@ mod tests {
                 limits: Some(peko_providers::limits::Seen {
                     limits: peko_providers::limits::Limits {
                         requests_remaining: Some(499),
+                        requests_reset_at: Some(
+                            std::time::UNIX_EPOCH + std::time::Duration::from_hours(500_001),
+                        ),
                         ..Default::default()
                     },
                     at: std::time::UNIX_EPOCH + std::time::Duration::from_hours(500_000),
@@ -473,6 +484,10 @@ mod tests {
             assert_eq!(json["limits"]["requests_remaining"], 499);
             assert!(json["limits"].get("tokens_remaining").is_none());
             assert_eq!(json["limits"]["seen_at"], "2027-01-15T08:00:00+00:00");
+            assert_eq!(
+                json["limits"]["requests_reset_at"],
+                "2027-01-15T09:00:00+00:00"
+            );
             assert!(json.get("balance_error").is_none());
         }
     }

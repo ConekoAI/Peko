@@ -61,7 +61,9 @@
     "budget": "Presupuesto",
     "none": "ninguno",
     "budgetPeriod": "Periodo del presupuesto",
-    "budgetInvalid": "Introduce un importe superior a $0."
+    "budgetInvalid": "Introduce un importe superior a $0.",
+    "budgetSlider": "Elegir presupuesto",
+    "noBudget": "Sin límite"
   },
   "import": {
     "title": "Importar un paquete .peko",
@@ -239,5 +241,12 @@
       "spam": "Spam",
       "other": "Otra cosa"
     }
+  },
+  "meter": {
+    "ofBudget": "{{spent}} / {{budget}}",
+    "spent": "{{spent}} ({{period}})",
+    "tokens": "{{n}} tokens ({{period}})",
+    "hint": "Haz clic para ver el uso y fijar un presupuesto.",
+    "overHint": "Presupuesto agotado: no habrá más llamadas al modelo hasta que se renueve o lo subas. Haz clic para cambiarlo."
   }
 }

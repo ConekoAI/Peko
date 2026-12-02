@@ -133,6 +133,8 @@ vi.mock("../components/peko/SetupPanel", () => ({ default: () => null }));
 vi.mock("../components/modals/PrincipalProfileModal", () => ({
   default: () => null,
 }));
+// The header's spend meter has its own test (UsagePanel.test.tsx).
+vi.mock("../components/peko/UsageMeter", () => ({ default: () => null }));
 
 // The modal pulls in model/genesis hooks that are irrelevant here.
 vi.mock("../components/modals/CreatePrincipalModal", () => ({

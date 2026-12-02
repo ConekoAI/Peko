@@ -3957,6 +3957,12 @@ pub struct ModelLimitsWire {
     pub tokens_remaining: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens_limit: Option<u64>,
+    /// When the request limit fills up again, RFC 3339, where the reply said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests_reset_at: Option<String>,
+    /// When the token limit fills up again, RFC 3339, where the reply said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_reset_at: Option<String>,
     /// When the reply arrived, RFC 3339.
     pub seen_at: String,
 }

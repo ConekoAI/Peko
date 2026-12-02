@@ -696,6 +696,12 @@ pub struct ModelLimits {
     pub tokens_remaining: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens_limit: Option<u64>,
+    /// When the request limit fills up again, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests_reset_at: Option<String>,
+    /// When the token limit fills up again, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_reset_at: Option<String>,
     #[serde(default)]
     pub seen_at: String,
 }
@@ -957,13 +963,17 @@ mod tests {
         let reply = serde_json::json!({
             "type": "model_balance_result", "request_id": 1, "id": "m",
             "balance": {"remaining": 20.75, "currency": "USD"},
-            "limits": {"requests_remaining": 499, "seen_at": "2026-11-29T00:00:00+00:00"}
+            "limits": {"requests_remaining": 499, "requests_limit": 500,
+                       "requests_reset_at": "2026-11-29T00:01:00+00:00",
+                       "seen_at": "2026-11-29T00:00:00+00:00"}
         });
         let left: ModelLeft = serde_json::from_value(reply).unwrap();
         let wire = serde_json::to_value(&left).unwrap();
         assert_eq!(wire["balance"]["remaining"], 20.75);
         assert_eq!(wire["limits"]["requestsRemaining"], 499);
         assert_eq!(wire["limits"]["seenAt"], "2026-11-29T00:00:00+00:00");
+        assert_eq!(wire["limits"]["requestsResetAt"], "2026-11-29T00:01:00+00:00");
+        assert!(wire["limits"].get("tokensResetAt").is_none());
         let empty: ModelLeft = serde_json::from_value(serde_json::json!({
             "type": "model_balance_result", "request_id": 1, "id": "m"
         }))

@@ -65,8 +65,12 @@
   },
   "left": {
     "balance": "Guthaben: {{amount}}",
-    "requests": "Verbleibende Anfragen: {{left}}",
-    "tokens": "Verbleibende Tokens: {{left}}"
+    "requests": "Anfragen",
+    "tokens": "Tokens",
+    "leftOf": "{{left}} von {{limit}} übrig",
+    "leftOnly": "{{left}} übrig",
+    "resets": "wieder voll {{when}}",
+    "asOf": "Stand der letzten Antwort, {{when}}"
   },
   "inputs": {
     "legend": "Versteht",

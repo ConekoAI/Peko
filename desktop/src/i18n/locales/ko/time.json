@@ -3,6 +3,10 @@
   "minutesAgo_other": "{{count}}분 전",
   "hoursAgo_other": "{{count}}시간 전",
   "daysAgo_other": "{{count}}일 전",
+  "inUnderMinute": "1분 이내",
+  "inMinutes_other": "{{count}}분 후",
+  "inHours_other": "{{count}}시간 후",
+  "inDays_other": "{{count}}일 후",
   "duration": {
     "seconds": "{{s}}초",
     "minutes": "{{m}}분 {{s}}초",

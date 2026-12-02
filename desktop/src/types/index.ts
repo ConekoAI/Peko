@@ -587,6 +587,10 @@ export interface ModelLeft {
     requestsLimit?: number;
     tokensRemaining?: number;
     tokensLimit?: number;
+    /** When each limit fills up again (RFC 3339), where the reply said. */
+    requestsResetAt?: string;
+    tokensResetAt?: string;
+    /** When the reply that reported them arrived. */
     seenAt: string;
   };
 }

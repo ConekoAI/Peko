@@ -66,8 +66,12 @@
   },
   "left": {
     "balance": "Saldo: {{amount}}",
-    "requests": "Solicitações restantes: {{left}}",
-    "tokens": "Tokens restantes: {{left}}"
+    "requests": "Solicitações",
+    "tokens": "Tokens",
+    "leftOf": "restam {{left}} de {{limit}}",
+    "leftOnly": "restam {{left}}",
+    "resets": "renova {{when}}",
+    "asOf": "Segundo a última resposta, {{when}}"
   },
   "inputs": {
     "legend": "Entende",

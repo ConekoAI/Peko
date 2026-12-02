@@ -70,8 +70,10 @@ export function useProviders(search = "") {
 }
 
 /**
- * What is left on a configured model's account. Asked when the model's
- * card is shown, not on a timer; an answer with nothing in it is normal.
+ * What is left on a configured model's account. Asked while the model's
+ * card is shown, again every few minutes (a balance is asked of the
+ * provider; limits are what the last reply said); an answer with
+ * nothing in it is normal.
  */
 export function useModelLeft(id: string, enabled = true) {
   return useQuery({
@@ -80,5 +82,6 @@ export function useModelLeft(id: string, enabled = true) {
     enabled,
     retry: false,
     staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
   });
 }

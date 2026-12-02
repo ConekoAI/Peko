@@ -59,6 +59,8 @@ interface PrincipalProfileModalProps {
   runtimeId?: string;
   onClose: () => void;
   onRemoved?: () => void;
+  /** A part to scroll to when it opens: `usage` from the chat header's meter. */
+  focus?: "usage";
 }
 
 const STATUS_OPTIONS: PrincipalStatusValue[] = ["online", "offline", "busy", "error"];
@@ -140,6 +142,7 @@ function LocalPekoProfile({
   principalName,
   onClose,
   onRemoved,
+  focus,
 }: Omit<PrincipalProfileModalProps, "runtimeId">) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -566,7 +569,7 @@ function LocalPekoProfile({
                   testId="peko-code"
                 />
               )}
-              {!isRemote && <UsagePanel name={principal.name} priced={modelIsPriced} />}
+              {!isRemote && <UsagePanel name={principal.name} priced={modelIsPriced} focused={focus === "usage"} />}
               {!isRemote && <SharingPanel name={principal.name} />}
               {/* Public share link (PR-D). Only meaningful when exposure
                   is `public` — otherwise the link would 404 on the
