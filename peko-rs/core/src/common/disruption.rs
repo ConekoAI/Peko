@@ -26,13 +26,18 @@ pub const UNREACHABLE_BASE: Duration = Duration::from_secs(30);
 pub const UNREACHABLE_CAP: Duration = Duration::from_hours(1);
 /// When the peko's own limit names no reset, look again after this.
 const LIMIT_FALLBACK: Duration = Duration::from_hours(1);
+/// After a provider's stated reset, wait this much more: clocks differ,
+/// and a quota often comes back a moment late.
+pub const RESET_GRACE: Duration = Duration::from_secs(30);
 
 /// A disruption, ready to wait on.
 #[derive(Debug, Clone)]
 pub struct Disrupted {
     pub kind: &'static str,
     pub message: String,
-    /// The peko's limit resets at (from its `QuotaError`).
+    /// When it ends: the peko's limit resets (from its `QuotaError`), or
+    /// the provider's quota comes back, when its error said so
+    /// (`peko_provider_api::quota_reset`).
     pub resets_at: Option<DateTime<Utc>>,
 }
 
@@ -64,7 +69,11 @@ pub fn disrupted(error: &anyhow::Error) -> Option<Disrupted> {
     (kind != FAILED).then(|| Disrupted {
         kind,
         message: error.to_string(),
-        resets_at: (kind == PEKO_LIMIT).then(|| resets_at(error)).flatten(),
+        resets_at: match kind {
+            PEKO_LIMIT => resets_at(error),
+            PROVIDER_QUOTA => peko_provider_api::quota_reset(&error.to_string(), Utc::now()),
+            _ => None,
+        },
     })
 }
 
@@ -111,7 +120,22 @@ pub fn next_attempt(disrupted: &Disrupted, attempts: u32, now: DateTime<Utc>) ->
                     now + chrono::Duration::from_std(LIMIT_FALLBACK).unwrap_or_default()
                 });
         }
-        PROVIDER_QUOTA => backoff(QUOTA_BASE, attempts, QUOTA_CAP),
+        PROVIDER_QUOTA => match disrupted.resets_at.filter(|at| *at > now) {
+            // The provider said when its quota comes back: wait for that.
+            // A reset that already failed once is not trusted alone: from
+            // the second attempt on, the wait is at least the backoff.
+            Some(at) => {
+                let grace = chrono::Duration::from_std(RESET_GRACE).unwrap_or_default();
+                let floor = if attempts <= 1 {
+                    now
+                } else {
+                    now + chrono::Duration::from_std(backoff(QUOTA_BASE, attempts - 1, QUOTA_CAP))
+                        .unwrap_or_default()
+                };
+                return (at + grace).max(floor);
+            }
+            None => backoff(QUOTA_BASE, attempts, QUOTA_CAP),
+        },
         _ => backoff(UNREACHABLE_BASE, attempts, UNREACHABLE_CAP),
     };
     now + chrono::Duration::from_std(jitter(wait)).unwrap_or_default()
@@ -175,6 +199,39 @@ mod tests {
             "2026-11-01T00:00:00+00:00"
         );
         assert!(disrupted(&anyhow::anyhow!("HTTP error 400: bad")).is_none());
+    }
+
+    #[test]
+    fn a_provider_quota_waits_for_the_reset_it_states() {
+        let now = Utc::now();
+        let quota = disrupted(&anyhow::anyhow!(
+            "HTTP error 429 (retry_after=1s): {{\"error\":{{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":10800}}}}"
+        ))
+        .unwrap();
+        assert_eq!(quota.kind, PROVIDER_QUOTA);
+        let reset = quota.resets_at.expect("the body states the reset");
+        assert!(
+            (reset - now - chrono::Duration::hours(3))
+                .num_seconds()
+                .abs()
+                <= 5
+        );
+        // First attempt: the reset and a short grace, not a one-minute backoff.
+        let next = next_attempt(&quota, 1, now);
+        assert_eq!(
+            next,
+            reset + chrono::Duration::from_std(RESET_GRACE).unwrap()
+        );
+        // A reset only a minute off that already failed twice waits the backoff instead.
+        let soon = Disrupted {
+            resets_at: Some(now + chrono::Duration::minutes(1)),
+            ..quota.clone()
+        };
+        assert!(next_attempt(&soon, 4, now) >= now + chrono::Duration::minutes(4));
+        // No stated reset: the backoff, as before.
+        let unknown = disrupted(&anyhow::anyhow!("HTTP error 429: insufficient_quota")).unwrap();
+        assert_eq!(unknown.resets_at, None);
+        assert!(next_attempt(&unknown, 1, now) <= now + chrono::Duration::minutes(2));
     }
 
     #[test]

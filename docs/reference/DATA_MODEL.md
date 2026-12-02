@@ -3376,7 +3376,10 @@ carries `next_attempt_at` (RFC 3339) — when it continues on its own — and
 ### 5¾.2⅞a Parked runs — `<local>/parked.json` (2026-10-31, ADR-089 D2–D4)
 
 A JSON array, one entry per parked session: `{ session_id, conversation?,
-lane, kind, since, attempts, next_attempt_at, brought_forward_at?, message }`.
+lane, kind, since, attempts, next_attempt_at, brought_forward_at?, message,
+resets_at? }`. `resets_at` (RFC 3339, `provider_quota` only, 2026-12-02) is
+when the provider's error said its quota comes back; the run waits until then
+plus 30 s, and a message does not bring it forward.
 `conversation` is the DM or group channel id the continuation's reply is
 posted to; `lane` the model the run uses; `kind` `peko_limit`,
 `provider_quota`, or `provider_unreachable`. Written atomically on every

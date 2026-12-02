@@ -4,6 +4,17 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A peko whose model's quota ran out waits for the time the provider
+  says it comes back**, instead of retrying after 1, 2, 4… minutes. A plan's
+  usage limit (ChatGPT plan, Codex), a spent rate window, or any error that
+  states its reset (`resets_at`, `resets_in_seconds`, a reset header,
+  "resets in 2h 30m", "try again in 6m0s", `Retry-After`) now parks the
+  conversation until then plus 30 seconds. A message sent meanwhile is told
+  when, and does not bring it forward. An error with no stated reset backs
+  off as before (ADR-089 D4, which already said a stated reset wins).
+
 ### Changed
 
 - **A `Computer` action on a control returns only what changed in the
