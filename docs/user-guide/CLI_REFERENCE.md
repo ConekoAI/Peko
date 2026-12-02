@@ -1,6 +1,6 @@
 # Peko CLI Reference
 
-Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.9.2). Regenerate it after changing any command; `peko <command> --help` shows the same text.
+Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.9.3). Regenerate it after changing any command; `peko <command> --help` shows the same text.
 
 ## `peko`
 
@@ -13,6 +13,7 @@ Commands:
   create         Create a new peko and wait until it is ready
   register       Put a peko online on PekoHub (private by default)
   unregister     Take a peko off PekoHub; it stays on this computer
+  avatar         Give a peko a picture: a PNG, JPEG or WebP file (cropped to a square and scaled to 256×256 here), or a bundled preset such as `garden:aloe`
   list           List pekos
   show           Show a peko's configuration and roles
   remove         Remove a peko and all its data
@@ -134,6 +135,19 @@ Usage: peko unregister [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  
+
+```
+
+## `peko avatar`
+
+```text
+Give a peko a picture: a PNG, JPEG or WebP file (cropped to a square and scaled to 256×256 here), or a bundled preset such as `garden:aloe`
+
+Usage: peko avatar [OPTIONS] <NAME> <PICTURE>
+
+Arguments:
+  <NAME>     Peko name
+  <PICTURE>  A picture file, or a preset (`garden:<id>`)
 
 ```
 
