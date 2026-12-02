@@ -4,6 +4,20 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **A `Computer` action on a control returns only what changed in the
+  window** (ADR-137), instead of the whole window again. The runtime keeps
+  what each run last saw of each window; after `click`, `type`, `scroll` by
+  `ref` or `steps`, the result's `changed` lists the controls whose line
+  changed (`~`), new lines (`+`) and lines that went away (`-`), under their
+  headings, with a note that everything else is as it was. A run's first look
+  at a window, a read that was cut short, a change bigger than half the
+  window, or a change list no shorter than the window still returns the
+  whole window. On Calculator, five presses
+  returned 89 characters of changes where the whole window each time was
+  2,580.
+
 ### Added
 
 - **`Computer` `wait`**: a peko waits for an app to change on its own (a

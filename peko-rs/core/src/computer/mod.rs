@@ -617,6 +617,9 @@ pub struct Reading {
     /// What the system says about this read (an app that has not built
     /// its list of controls yet).
     pub note: Option<String>,
+    /// For an action's result: only what changed since the run last saw
+    /// the window (ADR-137); `None` when the whole `text` is the result.
+    pub changed: Option<String>,
 }
 
 /// What is done to a control, as the peko asks it (ADR-135 D2).
@@ -1967,9 +1970,42 @@ impl ComputerDesk {
             },
         };
         self.note_background(caller, format!("reading {}", window.app));
-        Ok(Outcome::Done(
-            self.reading(caller, window, &tree, &rendered),
-        ))
+        let reading = self.reading(caller, window, &tree, &rendered);
+        self.swap_shown(&caller.run_id, &reading);
+        Ok(Outcome::Done(reading))
+    }
+
+    /// Note `reading` as what `run` was last shown of its window, and
+    /// return what it was shown before (ADR-137).
+    fn swap_shown(&self, run: &str, reading: &Reading) -> Option<String> {
+        let mut st = self.state();
+        let numbered = st
+            .controls
+            .entry(run.to_string())
+            .or_default()
+            .windows
+            .entry(reading.window.id)
+            .or_default();
+        numbered.last_text.replace(reading.text.clone())
+    }
+
+    /// What `run` was last shown of `window`, if anything.
+    fn shown(&self, run: &str, window: u64) -> Option<String> {
+        self.state()
+            .controls
+            .get(run)
+            .and_then(|c| c.windows.get(&window))
+            .and_then(|n| n.last_text.clone())
+    }
+
+    /// `reading` as an action's result: only what changed since `before`,
+    /// when the run saw the window before, the read is whole, and the
+    /// change is small enough to say alone.
+    fn with_changes(reading: Reading, before: Option<String>) -> Reading {
+        let changed = before
+            .filter(|_| reading.complete)
+            .and_then(|b| controls::changes(&b, &reading.text));
+        Reading { changed, ..reading }
     }
 
     fn reading(
@@ -1983,6 +2019,7 @@ impl ComputerDesk {
             text: self.scrub(&caller.principal_id, &rendered.text),
             complete: tree.complete,
             note: tree.note.clone(),
+            changed: None,
             window: WindowInfo {
                 title: self.scrub(&caller.principal_id, &window.title),
                 ..window
@@ -2128,6 +2165,11 @@ impl ComputerDesk {
                 .and_then(|w| self.render_window(run, &w).ok().map(|(t, r)| (w, t, r)))
                 .map(|(w, t, r)| self.reading(caller, w, &t, &r)),
         };
+        // ADR-137: the result says what changed since the run last saw it.
+        let reading = reading.map(|r| {
+            let before = self.swap_shown(run, &r);
+            Self::with_changes(r, before)
+        });
         // The control by its kind and label, never its value: this is what
         // the ledger keeps of it (D6).
         let named = match controls::cut(&node.label, 60) {
@@ -2183,6 +2225,8 @@ impl ComputerDesk {
     ) -> Result<Outcome<Batch>> {
         let mut done: Vec<Acted> = Vec::new();
         let mut stopped = None;
+        // The batch's result says what changed since before its first step.
+        let before = self.shown(&caller.run_id, window);
         for (i, (reference, verb)) in steps.iter().enumerate() {
             let input = ControlInput {
                 window,
@@ -2216,6 +2260,10 @@ impl ComputerDesk {
                 })
                 .map(|(w, t, r)| self.reading(caller, w, &t, &r)),
         };
+        let reading = reading.map(|r| {
+            self.swap_shown(&caller.run_id, &r);
+            Self::with_changes(r, before)
+        });
         Ok(Outcome::Done(Batch {
             steps: done,
             stopped,

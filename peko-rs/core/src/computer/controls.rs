@@ -222,6 +222,9 @@ pub struct Tree {
 /// The controls a run numbered in one window.
 #[derive(Debug, Default)]
 pub struct Numbered {
+    /// The window as this run was last shown it (ADR-137): an action's
+    /// result can then say only what changed.
+    pub last_text: Option<String>,
     next: u64,
     items: HashMap<u64, Vec<(u64, Arc<dyn Element>)>>,
     by_number: HashMap<u64, Arc<dyn Element>>,
@@ -614,6 +617,144 @@ impl ScreenUse {
 #[must_use]
 pub fn same_text(a: &str, b: &str) -> bool {
     plain(a).to_lowercase() == plain(b).to_lowercase()
+}
+
+// ─── What changed (ADR-137) ────────────────────────────────────────────
+
+/// A line's control number, when it shows a control (`[12] button …`).
+fn line_number(line: &str) -> Option<u64> {
+    line.strip_prefix('[')?.split_once(']')?.0.parse().ok()
+}
+
+/// What changed between two readings of a window, for an action's
+/// result: the lines that are new or different (`+` / `~`), each under
+/// the nearest heading above it, then the lines that went away (`-`).
+/// Controls are matched by number, other lines by their text. `None` when
+/// the whole window says it better: the change is more than half of it.
+/// An empty string: nothing changed.
+#[must_use]
+pub fn changes(before: &str, after: &str) -> Option<String> {
+    let numbered = |text: &str| -> HashMap<u64, String> {
+        text.lines()
+            .filter_map(|l| line_number(l).map(|n| (n, l.to_string())))
+            .collect()
+    };
+    let (old, new) = (numbered(before), numbered(after));
+    // Lines without a number, counted, so a repeated line is matched once.
+    let mut old_text: HashMap<&str, usize> = HashMap::new();
+    for line in before.lines().filter(|l| line_number(l).is_none()) {
+        *old_text.entry(line).or_default() += 1;
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut heading: Option<&str> = None;
+    let mut heading_shown = false;
+    for line in after.lines() {
+        let is_heading = line.starts_with("# ");
+        if is_heading {
+            heading = Some(line);
+            heading_shown = false;
+        }
+        let mark = match line_number(line) {
+            Some(n) => match old.get(&n) {
+                None => Some('+'),
+                Some(was) if was != line => Some('~'),
+                Some(_) => None,
+            },
+            None => match old_text.get_mut(line) {
+                Some(count) if *count > 0 => {
+                    *count -= 1;
+                    None
+                }
+                _ => Some('+'),
+            },
+        };
+        let Some(mark) = mark else {
+            continue;
+        };
+        if !is_heading && !heading_shown {
+            if let Some(h) = heading {
+                out.push(h.to_string());
+            }
+        }
+        heading_shown = true;
+        out.push(format!("{mark} {line}"));
+    }
+    let mut gone: Vec<(u64, &String)> = old
+        .iter()
+        .filter(|(n, _)| !new.contains_key(n))
+        .map(|(n, l)| (*n, l))
+        .collect();
+    gone.sort_by_key(|(n, _)| *n);
+    out.extend(gone.into_iter().map(|(_, l)| format!("- {l}")));
+    for line in before.lines().filter(|l| line_number(l).is_none()) {
+        if let Some(count) = old_text.get_mut(line) {
+            if *count > 0 {
+                *count -= 1;
+                out.push(format!("- {line}"));
+            }
+        }
+    }
+    let text = out.join("\n");
+    (text.chars().count() * 2 <= after.chars().count().max(1)).then_some(text)
+}
+
+#[cfg(test)]
+mod changes_tests {
+    use super::changes;
+
+    const FORM: &str = "# Shipping\n\
+        [3] field \"Address\" = (empty)\n\
+        [4] button \"Save\" (disabled)\n\
+        # Billing\n\
+        [7] field \"Card\" = (empty)\n\
+        [8] button \"Save card\"\n\
+        Total: 0\n\
+        [9] link \"Terms\"\n\
+        [10] link \"Privacy\"\n\
+        [11] link \"Help\"\n\
+        Total: 0\n\
+        # Footer\n\
+        [21] link \"About us\"\n[22] link \"Careers\"\n[23] link \"Press\"\n\
+        [24] link \"Blog\"\n[25] link \"Contact\"\n[26] link \"Status\"\n\
+        [27] link \"Security\"\n[28] link \"Cookies\"\n[29] link \"Accessibility\"";
+
+    #[test]
+    fn a_change_is_shown_under_its_heading_with_what_went_away_last() {
+        let after = FORM
+            .replace(
+                "[3] field \"Address\" = (empty)",
+                "[3] field \"Address\" = \"1 Main St\"",
+            )
+            .replace("[4] button \"Save\" (disabled)", "[4] button \"Save\"")
+            .replace("[10] link \"Privacy\"\n", "")
+            .replacen("Total: 0", "Total: 12", 1);
+        assert_eq!(
+            changes(FORM, &after).unwrap(),
+            "# Shipping\n\
+             ~ [3] field \"Address\" = \"1 Main St\"\n\
+             ~ [4] button \"Save\"\n\
+             # Billing\n\
+             + Total: 12\n\
+             - [10] link \"Privacy\"\n\
+             - Total: 0"
+        );
+    }
+
+    #[test]
+    fn nothing_changed_is_empty_and_a_large_change_is_the_whole_window() {
+        assert_eq!(changes(FORM, FORM).unwrap(), "");
+        let replaced = "# Done\n[20] button \"Close\"\nAll saved.";
+        assert_eq!(changes(FORM, replaced), None);
+    }
+
+    #[test]
+    fn a_new_control_is_added_with_its_heading() {
+        let after = format!("{FORM}\n# Dialog\n[12] button \"OK\"");
+        assert_eq!(
+            changes(FORM, &after).unwrap(),
+            "+ # Dialog\n+ [12] button \"OK\""
+        );
+    }
 }
 
 #[cfg(test)]
