@@ -6,6 +6,24 @@ All notable changes to Peko.
 
 ### Changed
 
+- **`Computer` never presses a shortcut that quits the app, logs the owner
+  out or locks the screen**: Cmd+Q, Shift+Cmd+Q, Ctrl+Cmd+Q and
+  Option+Cmd+Esc on macOS; Alt+F4, Win+L, Ctrl+Alt+Del and Ctrl+Shift+Esc on
+  Windows. Nothing is sent, and the peko is told to use the app's own menu or
+  close button, or to ask its owner. Closing a window or tab stays allowed.
+- **A peko starts the apps it will use without bringing them forward** on
+  macOS (`open -g -a`), so the owner keeps their screen; the `Computer`
+  description and the `computer-use` skill say so.
+- **The memory tidy-up acts on a ref it was given slightly wrong** (ADR-136
+  open question 5). A ref that matches no entry exactly falls back to its
+  hash when that names one entry, then to its number. In a live pass on
+  Claude Haiku, 2 of 18 operations had been skipped this way.
+- **Quoted text in the memory reviewer's and the tidy-up's prompts cannot end
+  its block early**: the `<<<` / `>>>` markers grow past the longest run of
+  `>` in the text.
+
+### Changed
+
 - **The nightly memory pass no longer deletes or rewords what a peko
   remembers; a tidy-up after it takes entries out, and keeps them**
   (ADR-136). A scheduled turn only adds to `kb/MEMORY.md` now: a write that

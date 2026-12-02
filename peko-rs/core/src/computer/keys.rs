@@ -230,9 +230,73 @@ pub fn parse_with_shift(spec: &str, mac: bool) -> Result<Chord> {
     Ok(chord)
 }
 
+/// What `chord` does to the whole computer or session, when it is one of
+/// the shortcuts `Computer` never presses: quitting or closing the app,
+/// logging out, locking the screen, or the system's force-quit and
+/// security screens. `None` for every other chord. Closing a window or a
+/// tab (`cmd+w`) is ordinary work and stays allowed.
+#[must_use]
+pub fn system_shortcut(chord: &Chord, mac: bool) -> Option<&'static str> {
+    let m = chord.mods;
+    let key = match chord.key {
+        Key::Char(c) => Some(c.to_ascii_lowercase()),
+        _ => None,
+    };
+    if mac {
+        let only = |cmd, ctrl, alt, shift| {
+            m.cmd == cmd && m.ctrl == ctrl && m.alt == alt && m.shift == shift && !m.win
+        };
+        return match (key, chord.key) {
+            (Some('q'), _) if only(true, false, false, false) => Some("quits the app"),
+            (Some('q'), _) if only(true, false, false, true) || only(true, false, true, true) => {
+                Some("logs your owner out")
+            }
+            (Some('q'), _) if only(true, true, false, false) => Some("locks the screen"),
+            (_, Key::Escape) if only(true, false, true, false) => {
+                Some("opens Force Quit Applications")
+            }
+            _ => None,
+        };
+    }
+    // On Windows `cmd` is Ctrl.
+    let ctrl = m.cmd || m.ctrl;
+    match (key, chord.key) {
+        (_, Key::F(4)) if m.alt && !ctrl && !m.win => Some("closes the app"),
+        (Some('l'), _) if m.win && !ctrl && !m.alt => Some("locks the screen"),
+        (_, Key::Delete) if ctrl && m.alt => Some("opens the Windows security screen"),
+        (_, Key::Escape) if ctrl && m.shift && !m.alt => Some("opens Task Manager"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_shortcuts_are_named_and_ordinary_chords_are_not() {
+        let mac = |s: &str| system_shortcut(&parse(s, true).unwrap(), true);
+        let win = |s: &str| system_shortcut(&parse(s, false).unwrap(), false);
+        assert_eq!(mac("cmd+q"), Some("quits the app"));
+        assert_eq!(mac("cmd+Q"), Some("quits the app"));
+        assert_eq!(mac("cmd+shift+q"), Some("logs your owner out"));
+        assert_eq!(mac("cmd+alt+shift+q"), Some("logs your owner out"));
+        assert_eq!(mac("ctrl+cmd+q"), Some("locks the screen"));
+        assert_eq!(mac("cmd+alt+escape"), Some("opens Force Quit Applications"));
+        for ok in ["cmd+w", "cmd+s", "q", "ctrl+q", "cmd+a", "escape"] {
+            assert_eq!(mac(ok), None, "{ok}");
+        }
+        assert_eq!(win("alt+f4"), Some("closes the app"));
+        assert_eq!(win("win+l"), Some("locks the screen"));
+        assert_eq!(
+            win("ctrl+alt+delete"),
+            Some("opens the Windows security screen")
+        );
+        assert_eq!(win("cmd+shift+escape"), Some("opens Task Manager"));
+        for ok in ["ctrl+w", "ctrl+q", "cmd+s", "f4", "alt+tab", "win+e"] {
+            assert_eq!(win(ok), None, "{ok}");
+        }
+    }
 
     #[test]
     fn chords_parse_the_same_everywhere() {

@@ -243,6 +243,42 @@ fn file_moves_entries_word_for_word_with_their_sources() {
 }
 
 #[test]
+fn a_miscopied_ref_falls_back_to_its_hash_then_its_number() {
+    let s = snap(&memory());
+    let kiln = reference(&s, "kiln repair");
+    let (number, hash) = kiln.split_once('#').unwrap();
+    let n: usize = number[1..].parse().unwrap();
+    // The right hash with a wrong number (seen live: `E6#7810` for E7).
+    let wrong_number = format!("E{}#{hash}", n + 1);
+    let p = run_plan(
+        &s,
+        json!([{"op":"retire","entry":wrong_number,"reason":"done"}]),
+        &[],
+    );
+    assert_eq!(p.taken.len(), 1, "{:?}", p.skipped);
+    assert!(s.entries[*p.taken.keys().next().unwrap()]
+        .text
+        .contains("kiln repair"));
+    // The right number with a hash that names no entry.
+    let wrong_hash = format!("{number}#zzzz");
+    let p = run_plan(
+        &s,
+        json!([{"op":"retire","entry":wrong_hash,"reason":"done"}]),
+        &[],
+    );
+    assert!(s.entries[*p.taken.keys().next().unwrap()]
+        .text
+        .contains("kiln repair"));
+    // A number past the end, with an unknown hash, names nothing.
+    let p = run_plan(
+        &s,
+        json!([{"op":"retire","entry":"E99#zzzz","reason":"done"}]),
+        &[],
+    );
+    assert!(p.taken.is_empty());
+}
+
+#[test]
 fn parse_ops_reads_the_first_array_in_an_answer() {
     assert_eq!(
         parse_ops("Here you go:\n[{\"op\":\"retire\"}]\nDone.")

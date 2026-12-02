@@ -72,7 +72,7 @@ impl Tool for ComputerTool {
                 .to_string();
         }
         format!(
-            r#"Your owner's computer: read and use the apps in its windows, for work no other tool can do. Prefer, in order: `Browser` for web pages; an MCP server or a script interface (AppleScript, `open` / `Start-Process`, a command-line tool) for an app that has one; and `Computer` only when nothing else works.
+            r#"Your owner's computer: read and use the apps in its windows, for work no other tool can do. Prefer, in order: `Browser` for web pages; an MCP server or a script interface (AppleScript, `open` / `Start-Process`, a command-line tool) for an app that has one; and `Computer` only when nothing else works. To start an app you will use, on macOS run `open -g -a "App"`: it opens without coming to the front, so your owner keeps their screen (`open -a` alone brings it forward).
 
 Work by a window's controls first; it leaves the screen to your owner:
 - `windows` (optional `app`, a name or process id): windows front to back, each with its `window` id, app, process id (`pid`), title and bounds. `screens`: the displays.
@@ -504,8 +504,17 @@ impl Request {
                 let spec = params["keys"]
                     .as_str()
                     .ok_or_else(|| anyhow::anyhow!("Computer key needs `keys`"))?;
+                let mac = cfg!(target_os = "macos");
+                let chord = keys::parse_with_shift(spec, mac)?;
+                if let Some(effect) = keys::system_shortcut(&chord, mac) {
+                    anyhow::bail!(
+                        "`{spec}` {effect}, and Computer does not press it: nothing was sent. \
+                         Reach the same goal another way (the app's own menu or close button), \
+                         or ask your owner to press it."
+                    );
+                }
                 Self::Act(Input::Key {
-                    chord: keys::parse_with_shift(spec, cfg!(target_os = "macos"))?,
+                    chord,
                     window: need_id("window")?,
                 })
             }
@@ -829,6 +838,17 @@ mod tests {
                 .contains("one of them")
         );
         assert!(err(json!({"action": "key", "keys": "hyper+q", "window": 1})).contains("modifier"));
+        // A chord that quits the app, logs out or locks is never sent.
+        let quit = if cfg!(target_os = "macos") {
+            "cmd+q"
+        } else {
+            "alt+f4"
+        };
+        let refused = err(json!({"action": "key", "keys": quit, "window": 1}));
+        assert!(
+            refused.contains("does not press it: nothing was sent"),
+            "{refused}"
+        );
         assert!(
             err(json!({"action": "scroll", "frame": 1, "x": 1, "y": 1, "window": 1}))
                 .contains("`dy`")

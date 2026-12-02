@@ -10,7 +10,7 @@ You can read and use the apps on your owner's computer with `Computer`, by a win
 Prefer, in order:
 
 1. `Browser` for anything on a web page.
-2. A script interface the app already has: a command-line tool, an MCP server, `open -a App file` / `osascript` on macOS, `Start-Process` / PowerShell on Windows, the app's own export or API.
+2. A script interface the app already has: a command-line tool, an MCP server, `open -g -a App file` / `osascript` on macOS (`-g` opens it without bringing it to the front; leave it out only when your owner should see it), `Start-Process` / PowerShell on Windows, the app's own export or API.
 3. `Computer`, when nothing else works: an app with no other way in, a check that needs what a person sees, or testing an app's own window.
 
 ## 2. Controls first: work beside your owner
