@@ -6,14 +6,6 @@ All notable changes to Peko.
 
 ### Fixed
 
-- **A peko whose model's quota ran out waits for the time the provider
-  says it comes back**, instead of retrying after 1, 2, 4… minutes. A plan's
-  usage limit (ChatGPT plan, Codex), a spent rate window, or any error that
-  states its reset (`resets_at`, `resets_in_seconds`, a reset header,
-  "resets in 2h 30m", "try again in 6m0s", `Retry-After`) now parks the
-  conversation until then plus 30 seconds. A message sent meanwhile is told
-  when, and does not bring it forward. An error with no stated reset backs
-  off as before (ADR-089 D4, which already said a stated reset wins).
 - **Peko Desktop's icon is as big as other apps' on Windows and Linux.**
   The icon kept macOS's margin, so in the Start menu and taskbar it drew
   about a fifth smaller than the icons beside it. The `.ico` and PNG sizes
@@ -30,34 +22,7 @@ All notable changes to Peko.
   showing the installer: the app closes and opens again on the new version.
   This takes effect from the update after the one that carries it.
 
-- **See where a model's account stands, and your peko's spend in chat.**
-  Each model card in Settings → Models shows the requests and tokens left
-  of its limits as meters, amber when a fifth is left and red near none,
-  with when each fills up again, as of the model's last reply (Anthropic
-  and OpenAI API keys report these; a balance still shows for providers
-  that have one). The cards ask again every five minutes while shown.
-  `peko model show <id>` prints the same under `standing:` when the engine
-  is running. `model_balance_result` `limits` gained `requests_reset_at`
-  and `tokens_reset_at`. A ChatGPT plan does not say how much of it is
-  used to Peko's sign-in, so a plan model shows nothing here.
-- **A spend meter in a peko's chat header**: what it spent this cycle of
-  its budget, amber from 80% and red at the budget, or what it spent when
-  there is no budget; the tooltip says when it resets. Clicking it opens
-  the peko's usage settings, where a slider now sets the budget (no limit,
-  $0.50 up to $1,000; the field still takes any amount) and the reset time
-  says how long until it comes.
-
-- **A `Computer` action on a control returns only what changed in the
-  window** (ADR-138), instead of the whole window again. The runtime keeps
-  what each run last saw of each window; after `click`, `type`, `scroll` by
-  `ref` or `steps`, the result's `changed` lists the controls whose line
-  changed (`~`), new lines (`+`) and lines that went away (`-`), under their
-  headings, with a note that everything else is as it was. A run's first look
-  at a window, a read that was cut short, a change bigger than half the
-  window, or a change list no shorter than the window still returns the
-  whole window. On Calculator, five presses
-  returned 89 characters of changes where the whole window each time was
-  2,580.
+## [0.9.3] - 2026-12-02
 
 ### Added
 
@@ -94,6 +59,34 @@ All notable changes to Peko.
 
 ### Changed
 
+- **See where a model's account stands, and your peko's spend in chat.**
+  Each model card in Settings → Models shows the requests and tokens left
+  of its limits as meters, amber when a fifth is left and red near none,
+  with when each fills up again, as of the model's last reply (Anthropic
+  and OpenAI API keys report these; a balance still shows for providers
+  that have one). The cards ask again every five minutes while shown.
+  `peko model show <id>` prints the same under `standing:` when the engine
+  is running. `model_balance_result` `limits` gained `requests_reset_at`
+  and `tokens_reset_at`. A ChatGPT plan does not say how much of it is
+  used to Peko's sign-in, so a plan model shows nothing here.
+- **A spend meter in a peko's chat header**: what it spent this cycle of
+  its budget, amber from 80% and red at the budget, or what it spent when
+  there is no budget; the tooltip says when it resets. Clicking it opens
+  the peko's usage settings, where a slider now sets the budget (no limit,
+  $0.50 up to $1,000; the field still takes any amount) and the reset time
+  says how long until it comes.
+
+- **A `Computer` action on a control returns only what changed in the
+  window** (ADR-138), instead of the whole window again. The runtime keeps
+  what each run last saw of each window; after `click`, `type`, `scroll` by
+  `ref` or `steps`, the result's `changed` lists the controls whose line
+  changed (`~`), new lines (`+`) and lines that went away (`-`), under their
+  headings, with a note that everything else is as it was. A run's first look
+  at a window, a read that was cut short, a change bigger than half the
+  window, or a change list no shorter than the window still returns the
+  whole window. On Calculator, five presses
+  returned 89 characters of changes where the whole window each time was
+  2,580.
 - **Pekos have picture avatars.** Peko Desktop offers a set of original
   garden avatars (plants, fruit and small animals) in place of the emoji
   when you create a peko or edit its profile. A new peko starts with one
@@ -114,9 +107,6 @@ All notable changes to Peko.
 - **Quoted text in the memory reviewer's and the tidy-up's prompts cannot end
   its block early**: the `<<<` / `>>>` markers grow past the longest run of
   `>` in the text.
-
-### Changed
-
 - **The nightly memory pass no longer deletes or rewords what a peko
   remembers; a tidy-up after it takes entries out, and keeps them**
   (ADR-136). A scheduled turn only adds to `kb/MEMORY.md` now: a write that
@@ -137,6 +127,14 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A peko whose model's quota ran out waits for the time the provider
+  says it comes back**, instead of retrying after 1, 2, 4… minutes. A plan's
+  usage limit (ChatGPT plan, Codex), a spent rate window, or any error that
+  states its reset (`resets_at`, `resets_in_seconds`, a reset header,
+  "resets in 2h 30m", "try again in 6m0s", `Retry-After`) now parks the
+  conversation until then plus 30 seconds. A message sent meanwhile is told
+  when, and does not bring it forward. An error with no stated reset backs
+  off as before (ADR-089 D4, which already said a stated reset wins).
 - **In Peko Desktop, the last message stays in view as you write a long
   message**, instead of sliding under the message box as it grows.
   Scrolled up, the line you were reading moves up rather than being
