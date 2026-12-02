@@ -37,5 +37,6 @@
   "delete": "Excluir",
   "error": "Erro",
   "retry": "Tentar novamente",
-  "loadEarlier": "Carregar mensagens anteriores"
+  "loadEarlier": "Carregar mensagens anteriores",
+  "jumpToLatest": "Ir para as mais recentes"
 }

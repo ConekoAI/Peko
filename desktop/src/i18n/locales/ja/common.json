@@ -37,5 +37,6 @@
   "delete": "削除",
   "error": "エラー",
   "retry": "再試行",
-  "loadEarlier": "以前のメッセージを読み込む"
+  "loadEarlier": "以前のメッセージを読み込む",
+  "jumpToLatest": "最新へ移動"
 }

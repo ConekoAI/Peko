@@ -24,6 +24,8 @@ import {
   useChannelStreamInvalidator,
 } from "../hooks/useChannelEvents";
 import { useToastQueue } from "../hooks/useToastQueue";
+import { useStickToBottom } from "../hooks/useStickToBottom";
+import JumpToLatest from "../components/chat/JumpToLatest";
 import { usePrincipals } from "../hooks/usePrincipals";
 import { isChannelForbidden } from "../lib/channelErrors";
 import { groupHistoryOlder, personDms, personGroups } from "../lib/api";
@@ -235,11 +237,15 @@ export default function ChannelView() {
   }
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // The newest post stays in view as posts arrive, the composer grows a
+  // line or a reply bar opens — unless you have scrolled up to read, when
+  // a button brings you back. A conversation opens at its newest post;
+  // re-bind when the posts replace the loading state.
+  const { atBottom, stick } = useStickToBottom(scrollerRef, [channelId, isLoading, !!eventsError]);
   useEffect(() => {
-    if (scrollerRef.current) {
-      scrollerRef.current.scrollTop = scrollerRef.current.scrollHeight;
-    }
-  }, [events?.length]);
+    const el = scrollerRef.current;
+    if (el && atBottom) el.scrollTop = el.scrollHeight;
+  }, [events?.length, atBottom]);
 
   // Computed outside the JSX: the `isChannelForbidden` type guard
   // narrows `eventsError` to `never` in the generic branch.
@@ -286,6 +292,7 @@ export default function ChannelView() {
       {/* Runtime ADR-101: a group's board; a DM has none. */}
       {!person && isMember && <BoardPanel channelId={channelId} />}
 
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={scrollerRef}
         className="flex-1 overflow-y-auto px-3 py-4"
@@ -434,6 +441,8 @@ export default function ChannelView() {
           </div>
         )}
       </div>
+      {!atBottom && (events?.length ?? 0) > 0 && <JumpToLatest onClick={() => stick(true)} />}
+      </div>
 
       {person?.waiting && (
         <div
@@ -455,6 +464,8 @@ export default function ChannelView() {
             withPerson={!!person}
             replying={replying}
             onReplyDone={() => setReplying(null)}
+            onSent={() => stick()}
+            typeArea={scrollerRef}
           />
         </>
       ) : (

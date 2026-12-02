@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState, useRef, type KeyboardEvent, type RefObject } from "react";
 import { Send, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useChannelPost } from "../hooks/useChannelPost";
@@ -8,6 +8,9 @@ import { mentionablePekos } from "../lib/channelPeople";
 import { isChannelForbidden } from "../lib/channelErrors";
 import type { RuntimeId } from "../lib/api";
 import { ReplyingBar } from "./chat/Reactions";
+import { useAutoGrow } from "../hooks/useAutoGrow";
+import { saveDraft, useDraft } from "../hooks/useDraft";
+import { useTypeToFocus } from "../hooks/useTypeToFocus";
 
 /**
  * PR-2a post composer. Mounts at the bottom of `<ChannelView>`. The
@@ -16,10 +19,10 @@ import { ReplyingBar } from "./chat/Reactions";
  * the new message appears in the list without a manual refresh.
  *
  * Enter submits and Shift+Enter adds a line, like the chat composer
- * (`src/components/chat/Composer.tsx`). Submit is disabled while the
- * mutation is pending; the textarea stays focusable so the user can
- * keep typing into a follow-up message while the previous one
- * commits.
+ * (`src/components/chat/Composer.tsx`): the text grows with what you
+ * write, spelling is checked, and Escape cancels a reply. Submit is
+ * disabled while the mutation is pending; the textarea is read-only
+ * then but keeps the focus, so you carry on typing once it commits.
  *
  * You post as yourself (ADR-082): a human post is what wakes the
  * group's pekos. Posting as a peko would wake no one. Typing `@` lists
@@ -37,11 +40,17 @@ export default function ChannelComposer({
   withPerson = false,
   replying = null,
   onReplyDone,
+  onSent,
+  typeArea,
 }: {
   /** The message you reply to (runtime ADR-126 D6), if any. */
   replying?: { msgId: string; author: string; text: string } | null;
   /** The reply went out, or you cancelled it. */
   onReplyDone?: () => void;
+  /** A post went out. */
+  onSent?: () => void;
+  /** Where typing goes to the composer too (the post list). */
+  typeArea?: RefObject<HTMLElement | null>;
   channelId: string;
   /** The group's name, for the placeholder. */
   channelName?: string;
@@ -50,8 +59,19 @@ export default function ChannelComposer({
   withPerson?: boolean;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState("");
+  // Each conversation keeps its own unsent text, across switches and restarts.
+  const draftKey = `channel:${runtimeId ?? "local"}:${channelId}`;
+  const [draft, setDraft] = useDraft(draftKey);
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const noArea = useRef<HTMLElement | null>(null);
+  useTypeToFocus(textareaRef, typeArea ?? noArea);
+  useAutoGrow(textareaRef, draft, 200);
+  // Picking a message to reply to puts you in the text.
+  useEffect(() => {
+    if (replying) textareaRef.current?.focus();
+  }, [replying]);
   const mutation = useChannelPost(runtimeId);
   const { data: info } = useChannelInfo(channelId);
   // The group's pekos: those here, and those on other computers.
@@ -107,6 +127,7 @@ export default function ChannelComposer({
 
   async function submit() {
     if (!canSubmit) return;
+    const sentFrom = draftKey;
     try {
       await mutation.mutateAsync({
         channelId,
@@ -115,8 +136,11 @@ export default function ChannelComposer({
         parent: null,
         replyTo: replying?.msgId ?? null,
       });
-      setDraft("");
+      // Clear the draft it came from, even if you moved on meanwhile.
+      if (draftKeyRef.current === sentFrom) setDraft("");
+      else saveDraft(sentFrom, "");
       onReplyDone?.();
+      onSent?.();
       textareaRef.current?.focus();
     } catch {
       // Error rendered inline below; keep the draft so the user
@@ -143,6 +167,11 @@ export default function ChannelComposer({
         setDismissedAt(query?.start ?? null);
         return;
       }
+    }
+    if (e.key === "Escape" && replying && onReplyDone && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      onReplyDone();
+      return;
     }
     // Enter sends; Shift+Enter adds a line; never mid-IME-composition.
     if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -217,14 +246,19 @@ export default function ChannelComposer({
                 ? t("channel.composer.messageGroupNamed", { name: channelName })
                 : t("channel.composer.messageGroup")
           }
-          rows={2}
-          disabled={mutation.isPending}
+          rows={1}
+          spellCheck
+          readOnly={mutation.isPending}
+          aria-busy={mutation.isPending}
           data-testid="channel-composer-input"
-          className="block max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent px-2.5 py-2 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-subtle disabled:opacity-50"
+          className="block max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent px-2.5 py-2 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-subtle read-only:opacity-50"
         />
         <button
           type="button"
-          onClick={() => void submit()}
+          onClick={() => {
+            void submit();
+            textareaRef.current?.focus();
+          }}
           disabled={!canSubmit}
           data-testid="channel-composer-send"
           className="btn-primary h-9 w-9 shrink-0 p-0"

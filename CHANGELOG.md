@@ -20,6 +20,13 @@ All notable changes to Peko.
 
 ### Added
 
+- **Peko Desktop's message box is easier to write in.** Spelling is
+  checked as you type, and the box grows with what you write in groups as
+  in chats. Each chat and group keeps its own unsent draft, even after the
+  app restarts. Opening a chat or clicking Reply puts you in the box,
+  Escape cancels a reply, and typing after you click a message goes to the
+  box. Reading further up while a reply comes in, you stay where you are;
+  "Jump to latest" brings you back.
 - **Your own pictures (ADR-137).** In Peko Desktop, "Upload…" in a peko's
   avatar picker takes a PNG, JPEG or WebP, lets you crop it to a square,
   and makes it the peko's picture; `peko avatar <peko> <file>` does the
@@ -86,6 +93,16 @@ All notable changes to Peko.
   are not kept), the night can be undone, and for 14 days a scheduled turn
   cannot add an archived entry back. In a ten-night test on Claude Haiku,
   the rewriting pass lost facts in most runs; this lost none.
+
+### Fixed
+
+- **In Peko Desktop, the last message stays in view as you write a long
+  message**, instead of sliding under the message box as it grows.
+  Scrolled up, the line you were reading moves up rather than being
+  covered.
+- **A draft no longer follows you to another chat in Peko Desktop**, where
+  Enter would have sent it to the wrong peko, and a reply you started in
+  one chat no longer carries over to the next.
 
 ## [0.9.2] - 2026-12-01
 

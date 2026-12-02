@@ -37,5 +37,6 @@
   "delete": "删除",
   "error": "错误",
   "retry": "重试",
-  "loadEarlier": "加载更早的消息"
+  "loadEarlier": "加载更早的消息",
+  "jumpToLatest": "回到最新"
 }

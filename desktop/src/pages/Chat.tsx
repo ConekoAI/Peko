@@ -28,6 +28,10 @@ import {
   baseName,
 } from "../components/chat/Attachments";
 import { useFileDrop } from "../hooks/useFileDrop";
+import { useStickToBottom } from "../hooks/useStickToBottom";
+import { useDraft } from "../hooks/useDraft";
+import { useTypeToFocus } from "../hooks/useTypeToFocus";
+import JumpToLatest from "../components/chat/JumpToLatest";
 import { attachmentStage, pickAttachments } from "../lib/api";
 import { useModels, useRemotePekoModels } from "../hooks/useModels";
 import { saveModelChoice, savedModelChoice } from "../lib/modelChoice";
@@ -851,7 +855,10 @@ export default function Chat() {
     }
   }, [pathname, selectedPrincipal, navigate, runtimeId]);
 
-  const [input, setInput] = useState("");
+  // Each chat keeps its own unsent text, across switches and restarts.
+  const [input, setInput] = useDraft(
+    selectedPrincipal ? `chat:${runtimeId ?? "local"}:${selectedPrincipal}` : null,
+  );
   // The message you are replying to (runtime ADR-126 D6).
   const [replying, setReplying] = useState<{ msgId: string; author: string; text: string } | null>(null);
   const [reactError, setReactError] = useState<string | null>(null);
@@ -993,6 +1000,8 @@ export default function Chat() {
     setError(null);
     setOlder([]);
     setOlderCursor(undefined);
+    // A reply started in another chat points at that chat's message.
+    setReplying(null);
   }, [selectedPrincipal, runtimeId]);
 
   // Until an older page is loaded, the next one starts where the
@@ -1029,35 +1038,29 @@ export default function Chat() {
     }
   }, [older]);
 
-  // Keep the newest message in view when the thread grows after
-  // rendering (a thumbnail loading, a reply's activity expanding) —
-  // unless you have scrolled up to read.
-  const pinnedToBottomRef = useRef(true);
+  // Keep the newest message in view as the thread grows (a streamed
+  // reply, a thumbnail loading) or the composer takes another line —
+  // unless you have scrolled up to read, when a button brings you back.
+  // A chat opens at its newest message; re-bind when the message list
+  // replaces the empty state.
   const hasMessages = (logData?.messages?.length ?? 0) + chatItems.length > 0;
+  const { atBottom, stick } = useStickToBottom(scrollRef, [selectedPrincipal, runtimeId, hasMessages]);
+
+  // The composer has the focus when a chat opens and when you pick a
+  // message to reply to, so you can start typing at once.
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    composerRef.current?.focus();
+  }, [selectedPrincipal, replying]);
+  // Typing on the page (after clicking a message, say) goes there too.
+  useTypeToFocus(composerRef, scrollRef);
+
+  // What shows below the messages (a run's failure, an error) is in view
+  // too when you are at the bottom; reading further up, nothing moves.
   useEffect(() => {
     const el = scrollRef.current;
-    const content = el?.firstElementChild;
-    if (!el || !content || typeof ResizeObserver === "undefined") return;
-    const onScroll = () => {
-      pinnedToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    };
-    const observer = new ResizeObserver(() => {
-      if (pinnedToBottomRef.current) el.scrollTop = el.scrollHeight;
-    });
-    el.addEventListener("scroll", onScroll);
-    observer.observe(content);
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      observer.disconnect();
-    };
-    // Re-bind when the message list replaces the empty state.
-  }, [selectedPrincipal, hasMessages]);
-
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [chatItems, queuedItems, isStreaming, logData]);
+    if (el && atBottom) el.scrollTop = el.scrollHeight;
+  }, [chatItems, queuedItems, isStreaming, logData, error, atBottom]);
 
   // Map the runtime's chat log directly onto chat bubbles. The
   // chat log is the only consumer-visible source of truth — no
@@ -1103,6 +1106,8 @@ export default function Chat() {
   async function sendText(message: string, files: string[] = [], answers?: Answers, replyTo?: string) {
     if ((!message && files.length === 0) || !selectedPrincipal) return;
     setError(null);
+    // What you send, and the reply, are followed from the bottom.
+    stick();
     const shown = (logData?.messages ?? []).map((m) => m.id);
     setLiveBefore((prev) => prev ?? new Set(shown));
     setWithoutReply(false);
@@ -1506,6 +1511,7 @@ export default function Chat() {
         }
       />
 
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scrollRef} className="flex-1 overflow-y-auto bg-surface px-3 py-4">
         {displayItems.length === 0 ? (
           // A refetch puts a thread that never loaded back to pending:
@@ -1633,6 +1639,8 @@ export default function Chat() {
           </div>
         ) : null}
       </div>
+      {!atBottom && displayItems.length > 0 && <JumpToLatest onClick={() => stick(true)} />}
+      </div>
 
       <ApprovalCards
         peko={selectedPrincipal}
@@ -1684,6 +1692,8 @@ export default function Chat() {
           onAttach={canAttach ? () => void chooseFiles() : undefined}
           onRemoveAttachment={(path) => setPendingFiles((prev) => prev.filter((p) => p !== path))}
           onPasteFiles={canAttach ? (files) => void pasteFiles(files) : undefined}
+          onEscape={replying ? () => setReplying(null) : undefined}
+          inputRef={composerRef}
         />
       </div>
     </div>

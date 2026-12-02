@@ -37,5 +37,6 @@
   "delete": "삭제",
   "error": "오류",
   "retry": "다시 시도",
-  "loadEarlier": "이전 메시지 불러오기"
+  "loadEarlier": "이전 메시지 불러오기",
+  "jumpToLatest": "최신 메시지로"
 }
