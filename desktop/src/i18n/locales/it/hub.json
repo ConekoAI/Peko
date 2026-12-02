@@ -16,7 +16,10 @@
     "connectFailed": "Accesso effettuato, ma questo computer non è riuscito a collegarsi a PekoHub: {{error}}",
     "unknownError": "errore sconosciuto",
     "signInFailed": "Accesso non riuscito. Controlla il browser e riprova.",
-    "disconnectFailed": "Impossibile scollegare questo computer: {{error}}"
+    "disconnectFailed": "Impossibile scollegare questo computer: {{error}}",
+    "uploadPicture": "Carica un'immagine",
+    "useSignInPicture": "Usa la mia immagine di accesso",
+    "pictureFailed": "Impossibile cambiare la tua immagine: {{error}}"
   },
   "disconnect": {
     "title": "Scollegare questo computer?",

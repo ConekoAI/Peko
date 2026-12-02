@@ -153,7 +153,6 @@
     "removeNamed": "移除 {{name}}",
     "removeHint": "刪除這個 peko 及它所知道的一切。",
     "removeEllipsis": "移除…",
-    "avatarPlaceholder": "一個表情符號或兩個字母",
     "avatarSuggestions": "大頭貼建議",
     "descriptionPlaceholder": "這個 peko 做什麼",
     "quickStatus": "快速狀態",
@@ -218,5 +217,25 @@
     "own": "每段對話也有自己的筆記，只有那段對話能存取。",
     "saved": "已儲存",
     "discard": "捨棄變更"
+  },
+  "avatar": {
+    "upload": "上傳圖片",
+    "cropTitle": "裁切圖片",
+    "zoom": "縮放",
+    "use": "使用這張圖片",
+    "tooLarge": "檔案太大，請選擇小於 20 MB 的檔案。",
+    "unreadable": "這個檔案不是可用的圖片，請選擇 PNG、JPEG 或 WebP。",
+    "tooDetailed": "這張圖片細節太多，放不下。換一張，或放大一些。",
+    "report": "檢舉圖片",
+    "reportReason": "原因",
+    "reportSend": "送出檢舉",
+    "reportSent": "謝謝，PekoHub 的管理員會查看。",
+    "reasons": {
+      "harassment": "騷擾或仇恨",
+      "illegal": "違法內容",
+      "impersonation": "冒充他人",
+      "spam": "垃圾訊息",
+      "other": "其他"
+    }
   }
 }

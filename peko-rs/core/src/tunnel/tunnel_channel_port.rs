@@ -85,6 +85,10 @@ mod person_dm;
 #[path = "peko_models.rs"]
 mod peko_models;
 
+#[path = "avatar_exchange.rs"]
+mod avatar_exchange;
+pub use avatar_exchange::AvatarPeko;
+
 #[path = "remote_approvals.rs"]
 mod remote_approvals;
 
@@ -156,6 +160,8 @@ pub struct TunnelChannelPort {
     /// DM-list requests this runtime sent to its account's other
     /// runtimes, by id, with when (ADR-095 D5).
     account_dm_requests: account_dms::AccountDmRequests,
+    /// Picture requests waiting for the peko's host (ADR-137 D5).
+    avatar_pending: Arc<std::sync::Mutex<HashMap<String, avatar_exchange::PendingAvatar>>>,
     /// Model-list requests waiting for the peko's host (ADR-097 D1).
     models_pending: Arc<std::sync::Mutex<HashMap<String, peko_models::PendingModels>>>,
     /// Approval list and decision requests waiting for the peko's host
@@ -205,6 +211,7 @@ impl TunnelChannelPort {
             wanted_lock: Arc::default(),
             apply_locks: Arc::default(),
             account_dm_requests: Arc::default(),
+            avatar_pending: Arc::default(),
             models_pending: Arc::default(),
             approvals_pending: Arc::default(),
             browser_pending: Arc::default(),

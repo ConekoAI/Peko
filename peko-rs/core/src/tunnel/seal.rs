@@ -85,6 +85,8 @@ pub const SEALED_TYPES: &[&str] = &[
     "tunnel_peko_approval_decided",
     "tunnel_peko_browser_request",
     "tunnel_peko_browser",
+    "tunnel_avatar_get",
+    "tunnel_avatar",
     "tunnel_direct_addresses",
     "tunnel_read_mark",
     "tunnel_group_invitation",

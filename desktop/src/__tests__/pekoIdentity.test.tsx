@@ -45,6 +45,14 @@ describe("PekoAvatar", () => {
     rerender(<PekoAvatar peko={pekoIdentity({ name: "nova bot" })} />);
     expect(screen.getByTestId("peko-avatar")).toHaveTextContent("NB");
   });
+
+  it("draws a bundled preset as its picture", () => {
+    render(<PekoAvatar peko={pekoIdentity({ name: "nova", avatar: "garden:hedgehog" })} />);
+    const face = screen.getByTestId("peko-avatar");
+    expect(face).toHaveAttribute("data-preset", "garden:hedgehog");
+    expect(face.querySelector("img")?.getAttribute("src")).toMatch(/avatars\/garden\/hedgehog\.png$/);
+    expect(face).not.toHaveTextContent("garden");
+  });
 });
 
 describe("resolveActor", () => {

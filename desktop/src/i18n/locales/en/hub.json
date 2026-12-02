@@ -16,7 +16,10 @@
     "connectFailed": "Signed in, but this computer couldn't connect to PekoHub: {{error}}",
     "unknownError": "unknown error",
     "signInFailed": "Sign-in failed. Check your browser and try again.",
-    "disconnectFailed": "This computer couldn't disconnect: {{error}}"
+    "disconnectFailed": "This computer couldn't disconnect: {{error}}",
+    "uploadPicture": "Upload a picture",
+    "useSignInPicture": "Use my sign-in picture",
+    "pictureFailed": "Couldn't change your picture: {{error}}"
   },
   "disconnect": {
     "title": "Disconnect this computer?",

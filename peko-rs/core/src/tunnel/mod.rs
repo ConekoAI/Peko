@@ -57,8 +57,8 @@ pub use protocol::{
 };
 pub use tunnel_channel_audit::{emit_forwarded_outbound, emit_received_inbound};
 pub use tunnel_channel_port::{
-    human_dm_channel_id, person_dm_channel_id, DmRequestAnswer, HistoryPage, HubDm, PersonDm,
-    TunnelChannelPort, ATTACHMENT_CHUNK_BYTES, HISTORY_PAGE_LIMIT,
+    human_dm_channel_id, person_dm_channel_id, AvatarPeko, DmRequestAnswer, HistoryPage, HubDm,
+    PersonDm, TunnelChannelPort, ATTACHMENT_CHUNK_BYTES, HISTORY_PAGE_LIMIT,
 };
 pub use tunnel_channel_signature::{
     browser_text_digest, verify_peko_browser, verify_peko_browser_request, PekoBrowserPayload,
@@ -77,6 +77,10 @@ pub use tunnel_channel_signature::{
     verify_account_dms, verify_account_dms_request, verify_dm_route, verify_person_dm_invite,
     AccountDmsPayload, AccountDmsRequestPayload, DmRoutePayload, PersonDmInvitePayload,
     ACCOUNT_DMS_REQUEST_VERSION, ACCOUNT_DMS_VERSION, DM_ROUTE_VERSION, PERSON_DM_INVITE_VERSION,
+};
+pub use tunnel_channel_signature::{
+    verify_avatar, verify_avatar_request, AvatarPayload, AvatarRequestPayload,
+    AVATAR_REQUEST_VERSION, AVATAR_VERSION,
 };
 pub use tunnel_channel_signature::{
     verify_group_invitation, verify_group_join, verify_group_join_request, GroupInvitationPayload,

@@ -154,7 +154,6 @@
     "removeNamed": "{{name}} entfernen",
     "removeHint": "Diesen Peko und alles, was er weiß, löschen.",
     "removeEllipsis": "Entfernen…",
-    "avatarPlaceholder": "Ein Emoji oder zwei Buchstaben",
     "avatarSuggestions": "Avatar-Vorschläge",
     "descriptionPlaceholder": "Was dieser Peko tut",
     "quickStatus": "Schnellstatus",
@@ -219,5 +218,25 @@
     "own": "Jedes Gespräch hat außerdem eigene Notizen, die nur dieses Gespräch erreicht.",
     "saved": "Gespeichert",
     "discard": "Änderungen verwerfen"
+  },
+  "avatar": {
+    "upload": "Bild hochladen",
+    "cropTitle": "Bild zuschneiden",
+    "zoom": "Zoom",
+    "use": "Dieses Bild verwenden",
+    "tooLarge": "Diese Datei ist zu groß. Wähle eine unter 20 MB.",
+    "unreadable": "Diese Datei ist kein verwendbares Bild. Wähle ein PNG, JPEG oder WebP.",
+    "tooDetailed": "Dieses Bild ist zu detailreich. Versuche ein anderes oder zoome hinein.",
+    "report": "Bild melden",
+    "reportReason": "Grund",
+    "reportSend": "Meldung senden",
+    "reportSent": "Danke. Die Moderation von PekoHub sieht es sich an.",
+    "reasons": {
+      "harassment": "Belästigung oder Hass",
+      "illegal": "Illegale Inhalte",
+      "impersonation": "Identitätsanmaßung",
+      "spam": "Spam",
+      "other": "Etwas anderes"
+    }
   }
 }

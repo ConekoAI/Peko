@@ -14,6 +14,7 @@ function mutation(fn: (arg: never) => Promise<unknown>) {
 vi.mock("../hooks/usePrincipals", () => ({
   usePrincipalCreate: () => mutation(createMock as never),
   usePrincipalUpdate: () => mutation(updateMock as never),
+  usePrincipalAvatarSet: () => mutation((async () => ({})) as never),
 }));
 vi.mock("../hooks/useModels", () => ({
   useModels: () => ({ data: [{ id: "fast", displayName: "Fast", enabled: true }] }),
@@ -79,11 +80,11 @@ describe("New peko: starter seeds", () => {
 
   it("keeps an avatar the person picked", async () => {
     form();
-    fireEvent.click(screen.getByRole("button", { name: "Use 🦉" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use Hedgehog" }));
     fireEvent.click(await screen.findByRole("button", { name: /Coach/ }));
     await screen.findByTestId("new-peko-starter-about");
     fireEvent.click(screen.getByRole("button", { name: /create nova/i }));
-    await waitFor(() => expect(updateMock).toHaveBeenCalledWith({ name: "nova", avatar: "🦉" }));
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith({ name: "nova", avatar: "garden:hedgehog" }));
   });
 
   it("goes back to a blank peko", async () => {
@@ -94,7 +95,8 @@ describe("New peko: starter seeds", () => {
     expect(screen.queryByTestId("new-peko-starter-about")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /create nova/i }));
     await waitFor(() => expect(createMock).toHaveBeenCalledWith({ name: "nova", modelId: "fast" }));
-    expect(updateMock).toHaveBeenCalledWith({ name: "nova", avatar: "🦊" });
+    // Back to the preset it started with, picked at random.
+    expect(updateMock).toHaveBeenCalledWith({ name: "nova", avatar: expect.stringMatching(/^garden:/) });
   });
 
   it("shows what a starter seed would set up and needs it accepted", async () => {

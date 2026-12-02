@@ -31,6 +31,7 @@ import {
   principalSend,
   principalSendStream,
   principalLogWatch,
+  principalAvatarSet,
   principalUpdate,
   type ChatStreamMsg,
   type PrincipalCreateRequest,
@@ -190,6 +191,21 @@ export function usePrincipalUpdate() {
       const rid = effectiveRuntimeId(vars.runtimeId);
       qc.invalidateQueries({ queryKey: ["principals"] });
       qc.invalidateQueries({ queryKey: ["principals", rid, vars.name] });
+    },
+  });
+}
+
+/**
+ * Make a cropped picture (standard base64) a peko's own picture
+ * (runtime ADR-137). Local pekos only.
+ */
+export function usePrincipalAvatarSet() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { name: string; image: string }) => principalAvatarSet(vars.name, vars.image),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ["principals"] });
+      qc.invalidateQueries({ queryKey: ["principals", effectiveRuntimeId(undefined), vars.name] });
     },
   });
 }

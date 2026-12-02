@@ -337,6 +337,36 @@
   },
   {
     "recipientRuntimeId": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+    "requestId": "avatar-1",
+    "sealed": "hpke-sealed-body",
+    "sourcePrincipalDid": "user:hub:0b6c7a4e-1d2f-4a3b-8c9d-0e1f2a3b4c5d",
+    "sourceRuntimeId": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
+    "type": "tunnel_avatar_get"
+  },
+  {
+    "recipientRuntimeId": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
+    "requestId": "avatar-1",
+    "sealed": "hpke-sealed-body",
+    "sourceRuntimeId": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+    "type": "tunnel_avatar"
+  },
+  {
+    "payload": {
+      "contentType": "image/png",
+      "hash": "mzxw6ytboimzxw6ytboimzxw6y",
+      "image": "iVBORw0KGgo="
+    },
+    "type": "avatar_put"
+  },
+  {
+    "payload": {
+      "hash": "mzxw6ytboimzxw6ytboimzxw6y",
+      "message": "the picture is not 256x256"
+    },
+    "type": "avatar_put_rejected"
+  },
+  {
+    "recipientRuntimeId": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
     "requestId": "approvals-1",
     "sealed": "hpke-sealed-body",
     "sourcePrincipalDid": "user:hub:0b6c7a4e-1d2f-4a3b-8c9d-0e1f2a3b4c5d",

@@ -16,7 +16,10 @@
     "connectFailed": "Vous êtes connecté, mais cet ordinateur n'a pas pu se connecter à PekoHub : {{error}}",
     "unknownError": "erreur inconnue",
     "signInFailed": "Échec de la connexion. Vérifiez votre navigateur et réessayez.",
-    "disconnectFailed": "Impossible de dissocier cet ordinateur : {{error}}"
+    "disconnectFailed": "Impossible de dissocier cet ordinateur : {{error}}",
+    "uploadPicture": "Importer une image",
+    "useSignInPicture": "Utiliser mon image de connexion",
+    "pictureFailed": "Impossible de changer votre image : {{error}}"
   },
   "disconnect": {
     "title": "Dissocier cet ordinateur ?",

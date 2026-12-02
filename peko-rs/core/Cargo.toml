@@ -306,6 +306,9 @@ zip = { version = "9.0", default-features = false, features = ["deflate"] }
 encoding_rs = "0.8"
 # ADR-123: the pictures `Computer` sends the model.
 jpeg-encoder = "0.7"
+# ADR-137: a peko's own picture, decoded from what its owner picks and
+# re-encoded at 256×256. Decoders for the formats people pick only.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 # ADR-058 D6: per-message peer-uid check (SO_PASSCRED + SCM_CREDENTIALS)
 # on the Linux Unix-datagram IPC transport. `nix` 0.26.4 is already in

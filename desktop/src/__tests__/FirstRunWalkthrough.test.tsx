@@ -20,6 +20,7 @@ vi.mock("../hooks/usePrincipals", () => ({
   usePrincipals: () => ({ data: principalsSignal.value, isLoading: false }),
   usePrincipalCreate: () => mutation(createMock as never),
   usePrincipalUpdate: () => mutation(updateMock as never),
+  usePrincipalAvatarSet: () => mutation((async () => ({})) as never),
 }));
 vi.mock("../hooks/useModels", () => ({
   useModels: () => ({ data: modelsSignal.value, isLoading: modelsSignal.loading }),
@@ -165,10 +166,10 @@ describe("step 2: name and avatar", () => {
   it("creates the peko with the model, then saves its avatar", async () => {
     toStep2();
     fireEvent.change(screen.getByRole("textbox", { name: /name/i }), { target: { value: "juno" } });
-    fireEvent.click(screen.getByRole("button", { name: "Use 🦉" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use Hedgehog" }));
     fireEvent.click(screen.getByRole("button", { name: /create juno/i }));
     await waitFor(() => expect(createMock).toHaveBeenCalledWith({ name: "juno", modelId: "fast" }));
-    await waitFor(() => expect(updateMock).toHaveBeenCalledWith({ name: "juno", avatar: "🦉" }));
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith({ name: "juno", avatar: "garden:hedgehog" }));
     expect(await screen.findByRole("heading", { name: "Say hello" })).toBeInTheDocument();
   });
 

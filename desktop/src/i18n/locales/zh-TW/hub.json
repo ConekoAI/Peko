@@ -16,7 +16,10 @@
     "connectFailed": "已登入，但這台電腦無法連線到 PekoHub：{{error}}",
     "unknownError": "未知的錯誤",
     "signInFailed": "登入失敗。請檢查瀏覽器後再試一次。",
-    "disconnectFailed": "這台電腦無法中斷連線：{{error}}"
+    "disconnectFailed": "這台電腦無法中斷連線：{{error}}",
+    "uploadPicture": "上傳圖片",
+    "useSignInPicture": "使用登入時的圖片",
+    "pictureFailed": "無法更換你的圖片：{{error}}"
   },
   "disconnect": {
     "title": "中斷這台電腦的連線？",

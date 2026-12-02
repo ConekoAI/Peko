@@ -2,13 +2,20 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, ChevronRight, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { usePrincipalCreate, usePrincipalUpdate } from "../../hooks/usePrincipals";
+import {
+  usePrincipalAvatarSet,
+  usePrincipalCreate,
+  usePrincipalUpdate,
+} from "../../hooks/usePrincipals";
 import { useModels } from "../../hooks/useModels";
 import { seedContents, type SeedFile } from "../../lib/api";
 import { listStarterSeeds, starterSeedText, type StarterSeed } from "../../lib/starterSeeds";
 import { isValidPrincipalName } from "../../lib/validatePrincipalName";
-import { AVATAR_SUGGESTIONS, pekoIdentity } from "../../lib/pekoIdentity";
-import PekoAvatar from "./PekoAvatar";
+import { randomAvatarPreset } from "../../lib/avatarPresets";
+import { pekoIdentity } from "../../lib/pekoIdentity";
+import AvatarPicker from "./AvatarPicker";
+import type { CroppedPicture } from "./AvatarCropper";
+import PekoAvatar, { AvatarGlyph } from "./PekoAvatar";
 
 const NAME_IDEAS = ["nova", "pip", "sage", "juno", "miso", "atlas"];
 
@@ -37,10 +44,13 @@ export default function NewPekoForm({
   const enabledModels = (models ?? []).filter((m) => m.enabled);
   const createMut = usePrincipalCreate();
   const updateMut = usePrincipalUpdate();
+  const pictureMut = usePrincipalAvatarSet();
   const [name, setName] = useState(
     () => NAME_IDEAS.find((n) => !takenNames.includes(n)) ?? "",
   );
-  const [avatar, setAvatar] = useState(AVATAR_SUGGESTIONS[0]);
+  // A preset picked at random until the person picks another.
+  const [startingAvatar] = useState(() => randomAvatarPreset().value);
+  const [avatar, setAvatar] = useState(startingAvatar);
   const [advanced, setAdvanced] = useState(false);
   const [description, setDescription] = useState("");
   const [chosenModel, setModel] = useState(modelId ?? "");
@@ -59,6 +69,8 @@ export default function NewPekoForm({
   const [starterBusy, setStarterBusy] = useState<string | null>(null);
   const [starterError, setStarterError] = useState(false);
   const [avatarChosen, setAvatarChosen] = useState(false);
+  // A picture of the person's own, cropped here, set once the peko exists.
+  const [upload, setUpload] = useState<CroppedPicture | null>(null);
   useEffect(() => {
     let gone = false;
     listStarterSeeds().then(
@@ -75,7 +87,7 @@ export default function NewPekoForm({
 
   const trimmed = name.trim();
   const nameOk = isValidPrincipalName(trimmed) && !takenNames.includes(trimmed);
-  const busy = createMut.isPending || updateMut.isPending;
+  const busy = createMut.isPending || updateMut.isPending || pictureMut.isPending;
 
   async function chooseSeed(file: File | undefined) {
     setSeedError(null);
@@ -137,7 +149,7 @@ export default function NewPekoForm({
   }
 
   function removeSeed() {
-    if (starter && !avatarChosen) setAvatar(AVATAR_SUGGESTIONS[0]);
+    if (starter && !avatarChosen) setAvatar(startingAvatar);
     setStarter(null);
     setStarterError(false);
     setSeed(null);
@@ -158,14 +170,15 @@ export default function NewPekoForm({
         ...(seed && { seed: seed.text }),
         ...(seed && bringsSomething && setupAccepted && { acceptSetup: true }),
       });
-      if (avatar) await updateMut.mutateAsync({ name: trimmed, avatar });
+      if (upload) await pictureMut.mutateAsync({ name: trimmed, image: upload.image });
+      else if (avatar) await updateMut.mutateAsync({ name: trimmed, avatar });
       onCreated(trimmed);
     } catch {
       // Rendered below.
     }
   }
 
-  const failure = createMut.error ?? updateMut.error;
+  const failure = createMut.error ?? updateMut.error ?? pictureMut.error;
   const failureText = failure instanceof Error ? failure.message : failure ? String(failure) : null;
 
   if (models && !model) {
@@ -217,7 +230,11 @@ export default function NewPekoForm({
       )}
 
       <div className="flex items-center gap-4">
-        <PekoAvatar peko={pekoIdentity({ name: trimmed || "?", avatar })} size="lg" />
+        <PekoAvatar
+          peko={pekoIdentity({ name: trimmed || "?", avatar })}
+          picture={upload?.dataUrl}
+          size="lg"
+        />
         <label className="block flex-1">
           <span className="field-label mb-1.5 block">{t("common.name")}</span>
           <input
@@ -242,27 +259,21 @@ export default function NewPekoForm({
 
       <div>
         <span className="field-label mb-1.5 block">{t("peko.new.avatar")}</span>
-        <div className="flex flex-wrap gap-1" role="group" aria-label={t("peko.new.avatar")}>
-          {AVATAR_SUGGESTIONS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setAvatar(emoji);
-                setAvatarChosen(true);
-              }}
-              aria-label={t("peko.new.useAvatar", { emoji })}
-              aria-pressed={avatar === emoji}
-              className={[
-                "flex h-9 w-9 items-center justify-center rounded-lg text-lg transition-colors",
-                avatar === emoji ? "bg-brand-soft ring-1 ring-brand" : "hover:bg-surface-sunken",
-              ].join(" ")}
-            >
-              {emoji}
-            </button>
-          ))}
-        </div>
+        <AvatarPicker
+          value={avatar}
+          label={t("peko.new.avatar")}
+          disabled={busy}
+          onPick={(value) => {
+            setAvatar(value);
+            setUpload(null);
+            setAvatarChosen(true);
+          }}
+          uploaded={upload?.dataUrl}
+          onUpload={(picture) => {
+            setUpload(picture);
+            setAvatarChosen(true);
+          }}
+        />
       </div>
 
       <Disclosure open={advanced} onToggle={() => setAdvanced((a) => !a)} label={t("common.advanced")}>
@@ -438,7 +449,7 @@ function StarterChip({
       {loading ? (
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
       ) : (
-        avatar && <span aria-hidden>{avatar}</span>
+        avatar && <AvatarGlyph avatar={avatar} />
       )}
       {label}
     </button>

@@ -4,6 +4,27 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **Your own pictures (ADR-137).** In Peko Desktop, "Upload…" in a peko's
+  avatar picker takes a PNG, JPEG or WebP, lets you crop it to a square,
+  and makes it the peko's picture; `peko avatar <peko> <file>` does the
+  same from the CLI. The picture is kept by the peko's own computer, in
+  its folder, and travels in `.peko` snapshots. Other computers ask that
+  computer for it directly over a local link, or sealed through PekoHub,
+  and only when they may see the peko's profile. PekoHub keeps a copy only
+  of a public peko's picture. Your PekoHub account can have an uploaded
+  picture too ("Upload a picture" in the account menu), and a picture can
+  be reported from another person's peko.
+
+### Changed
+
+- **Pekos have picture avatars.** Peko Desktop offers a set of original
+  garden avatars (plants, fruit and small animals) in place of the emoji
+  when you create a peko or edit its profile. A new peko starts with one
+  picked at random, also when it is made from the CLI. Pekos that already
+  have an emoji or monogram keep it.
+
 ## [0.9.2] - 2026-12-01
 
 ### Fixed

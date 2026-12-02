@@ -254,8 +254,63 @@ pub struct ChildDeclaration {
 pub struct PrincipalIdentityConfig {
     pub display_name: Option<String>,
     pub description: Option<String>,
-    /// An emoji, or a short monogram; see [`validate_avatar`].
+    /// A bundled preset (`garden:aloe`, see [`AVATAR_PRESETS`]), the
+    /// peko's own picture (`img:<hash>`, ADR-137, kept by
+    /// `principal::avatar`), or an emoji or short monogram; see
+    /// [`validate_avatar`].
     pub avatar: Option<String>,
+}
+
+/// The avatar presets the desktop ships (`desktop/public/avatars/garden/`),
+/// named as `identity.avatar` holds them. A peko created without an
+/// avatar gets one of these at random ([`random_avatar_preset`]); clients
+/// that know the set draw the picture, others the text.
+pub const AVATAR_PRESETS: &[&str] = &[
+    "garden:aloe",
+    "garden:sage",
+    "garden:dill",
+    "garden:kale",
+    "garden:leek",
+    "garden:chard",
+    "garden:yuzu",
+    "garden:pear",
+    "garden:peach",
+    "garden:maize",
+    "garden:cacao",
+    "garden:strawberry",
+    "garden:acorn",
+    "garden:iris",
+    "garden:rose",
+    "garden:poppy",
+    "garden:tulip",
+    "garden:pansy",
+    "garden:lotus",
+    "garden:daisy",
+    "garden:lupin",
+    "garden:moss",
+    "garden:fern",
+    "garden:bunny-ear-cactus",
+    "garden:maple",
+    "garden:hosta",
+    "garden:kudzu",
+    "garden:venus-flytrap",
+    "garden:tree-frog",
+    "garden:rabbit",
+    "garden:hedgehog",
+    "garden:squirrel",
+    "garden:field-mouse",
+    "garden:duckling",
+    "garden:tortoise",
+];
+
+/// One of [`AVATAR_PRESETS`], picked at random.
+pub fn random_avatar_preset() -> String {
+    use rand::seq::SliceRandom;
+    AVATAR_PRESETS
+        .choose(&mut rand::thread_rng())
+        .copied()
+        .unwrap_or(AVATAR_PRESETS[0])
+        .to_string()
 }
 
 /// Longest avatar accepted, in bytes. Room for an emoji ZWJ sequence
@@ -284,6 +339,12 @@ pub fn validate_avatar(raw: &str) -> Result<Option<String>, String> {
     }
     if avatar.contains("://") || avatar.starts_with("data:") {
         return Err("image avatars are not supported; use an emoji or a short monogram".into());
+    }
+    // ADR-137 D2: a picture is named by its hash, never by where it is.
+    if avatar.starts_with(crate::principal::avatar::PREFIX)
+        && crate::principal::avatar::hash_in(avatar).is_none()
+    {
+        return Err("a picture avatar is `img:` and the picture's 26-character name".into());
     }
     Ok(Some(avatar.to_string()))
 }
@@ -998,5 +1059,34 @@ mod avatar_tests {
         assert!(validate_avatar("two words").is_err());
         assert!(validate_avatar("a\u{7}").is_err());
         assert!(validate_avatar("https://example.com/me.png").is_err());
+        assert!(validate_avatar("img:nope").is_err());
+        let hash = crate::principal::avatar::hash_of(b"picture");
+        assert!(validate_avatar(&format!("img:{hash}")).unwrap().is_some());
+    }
+
+    #[test]
+    fn every_preset_is_a_valid_avatar() {
+        for preset in super::AVATAR_PRESETS {
+            assert_eq!(validate_avatar(preset).unwrap().as_deref(), Some(*preset));
+        }
+        assert!(super::AVATAR_PRESETS.contains(&super::random_avatar_preset().as_str()));
+    }
+
+    /// The list matches the pictures the desktop ships, when built beside it.
+    #[test]
+    fn presets_match_the_desktop_bundle() {
+        let index = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../desktop/public/avatars/garden/index.json");
+        let Ok(text) = std::fs::read_to_string(&index) else {
+            return;
+        };
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let shipped: Vec<String> = json["avatars"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| format!("garden:{}", a["id"].as_str().unwrap()))
+            .collect();
+        assert_eq!(shipped, super::AVATAR_PRESETS);
     }
 }

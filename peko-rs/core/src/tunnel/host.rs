@@ -173,6 +173,22 @@ pub trait TunnelHost: Send + Sync {
     /// `None` only before the daemon set it up.
     fn device_sync(&self) -> Option<Arc<super::device_sync::DeviceSync>>;
 
+    /// ADR-137 D5: the picture named `hash` of the peko hosted here whose
+    /// signing DID is `principal_did` (empty: whichever peko shows it),
+    /// for `person` (`user:hub:<account>`) asking from `from_runtime`.
+    /// `Err("not_found")` when no peko here shows it; `Err("refused")`
+    /// when the asker may not see the peko.
+    async fn peko_avatar_for(
+        &self,
+        principal_did: &str,
+        hash: &str,
+        person: &str,
+        from_runtime: &str,
+    ) -> Result<crate::principal::avatar::Picture, &'static str> {
+        let _ = (principal_did, hash, person, from_runtime);
+        Err("not_found")
+    }
+
     /// ADR-097 D1: the models `person` (`user:hub:<account>`) may pick for
     /// the peko hosted here whose signing DID is `principal_did` — this
     /// runtime's enabled models, when `person` is the peko's owner; none

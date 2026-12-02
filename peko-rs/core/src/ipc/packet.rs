@@ -222,6 +222,47 @@ pub enum RequestPacket {
     #[serde(rename = "principal_remove")]
     PrincipalRemove { request_id: u64, name: String },
 
+    /// ADR-137 D3: make `image` (standard base64 of a PNG, JPEG or WebP
+    /// the owner picked, at most what one packet carries) the peko's own
+    /// picture: cropped square, 256×256, encoded again, kept in its
+    /// folder and named in `identity.avatar` as `img:<hash>`. Needs
+    /// `ManageSettings`, like `principal_update`; answers
+    /// `principal_updated`.
+    #[serde(rename = "principal_avatar_set")]
+    PrincipalAvatarSet {
+        request_id: u64,
+        name: String,
+        image: String,
+    },
+
+    /// ADR-137 D7: make a picture from `image` as `principal_avatar_set`
+    /// does, without keeping it: the app uploads it to PekoHub as the
+    /// person's own picture. Answers `avatar_picture`.
+    #[serde(rename = "avatar_prepare")]
+    AvatarPrepare { request_id: u64, image: String },
+
+    /// ADR-137 D4: the picture named `hash` (an `img:<hash>` avatar), for
+    /// the app to draw. `name` is a peko on this computer; for a peko
+    /// elsewhere, `principal_did` is its signing DID and `runtime_id` the
+    /// computer hosting it when known, else `hub_id` finds it. `public`
+    /// lets PekoHub's copy stand in when its computer can't be reached.
+    /// Answers `avatar_picture`, or an error starting `[unavailable]`.
+    #[serde(rename = "avatar_get")]
+    AvatarGet {
+        request_id: u64,
+        hash: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        principal_did: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runtime_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hub_id: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        public: bool,
+    },
+
     // ─── Model catalog listing ──────────────────────────────────────
     #[serde(rename = "model_list")]
     ModelList { request_id: u64 },
@@ -1662,6 +1703,9 @@ impl RequestPacket {
             | Self::PrincipalReload { request_id, .. }
             | Self::PrincipalUpdate { request_id, .. }
             | Self::PrincipalRemove { request_id, .. }
+            | Self::PrincipalAvatarSet { request_id, .. }
+            | Self::AvatarPrepare { request_id, .. }
+            | Self::AvatarGet { request_id, .. }
             | Self::ModelList { request_id }
             | Self::ModelReload { request_id }
             | Self::ModelTemplates { request_id }
@@ -2825,6 +2869,16 @@ pub enum ResponsePacket {
         request_id: u64,
         name: String,
         removed: bool,
+    },
+
+    /// ADR-137: a picture, for `avatar_get` and `avatar_prepare`.
+    /// `image` is standard base64 of the bytes; `hash` names them.
+    #[serde(rename = "avatar_picture")]
+    AvatarPicture {
+        request_id: u64,
+        hash: String,
+        content_type: String,
+        image: String,
     },
 
     /// Result of `PrincipalReload`. `loaded` is `true` when the
@@ -4447,6 +4501,7 @@ impl ResponsePacket {
             | Self::PrincipalCreated { request_id, .. }
             | Self::PrincipalUpdated { request_id, .. }
             | Self::PrincipalRemoved { request_id, .. }
+            | Self::AvatarPicture { request_id, .. }
             | Self::PrincipalLoaded { request_id, .. }
             | Self::SystemStatus { request_id, .. }
             | Self::SystemDoctor { request_id, .. }
@@ -4574,6 +4629,7 @@ impl ResponsePacket {
             Self::PrincipalCreated { .. } => "PrincipalCreated",
             Self::PrincipalUpdated { .. } => "PrincipalUpdated",
             Self::PrincipalRemoved { .. } => "PrincipalRemoved",
+            Self::AvatarPicture { .. } => "AvatarPicture",
             Self::PrincipalLoaded { .. } => "PrincipalLoaded",
             Self::SystemStatus { .. } => "SystemStatus",
             Self::SystemDoctor { .. } => "SystemDoctor",

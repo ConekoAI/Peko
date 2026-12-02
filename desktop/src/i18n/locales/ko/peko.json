@@ -153,7 +153,6 @@
     "removeNamed": "{{name}} 제거",
     "removeHint": "이 peko와 peko가 아는 모든 것을 삭제합니다.",
     "removeEllipsis": "제거…",
-    "avatarPlaceholder": "이모지 하나 또는 글자 두 개",
     "avatarSuggestions": "아바타 추천",
     "descriptionPlaceholder": "이 peko가 하는 일",
     "quickStatus": "빠른 상태",
@@ -218,5 +217,25 @@
     "own": "대화마다 자기 메모도 있으며, 그 대화에서만 접근할 수 있어요.",
     "saved": "저장됨",
     "discard": "변경 취소"
+  },
+  "avatar": {
+    "upload": "사진 업로드",
+    "cropTitle": "사진 자르기",
+    "zoom": "확대",
+    "use": "이 사진 사용",
+    "tooLarge": "파일이 너무 큽니다. 20MB 미만의 파일을 고르세요.",
+    "unreadable": "사용할 수 있는 사진 파일이 아닙니다. PNG, JPEG 또는 WebP를 고르세요.",
+    "tooDetailed": "사진이 너무 세밀해서 담을 수 없습니다. 다른 사진을 쓰거나 확대해 보세요.",
+    "report": "사진 신고",
+    "reportReason": "이유",
+    "reportSend": "신고 보내기",
+    "reportSent": "감사합니다. PekoHub 운영진이 확인합니다.",
+    "reasons": {
+      "harassment": "괴롭힘 또는 혐오",
+      "illegal": "불법 콘텐츠",
+      "impersonation": "사칭",
+      "spam": "스팸",
+      "other": "기타"
+    }
   }
 }

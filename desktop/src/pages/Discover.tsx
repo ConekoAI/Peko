@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { hubSearch, deepLinkFor, shareUrlFor, resolveHubUrl, type ExactHit } from "../lib/discovery";
 import { useSettings } from "../hooks/useSettings";
+import { AvatarGlyph } from "../components/peko/PekoAvatar";
 import { hubWebOrigin } from "../lib/api";
 
 /**
@@ -170,9 +171,7 @@ function ResultCard({
         <div className="min-w-0">
           <h3 className="truncate text-[15px] font-medium text-fg">
             {avatar && (
-              <span aria-hidden="true" className="mr-1.5 select-none">
-                {avatar}
-              </span>
+              <AvatarGlyph avatar={avatar} source={{ public: true }} className="mr-1.5 select-none" />
             )}
             {title}
           </h3>

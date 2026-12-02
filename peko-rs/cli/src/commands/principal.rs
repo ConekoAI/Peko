@@ -108,6 +108,15 @@ pub enum PrincipalCommands {
     },
     /// Take a peko off PekoHub; it stays on this computer
     Unregister { name: String },
+    /// Give a peko a picture: a PNG, JPEG or WebP file (cropped to a
+    /// square and scaled to 256×256 here), or a bundled preset such as
+    /// `garden:aloe`
+    Avatar {
+        /// Peko name
+        name: String,
+        /// A picture file, or a preset (`garden:<id>`)
+        picture: String,
+    },
     /// List pekos
     List,
 
@@ -436,6 +445,34 @@ async fn register_principal(name: &str, visibility: &str, _paths: &GlobalPaths) 
     }
 }
 
+/// `peko avatar <peko> <file|preset>` (ADR-137).
+async fn set_avatar(name: &str, picture: &str, json: bool) -> Result<()> {
+    use base64::Engine as _;
+    let client = DaemonClient::connect().await?;
+    let response = if peko_core::principal::config::AVATAR_PRESETS.contains(&picture) {
+        client.principal_set_avatar(name, picture).await?
+    } else {
+        let bytes =
+            std::fs::read(picture).map_err(|e| anyhow::anyhow!("couldn't read {picture}: {e}"))?;
+        // Made here, so a large photo never crosses the engine's
+        // one-packet limit; the engine makes it again from this.
+        let made = peko_core::principal::avatar::make(&bytes).map_err(anyhow::Error::msg)?;
+        let image = base64::engine::general_purpose::STANDARD.encode(&made.bytes);
+        client.principal_avatar_set(name, image).await?
+    };
+    match response {
+        ResponsePacket::Error { message, .. } => anyhow::bail!(message),
+        response if json => {
+            println!("{}", serde_json::to_string_pretty(&response)?);
+            Ok(())
+        }
+        _ => {
+            println!("{name} has a new picture.");
+            Ok(())
+        }
+    }
+}
+
 pub async fn handle_principal(
     cmd: PrincipalCommands,
     paths: &GlobalPaths,
@@ -469,6 +506,7 @@ pub async fn handle_principal(
         PrincipalCommands::Unregister { name } => {
             register_principal(&name, "local_only", paths).await
         }
+        PrincipalCommands::Avatar { name, picture } => set_avatar(&name, &picture, json).await,
         PrincipalCommands::List => list_principals(paths, json).await,
         PrincipalCommands::Show { name } => show_principal(&name, paths, json).await,
         PrincipalCommands::Remove { name, yes } => remove_principal(&name, yes, paths, json).await,

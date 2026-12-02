@@ -16,7 +16,10 @@
     "connectFailed": "サインインしましたが、このコンピューターは PekoHub に接続できませんでした: {{error}}",
     "unknownError": "不明なエラー",
     "signInFailed": "サインインに失敗しました。ブラウザーを確認して、もう一度お試しください。",
-    "disconnectFailed": "このコンピューターの接続を解除できませんでした: {{error}}"
+    "disconnectFailed": "このコンピューターの接続を解除できませんでした: {{error}}",
+    "uploadPicture": "画像をアップロード",
+    "useSignInPicture": "サインイン時の画像を使う",
+    "pictureFailed": "画像を変更できませんでした: {{error}}"
   },
   "disconnect": {
     "title": "このコンピューターの接続を解除しますか？",

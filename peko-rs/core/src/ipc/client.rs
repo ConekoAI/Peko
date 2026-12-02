@@ -1068,6 +1068,41 @@ impl DaemonClient {
         self.request_response(packet).await
     }
 
+    /// ADR-137: set a peko's avatar to `avatar` (a preset such as
+    /// `garden:aloe`, or `""` to clear it).
+    pub async fn principal_set_avatar(
+        &self,
+        name: impl Into<String>,
+        avatar: impl Into<String>,
+    ) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        let packet = RequestPacket::PrincipalUpdate {
+            request_id,
+            name: name.into(),
+            description: None,
+            status: None,
+            exposure: None,
+            preferred_model_id: None,
+            avatar: Some(avatar.into()),
+        };
+        self.request_response(packet).await
+    }
+
+    /// ADR-137 D3: make `image` (standard base64) the peko's own picture.
+    pub async fn principal_avatar_set(
+        &self,
+        name: impl Into<String>,
+        image: impl Into<String>,
+    ) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        let packet = RequestPacket::PrincipalAvatarSet {
+            request_id,
+            name: name.into(),
+            image: image.into(),
+        };
+        self.request_response(packet).await
+    }
+
     /// Remove a Principal and delete its workspace/data.
     pub async fn principal_remove(
         &self,

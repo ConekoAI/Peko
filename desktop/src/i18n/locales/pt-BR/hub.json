@@ -16,7 +16,10 @@
     "connectFailed": "Login feito, mas este computador não conseguiu se conectar ao PekoHub: {{error}}",
     "unknownError": "erro desconhecido",
     "signInFailed": "Falha no login. Verifique o navegador e tente novamente.",
-    "disconnectFailed": "Este computador não conseguiu se desconectar: {{error}}"
+    "disconnectFailed": "Este computador não conseguiu se desconectar: {{error}}",
+    "uploadPicture": "Enviar uma imagem",
+    "useSignInPicture": "Usar minha imagem de login",
+    "pictureFailed": "Não foi possível mudar sua imagem: {{error}}"
   },
   "disconnect": {
     "title": "Desconectar este computador?",

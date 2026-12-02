@@ -153,7 +153,6 @@
     "removeNamed": "{{name}} を削除",
     "removeHint": "この peko と、peko が知っているすべてを削除します。",
     "removeEllipsis": "削除…",
-    "avatarPlaceholder": "絵文字 1 つ、または 2 文字",
     "avatarSuggestions": "アバターの候補",
     "descriptionPlaceholder": "この peko がすること",
     "quickStatus": "クイックステータス",
@@ -218,5 +217,25 @@
     "own": "会話ごとに専用のメモもあり、その会話からしかアクセスできません。",
     "saved": "保存しました",
     "discard": "変更を破棄"
+  },
+  "avatar": {
+    "upload": "画像をアップロード",
+    "cropTitle": "画像を切り抜く",
+    "zoom": "ズーム",
+    "use": "この画像を使う",
+    "tooLarge": "ファイルが大きすぎます。20 MB 未満のものを選んでください。",
+    "unreadable": "このファイルは使える画像ではありません。PNG、JPEG、WebP を選んでください。",
+    "tooDetailed": "この画像は細部が多すぎて収まりません。別の画像を試すか、拡大してください。",
+    "report": "画像を報告",
+    "reportReason": "理由",
+    "reportSend": "報告を送る",
+    "reportSent": "ありがとうございます。PekoHub のモデレーターが確認します。",
+    "reasons": {
+      "harassment": "嫌がらせ・ヘイト",
+      "illegal": "違法なコンテンツ",
+      "impersonation": "なりすまし",
+      "spam": "スパム",
+      "other": "その他"
+    }
   }
 }

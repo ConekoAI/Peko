@@ -153,7 +153,6 @@
     "removeNamed": "移除 {{name}}",
     "removeHint": "删除这个 peko 及它所知道的一切。",
     "removeEllipsis": "移除…",
-    "avatarPlaceholder": "一个表情符号或两个字母",
     "avatarSuggestions": "头像建议",
     "descriptionPlaceholder": "这个 peko 做什么",
     "quickStatus": "快速状态",
@@ -218,5 +217,25 @@
     "own": "每段对话还有自己的笔记，只有这段对话能访问。",
     "saved": "已保存",
     "discard": "放弃更改"
+  },
+  "avatar": {
+    "upload": "上传图片",
+    "cropTitle": "裁剪图片",
+    "zoom": "缩放",
+    "use": "使用这张图片",
+    "tooLarge": "文件太大，请选择小于 20 MB 的文件。",
+    "unreadable": "这个文件不是可用的图片，请选择 PNG、JPEG 或 WebP。",
+    "tooDetailed": "这张图片细节太多，放不下。换一张，或放大一些。",
+    "report": "举报图片",
+    "reportReason": "原因",
+    "reportSend": "发送举报",
+    "reportSent": "谢谢，PekoHub 的管理员会查看。",
+    "reasons": {
+      "harassment": "骚扰或仇恨",
+      "illegal": "违法内容",
+      "impersonation": "冒充他人",
+      "spam": "垃圾信息",
+      "other": "其他"
+    }
   }
 }
