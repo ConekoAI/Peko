@@ -103,6 +103,12 @@ All notable changes to Peko.
 - **A draft no longer follows you to another chat in Peko Desktop**, where
   Enter would have sent it to the wrong peko, and a reply you started in
   one chat no longer carries over to the next.
+- **On Windows, Peko Desktop checks spelling in the language it shows, and
+  its right-click menu is in that language.** WebView2 checks only the
+  language it starts in, which was always the Windows display language, so
+  on a Chinese Windows nothing was checked. A new language applies from the
+  next start. WebView2 has no spell checker for Chinese, Japanese or
+  Korean.
 
 ## [0.9.2] - 2026-12-01
 

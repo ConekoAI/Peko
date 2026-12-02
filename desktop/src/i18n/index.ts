@@ -12,6 +12,7 @@
  */
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
+import { invoke } from "@tauri-apps/api/core";
 import { en } from "./locales/en";
 import {
   DEFAULT_LANGUAGE,
@@ -81,14 +82,33 @@ async function show(code: LanguageCode): Promise<void> {
   }
 }
 
+/**
+ * Tell the app the pick, for the web engine's own text and spell check
+ * (Windows; `src-tauri/src/webview_language.rs`). They follow it from the
+ * next start. Without the app (tests, the browser preview) nothing happens.
+ */
+function sendToWebView(choice: LanguageChoice): void {
+  try {
+    void invoke("webview_language_set", { language: choice === "system" ? null : choice }).catch(
+      () => {},
+    );
+  } catch {
+    // Not running in the app.
+  }
+}
+
 /** Show the stored pick, or the system's language. Call once, before the first render. */
 export function initLanguage(): Promise<void> {
-  return show(resolveLanguage(getLanguageChoice()));
+  const choice = getLanguageChoice();
+  // A pick made before the app kept it gets there too.
+  sendToWebView(choice);
+  return show(resolveLanguage(choice));
 }
 
 /** Remember a pick and show it. */
 export function setLanguage(choice: LanguageChoice): Promise<void> {
   storeLanguageChoice(choice);
+  sendToWebView(choice);
   return show(resolveLanguage(choice));
 }
 
