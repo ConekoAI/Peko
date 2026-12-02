@@ -14,6 +14,7 @@ import { isValidPrincipalName } from "../../lib/validatePrincipalName";
 import { randomAvatarPreset } from "../../lib/avatarPresets";
 import { pekoIdentity } from "../../lib/pekoIdentity";
 import AvatarPicker from "./AvatarPicker";
+import BioField from "./BioField";
 import type { CroppedPicture } from "./AvatarCropper";
 import PekoAvatar, { AvatarGlyph } from "./PekoAvatar";
 
@@ -364,13 +365,11 @@ export default function NewPekoForm({
           )}
         </div>
         <label className="block">
-          <span className="field-label mb-1.5 block">{t("common.description")}</span>
-          <textarea
+          <span className="field-label mb-1.5 block">{t("peko.new.bio")}</span>
+          <BioField
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={2}
+            onChange={setDescription}
             placeholder={t("peko.new.descriptionPlaceholder")}
-            className="input"
           />
         </label>
         {enabledModels.length > 1 && (

@@ -349,6 +349,35 @@ pub fn validate_avatar(raw: &str) -> Result<Option<String>, String> {
     Ok(Some(avatar.to_string()))
 }
 
+/// The longest `identity.description`, in characters. Apps show it as
+/// the peko's bio, the same length as a person's on PekoHub.
+pub const DESCRIPTION_MAX_CHARS: usize = 300;
+
+/// A description (the peko's bio) as it is kept: line breaks as `\n`,
+/// trimmed, at most [`DESCRIPTION_MAX_CHARS`]. Lines are allowed; other
+/// control characters are not. `None` when nothing is left, which
+/// clears it.
+pub fn validate_description(raw: &str) -> Result<Option<String>, String> {
+    let text = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let count = text.chars().count();
+    if count > DESCRIPTION_MAX_CHARS {
+        return Err(format!(
+            "a bio is at most {DESCRIPTION_MAX_CHARS} characters; this one is {count}"
+        ));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err("a bio may not contain control characters".into());
+    }
+    Ok(Some(text.to_string()))
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PrincipalIntentConfig {
     // `#[serde(default)]` on every field: the definition surface is
@@ -1032,6 +1061,40 @@ mod tests {
     //   - resolved_authority_migrates_legacy_grants
     //   - resolved_authority_empty_yields_strict_deny
     //   - authority_roundtrip_full
+}
+
+#[cfg(test)]
+mod description_tests {
+    use super::{validate_description, DESCRIPTION_MAX_CHARS};
+
+    #[test]
+    fn a_bio_keeps_its_lines_and_is_trimmed() {
+        assert_eq!(
+            validate_description("  Reads papers.\r\nKeeps notes.\n ")
+                .unwrap()
+                .as_deref(),
+            Some("Reads papers.\nKeeps notes.")
+        );
+    }
+
+    #[test]
+    fn a_blank_bio_clears_it() {
+        assert_eq!(validate_description(" \n ").unwrap(), None);
+    }
+
+    #[test]
+    fn a_bio_is_counted_in_characters() {
+        let at_most = "猫".repeat(DESCRIPTION_MAX_CHARS);
+        assert!(validate_description(&at_most).unwrap().is_some());
+        let err = validate_description(&format!("{at_most}猫")).unwrap_err();
+        assert!(err.contains("at most 300"), "{err}");
+    }
+
+    #[test]
+    fn a_bio_has_no_control_characters_but_lines() {
+        assert!(validate_description("a\u{0007}b").is_err());
+        assert!(validate_description("a\tb").is_ok());
+    }
 }
 
 #[cfg(test)]

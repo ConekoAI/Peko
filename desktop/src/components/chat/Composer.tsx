@@ -1,5 +1,5 @@
-import { useRef, type RefObject } from "react";
-import { Paperclip, Send } from "lucide-react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { Check, ChevronUp, Paperclip, Send } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PendingAttachments } from "./Attachments";
@@ -41,9 +41,9 @@ export default function Composer({
   onChange: (value: string) => void;
   onSend: () => void;
   models: ComposerModel[];
-  /** The model for the next message; `null` is the peko's own. */
+  /** The model the next message goes to, one of `models`. */
   model: string | null;
-  onModelChange: (model: string | null) => void;
+  onModelChange: (model: string) => void;
   /** Paths of the files going with the next message. */
   attachments?: string[];
   /** Pick files to attach; absent where attaching is unavailable. */
@@ -117,19 +117,7 @@ export default function Composer({
           </button>
         )}
         {models.length > 0 && (
-          <select
-            aria-label={t("chat.composer.modelLabel")}
-            value={model ?? ""}
-            onChange={(e) => onModelChange(e.target.value || null)}
-            className="max-w-[14rem] truncate rounded-md border-none bg-transparent px-2 py-1 text-xs text-fg-muted outline-none hover:bg-surface-sunken focus:ring-1 focus:ring-accent"
-          >
-            <option value="">{t("chat.composer.pekosModel")}</option>
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.displayName}
-              </option>
-            ))}
-          </select>
+          <ModelPicker models={models} value={model} onChange={onModelChange} />
         )}
         <span className="ml-auto hidden text-[11px] text-fg-subtle sm:inline">
           {t("chat.composer.hint")}
@@ -145,5 +133,91 @@ export default function Composer({
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * The model for the next message: a small button naming it, opening a
+ * menu of the configured models upward, above the composer, so it stays
+ * inside the window.
+ */
+function ModelPicker({
+  models,
+  value,
+  onChange,
+}: {
+  models: ComposerModel[];
+  value: string | null;
+  onChange: (model: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const current = models.find((m) => m.id === value) ?? models[0];
+
+  useEffect(() => {
+    if (!open) return;
+    function onDown(e: MouseEvent) {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative min-w-0">
+      <button
+        type="button"
+        aria-label={t("chat.composer.modelLabel")}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={t("chat.composer.modelLabel")}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex max-w-[14rem] items-center gap-1 rounded-md px-2 py-1 text-xs text-fg-muted transition-colors hover:bg-surface-sunken hover:text-fg-soft"
+      >
+        <span className="truncate">{current?.displayName}</span>
+        <ChevronUp
+          className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "" : "rotate-180"}`}
+          aria-hidden="true"
+        />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label={t("chat.composer.modelLabel")}
+          className="popover absolute bottom-full left-0 z-20 mb-2 max-h-64 w-max min-w-48 max-w-xs overflow-y-auto"
+        >
+          {models.map((m) => {
+            const selected = m.id === current?.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                onClick={() => {
+                  setOpen(false);
+                  if (!selected) onChange(m.id);
+                }}
+                className={`menu-item py-1.5 text-xs ${selected ? "text-fg" : ""}`}
+              >
+                <span className="min-w-0 flex-1 truncate">{m.displayName}</span>
+                <Check
+                  className={`h-3.5 w-3.5 shrink-0 text-brand-text ${selected ? "" : "invisible"}`}
+                  aria-hidden="true"
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }

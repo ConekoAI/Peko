@@ -23,6 +23,26 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A peko's profile and the model picker, tidied.** The Owner row names
+  you (your PekoHub name, or the one set on this computer) instead of
+  "You"; Edit opens on the peko's current avatar, description, status,
+  PekoHub and model every time, not an empty form after the profile was
+  closed once. Usage, sharing, links, export and removal sit behind one
+  owner's button, and the Code row is a copy button. A peko's avatar and
+  description are its profile picture and bio on screen (`avatar` and
+  `description` stay as they are in `peko.toml`). The message box's
+  model picker lists only configured models, in a menu that opens upward:
+  it starts on the peko's preferred model, or the first one there is when
+  that is unset or gone. A host lists its peko's own model first, so your
+  other computer starts on it too.
+
+- **A peko knows its bio is its description.** Its prompt shows the field
+  as `bio (`[identity] description` in peko.toml)`, and its manual says
+  the two are one field, so "update your bio" edits it. A bio may have
+  several lines and is at most 300 characters, the same as a person's on
+  PekoHub: `principal_create` and `principal_update` refuse a longer one,
+  the app's box stops there, and an empty one now clears it.
+
 - **A friendlier Windows installer, and updates without it.** The setup
   wizard shows the Peko sprout and icon instead of NSIS's stock art, today's
   Windows fonts (Segoe UI, Microsoft YaHei UI and the Japanese, Korean and

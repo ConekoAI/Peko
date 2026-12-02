@@ -6,7 +6,8 @@
     "noModel": "Ein Peko braucht ein Modell zum Denken. Füge zuerst eines unter Einstellungen → Modelle hinzu.",
     "nameTaken": "Du hast bereits einen Peko mit diesem Namen.",
     "nameInvalid": "Verwende Buchstaben, Ziffern, - oder _.",
-    "avatar": "Avatar",
+    "avatar": "Profilbild",
+    "bio": "Bio",
     "useAvatar": "{{emoji}} verwenden",
     "startFrom": "Beginnen mit",
     "startBlank": "Leer",
@@ -130,13 +131,11 @@
         "hint": "Auf PekoHub auffindbar"
       }
     },
-    "ownerLocal": "Du (nur dieser Computer)",
-    "ownerHubNamed": "Du ({{name}} auf PekoHub)",
-    "ownerHub": "Du (auf PekoHub)",
     "notFound": "Peko nicht gefunden",
     "hub": "PekoHub",
     "preferredModel": "Bevorzugtes Modell",
     "owner": "Besitzer",
+    "manage": "Nutzung, Teilen und mehr",
     "shareLink": "Link zum Teilen",
     "copyLink": "Link kopieren",
     "inviteLink": "Einladungslink",
@@ -156,7 +155,7 @@
     "removeNamed": "{{name}} entfernen",
     "removeHint": "Diesen Peko und alles, was er weiß, löschen.",
     "removeEllipsis": "Entfernen…",
-    "avatarSuggestions": "Avatar-Vorschläge",
+    "avatarSuggestions": "Vorgeschlagene Profilbilder",
     "descriptionPlaceholder": "Was dieser Peko tut",
     "quickStatus": "Schnellstatus",
     "noModels": "Keine Modelle eingerichtet. Füge zuerst eines unter Einstellungen → Modelle hinzu.",
@@ -189,6 +188,7 @@
   },
   "code": {
     "label": "Code",
+    "copy": "Code kopieren",
     "ownHint": "Lies ihn jemandem vor, der sicher sein will, dass er {{name}} erreicht.",
     "remoteHint": "Bitte den Besitzer von {{name}}, dir den Code vorzulesen, den er sieht. Stimmt er überein, erreichst du das {{name}}, das er kennt.",
     "unknown": "Dieser Computer kennt es noch nicht und hat daher keinen Code."

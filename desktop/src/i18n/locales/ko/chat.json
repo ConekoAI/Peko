@@ -15,7 +15,6 @@
     "placeholder": "peko에게 메시지 보내기…",
     "attachTitle": "파일 첨부 — 또는 창에 끌어다 놓기",
     "modelLabel": "이 메시지에 사용할 모델",
-    "pekosModel": "Peko의 모델",
     "hint": "↵ 보내기 · ⇧↵ 줄바꿈",
     "sendTitle": "보내기 (Enter)"
   },

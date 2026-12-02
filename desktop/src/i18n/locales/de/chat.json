@@ -15,7 +15,6 @@
     "placeholder": "Schreib deinem Peko…",
     "attachTitle": "Dateien anhängen – oder auf das Fenster ziehen",
     "modelLabel": "Modell für diese Nachricht",
-    "pekosModel": "Modell des Pekos",
     "hint": "↵ zum Senden · ⇧↵ für eine neue Zeile",
     "sendTitle": "Senden (Eingabetaste)"
   },

@@ -6,7 +6,8 @@
     "noModel": "peko には考えるためのモデルが必要です。先に「設定 → モデル」で追加してください。",
     "nameTaken": "この名前の peko はすでにいます。",
     "nameInvalid": "英数字、-、_ を使ってください。",
-    "avatar": "アバター",
+    "avatar": "プロフィール画像",
+    "bio": "自己紹介",
     "useAvatar": "{{emoji}} を使う",
     "startFrom": "何から始めるか",
     "startBlank": "空の状態",
@@ -129,13 +130,11 @@
         "hint": "PekoHub で見つけられる"
       }
     },
-    "ownerLocal": "あなた（このコンピューターのみ）",
-    "ownerHubNamed": "あなた（PekoHub の {{name}}）",
-    "ownerHub": "あなた（PekoHub）",
     "notFound": "peko が見つかりません",
     "hub": "PekoHub",
     "preferredModel": "優先モデル",
     "owner": "所有者",
+    "manage": "使用量・共有など",
     "shareLink": "共有リンク",
     "copyLink": "リンクをコピー",
     "inviteLink": "招待リンク",
@@ -155,7 +154,7 @@
     "removeNamed": "{{name}} を削除",
     "removeHint": "この peko と、peko が知っているすべてを削除します。",
     "removeEllipsis": "削除…",
-    "avatarSuggestions": "アバターの候補",
+    "avatarSuggestions": "プロフィール画像の候補",
     "descriptionPlaceholder": "この peko がすること",
     "quickStatus": "クイックステータス",
     "noModels": "設定済みのモデルがありません。先に「設定 → モデル」で追加してください。",
@@ -188,6 +187,7 @@
   },
   "code": {
     "label": "コード",
+    "copy": "コードをコピー",
     "ownHint": "{{name}} に確実に届いているか確かめたい人に読み上げてください。",
     "remoteHint": "{{name}} の持ち主に、表示されているコードを読み上げてもらってください。一致すれば、相手の知っている {{name}} につながっています。",
     "unknown": "このコンピューターはまだ会ったことがないので、コードはありません。"

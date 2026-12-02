@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useLocalUserAccount,
   usePrincipal,
+  useYou,
   usePrincipalExport,
   usePrincipalRemove,
   usePrincipalUpdate,
@@ -38,8 +39,11 @@ import {
   Link2,
   Copy,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Package,
+  SlidersHorizontal,
 } from "lucide-react";
 import PekoAvatar from "../peko/PekoAvatar";
 import RemotePekoProfile from "./RemotePekoProfile";
@@ -48,8 +52,10 @@ import SharingPanel from "../peko/SharingPanel";
 import UsagePanel from "../peko/UsagePanel";
 import { pekoIdentity } from "../../lib/pekoIdentity";
 import AvatarPicker from "../peko/AvatarPicker";
+import BioField from "../peko/BioField";
 import type { CroppedPicture } from "../peko/AvatarCropper";
 import { usePrincipalAvatarSet } from "../../hooks/usePrincipals";
+import { useAvatarPicture } from "../../hooks/useAvatarPicture";
 import { currentLocale, t as translate } from "../../i18n";
 
 interface PrincipalProfileModalProps {
@@ -59,7 +65,10 @@ interface PrincipalProfileModalProps {
   runtimeId?: string;
   onClose: () => void;
   onRemoved?: () => void;
-  /** A part to scroll to when it opens: `usage` from the chat header's meter. */
+  /**
+   * A part to open on: `usage` from the chat header's meter opens the
+   * owner's view, where usage is.
+   */
   focus?: "usage";
 }
 
@@ -98,16 +107,18 @@ export function effectiveRegistration(p: {
 /**
  * The Owner row. This computer's person is one owner whether the
  * runtime calls them `user:local` or by their linked PekoHub account
- * (runtime ADR-081 D3), so both read "You", with the account when
- * there is one.
+ * (runtime ADR-081 D3), so both read as their name — PekoHub's once
+ * signed in, else the one chosen here (`useYou`) — with their handle
+ * when they have one.
  */
-export function ownerLabel(owner: string, linked: LocalUserAccount | null | undefined): string {
+export function ownerLabel(
+  owner: string,
+  linked: LocalUserAccount | null | undefined,
+  you: { name: string; handle: string | null },
+): string {
   if (!owner) return "—";
   if (!isLocalUser(owner, linked?.id)) return owner;
-  if (!linked) return translate("peko.profile.ownerLocal");
-  return linked.name
-    ? translate("peko.profile.ownerHubNamed", { name: linked.name })
-    : translate("peko.profile.ownerHub");
+  return you.handle ? `${you.name} (@${you.handle})` : you.name;
 }
 
 /**
@@ -165,6 +176,7 @@ function LocalPekoProfile({
   // on the same hub that minted the share URL.
   const isRemote = !!principal && principal.runtimeId !== "local" && !!principal.runtimeId;
   const { data: linkedAccount } = useLocalUserAccount();
+  const you = useYou();
   const statusQuery = usePrincipalStatus(
     principal?.runtimeId ?? "local",
     principalName,
@@ -179,6 +191,8 @@ function LocalPekoProfile({
   const removeMut = usePrincipalRemove();
 
   const [isEditing, setIsEditing] = useState(false);
+  // The owner's view: usage, sharing, links, export, removal.
+  const [managing, setManaging] = useState(focus === "usage");
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   // The remove confirmation opens below the fold of a long profile:
   // bring it into view.
@@ -280,14 +294,19 @@ function LocalPekoProfile({
     const pricing = preferred?.spec?.pricing;
     return !!(pricing?.input_per_million || pricing?.output_per_million);
   }, [models, principal?.preferredModelId]);
-  const selectedModel = useMemo(
-    () => modelItems.find((m) => m.id === modelId),
-    [modelItems, modelId],
+  const preferredModel = useMemo(
+    () => modelItems.find((m) => m.id === principal?.preferredModelId),
+    [modelItems, principal?.preferredModelId],
   );
+  // A picture of its own shows in the picker's upload slot while it is kept.
+  const currentPicture = useAvatarPicture(avatar.startsWith("img:") ? avatar : null, {
+    name: principalName,
+  });
 
   useEffect(() => {
     if (!open) {
       setIsEditing(false);
+      setManaging(false);
       setConfirmingRemove(false);
       setDescription("");
       setAvatar("");
@@ -305,29 +324,52 @@ function LocalPekoProfile({
       removeMut.reset();
       return;
     }
-  }, [open]);
+    setManaging(focus === "usage");
+  }, [open, focus]);
 
+  const loadedName = principal?.name;
   useEffect(() => {
-    if (principal) {
-      setDescription(principal.description ?? "");
-      setAvatar(principal.avatar ?? "");
-      setUpload(null);
-      setStatus(principal.status ?? "");
-      setExposure(effectiveRegistration(principal));
-      setModelId(principal.preferredModelId ?? "");
-      // ADR-056: conventional export destination; editable.
-      setExportPath(`~/.peko/exports/${principal.name}.peko`);
-    }
-  }, [principal]);
+    // ADR-056: conventional export destination; editable.
+    if (loadedName) setExportPath(`~/.peko/exports/${loadedName}.peko`);
+  }, [loadedName]);
+
+  /**
+   * The form starts from the peko as it is now, each time it opens: a
+   * form filled once on load came back empty after the profile closed.
+   */
+  function fillForm() {
+    if (!principal) return;
+    setDescription(principal.description ?? "");
+    setAvatar(principal.avatar ?? "");
+    setUpload(null);
+    const quick = principal.status || liveStatus?.status || "";
+    setStatus((STATUS_OPTIONS as string[]).includes(quick) ? quick : "");
+    setExposure(effectiveRegistration(principal));
+    setModelId(principal.preferredModelId ?? "");
+  }
+
+  function startEditing() {
+    fillForm();
+    setRegisterError(null);
+    updateMut.reset();
+    setIsEditing(true);
+  }
 
   if (!open) return null;
+
+  const isOwner = !!principal && !isRemote && isLocalUser(principal.owner, linkedAccount?.id);
+  const showManage = managing && isOwner;
 
   function handleSave() {
     if (!principal) return;
     setRegisterError(null);
     const payload = {
       name: principalName,
-      description: description.trim() || undefined,
+      // Sent only when changed; "" clears it.
+      description:
+        description.trim() !== (principal.description ?? "").trim()
+          ? description.trim()
+          : undefined,
       // Sent only when changed; "" clears it. A picture goes on its own.
       avatar:
         !upload && avatar.trim() !== (principal.avatar ?? "") ? avatar.trim() : undefined,
@@ -480,7 +522,17 @@ function LocalPekoProfile({
     <div className="modal-backdrop">
       <div className="modal-panel flex max-h-[75vh] w-full max-w-lg flex-col">
         <div className="modal-header shrink-0 justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {showManage && !isEditing && (
+              <button
+                onClick={() => setManaging(false)}
+                className="btn-icon -ml-1.5"
+                title={t("common.back")}
+                aria-label={t("common.back")}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+            )}
             <PekoAvatar
               peko={pekoIdentity(
                 principal
@@ -497,8 +549,8 @@ function LocalPekoProfile({
                 <h2 className="text-lg font-semibold text-fg">
                   {principal.name}
                 </h2>
-                {principal.description && !isEditing && (
-                  <p className="mt-0.5 text-xs text-fg-muted">
+                {principal.description && !isEditing && !showManage && (
+                  <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-xs text-fg-muted">
                     {principal.description}
                   </p>
                 )}
@@ -512,7 +564,7 @@ function LocalPekoProfile({
           <div className="flex items-center gap-1">
             {principal && !isEditing && (
               <button
-                onClick={() => setIsEditing(true)}
+                onClick={startEditing}
                 className="btn-icon -mr-1.5"
                 title={t("common.edit")}
                 aria-label={t("common.edit")}
@@ -530,9 +582,14 @@ function LocalPekoProfile({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
-          {principal && !isEditing && (
+          {principal && !isEditing && !showManage && (
             <>
-              <Row label={t("common.description")} value={principal.description || "—"} />
+              <div className="space-y-1">
+                <span className="block text-sm text-fg-muted">{t("peko.new.bio")}</span>
+                <p className="whitespace-pre-line break-words text-sm text-fg">
+                  {principal.description || "—"}
+                </p>
+              </div>
               {/* PR #9: live status badge, polled via usePrincipalStatus.
                   For local principals we also surface a "Quick status"
                   dropdown inside `isEditing` (PR #3 added the
@@ -555,20 +612,42 @@ function LocalPekoProfile({
               <Row
                 label={t("peko.profile.preferredModel")}
                 value={
-                  selectedModel?.displayName ??
+                  preferredModel?.displayName ??
                   principal.preferredModelId ??
                   "—"
                 }
               />
-              <Row label={t("peko.profile.owner")} value={ownerLabel(principal.owner, linkedAccount)} />
+              <Row
+                label={t("peko.profile.owner")}
+                value={ownerLabel(principal.owner, linkedAccount, you)}
+              />
               {!isRemote && (
                 <IdentityCodeRow
                   of={principal.name}
                   label={t("peko.code.label")}
                   hint={t("peko.code.ownHint", { name: principal.name })}
                   testId="peko-code"
+                  copyOnly
                 />
               )}
+              {isOwner && (
+                <button
+                  onClick={() => setManaging(true)}
+                  className="btn-secondary w-full justify-between"
+                  data-testid="manage-peko"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    {t("peko.profile.manage")}
+                  </span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              )}
+            </>
+          )}
+
+          {principal && !isEditing && showManage && (
+            <>
               {!isRemote && <UsagePanel name={principal.name} priced={modelIsPriced} focused={focus === "usage"} />}
               {!isRemote && <SharingPanel name={principal.name} />}
               {/* Public share link (PR-D). Only meaningful when exposure
@@ -863,7 +942,7 @@ function LocalPekoProfile({
                       setAvatar(value);
                       setUpload(null);
                     }}
-                    uploaded={upload?.dataUrl}
+                    uploaded={upload?.dataUrl ?? currentPicture ?? undefined}
                     onUpload={setUpload}
                   />
                 </div>
@@ -873,15 +952,13 @@ function LocalPekoProfile({
                   htmlFor="principal-description"
                   className="field-label mb-1.5 block"
                 >
-                  {t("common.description")}
+                  {t("peko.new.bio")}
                 </label>
-                <textarea
+                <BioField
                   id="principal-description"
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={setDescription}
                   placeholder={t("peko.profile.descriptionPlaceholder")}
-                  rows={2}
-                  className="input"
                 />
               </div>
 
@@ -967,6 +1044,10 @@ function LocalPekoProfile({
                     className="select"
                   >
                     <option value="">{t("peko.profile.noneOption")}</option>
+                    {/* Its model, even when it isn't on this computer any more. */}
+                    {modelId && !modelItems.some((m) => m.id === modelId) && (
+                      <option value={modelId}>{modelId}</option>
+                    )}
                     {modelItems.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.displayName}
@@ -1020,17 +1101,7 @@ function LocalPekoProfile({
           {isEditing ? (
             <>
               <button
-                onClick={() => {
-                  setIsEditing(false);
-                  if (principal) {
-                    setDescription(principal.description ?? "");
-                    setAvatar(principal.avatar ?? "");
-      setUpload(null);
-                    setStatus(principal.status ?? "");
-                    setExposure(effectiveRegistration(principal));
-                    setModelId(principal.preferredModelId ?? "");
-                  }
-                }}
+                onClick={() => setIsEditing(false)}
                 disabled={updateMut.isPending || pictureMut.isPending || registering}
                 className="btn-secondary"
               >

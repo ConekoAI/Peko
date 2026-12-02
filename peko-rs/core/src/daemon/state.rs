@@ -2699,11 +2699,13 @@ impl AppState {
         principal_did: &str,
         person: &str,
     ) -> Vec<crate::tunnel::PekoModel> {
-        if self.owned_principal(principal_did, person).await.is_none() {
+        let Some(principal) = self.owned_principal(principal_did, person).await else {
             tracing::debug!(%principal_did, "peko models refused: not the peko's owner");
             return Vec::new();
-        }
-        self.resolver
+        };
+        let preferred = principal.config.read().await.preferred_model_id.clone();
+        let models = self
+            .resolver
             .catalog()
             .list_all()
             .await
@@ -2717,7 +2719,8 @@ impl AppState {
                 },
                 id: m.id,
             })
-            .collect()
+            .collect();
+        preferred_first(models, preferred.as_deref())
     }
 
     /// The pekos hosted here that are bound to DM `channel` (ADR-090 D5):
@@ -4004,6 +4007,54 @@ impl crate::tunnel::seal::SealPolicy for DaemonSealPolicy {
 
     fn device_key(&self, device_id: &str) -> Option<String> {
         self.devices.sealing_key(device_id)
+    }
+}
+
+/// The peko's own model leads the list its owner's other computer
+/// offers, so that computer picks it by default without being told
+/// which one it is; the rest keep their order.
+fn preferred_first(
+    mut models: Vec<crate::tunnel::PekoModel>,
+    preferred: Option<&str>,
+) -> Vec<crate::tunnel::PekoModel> {
+    if let Some(at) = preferred.and_then(|id| models.iter().position(|m| m.id == id)) {
+        let own = models.remove(at);
+        models.insert(0, own);
+    }
+    models
+}
+
+#[cfg(test)]
+mod preferred_first_tests {
+    use super::preferred_first;
+    use crate::tunnel::PekoModel;
+
+    fn models(ids: &[&str]) -> Vec<PekoModel> {
+        ids.iter()
+            .map(|id| PekoModel {
+                id: (*id).into(),
+                display_name: (*id).into(),
+            })
+            .collect()
+    }
+
+    fn ids(models: &[PekoModel]) -> Vec<&str> {
+        models.iter().map(|m| m.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_pekos_own_model_comes_first() {
+        let out = preferred_first(models(&["a", "b", "c"]), Some("c"));
+        assert_eq!(ids(&out), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn an_unset_or_missing_model_keeps_the_order() {
+        assert_eq!(ids(&preferred_first(models(&["a", "b"]), None)), ["a", "b"]);
+        assert_eq!(
+            ids(&preferred_first(models(&["a", "b"]), Some("z"))),
+            ["a", "b"]
+        );
     }
 }
 

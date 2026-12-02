@@ -138,7 +138,14 @@ fn render_identity_section(toml_content: &str) -> Option<String> {
     if let Some(description) = config.identity.description.as_deref() {
         let description = description.trim();
         if !description.is_empty() {
-            lines.push(format!("description: {description}"));
+            // People call it the peko's bio (what its profile shows); the
+            // label names both, so "update your bio" finds the field.
+            let mut text = description.lines();
+            lines.push(format!(
+                "bio (`[identity] description` in peko.toml): {}",
+                text.next().unwrap_or_default().trim_end()
+            ));
+            lines.extend(text.map(|line| format!("  {}", line.trim_end())));
         }
     }
     let mut push_list = |label: &str, items: &[String]| {
@@ -204,7 +211,7 @@ preferences = [" terse answers "]
 
         assert!(text.contains("name: Peko Test"), "got: {text}");
         assert!(
-            text.contains("description: A test principal"),
+            text.contains("bio (`[identity] description` in peko.toml): A test principal"),
             "got: {text}"
         );
         assert!(
@@ -216,6 +223,23 @@ preferences = [" terse answers "]
         assert!(
             text.contains("preferences:\n- terse answers"),
             "got: {text}"
+        );
+    }
+
+    #[test]
+    fn a_bio_of_several_lines_stays_in_its_entry() {
+        let toml = r#"
+name = "p"
+
+[identity]
+description = """
+Reads papers.
+Keeps notes."""
+"#;
+        let text = render_identity_section(toml).unwrap();
+        assert_eq!(
+            text,
+            "bio (`[identity] description` in peko.toml): Reads papers.\n  Keeps notes."
         );
     }
 

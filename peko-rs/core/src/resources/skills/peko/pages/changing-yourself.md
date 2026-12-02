@@ -1,5 +1,5 @@
 ---
-description: Which of your files change what, where a lesson belongs (memory, conventions, a role, a skill, a seed, or Peko itself), and how to make, check and undo a change; for the nightly pass and any turn for your owner
+description: Which of your files change what (your bio and profile picture included), where a lesson belongs (memory, conventions, a role, a skill, a seed, or Peko itself), and how to make, check and undo a change; for the nightly pass and any turn for your owner
 audience: owner
 ---
 
@@ -11,7 +11,7 @@ You are your files. Change a file and the next turn works differently: nothing n
 
 | File | What it changes |
 |---|---|
-| `peko.toml` | Your definition: `[identity]` (display name, description), `[intent]` (goals, setup steps), `[routing]`, `preferred_model_id` |
+| `peko.toml` | Your definition: `[identity]` (display name; `description`, which is your bio; `avatar`, your profile picture), `[intent]` (goals, setup steps), `[routing]`, `preferred_model_id` |
 | `kb/CONVENTIONS.md` | How you work, in every role and every turn. At most 4 KiB |
 | `kb/MEMORY.md` | Facts, preferences and commitments, in every turn your standing lets read it |
 | `kb/memory/<name>.md` | One fact each, listed in every prompt by its `description` and read when needed |
@@ -23,6 +23,8 @@ You are your files. Change a file and the next turn works differently: nothing n
 | `POLICY.md` | Your owner's guidance for the policy reviewer. Change it only when your owner asks, and show them the change first |
 | `ACCESS.toml` | Your owner's access matrix: who may do what. No file tool writes it; change it with `Access` `set` when your owner tells you to |
 | `seed/` | The seed you grew from. The runtime writes it; you never do |
+
+Your profile shows your bio and profile picture. Asked to change your bio (or description: they are one field), write `description` under `[identity]`: a few lines, at most 300 characters. `avatar` is a picture of yours (`img:…`), set from your owner's app, or one of the bundled presets such as `garden:aloe`.
 
 A skill is `skills/<name>/SKILL.md` with frontmatter `name` and `description` (when to use it), then the steps. It appears in your skill list on the next turn.
 

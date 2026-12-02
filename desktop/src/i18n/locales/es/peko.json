@@ -6,7 +6,8 @@
     "noModel": "Un peko necesita un modelo con el que pensar. Añade primero uno en Ajustes → Modelos.",
     "nameTaken": "Ya tienes un peko con este nombre.",
     "nameInvalid": "Usa letras, números, - o _.",
-    "avatar": "Avatar",
+    "avatar": "Foto de perfil",
+    "bio": "Biografía",
     "useAvatar": "Usar {{emoji}}",
     "startFrom": "Empezar con",
     "startBlank": "En blanco",
@@ -131,13 +132,11 @@
         "hint": "Se puede encontrar en PekoHub"
       }
     },
-    "ownerLocal": "Tú (solo este ordenador)",
-    "ownerHubNamed": "Tú ({{name}} en PekoHub)",
-    "ownerHub": "Tú (en PekoHub)",
     "notFound": "Peko no encontrado",
     "hub": "PekoHub",
     "preferredModel": "Modelo preferido",
     "owner": "Propietario",
+    "manage": "Uso, compartir y más",
     "shareLink": "Enlace para compartir",
     "copyLink": "Copiar enlace",
     "inviteLink": "Enlace de invitación",
@@ -157,7 +156,7 @@
     "removeNamed": "Eliminar a {{name}}",
     "removeHint": "Eliminar este peko y todo lo que sabe.",
     "removeEllipsis": "Eliminar…",
-    "avatarSuggestions": "Sugerencias de avatar",
+    "avatarSuggestions": "Fotos de perfil sugeridas",
     "descriptionPlaceholder": "Qué hace este peko",
     "quickStatus": "Estado rápido",
     "noModels": "No hay modelos configurados. Añade primero uno en Ajustes → Modelos.",
@@ -190,6 +189,7 @@
   },
   "code": {
     "label": "Código",
+    "copy": "Copiar código",
     "ownHint": "Léeselo a quien quiera asegurarse de que llega a {{name}}.",
     "remoteHint": "Pide al dueño de {{name}} que te lea el código que ve. Si coincide, llegas al {{name}} que conoce.",
     "unknown": "Este ordenador aún no lo conoce, así que no tiene código."
