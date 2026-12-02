@@ -972,7 +972,10 @@ mod tests {
         assert_eq!(wire["balance"]["remaining"], 20.75);
         assert_eq!(wire["limits"]["requestsRemaining"], 499);
         assert_eq!(wire["limits"]["seenAt"], "2026-11-29T00:00:00+00:00");
-        assert_eq!(wire["limits"]["requestsResetAt"], "2026-11-29T00:01:00+00:00");
+        assert_eq!(
+            wire["limits"]["requestsResetAt"],
+            "2026-11-29T00:01:00+00:00"
+        );
         assert!(wire["limits"].get("tokensResetAt").is_none());
         let empty: ModelLeft = serde_json::from_value(serde_json::json!({
             "type": "model_balance_result", "request_id": 1, "id": "m"
