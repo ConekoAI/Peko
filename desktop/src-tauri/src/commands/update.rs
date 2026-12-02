@@ -11,6 +11,10 @@
 //! 0.7.3 reads Peko's feed first and that repository's second, and so
 //! moves over with the first Peko release that carries the app.
 //!
+//! On Windows the installer runs quietly (`plugins.updater.windows.
+//! installMode`): no installer window, the app closes and opens again on
+//! the new version. The install is per-user, so it needs no admin prompt.
+//!
 //! The engine is stopped first because the update replaces its binary,
 //! which Windows won't do while it runs. An engine this app only watches
 //! (one started from the command line) is left running.

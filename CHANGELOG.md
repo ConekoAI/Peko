@@ -4,6 +4,24 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Peko Desktop's icon is as big as other apps' on Windows and Linux.**
+  The icon kept macOS's margin, so in the Start menu and taskbar it drew
+  about a fifth smaller than the icons beside it. The `.ico` and PNG sizes
+  now fill their square; the macOS `.icns` keeps its margin.
+
+### Changed
+
+- **A friendlier Windows installer, and updates without it.** The setup
+  wizard shows the Peko sprout and icon instead of NSIS's stock art, today's
+  Windows fonts (Segoe UI, Microsoft YaHei UI and the Japanese, Korean and
+  Traditional Chinese UI fonts, in place of SimSun), "© 2026 ConekoAI"
+  instead of "Nullsoft Install System", and the Windows display language
+  among the app's 11. An update from inside the app installs without
+  showing the installer: the app closes and opens again on the new version.
+  This takes effect from the update after the one that carries it.
+
 ## [0.9.3] - 2026-12-02
 
 ### Added
