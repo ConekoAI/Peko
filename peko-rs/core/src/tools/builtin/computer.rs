@@ -83,8 +83,8 @@ Work by a window's controls first; it leaves the screen to your owner:
 - `windows` (optional `app`, a name or process id): windows front to back, each with its `window` id, app, process id (`pid`), title and bounds. `screens`: the displays.
 - `read` with `window`: the window as text. Each control is a line `[n] kind "label"` (button, field, checkbox, list, row, tab…) with its value and state; `n` is its number for `click`, `type` and `scroll` by `ref`. A control keeps its number while it stays in the window. A long window continues with `offset`; to find one control in a large window, add `query`: only the lines containing it (ignoring case), each under its heading, keep their numbers. Costs text, not pictures, and needs nothing in front.
 - `wait` instead of sleeping when the app changes on its own (a save finishing, a dialog opening, a button turning on): with `window` and `text`, until a line contains it; with `window` and `enabled`, until a control containing it is there and not disabled; with `title` (optional `app`), until a window with that title opens. It returns as soon as that holds, with the matching lines (their numbers usable at once) or the window, or `status: timeout` after `timeout_ms` (default {wait_default} s, at most {wait_max} s). It only reads; it never acts.
-- `click` with `window` and `ref`; `type` with `window`, `ref` and `text` (replaces what the field holds; for a list, chooses the option of that name; `submit: true` confirms the field after, where it can); `scroll` with `window` and `ref` brings the control into view. These never bring the window forward, move the pointer or take the keyboard, and your owner can keep working meanwhile. Each returns the window's controls afterwards (no need to read again), and says `effect`: `confirmed` (read back, it took effect), `sent` (not checked; a password, a web page's field) or `unchanged` (nothing changed: look before you try again).
-- `steps` with `window` and `steps`: several of those actions on that window's controls in one call, in order, each an object with the same fields (`{{"action": "click", "ref": 7}}`, `{{"action": "type", "ref": 3, "text": "…"}}`), up to {MAX_STEPS}. Use it when you already know the next actions from one `read` (filling a form, pressing a row of buttons): it is one step instead of many. It stops at the first that is refused and says which; the window comes back once, after the last.
+- `click` with `window` and `ref`; `type` with `window`, `ref` and `text` (replaces what the field holds; for a list, chooses the option of that name; `submit: true` confirms the field after, where it can); `scroll` with `window` and `ref` brings the control into view. These never bring the window forward, move the pointer or take the keyboard, and your owner can keep working meanwhile. Each returns the window afterwards, so there is no need to read again: as `changed`, only what changed since you last saw it (`~` a control that changed, `+` a new line, `-` one that went away, under their headings; unlisted lines are as they were, numbers too), or as `text`, the whole window, when you had not seen it, the read was cut short, or most of it changed. Each also says `effect`: `confirmed` (read back, it took effect), `sent` (not checked; a password, a web page's field) or `unchanged` (nothing changed: look before you try again).
+- `steps` with `window` and `steps`: several of those actions on that window's controls in one call, in order, each an object with the same fields (`{{"action": "click", "ref": 7}}`, `{{"action": "type", "ref": 3, "text": "…"}}`), up to {MAX_STEPS}. Use it when you already know the next actions from one `read` (filling a form, pressing a row of buttons): it is one step instead of many. It stops at the first that is refused and says which; what changed comes back once, after the last, measured from before the first.
 - When a control is refused with `needs_screen` (it offers no way in without the screen), or the window has no controls (a canvas, a game), use the screen instead.
 
 The screen, when controls are not enough. It takes the screen from your owner: a touch of their mouse or keyboard pauses you.
@@ -746,8 +746,8 @@ fn run(
             Outcome::Done(acted) => {
                 let mut result = acted_result(&acted);
                 if let Some(reading) = &acted.reading {
-                    let page = read_result(reading, 0, DEFAULT_MAX_CHARS, None);
-                    for key in ["text", "more", "complete", "empty", "note"] {
+                    let page = after_page(reading);
+                    for key in ["text", "changed", "more", "complete", "empty", "note"] {
                         if let Some(v) = page.get(key) {
                             result[key] = v.clone();
                         }
@@ -917,14 +917,44 @@ fn batch_result(batch: &Batch, asked: usize) -> Value {
         result["stopped"] = json!(peko_tools_core::neutralize_runtime_tags(stopped));
     }
     if let Some(reading) = &batch.reading {
-        let page = read_result(reading, 0, DEFAULT_MAX_CHARS, None);
-        for key in ["window", "text", "more", "complete", "empty", "note"] {
+        let page = after_page(reading);
+        for key in [
+            "window", "text", "changed", "more", "complete", "empty", "note",
+        ] {
             if let Some(v) = page.get(key) {
                 result[key] = v.clone();
             }
         }
     }
     result
+}
+
+/// What a `changed` result says the marks mean.
+const CHANGED_NOTE: &str = "Only what changed since you last saw this window (`~` changed, `+` \
+                            new, `-` gone); other lines are as they were, numbers too. `read` \
+                            for the whole window.";
+
+/// The window after an action (ADR-137): only what changed since the run
+/// last saw it, when the desk says that is enough and it is shorter than
+/// the whole window; else the whole window.
+fn after_page(reading: &Reading) -> Value {
+    let whole = || read_result(reading, 0, DEFAULT_MAX_CHARS, None);
+    let Some(changed) = &reading.changed else {
+        return whole();
+    };
+    let changed = if changed.is_empty() {
+        "(nothing in the window changed)".to_string()
+    } else {
+        peko_tools_core::neutralize_runtime_tags(changed)
+    };
+    if changed.chars().count() + CHANGED_NOTE.chars().count() >= reading.text.chars().count() {
+        return whole();
+    }
+    json!({
+        "window": window_json(&reading.window),
+        "changed": changed,
+        "note": CHANGED_NOTE,
+    })
 }
 
 /// `wait`: read the window (or list the windows) until `until` holds.
@@ -1212,6 +1242,74 @@ mod tests {
             assert!(waited["waited_ms"].as_u64().unwrap() >= 900, "{waited}");
             assert!(waited["text"].as_str().unwrap().contains("42"), "{waited}");
         });
+    }
+
+    /// Live on this Mac's screen, with `PEKO_TEST_COMPUTER=1` (ADR-137):
+    /// each press of 7 × 6 = returns only what changed, and how much
+    /// smaller that is than the whole window it used to return.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn changes_only_on_calculator() {
+        if std::env::var("PEKO_TEST_COMPUTER").is_err() {
+            return;
+        }
+        let desk = crate::computer::ComputerDesk::with_platform(crate::computer::native_platform());
+        let me = Caller {
+            principal_id: "p1".into(),
+            peko: "mochi".into(),
+            session_id: None,
+            run_id: "live-changes".into(),
+        };
+        let shots = tempfile::tempdir().unwrap();
+        let go = |r: Request| run(&desk, &me, r, shots.path()).unwrap();
+        std::process::Command::new("/usr/bin/open")
+            .args(["-g", "-a", "Calculator"])
+            .status()
+            .unwrap();
+        let found = go(Request::Wait {
+            window: None,
+            app: Some("Calculator".into()),
+            until: WaitFor::Title("Calculator".into()),
+            timeout_ms: 10_000,
+        });
+        let window = found["window"]["window"].as_u64().unwrap();
+        let full = go(Request::Read {
+            window,
+            offset: 0,
+            max_chars: DEFAULT_MAX_CHARS,
+            query: None,
+        });
+        let full = full["text"].as_str().unwrap().to_string();
+        let number = |label: &str| -> u64 {
+            let quoted = format!("\"{}\"", label.to_lowercase());
+            let line = full
+                .lines()
+                .find(|l| l.to_lowercase().contains(&quoted))
+                .unwrap_or_else(|| panic!("no {label:?} in:\n{full}"));
+            line[1..line.find(']').unwrap()].parse().unwrap()
+        };
+        let mut said = 0;
+        for label in ["All Clear", "7", "Multiply", "6", "Equals"] {
+            let result = go(Request::Control(ControlInput {
+                window,
+                reference: number(label),
+                verb: ControlVerb::Click,
+            }));
+            let changed = result["changed"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{label}: no `changed` in {result}"));
+            eprintln!("{label}: {changed:?}");
+            said += changed.chars().count();
+        }
+        let whole = full.chars().count() * 5;
+        eprintln!(
+            "5 presses: {said} characters of changes, against {whole} for the whole window each time ({}%)",
+            said * 100 / whole
+        );
+        assert!(
+            said * 4 < whole,
+            "changes should be far smaller than the window"
+        );
     }
 
     #[test]

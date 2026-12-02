@@ -873,6 +873,56 @@ fn a_window_is_read_and_its_controls_used_without_the_screen() {
     assert_eq!(fake.front().unwrap().window, Some(1));
 }
 
+/// ADR-137: an action's result says only what changed since the run last
+/// saw the window; a batch's, since before its first step.
+#[test]
+fn an_action_returns_only_what_changed_since_the_run_last_saw_the_window() {
+    let (fake, desk) = desk();
+    form(&fake);
+    let me = caller("r1");
+    let r = read(&desk, &me, 2);
+    assert_eq!(r.changed, None, "a read is always the whole window");
+    let name = number(&r.text, "Name");
+    let a = done(control(&desk, &me, 2, name, typing("Ada")));
+    let reading = a.reading.unwrap();
+    let changed = reading.changed.expect("a small change is said alone");
+    assert_eq!(changed, format!("~ [{name}] field \"Name\" = \"Ada\""));
+    assert!(
+        reading.text.contains("\"Paid\""),
+        "the whole window is still kept"
+    );
+
+    // The same action again changes nothing.
+    let a = done(control(&desk, &me, 2, name, typing("Ada")));
+    assert_eq!(a.reading.unwrap().changed.as_deref(), Some(""));
+
+    // A batch says what changed since before its first step: both steps.
+    let save = number(&r.text, "Save");
+    let paid = number(&r.text, "Paid");
+    let batch = match desk
+        .act_controls(
+            &me,
+            2,
+            &[(paid, ControlVerb::Click), (save, ControlVerb::Click)],
+        )
+        .unwrap()
+    {
+        Outcome::Done(b) => b,
+        Outcome::Refused(r) => panic!("{r:?}"),
+    };
+    let changed = batch.reading.unwrap().changed.unwrap();
+    assert!(
+        changed.contains(&format!("~ [{paid}] checkbox \"Paid\" (checked)")),
+        "{changed}"
+    );
+    assert!(changed.contains("+ Saved"), "{changed}");
+
+    // Another run has seen nothing yet: its first look is the whole window.
+    let other = caller("r2");
+    let r2 = read(&desk, &other, 2);
+    assert_eq!(r2.changed, None);
+}
+
 #[test]
 fn the_owners_input_pauses_the_screen_but_not_the_controls() {
     let (fake, desk) = desk();
