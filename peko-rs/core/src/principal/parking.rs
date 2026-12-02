@@ -55,6 +55,10 @@ pub struct ParkedRun {
     pub parked_at: Option<DateTime<Utc>>,
     /// The last error, for status surfaces.
     pub message: String,
+    /// When the provider said its quota comes back (`provider_quota`
+    /// only): the run waits for it, and a message cannot bring it forward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<DateTime<Utc>>,
 }
 
 impl ParkedRun {
@@ -169,6 +173,9 @@ impl Parking {
                 .unwrap_or(0);
             let attempts = prior.as_ref().map_or(0, |p| p.attempts).max(lane_attempts) + 1;
             let next = next_attempt(&disrupted, attempts, now);
+            let resets_at = (disrupted.kind == PROVIDER_QUOTA)
+                .then_some(disrupted.resets_at)
+                .flatten();
             let run = ParkedRun {
                 session_id: session_id.to_string(),
                 conversation: conversation
@@ -181,6 +188,7 @@ impl Parking {
                 brought_forward_at: prior.and_then(|p| p.brought_forward_at),
                 parked_at: Some(now),
                 message: disrupted.message.clone(),
+                resets_at,
             };
             if disrupted.kind != PEKO_LIMIT {
                 for other in runs.values_mut() {
@@ -190,6 +198,7 @@ impl Parking {
                     {
                         other.attempts = attempts;
                         other.next_attempt_at = next;
+                        other.resets_at = resets_at;
                     }
                 }
             }
@@ -288,7 +297,11 @@ impl Parking {
             let Some(run) = runs.get_mut(session_id) else {
                 return (true, false);
             };
-            if run.kind == PEKO_LIMIT {
+            // A limit with a known end does not move for a message: the
+            // peko's own, or a provider quota that said when it comes back.
+            if run.kind == PEKO_LIMIT
+                || (run.kind == PROVIDER_QUOTA && run.resets_at.is_some_and(|at| at > now))
+            {
                 return (false, false);
             }
             // Counted from the last attempt, whether a message brought it
@@ -328,10 +341,14 @@ impl Parking {
 /// transport UX, never a conversation row (ADR-089 D5).
 #[must_use]
 pub fn waiting_notice(peko: &str, run: &ParkedRun) -> String {
-    let why = match run.kind.as_str() {
-        PEKO_LIMIT => "its spending limit is reached",
-        PROVIDER_QUOTA => "its model's quota is used up",
-        _ => "its model can't be reached",
+    let why = match (run.kind.as_str(), run.resets_at) {
+        (PEKO_LIMIT, _) => "its spending limit is reached".to_string(),
+        (PROVIDER_QUOTA, Some(at)) => format!(
+            "its model's quota is used up until {}, as its provider says",
+            at.format("%Y-%m-%d %H:%M UTC")
+        ),
+        (PROVIDER_QUOTA, None) => "its model's quota is used up".to_string(),
+        _ => "its model can't be reached".to_string(),
     };
     format!(
         "{peko} is waiting: {why}. Your message is saved and will be answered when it \
@@ -383,6 +400,42 @@ mod tests {
         parking.lane_recovered("mimo", now);
         assert!(secs(now, parking.get("b").unwrap().next_attempt_at) <= 0);
         assert!(secs(now, parking.get("c").unwrap().next_attempt_at) <= 3);
+    }
+
+    #[test]
+    fn a_provider_quota_with_a_stated_reset_waits_for_it() {
+        use crate::common::disruption::{PROVIDER_QUOTA, RESET_GRACE};
+        let parking = Parking::in_memory();
+        let now = Utc::now();
+        let resets = now + chrono::Duration::hours(3);
+        let quota = Disrupted {
+            kind: PROVIDER_QUOTA,
+            message: "HTTP error 429: usage_limit_reached".into(),
+            resets_at: Some(resets),
+        };
+        let a = parking.park("a", Some("chan_a".into()), "plan", quota.clone(), now);
+        let grace = chrono::Duration::from_std(RESET_GRACE).unwrap();
+        assert_eq!(
+            (a.resets_at, a.next_attempt_at),
+            (Some(resets), resets + grace)
+        );
+        // A second session on the lane waits for the same reset.
+        let b = parking.join("b", None, &parking.get("a").unwrap());
+        assert_eq!(
+            (b.resets_at, b.next_attempt_at),
+            (Some(resets), resets + grace)
+        );
+        // A message does not bring a stated reset forward.
+        assert!(!parking.bring_forward("a", now + chrono::Duration::minutes(5)));
+        let notice = waiting_notice("mochi", &parking.get("a").unwrap());
+        assert!(notice.contains("used up until"), "{notice}");
+        assert!(notice.contains(&resets.format("%Y-%m-%d %H:%M UTC").to_string()));
+        // Other lanes are not held up, and a run that gets through on the
+        // lane (the quota came back early) continues the rest at once.
+        assert!(parking.waiting_on("other", now).is_none());
+        parking.unpark("a");
+        parking.lane_recovered("plan", now);
+        assert!(parking.get("b").unwrap().next_attempt_at <= now);
     }
 
     #[test]

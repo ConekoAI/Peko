@@ -39,6 +39,7 @@ pub mod cache_retention;
 pub mod context_window_error;
 pub mod credentials;
 pub mod prompt_cache;
+pub mod quota_reset;
 pub mod rate_limit;
 pub mod retry_after;
 pub mod retry_config;
@@ -60,6 +61,7 @@ pub use credentials::{
     TokenSource,
 };
 pub use prompt_cache::clamp_openai_prompt_cache_key;
+pub use quota_reset::quota_reset;
 pub use rate_limit::{
     format_snapshot, header_value, parse_snapshot_metadata, AnthropicRateLimitParser, HeaderEntry,
     OpenAiRateLimitParser, RateLimitKind, RateLimitParser, RateLimitSnapshot,
