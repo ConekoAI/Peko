@@ -364,7 +364,7 @@ export default function NewPekoForm({
           )}
         </div>
         <label className="block">
-          <span className="field-label mb-1.5 block">{t("common.description")}</span>
+          <span className="field-label mb-1.5 block">{t("peko.new.bio")}</span>
           <textarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}

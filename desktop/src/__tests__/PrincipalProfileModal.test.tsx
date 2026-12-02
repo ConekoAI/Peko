@@ -337,7 +337,7 @@ describe("PrincipalProfileModal", () => {
     );
     for (let round = 0; round < 2; round++) {
       fireEvent.click(screen.getByTitle("Edit"));
-      expect(screen.getByLabelText("Description")).toHaveValue("personal assistant");
+      expect(screen.getByLabelText("Bio")).toHaveValue("personal assistant");
       expect(screen.getByLabelText("Quick status")).toHaveValue("online");
       expect(screen.getByLabelText("PekoHub")).toHaveValue("private");
       expect(screen.getByRole("button", { name: "Use Hedgehog" })).toHaveAttribute(

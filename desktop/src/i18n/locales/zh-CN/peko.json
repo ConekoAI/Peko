@@ -7,6 +7,7 @@
     "nameTaken": "你已经有一个同名的 peko。",
     "nameInvalid": "请使用字母、数字、- 或 _。",
     "avatar": "头像",
+    "bio": "简介",
     "useAvatar": "使用 {{emoji}}",
     "startFrom": "从这里开始",
     "startBlank": "空白",

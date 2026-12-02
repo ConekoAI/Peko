@@ -579,7 +579,7 @@ function LocalPekoProfile({
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
           {principal && !isEditing && !showManage && (
             <>
-              <Row label={t("common.description")} value={principal.description || "—"} />
+              <Row label={t("peko.new.bio")} value={principal.description || "—"} />
               {/* PR #9: live status badge, polled via usePrincipalStatus.
                   For local principals we also surface a "Quick status"
                   dropdown inside `isEditing` (PR #3 added the
@@ -942,7 +942,7 @@ function LocalPekoProfile({
                   htmlFor="principal-description"
                   className="field-label mb-1.5 block"
                 >
-                  {t("common.description")}
+                  {t("peko.new.bio")}
                 </label>
                 <textarea
                   id="principal-description"

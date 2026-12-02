@@ -18,7 +18,9 @@ All notable changes to Peko.
   "You"; Edit opens on the peko's current avatar, description, status,
   PekoHub and model every time, not an empty form after the profile was
   closed once. Usage, sharing, links, export and removal sit behind one
-  owner's button, and the Code row is a copy button. The message box's
+  owner's button, and the Code row is a copy button. A peko's avatar and
+  description are its profile picture and bio on screen (`avatar` and
+  `description` stay as they are in `peko.toml`). The message box's
   model picker lists only configured models, in a menu that opens upward:
   it starts on the peko's preferred model, or the first one there is when
   that is unset or gone. A host lists its peko's own model first, so your
