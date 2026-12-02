@@ -35,7 +35,7 @@ All notable changes to Peko.
   says how long until it comes.
 
 - **A `Computer` action on a control returns only what changed in the
-  window** (ADR-137), instead of the whole window again. The runtime keeps
+  window** (ADR-138), instead of the whole window again. The runtime keeps
   what each run last saw of each window; after `click`, `type`, `scroll` by
   `ref` or `steps`, the result's `changed` lists the controls whose line
   changed (`~`), new lines (`+`) and lines that went away (`-`), under their
