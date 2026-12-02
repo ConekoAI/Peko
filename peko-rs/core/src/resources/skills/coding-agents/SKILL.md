@@ -18,7 +18,7 @@ Google's older `gemini` CLI no longer serves free or consumer Google plans; it s
 
 ## 1. Check the agent is there
 
-- `command -v <command>`. Not found: say so and stop. Installing it is the owner's choice.
+- `command -v <command>`. Not found: say so and stop. Installing it is the owner's choice. If the owner wanted the change rather than that agent, offer to make it yourself with your own file tools and `Bash`, and do so if they agree.
 - Run the sign-in check from the table. Not signed in: ask the owner to sign in themselves. Never ask for, copy, or move their credentials, tokens, or API keys.
 - Several installed and the owner named none: use the one they used last (`kb/` may say), else ask.
 
@@ -41,7 +41,7 @@ Start it with `Async` spawn (or `Bash` with `run_in_background`), from the workt
   Continue later with `--resume <session_id>` (from the first JSON event).
 - Codex:
   `codex exec --json --sandbox workspace-write "<brief>"`
-  It edits and runs commands inside the worktree only. Continue later with `codex exec resume --last "<follow-up>"`.
+  It edits and runs commands inside the worktree only. Continue later with `codex exec --json resume <thread_id> "<follow-up>"` (`thread_id` from the first JSON event, `thread.started`); it keeps the first run's folder and sandbox.
 - Cursor:
   `agent -p "<brief>" --output-format stream-json --sandbox enabled`
   It edits inside the worktree; commands run only in its sandbox or if the owner's Cursor settings allow them. Continue later with `--resume <session_id>` (from the first JSON event).
@@ -50,10 +50,22 @@ Start it with `Async` spawn (or `Bash` with `run_in_background`), from the workt
   Anything not allowed is refused. Continue later with `--resume=<session id>` (printed when it ends).
 - Antigravity:
   `agy -p "<brief>" --output-format stream-json --mode accept-edits`
-  Commands the owner's Antigravity settings do not allow are refused. Continue later with `--conversation <conversation_id>` (from the JSON). The older `gemini` CLI: `gemini -p "<brief>" --output-format stream-json --approval-mode auto_edit`, continue with `-r latest`.
+  Commands the owner's Antigravity settings do not allow are refused. Continue later with `--conversation <conversation_id>` (from the JSON). The older `gemini` CLI: `gemini -p "<brief>" --output-format stream-json --approval-mode auto_edit`, continue with `--resume <session_id>` (from the first JSON event).
 - OpenCode allows every edit and command by default, so give it rules for this run:
   `OPENCODE_CONFIG_CONTENT='{"permissions":[{"action":"shell","resource":"*","effect":"deny"},{"action":"shell","resource":"<test command> *","effect":"allow"},{"action":"shell","resource":"git status*","effect":"allow"},{"action":"shell","resource":"git diff*","effect":"allow"}]}' opencode run --standalone --format json "<brief>"`
   The last matching rule wins. Continue later with `--session <session id>`.
+
+Always continue a run by its own session id. Never use `--last`, `latest`, `--continue`, or a bare `--resume`: they take the newest session on this computer, which may be one the owner started themselves.
+
+When it starts, note the agent, its session id, the worktree, the branch, and the commit it started from (`git -C <worktree> rev-parse HEAD`), in the plan step for this task if there is one, else in what you tell the owner, so a later turn can find them.
+
+If the owner asks you to continue, or to have another agent take over:
+- Resume that agent's own session in the same worktree; do not start a new one.
+- Send only what is new to it: the follow-up, and what changed since its last turn (`git -C <worktree> diff --stat <commit>`, plus what another agent did and why). It still has the files it read; the whole brief again makes it read them again.
+- An agent with no session on this task yet gets a full brief, plus that diff.
+- Note the new commit for the next time.
+
+One agent at a time in a worktree. Before another run there, by the same agent or a different one, check `Async` list for a task still running in that folder and stop it with `Async` stop; one that timed out or that you gave up on may still be writing. To try again from scratch, give the new attempt its own worktree and branch.
 
 If the owner names a model for the agent, pass it: `--model <name>` (e.g. `--model haiku` for Claude Code), `-m <name>` for Codex, `--model=<name>` for Copilot, `--model <provider>/<model>` for OpenCode. `agent models` and `agy models` list theirs. If a flag is refused, read the agent's `--help` and adjust; the CLIs change. The same holds for a coding agent not listed here: find its non-interactive mode in `--help` and run it the same way. Never use a flag that approves everything (`--dangerously-skip-permissions`, `bypassPermissions`, `--dangerously-bypass-approvals-and-sandbox`, `--force`, `--yolo`, `--allow-all`, `--auto`, `--approval-mode yolo`) unless the owner asked for exactly that on this run.
 

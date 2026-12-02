@@ -10,6 +10,16 @@ All notable changes to Peko.
   The icon kept macOS's margin, so in the Start menu and taskbar it drew
   about a fifth smaller than the icons beside it. The `.ico` and PNG sizes
   now fill their square; the macOS `.icns` keeps its margin.
+- **A peko continues a coding agent's own session, never the newest one
+  on the computer.** The bundled `coding-agents` skill resumed Codex with
+  `--last` (and the old `gemini` CLI with `latest`), which could pick up a
+  session the owner started themselves; every agent is now resumed by the
+  id from its first JSON event. The peko notes each run's agent, session,
+  worktree and starting commit, and a follow-up or a hand-over to another
+  agent sends only what changed since (`git diff`) instead of the whole
+  brief again. It stops a run still writing in a worktree before starting
+  another there, and gives a fresh attempt its own worktree. When the agent
+  isn't installed, the peko offers to make the change itself.
 
 ### Changed
 
