@@ -835,6 +835,106 @@
           "type": "object"
         },
         {
+          "description": "ADR-137 D3: make `image` (standard base64 of a PNG, JPEG or WebP\nthe owner picked, at most what one packet carries) the peko's own\npicture: cropped square, 256×256, encoded again, kept in its\nfolder and named in `identity.avatar` as `img:<hash>`. Needs\n`ManageSettings`, like `principal_update`; answers\n`principal_updated`.",
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "principal_avatar_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "name",
+            "image"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-137 D7: make a picture from `image` as `principal_avatar_set`\ndoes, without keeping it: the app uploads it to PekoHub as the\nperson's own picture. Answers `avatar_picture`.",
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "avatar_prepare",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "image"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-137 D4: the picture named `hash` (an `img:<hash>` avatar), for\nthe app to draw. `name` is a peko on this computer; for a peko\nelsewhere, `principal_did` is its signing DID and `runtime_id` the\ncomputer hosting it when known, else `hub_id` finds it. `public`\nlets PekoHub's copy stand in when its computer can't be reached.\nAnswers `avatar_picture`, or an error starting `[unavailable]`.",
+          "properties": {
+            "hash": {
+              "type": "string"
+            },
+            "hub_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "principal_did": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "public": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "runtime_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "avatar_get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "hash"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "request_id": {
               "format": "uint64",
@@ -7586,6 +7686,109 @@
           "x-stability": "stable"
         },
         {
+          "description": "ADR-137 D3: make `image` (standard base64 of a PNG, JPEG or WebP\nthe owner picked, at most what one packet carries) the peko's own\npicture: cropped square, 256×256, encoded again, kept in its\nfolder and named in `identity.avatar` as `img:<hash>`. Needs\n`ManageSettings`, like `principal_update`; answers\n`principal_updated`.",
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "principal_avatar_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "name",
+            "image"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-137 D7: make a picture from `image` as `principal_avatar_set`\ndoes, without keeping it: the app uploads it to PekoHub as the\nperson's own picture. Answers `avatar_picture`.",
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "avatar_prepare",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "image"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-137 D4: the picture named `hash` (an `img:<hash>` avatar), for\nthe app to draw. `name` is a peko on this computer; for a peko\nelsewhere, `principal_did` is its signing DID and `runtime_id` the\ncomputer hosting it when known, else `hub_id` finds it. `public`\nlets PekoHub's copy stand in when its computer can't be reached.\nAnswers `avatar_picture`, or an error starting `[unavailable]`.",
+          "properties": {
+            "hash": {
+              "type": "string"
+            },
+            "hub_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "principal_did": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "public": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "runtime_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "avatar_get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "hash"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "properties": {
             "request_id": {
               "format": "uint64",
@@ -13023,6 +13226,38 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "ADR-137: a picture, for `avatar_get` and `avatar_prepare`.\n`image` is standard base64 of the bytes; `hash` names them.",
+          "properties": {
+            "content_type": {
+              "type": "string"
+            },
+            "hash": {
+              "type": "string"
+            },
+            "image": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "avatar_picture",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "hash",
+            "content_type",
+            "image"
+          ],
+          "type": "object",
+          "x-stability": "internal"
         },
         {
           "description": "Result of `PrincipalReload`. `loaded` is `true` when the\nprincipal was newly loaded from disk; `false` when it was\nalready in the daemon's manager (idempotent no-op).",

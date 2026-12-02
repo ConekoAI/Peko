@@ -87,6 +87,17 @@ pub fn seed_from_workspace(
     if let Some(toml::Value::Table(routing)) = doc.get_mut("routing") {
         routing.remove("root_prompt");
     }
+    // ADR-137 D9: a seed is text and never carries a picture; a preset
+    // avatar travels.
+    if let Some(toml::Value::Table(identity)) = doc.get_mut("identity") {
+        let picture = identity
+            .get("avatar")
+            .and_then(toml::Value::as_str)
+            .is_some_and(|avatar| avatar.starts_with(crate::principal::avatar::PREFIX));
+        if picture {
+            identity.remove("avatar");
+        }
+    }
     doc.remove(GROWN_FROM_KEY);
     if let Some(origin) = grown_from {
         doc.insert(
@@ -911,6 +922,22 @@ own = "contacts/{conversation}/"
             Some("Your name is Mochi.\n\nSign replies \"— Mochi\".")
         );
         assert_eq!(back.config.identity.display_name.as_deref(), Some("Ada"));
+        // ADR-137 D9: a preset avatar travels; a picture does not.
+        for (avatar, kept) in [
+            ("garden:aloe", true),
+            ("img:mzxw6ytboimzxw6ytboimzxw6y", false),
+        ] {
+            let config = CONFIG.replace(
+                "display_name = \"Ada\"",
+                &format!(
+                    "display_name = \"Ada\"
+avatar = \"{avatar}\""
+                ),
+            );
+            let seed = seed_from_config(&config).unwrap();
+            assert_eq!(seed.contains(avatar), kept, "{seed}");
+            assert!(parse_seed(&seed).is_ok());
+        }
         // No persona section, no persona key.
         assert!(persona_in("# Conventions\n\n- Be kind.\n").is_none());
         assert!(!seed_from_config(CONFIG).unwrap().contains("persona"));
