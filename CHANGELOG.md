@@ -6,6 +6,14 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A peko is told when its owner's name changes.** When you sign in to
+  PekoHub and take its name, or choose another, your pekos' notes and
+  memories still call you by the old one. For 30 days after the change,
+  every run that acts for you says what you were called until that day, so
+  the peko reads the old name as you and uses the new one.
+- **Pekos know your name before you sign in.** They saw the computer's
+  person as "local" until the computer signed in to PekoHub; they now see
+  the name you chose here, else your login name.
 - **Peko Desktop's icon is as big as other apps' on Windows and Linux.**
   The icon kept macOS's margin, so in the Start menu and taskbar it drew
   about a fifth smaller than the icons beside it. The `.ico` and PNG sizes

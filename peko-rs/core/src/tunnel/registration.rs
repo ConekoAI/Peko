@@ -370,7 +370,7 @@ pub async fn register_runtime(
             .await?;
     }
     store.set_person_handle(handle.as_deref()).await?;
-    store.name_local_user_from_hub().await?;
+    crate::tunnel::people::name_local_user(&store).await?;
     if let (Some(name), Some(handle)) = (&display_name, &handle) {
         store
             .refresh_people(&[(account.clone(), Some(name.clone()), Some(handle.clone()))])
@@ -724,7 +724,9 @@ mod tests {
             })
         );
         // Other computers see the local user by that name, not "local".
-        store.name_local_user_from_hub().await.unwrap();
+        crate::tunnel::people::name_local_user(&store)
+            .await
+            .unwrap();
         assert_eq!(
             peko_channel::ChannelPort::actor_info(
                 &store,

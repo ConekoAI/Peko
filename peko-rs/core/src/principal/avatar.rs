@@ -282,7 +282,7 @@ pub fn peer_may_ask(runtime: &str) -> bool {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let now = Instant::now();
-    asks.retain(|_, (since, _)| now.duration_since(*since) < Duration::from_secs(60));
+    asks.retain(|_, (since, _)| now.duration_since(*since) < Duration::from_mins(1));
     let entry = asks.entry(runtime.to_string()).or_insert((now, 0));
     entry.1 += 1;
     entry.1 <= PEER_ASKS_PER_MINUTE

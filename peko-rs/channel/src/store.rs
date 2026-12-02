@@ -947,28 +947,25 @@ impl ChannelStore {
         .await
     }
 
-    /// Name the local user as PekoHub does, once the runtime is signed in
-    /// (ADR-095 D6): the groups and DMs they take part in carry this name
-    /// to other computers, which otherwise saw "local".
-    pub async fn name_local_user_from_hub(&self) -> Result<()> {
-        let Some(name) = self.person_display_name().await else {
-            return Ok(());
-        };
+    /// Give the local user the name their person goes by here (ADR-124:
+    /// their PekoHub name, else the one they chose here, else their login
+    /// name), signed in or not, so their pekos and member lists see it
+    /// rather than "local". Signed in, the groups and DMs they take part in
+    /// carry it to other computers (ADR-095 D6). Nothing happens before the
+    /// local user is recorded.
+    pub async fn name_local_user(&self, name: &str) -> Result<()> {
         let local = ActorRef::User("local".into());
         let info = self.actor_info(&local).await;
-        let Some(hub_id) = info.hub_id.clone() else {
-            return Ok(());
-        };
-        if info.name.as_deref() == Some(name.as_str()) {
+        if info.identity_key == info.address || info.name.as_deref() == Some(name) {
             return Ok(());
         }
         self.register_actor(
             &local,
-            Some(&hub_id),
+            info.hub_id.as_deref(),
             None,
             None,
-            Some(&name),
-            Registration::Registered,
+            Some(name),
+            info.registration,
         )
         .await
         .map(|_| ())

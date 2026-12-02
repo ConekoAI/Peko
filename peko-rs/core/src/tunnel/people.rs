@@ -72,6 +72,15 @@ pub async fn person_in(store: &ChannelStore) -> Person {
     }
 }
 
+/// Give the local user's actor record the name its person goes by here
+/// (ADR-124), so their pekos see who they are, not "local".
+pub async fn name_local_user(store: &ChannelStore) -> Result<()> {
+    if let Some(name) = person_in(store).await.name {
+        store.name_local_user(&name).await?;
+    }
+    Ok(())
+}
+
 /// This computer's person.
 pub async fn person(resolver: &PathResolver) -> Person {
     person_in(&actor_store(resolver)).await
@@ -202,6 +211,7 @@ pub async fn set_person_name(
         }
         None => store.set_person_chosen_name(Some(&name)).await?,
     }
+    name_local_user(&store).await?;
     Ok(person_in(&store).await)
 }
 
@@ -291,6 +301,13 @@ mod tests {
         let before = person(&resolver).await;
         assert_eq!(before.name, HostInfo::login_name());
         assert_eq!(before.handle, None);
+        // The local user's record carries the person's name, not "local":
+        // it is what their pekos see.
+        let store = actor_store(&resolver);
+        store.ensure_local_user("did:key:zRuntime").await.unwrap();
+        let local = peko_subject::ActorRef::User("local".into());
+        name_local_user(&store).await.unwrap();
+        assert_eq!(store.actor_info(&local).await.name, HostInfo::login_name());
 
         let after = set_person_name(&resolver, vault.clone(), "  Maya  ")
             .await
@@ -303,6 +320,7 @@ mod tests {
             }
         );
         assert_eq!(person(&resolver).await.name.as_deref(), Some("Maya"));
+        assert_eq!(store.actor_info(&local).await.name.as_deref(), Some("Maya"));
         assert!(set_person_name(&resolver, vault.clone(), "\u{202E}")
             .await
             .is_err());

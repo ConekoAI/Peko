@@ -2927,6 +2927,21 @@ ADR-130 leave out:
              "visitors": {"day": "2026-11-27", "daily": 4, "week": "2026-W48", "weekly": 19}}}
 ```
 
+**The owner's names (ADR-124).** Each peko keeps the name it last saw its
+owner go by, and the ones before it (three at most, newest first), in
+`<principal>/local/owner_name.json`. A run acting for the owner themself, or
+the runtime on their behalf, notes the current name as it renders; for 30
+days after a change its `<acting-for>` block says what the owner was called
+until that day. The local user's placeholder name `local` is never noted.
+
+```json
+{"name": "Maya", "former": [{"name": "Alex", "until": "2026-12-02"}]}
+```
+
+The local user's actor record (`actors.json`) carries their person's name
+(their PekoHub name, else the one they chose here, else their login name),
+signed in or not; before this it said `local` until the runtime signed in.
+
 **Stops (ADR-133).** Whom a peko stopped is one file in its own state,
 `<principal>/local/blocks.json`, keyed by each actor's immutable key (ADR-081),
 written only by the runtime that hosts the peko and never sent anywhere:
