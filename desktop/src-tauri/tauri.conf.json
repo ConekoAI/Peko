@@ -43,7 +43,31 @@
       "icons/icon.ico"
     ],
     "externalBin": ["binaries/peko-daemon"],
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "copyright": "© 2026 ConekoAI",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "installer/sidebar.bmp",
+        "installerHooks": "installer/hooks.nsh",
+        "languages": [
+          "English",
+          "SimpChinese",
+          "TradChinese",
+          "Japanese",
+          "Korean",
+          "German",
+          "French",
+          "Spanish",
+          "Italian",
+          "PortugueseBR",
+          "Russian"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
   },
   "plugins": {
     "deep-link": {
@@ -53,7 +77,10 @@
     },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUwOTgyQkRCRTYyMTE0QUEKUldTcUZDSG0yeXVZVU4vR2xWRzRzTlNqVTNyZndVam5qU0sxOFcxS2VwVU9SRGZBNXN4ZTNJRE4K",
-      "endpoints": ["https://github.com/ConekoAI/Peko/releases/latest/download/latest.json"]
+      "endpoints": ["https://github.com/ConekoAI/Peko/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "quiet"
+      }
     }
   }
 }
