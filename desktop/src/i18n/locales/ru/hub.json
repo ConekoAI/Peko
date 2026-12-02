@@ -26,7 +26,9 @@
     "local": "На этом компьютере. После входа в PekoHub используется ваш профиль PekoHub.",
     "name": "Имя",
     "bioPlaceholder": "Пара строк о себе",
-    "saveFailed": "Не удалось сохранить профиль: {{error}}"
+    "saveFailed": "Не удалось сохранить профиль: {{error}}",
+    "of": "Профиль: {{name}}",
+    "notOnHub": "Нет на PekoHub"
   },
   "disconnect": {
     "title": "Отключить этот компьютер?",

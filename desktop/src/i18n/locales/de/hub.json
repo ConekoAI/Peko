@@ -26,7 +26,9 @@
     "local": "Auf diesem Computer. Angemeldet bei PekoHub gilt stattdessen dein PekoHub-Profil.",
     "name": "Name",
     "bioPlaceholder": "Ein paar Zeilen über dich",
-    "saveFailed": "Dein Profil konnte nicht gespeichert werden: {{error}}"
+    "saveFailed": "Dein Profil konnte nicht gespeichert werden: {{error}}",
+    "of": "Profil von {{name}}",
+    "notOnHub": "Nicht auf PekoHub"
   },
   "disconnect": {
     "title": "Diesen Computer trennen?",

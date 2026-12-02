@@ -1,7 +1,8 @@
-import { ClipboardList, Minus, Plus, User } from "lucide-react";
+import { ClipboardList, Minus, Plus } from "lucide-react";
 import type { ChannelEvent } from "../lib/api";
 import RuntimeBadge from "./RuntimeBadge";
 import PekoAvatar from "./peko/PekoAvatar";
+import { PersonFaceButton } from "./PersonFace";
 import Markdown from "./chat/Markdown";
 import type { ActorDisplay } from "../hooks/usePekoDirectory";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
@@ -94,7 +95,7 @@ export default function ChannelEventRow({
       }
       return (
         <div className="group relative flex gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-surface-raised" data-testid="channel-event-row-posted">
-          <ActorFace who={who} />
+          <ActorFace who={who} address={event.author} />
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-2 text-xs">
               <span
@@ -216,11 +217,9 @@ function boardLine(text: string, label: string): string {
   return cut > 0 ? `${label}${body.slice(cut)}` : body;
 }
 
-function ActorFace({ who }: { who: ActorDisplay }) {
+function ActorFace({ who, address }: { who: ActorDisplay; address: string }) {
   if (who.peko) return <PekoAvatar peko={who.peko} size="md" />;
   return (
-    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg">
-      <User className="h-4 w-4" />
-    </span>
+    <PersonFaceButton address={address} name={who.label} handle={who.handle} isYou={who.isYou} />
   );
 }

@@ -8,6 +8,9 @@ const navigateMock = vi.fn();
 const searchState: Record<string, string | undefined> = {};
 // The open peko (`/chat/<name>`); a test switches pekos by changing it.
 const routeState = { pekoName: "alice" };
+// A person's face has its own tests (PersonFace.test.tsx).
+vi.mock("../components/PersonFace", () => ({ PersonFaceButton: () => null, PersonFace: () => null }));
+
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigateMock,
   useParams: () => ({ pekoName: routeState.pekoName }),

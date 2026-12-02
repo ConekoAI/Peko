@@ -616,6 +616,11 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return [
         { id: "cred_1", namespace: "anthropic", name: "Anthropic key", kind: "api_key", hasKey: true, lastTestedOk: true },
       ];
+    // The mock is signed out of PekoHub: no one's face or profile from there.
+    case "hub_people":
+      return [];
+    case "hub_person":
+      return null;
     case "hub_account":
     case "paired_phones":
     case "paired_phone_remove":

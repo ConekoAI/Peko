@@ -26,7 +26,9 @@
     "local": "Sur cet ordinateur. Connecté à PekoHub, c'est ton profil PekoHub qui est utilisé.",
     "name": "Nom",
     "bioPlaceholder": "Quelques lignes sur toi",
-    "saveFailed": "Impossible d'enregistrer ton profil : {{error}}"
+    "saveFailed": "Impossible d'enregistrer ton profil : {{error}}",
+    "of": "Profil de {{name}}",
+    "notOnHub": "Pas sur PekoHub"
   },
   "disconnect": {
     "title": "Dissocier cet ordinateur ?",

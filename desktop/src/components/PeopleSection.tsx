@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { MessageCircle, User } from "lucide-react";
+import { MessageCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { dmRequestAnswer, dmRequests, personDmOpen, personDms } from "../lib/api";
 import { personLabel } from "../lib/people";
+import { PersonFace } from "./PersonFace";
 
 /** Open a DM with a person: it sits with the chats (runtime ADR-095 D6). */
 export function usePersonDmNavigate() {
@@ -147,9 +148,7 @@ export function PersonRow({
       className={rowClass}
       aria-current={active ? "page" : undefined}
     >
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-sunken">
-        <User className="h-3.5 w-3.5 text-fg-muted" />
-      </span>
+      <PersonFace address={person.peer} name={personLabel(person)} size="sm" />
       <span
         className={`min-w-0 flex-1 truncate ${unread > 0 ? "font-semibold text-fg" : "font-medium"}`}
       >

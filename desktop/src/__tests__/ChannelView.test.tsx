@@ -27,6 +27,9 @@ const groupHistoryOlderMock = vi.fn();
 const personDmsMock = vi.fn();
 
 const markReadMock = vi.fn(async (_channel: string, _at: string) => true);
+// A person's face has its own tests (PersonFace.test.tsx).
+vi.mock("../components/PersonFace", () => ({ PersonFaceButton: () => null, PersonFace: () => null }));
+
 vi.mock("../lib/api", () => ({
   markRead: (channel: string, at: string) => markReadMock(channel, at),
   channelEvents: (...args: unknown[]) => channelEventsMock(...args),

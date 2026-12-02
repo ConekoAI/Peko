@@ -432,6 +432,136 @@ pub async fn hub_account_bio_set(
     send(state.http.put(url).bearer_auth(token).json(&body), &host).await
 }
 
+/// A person's face as PekoHub has it: a garden preset, else their
+/// picture as a `data:` URL (the webview loads no image from another
+/// host), else nothing (the app shows initials).
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct HubPersonFace {
+    /// Their PekoHub account ID.
+    pub id: String,
+    pub handle: String,
+    pub display_name: Option<String>,
+    /// `garden:<id>` when their picture is a preset.
+    pub preset: Option<String>,
+    /// Their uploaded or sign-in picture as a `data:` URL.
+    pub picture: Option<String>,
+    /// Their bio; only `hub_person` reads it.
+    pub bio: Option<String>,
+}
+
+/// One person as PekoHub describes them.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HubPersonRow {
+    #[serde(default)]
+    id: Option<String>,
+    handle: String,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    avatar: Option<String>,
+    #[serde(default)]
+    avatar_url: Option<String>,
+    #[serde(default)]
+    bio: Option<String>,
+}
+
+/// The most people one `hub_people` asks about (PekoHub's limit is 200;
+/// each picture is a download).
+const PEOPLE_PER_ASK: usize = 50;
+
+async fn face_of(http: &reqwest::Client, row: HubPersonRow) -> HubPersonFace {
+    let preset = row.avatar.filter(|a| a.starts_with("garden:"));
+    let picture = match (&preset, row.avatar_url.as_deref()) {
+        (None, Some(url)) => avatar_data_url(http, url).await,
+        _ => None,
+    };
+    HubPersonFace {
+        id: row.id.unwrap_or_default(),
+        handle: row.handle,
+        display_name: row.display_name.filter(|n| !n.trim().is_empty()),
+        preset,
+        picture,
+        bio: row.bio.filter(|b| !b.trim().is_empty()),
+    }
+}
+
+/// The faces of the PekoHub accounts `ids` (`POST /v1/people/names`),
+/// asked with the signed-in account's token. Empty when the app isn't
+/// signed in: PekoHub names people only to someone signed in.
+#[tauri::command]
+pub async fn hub_people(
+    state: tauri::State<'_, AppState>,
+    hub: String,
+    ids: Vec<String>,
+) -> Result<Vec<HubPersonFace>, String> {
+    let api = crate::clients::hub_origin::hub_api_base(&hub);
+    let Some(token) = crate::clients::hub_auth::access_token(&state.http, &api).await else {
+        return Ok(Vec::new());
+    };
+    let ids: Vec<String> = ids.into_iter().take(PEOPLE_PER_ASK).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let url = hub_url(&hub, "/v1/people/names")?;
+    let host = host_of(&url);
+    let answer = send(
+        state
+            .http
+            .post(url)
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "ids": ids })),
+        &host,
+    )
+    .await?;
+    if !(200..300).contains(&answer.status) {
+        return Err(format!("{host} answered {} for people", answer.status));
+    }
+    #[derive(Deserialize)]
+    struct Answer {
+        people: Vec<HubPersonRow>,
+    }
+    let rows = serde_json::from_str::<Answer>(&answer.body)
+        .map_err(|e| e.to_string())?
+        .people;
+    Ok(futures::future::join_all(rows.into_iter().map(|row| face_of(&state.http, row))).await)
+}
+
+/// A person's public profile on PekoHub by handle (`GET
+/// /v1/people/:handle`): their face and bio. `None` when no one has the
+/// handle.
+#[tauri::command]
+pub async fn hub_person(
+    state: tauri::State<'_, AppState>,
+    hub: String,
+    handle: String,
+) -> Result<Option<HubPersonFace>, String> {
+    let handle = handle.trim_start_matches('@');
+    if handle.is_empty()
+        || !handle
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err("not a handle".to_string());
+    }
+    let url = hub_url(&hub, &format!("/v1/people/{handle}"))?;
+    let host = host_of(&url);
+    let answer = send(
+        state.http.get(url).header("Accept", "application/json"),
+        &host,
+    )
+    .await?;
+    if answer.status == 404 {
+        return Ok(None);
+    }
+    if !(200..300).contains(&answer.status) {
+        return Err(format!("{host} answered {} for @{handle}", answer.status));
+    }
+    let row: HubPersonRow = serde_json::from_str(&answer.body).map_err(|e| e.to_string())?;
+    Ok(Some(face_of(&state.http, row).await))
+}
+
 /// ADR-137 D7: the person's sign-in picture again.
 #[tauri::command]
 pub async fn hub_account_avatar_reset(

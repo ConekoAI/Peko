@@ -26,7 +26,9 @@
     "local": "Neste computador. Conectado ao PekoHub, o seu perfil do PekoHub é usado no lugar.",
     "name": "Nome",
     "bioPlaceholder": "Algumas linhas sobre você",
-    "saveFailed": "Não foi possível salvar seu perfil: {{error}}"
+    "saveFailed": "Não foi possível salvar seu perfil: {{error}}",
+    "of": "Perfil de {{name}}",
+    "notOnHub": "Não está no PekoHub"
   },
   "disconnect": {
     "title": "Desconectar este computador?",

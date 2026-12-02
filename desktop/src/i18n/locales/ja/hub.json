@@ -26,7 +26,9 @@
     "local": "このコンピューター上のプロフィールです。PekoHub にサインインすると PekoHub のプロフィールが使われます。",
     "name": "名前",
     "bioPlaceholder": "あなたについて数行で",
-    "saveFailed": "プロフィールを保存できませんでした: {{error}}"
+    "saveFailed": "プロフィールを保存できませんでした: {{error}}",
+    "of": "{{name}} のプロフィール",
+    "notOnHub": "PekoHub にはいません"
   },
   "disconnect": {
     "title": "このコンピューターの接続を解除しますか？",

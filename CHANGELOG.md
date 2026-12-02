@@ -52,7 +52,11 @@ All notable changes to Peko.
   reports `person_avatar`, `person_avatar_chosen` and `person_bio`).
   Signed in, it is your PekoHub profile and edits go there, a garden
   preset included; on signing in, a picture you chose and a bio you
-  wrote here go to PekoHub when it has none.
+  wrote here go to PekoHub when it has none. People have faces too: your
+  messages show yours, and the people in groups, DMs and member lists show
+  their PekoHub picture or preset (initials while signed out). A face
+  opens that person's card, with their bio; yours opens your card with
+  Edit profile.
 
 - **A peko knows its bio is its description.** Its prompt shows the field
   as `bio (`[identity] description` in peko.toml)`, and its manual says

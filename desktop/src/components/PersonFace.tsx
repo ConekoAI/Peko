@@ -1,0 +1,205 @@
+import { useState } from "react";
+import { Pencil, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+
+import PekoAvatar from "./peko/PekoAvatar";
+import { YourFace, YourProfileCard, YourProfileModal } from "./YourProfile";
+import { useYourProfile } from "../hooks/useYourProfile";
+import { useSettings } from "../hooks/useSettings";
+import { usePekohubBundle } from "../hooks/useRuntimes";
+import { configuredHubUrl, hubPeople, hubPerson, type HubPersonFace } from "../lib/api";
+import { pekoIdentity } from "../lib/pekoIdentity";
+
+type FaceSize = "sm" | "md" | "lg";
+
+/** A person's PekoHub account ID from their address (`user:hub:<account>`), or the ID itself. */
+export function accountOf(address: string | null | undefined): string | null {
+  if (!address) return null;
+  const hub = /^user:hub:(.+)$/.exec(address);
+  if (hub) return hub[1];
+  return /^[0-9a-f-]{36}$/i.test(address) ? address : null;
+}
+
+/**
+ * Someone's face as PekoHub has it, while the app is signed in (PekoHub
+ * names people only to someone signed in). Kept a while: faces change
+ * rarely.
+ */
+export function usePersonFace(account: string | null) {
+  const { data: settings } = useSettings();
+  const hub = configuredHubUrl(settings);
+  const { data: bundle } = usePekohubBundle();
+  const { data } = useQuery({
+    queryKey: ["hub-person-face", hub, account],
+    queryFn: async () => (await hubPeople(hub, [account as string]))[0] ?? null,
+    enabled: !!account && !!bundle,
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+  return data ?? null;
+}
+
+/** Someone's whole PekoHub profile, bio included, by handle. */
+function usePersonProfile(handle: string | null | undefined) {
+  const { data: settings } = useSettings();
+  const hub = configuredHubUrl(settings);
+  const { data } = useQuery({
+    queryKey: ["hub-person", hub, handle],
+    queryFn: () => hubPerson(hub, handle as string),
+    enabled: !!handle,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  return data ?? null;
+}
+
+/** A face from what PekoHub has: the preset, else the picture, else initials. */
+function HubFace({ name, face, size }: { name: string; face: HubPersonFace | null; size: FaceSize }) {
+  return (
+    <PekoAvatar
+      peko={pekoIdentity({ name: name || "?", avatar: face?.preset ?? null, source: {} })}
+      picture={face?.preset ? null : (face?.picture ?? null)}
+      size={size}
+    />
+  );
+}
+
+/**
+ * A person's face: yours as your profile has it; anyone else's as
+ * PekoHub has it, else their initials.
+ */
+export function PersonFace({
+  address,
+  name,
+  isYou,
+  size = "md",
+}: {
+  /** Their address (`user:hub:<account>`) or PekoHub account ID. */
+  address?: string | null;
+  name: string;
+  isYou?: boolean;
+  size?: FaceSize;
+}) {
+  if (isYou) return <OwnFace name={name} size={size} />;
+  return <OtherFace address={address} name={name} size={size} />;
+}
+
+function OwnFace({ name, size }: { name: string; size: FaceSize }) {
+  const { profile } = useYourProfile();
+  if (profile) return <YourFace profile={profile} size={size} />;
+  return <HubFace name={name} face={null} size={size} />;
+}
+
+function OtherFace({ address, name, size }: { address?: string | null; name: string; size: FaceSize }) {
+  const face = usePersonFace(accountOf(address));
+  return <HubFace name={name} face={face} size={size} />;
+}
+
+/** A person's face that opens their profile card. */
+export function PersonFaceButton({
+  address,
+  name,
+  handle,
+  isYou,
+  size = "md",
+}: {
+  address?: string | null;
+  name: string;
+  handle?: string | null;
+  isYou?: boolean;
+  size?: FaceSize;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="shrink-0 rounded-full transition-opacity hover:opacity-80"
+        aria-label={t("hub.profile.of", { name })}
+        title={t("hub.profile.of", { name })}
+        data-testid="person-face"
+      >
+        <PersonFace address={address} name={name} isYou={isYou} size={size} />
+      </button>
+      {open && (
+        <PersonProfileModal
+          address={address}
+          name={name}
+          handle={handle}
+          isYou={isYou}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A person's profile card: their face, name, handle and bio. Yours shows
+ * your profile with Edit; anyone else's comes from PekoHub.
+ */
+export function PersonProfileModal({
+  address,
+  name,
+  handle,
+  isYou,
+  onClose,
+}: {
+  address?: string | null;
+  name: string;
+  handle?: string | null;
+  isYou?: boolean;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { profile } = useYourProfile();
+  const [editing, setEditing] = useState(false);
+  const face = usePersonFace(isYou ? null : accountOf(address));
+  const shownHandle = isYou ? (profile?.handle ?? handle) : (face?.handle ?? handle);
+  const full = usePersonProfile(isYou ? null : shownHandle);
+  const shown = full ?? face;
+  const shownName = shown?.displayName ?? name;
+
+  if (isYou && profile && editing) {
+    return <YourProfileModal profile={profile} onClose={onClose} />;
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose} data-testid="person-profile-modal">
+      <div className="modal-panel w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
+        <div className="flex justify-end p-2 pb-0">
+          <button onClick={onClose} className="btn-icon" aria-label={t("common.close")}>
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        {isYou && profile ? (
+          <div className="px-3 pb-4">
+            <YourProfileCard profile={profile} />
+            <div className="mt-2 flex justify-end px-2.5">
+              <button onClick={() => setEditing(true)} className="btn-secondary btn-sm">
+                <Pencil className="h-3.5 w-3.5" />
+                {t("hub.menu.editProfile")}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-start gap-3 px-5 pb-5" data-testid="person-profile-card">
+            <HubFace name={shownName} face={shown} size="lg" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-fg">{shownName}</p>
+              {shownHandle && <p className="truncate text-xs text-fg-muted">@{shownHandle}</p>}
+              {shown?.bio ? (
+                <p className="mt-1.5 whitespace-pre-line break-words text-xs text-fg-soft">{shown.bio}</p>
+              ) : !shownHandle ? (
+                <p className="mt-1.5 text-xs text-fg-subtle">{t("hub.profile.notOnHub")}</p>
+              ) : null}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1973,6 +1973,29 @@ export async function hubAccountBioSet(hub: string, bio: string): Promise<void> 
   if (!resp.ok) throw await hubError(resp);
 }
 
+/** A person's face (and, from `hubPerson`, bio) as PekoHub has it. */
+export interface HubPersonFace {
+  /** Their PekoHub account ID. */
+  id: string;
+  handle: string;
+  displayName: string | null;
+  /** `garden:<id>` when their picture is a preset. */
+  preset: string | null;
+  /** Their uploaded or sign-in picture as a `data:` URL. */
+  picture: string | null;
+  bio: string | null;
+}
+
+/** The faces of PekoHub accounts `ids`; empty while not signed in. */
+export function hubPeople(hub: string, ids: string[]): Promise<HubPersonFace[]> {
+  return invoke<HubPersonFace[]>("hub_people", { hub, ids });
+}
+
+/** A person's public PekoHub profile by handle, or `null` when no one has it. */
+export function hubPerson(hub: string, handle: string): Promise<HubPersonFace | null> {
+  return invoke<HubPersonFace | null>("hub_person", { hub, handle });
+}
+
 /** Why a picture is reported (PekoHub's report reasons). */
 export const PICTURE_REPORT_REASONS = [
   "harassment",

@@ -26,7 +26,9 @@
     "local": "On this computer. Signed in to PekoHub, your PekoHub profile is used instead.",
     "name": "Name",
     "bioPlaceholder": "A few lines about you",
-    "saveFailed": "Couldn't save your profile: {{error}}"
+    "saveFailed": "Couldn't save your profile: {{error}}",
+    "of": "{{name}}'s profile",
+    "notOnHub": "Not on PekoHub"
   },
   "disconnect": {
     "title": "Disconnect this computer?",

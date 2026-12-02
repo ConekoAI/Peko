@@ -227,7 +227,7 @@ export default function ProfileMenu() {
       {open && (
         <div
           role="menu"
-          className="popover absolute bottom-0 left-full z-50 ml-3 w-72"
+          className="popover absolute bottom-0 left-full z-50 ml-3 max-h-[calc(100vh-3rem)] w-72 overflow-y-auto"
         >
           {profile && (
             <>

@@ -26,7 +26,9 @@
     "local": "Su questo computer. Con l'accesso a PekoHub si usa invece il tuo profilo PekoHub.",
     "name": "Nome",
     "bioPlaceholder": "Qualche riga su di te",
-    "saveFailed": "Impossibile salvare il profilo: {{error}}"
+    "saveFailed": "Impossibile salvare il profilo: {{error}}",
+    "of": "Profilo di {{name}}",
+    "notOnHub": "Non è su PekoHub"
   },
   "disconnect": {
     "title": "Scollegare questo computer?",

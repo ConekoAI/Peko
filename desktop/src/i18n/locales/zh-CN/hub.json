@@ -26,7 +26,9 @@
     "local": "保存在这台电脑上。登录 PekoHub 后，将改用你的 PekoHub 个人资料。",
     "name": "名字",
     "bioPlaceholder": "用几行介绍一下你自己",
-    "saveFailed": "无法保存个人资料：{{error}}"
+    "saveFailed": "无法保存个人资料：{{error}}",
+    "of": "{{name}} 的个人资料",
+    "notOnHub": "不在 PekoHub 上"
   },
   "disconnect": {
     "title": "断开这台电脑？",
