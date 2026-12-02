@@ -873,7 +873,7 @@ fn a_window_is_read_and_its_controls_used_without_the_screen() {
     assert_eq!(fake.front().unwrap().window, Some(1));
 }
 
-/// ADR-137: an action's result says only what changed since the run last
+/// ADR-138: an action's result says only what changed since the run last
 /// saw the window; a batch's, since before its first step.
 #[test]
 fn an_action_returns_only_what_changed_since_the_run_last_saw_the_window() {

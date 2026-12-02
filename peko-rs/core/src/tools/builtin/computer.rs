@@ -934,7 +934,7 @@ const CHANGED_NOTE: &str = "Only what changed since you last saw this window (`~
                             new, `-` gone); other lines are as they were, numbers too. `read` \
                             for the whole window.";
 
-/// The window after an action (ADR-137): only what changed since the run
+/// The window after an action (ADR-138): only what changed since the run
 /// last saw it, when the desk says that is enough and it is shorter than
 /// the whole window; else the whole window.
 fn after_page(reading: &Reading) -> Value {
@@ -1244,7 +1244,7 @@ mod tests {
         });
     }
 
-    /// Live on this Mac's screen, with `PEKO_TEST_COMPUTER=1` (ADR-137):
+    /// Live on this Mac's screen, with `PEKO_TEST_COMPUTER=1` (ADR-138):
     /// each press of 7 × 6 = returns only what changed, and how much
     /// smaller that is than the whole window it used to return.
     #[cfg(target_os = "macos")]

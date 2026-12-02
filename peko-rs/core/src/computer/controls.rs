@@ -222,7 +222,7 @@ pub struct Tree {
 /// The controls a run numbered in one window.
 #[derive(Debug, Default)]
 pub struct Numbered {
-    /// The window as this run was last shown it (ADR-137): an action's
+    /// The window as this run was last shown it (ADR-138): an action's
     /// result can then say only what changed.
     pub last_text: Option<String>,
     next: u64,
@@ -619,7 +619,7 @@ pub fn same_text(a: &str, b: &str) -> bool {
     plain(a).to_lowercase() == plain(b).to_lowercase()
 }
 
-// ─── What changed (ADR-137) ────────────────────────────────────────────
+// ─── What changed (ADR-138) ────────────────────────────────────────────
 
 /// A line's control number, when it shows a control (`[12] button …`).
 fn line_number(line: &str) -> Option<u64> {

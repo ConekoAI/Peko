@@ -618,7 +618,7 @@ pub struct Reading {
     /// its list of controls yet).
     pub note: Option<String>,
     /// For an action's result: only what changed since the run last saw
-    /// the window (ADR-137); `None` when the whole `text` is the result.
+    /// the window (ADR-138); `None` when the whole `text` is the result.
     pub changed: Option<String>,
 }
 
@@ -1976,7 +1976,7 @@ impl ComputerDesk {
     }
 
     /// Note `reading` as what `run` was last shown of its window, and
-    /// return what it was shown before (ADR-137).
+    /// return what it was shown before (ADR-138).
     fn swap_shown(&self, run: &str, reading: &Reading) -> Option<String> {
         let mut st = self.state();
         let numbered = st
@@ -2165,7 +2165,7 @@ impl ComputerDesk {
                 .and_then(|w| self.render_window(run, &w).ok().map(|(t, r)| (w, t, r)))
                 .map(|(w, t, r)| self.reading(caller, w, &t, &r)),
         };
-        // ADR-137: the result says what changed since the run last saw it.
+        // ADR-138: the result says what changed since the run last saw it.
         let reading = reading.map(|r| {
             let before = self.swap_shown(run, &r);
             Self::with_changes(r, before)
