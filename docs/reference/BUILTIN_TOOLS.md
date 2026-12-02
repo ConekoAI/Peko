@@ -619,15 +619,19 @@ The owner's own computer (ADR-123, ADR-135): read a window's controls and use th
 
 | Parameter | Type | Required | Schema default / bounds |
 |---|---|---|---|
-| `action` | `screens` \| `windows` \| `read` \| `steps` \| `focus` \| `screenshot` \| `click` \| `drag` \| `move` \| `scroll` \| `type` \| `key` | yes | — |
-| `app` | string | no | windows: only windows of this app name (substring) or process id |
+| `action` | `screens` \| `windows` \| `read` \| `wait` \| `steps` \| `focus` \| `screenshot` \| `click` \| `drag` \| `move` \| `scroll` \| `type` \| `key` | yes | — |
+| `app` | string | no | windows, and wait with `title`: only windows of this app name (substring) or process id |
 | `screen` | integer | no | screenshot: a screen id from `screens`; default the main screen |
-| `window` | integer | read, focus, click, drag, scroll, type, key; screenshot (or `screen`) | a window id from `windows` |
+| `window` | integer | read, focus, click, drag, scroll, type, key, wait with `text` or `enabled`; screenshot (or `screen`) | a window id from `windows` |
 | `ref` | integer | no | click, type, scroll: a control's number from `read`, instead of a point (`frame`, `x`, `y`; not both) |
 | `submit` | boolean | no | type with `ref`: confirm the field after (`AXConfirm`; `Invoke`); refused before anything is sent where the field has no such action |
 | `steps` | array | steps | 1–20 objects `{action: click \| type \| scroll, ref, text?, secret?, submit?}`, on the controls of `window` |
 | `offset` | integer | no | read: 0; continue a long window from this character |
 | `max_chars` | integer | no | read: 30000; 1000–100000 |
+| `query` | string | no | read: only the lines containing it (ignoring case), each under the nearest heading above it, with their usual numbers |
+| `enabled` | string | wait (or `text` / `title`) | until a control containing it is there and none containing it is disabled |
+| `title` | string | wait (or `text` / `enabled`) | until a window with it in its title is listed |
+| `timeout_ms` | integer | no | wait: 10000; 300–60000 |
 | `region` | [x, y, width, height] | no | screenshot: part of an earlier `frame`, in its pixels |
 | `after_ms` | integer | no | screenshot: wait first; at most 10000 |
 | `frame` | integer | click, drag, move, scroll; screenshot with `region` | the screenshot the coordinates are in |
@@ -636,11 +640,11 @@ The owner's own computer (ADR-123, ADR-135): read a window's controls and use th
 | `button` | `left` \| `right` \| `middle` | no | left |
 | `count` | integer | no | 1; 2 double-clicks (at most 3) |
 | `dx`, `dy` | integer | scroll (one of them) | lines; `dy` > 0 down, `dx` > 0 right; ±100 |
-| `text` | string | type (or `secret`) | at most 5000 characters; newlines press Enter, tabs Tab |
+| `text` | string | type (or `secret`); wait (or `enabled` / `title`) | type: at most 5000 characters, newlines press Enter, tabs Tab; wait: until a line of the window contains it |
 | `secret` | string | type (or `text`) | the name of a peko secret (ADR-116) to type |
 | `keys` | string | key | a key or chord: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows, `home`, `end`, `pageup`, `pagedown`, `insert`, `f1`…`f20`, a character; modifiers `cmd`, `ctrl`, `alt`, `shift`, `win` (Windows) joined by `+` |
 
-`screens` returns `{screens: [{id, bounds: {x, y, width, height}, scale, main}]}`. `read` returns `{window, text, more?, complete?: false, note?, empty?}`. `windows` returns `{windows: [{window, app, pid, title, bounds, minimized}]}`, front to back, minimized (macOS: off screen) last; Peko Desktop's indicator is never listed. `screenshot` returns `{frame, width, height, of, content, media}` with the picture as `media` (an image, for models that take them); every input action returns `{success, done, effect, route, screen, window: {window, app, pid, title}}`, the window read again just after the input (its title as the input left it; no `window` when the input closed it); an action by `ref` also returns the window's controls afterwards (`text`, `more?`), as `read` does.
+`screens` returns `{screens: [{id, bounds: {x, y, width, height}, scale, main}]}`. `read` returns `{window, text, more?, complete?: false, note?, empty?}`, plus `matched` (how many lines) with `query`; a query nothing matches returns empty `text` and a `note`. `wait` reads the window (or lists the windows, for `title`) every 300 ms and returns as soon as its condition holds: for `text` / `enabled`, what `read` with that `query` returns plus `waited_ms`; for `title`, `{window: {window, app, pid, title}, waited_ms}`. After `timeout_ms` it returns `{success: false, status: "timeout"}`; a refusal while waiting (a window gone stale, the computer stopped) returns at once. It only reads, and takes no screen. `windows` returns `{windows: [{window, app, pid, title, bounds, minimized}]}`, front to back, minimized (macOS: off screen) last; Peko Desktop's indicator is never listed. `screenshot` returns `{frame, width, height, of, content, media}` with the picture as `media` (an image, for models that take them); every input action returns `{success, done, effect, route, screen, window: {window, app, pid, title}}`, the window read again just after the input (its title as the input left it; no `window` when the input closed it); an action by `ref` also returns the window's controls afterwards (`text`, `more?`), as `read` does.
 
 **Frames (D1).** Every screenshot is a numbered frame of a screen or a window; input names the frame and gives `x, y` in that picture's pixels, and the runtime maps them to the screen. A window frame is relative to the window and the window's bounds are read again before acting, so a window that moved still works; one that changed size, closed, or was minimized fails with `status: "stale"` ("take a new screenshot"). A frame of one window cannot steer input to another. Frames are kept for the run's last 8 screenshots. Pictures are JPEG, at most 1568 px on the long edge and 1.2 megapixels; a `region` shows part of a frame at up to full resolution.
 

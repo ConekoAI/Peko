@@ -4,6 +4,22 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **`Computer` `wait`**: a peko waits for an app to change on its own (a
+  save finishing, a dialog opening, a button turning on) instead of
+  guessing a delay. With `window` and `text` it waits until a line of the
+  window contains the text; with `enabled`, until a control containing it is
+  there and not disabled; with `title` (and optional `app`), until such a
+  window opens. It reads every 300 ms, returns the moment that holds with the
+  matching lines (their numbers usable at once) or the window, and gives up
+  with `status: timeout` after `timeout_ms` (default 10 s, at most 60 s). It
+  only reads and takes no screen.
+- **`Computer` `read` with `query`**: only the lines of a window that
+  contain some text, each under the nearest heading, with their usual
+  numbers, so finding one control in a large window does not cost the whole
+  window.
+
 ### Changed
 
 - **`Computer` never presses a shortcut that quits the app, logs the owner
