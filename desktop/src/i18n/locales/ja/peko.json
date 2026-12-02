@@ -129,13 +129,11 @@
         "hint": "PekoHub で見つけられる"
       }
     },
-    "ownerLocal": "あなた（このコンピューターのみ）",
-    "ownerHubNamed": "あなた（PekoHub の {{name}}）",
-    "ownerHub": "あなた（PekoHub）",
     "notFound": "peko が見つかりません",
     "hub": "PekoHub",
     "preferredModel": "優先モデル",
     "owner": "所有者",
+    "manage": "使用量・共有など",
     "shareLink": "共有リンク",
     "copyLink": "リンクをコピー",
     "inviteLink": "招待リンク",
@@ -188,6 +186,7 @@
   },
   "code": {
     "label": "コード",
+    "copy": "コードをコピー",
     "ownHint": "{{name}} に確実に届いているか確かめたい人に読み上げてください。",
     "remoteHint": "{{name}} の持ち主に、表示されているコードを読み上げてもらってください。一致すれば、相手の知っている {{name}} につながっています。",
     "unknown": "このコンピューターはまだ会ったことがないので、コードはありません。"

@@ -130,13 +130,11 @@
         "hint": "Auf PekoHub auffindbar"
       }
     },
-    "ownerLocal": "Du (nur dieser Computer)",
-    "ownerHubNamed": "Du ({{name}} auf PekoHub)",
-    "ownerHub": "Du (auf PekoHub)",
     "notFound": "Peko nicht gefunden",
     "hub": "PekoHub",
     "preferredModel": "Bevorzugtes Modell",
     "owner": "Besitzer",
+    "manage": "Nutzung, Teilen und mehr",
     "shareLink": "Link zum Teilen",
     "copyLink": "Link kopieren",
     "inviteLink": "Einladungslink",
@@ -189,6 +187,7 @@
   },
   "code": {
     "label": "Code",
+    "copy": "Code kopieren",
     "ownHint": "Lies ihn jemandem vor, der sicher sein will, dass er {{name}} erreicht.",
     "remoteHint": "Bitte den Besitzer von {{name}}, dir den Code vorzulesen, den er sieht. Stimmt er überein, erreichst du das {{name}}, das er kennt.",
     "unknown": "Dieser Computer kennt es noch nicht und hat daher keinen Code."

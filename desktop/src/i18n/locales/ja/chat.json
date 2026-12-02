@@ -15,7 +15,6 @@
     "placeholder": "peko にメッセージ…",
     "attachTitle": "ファイルを添付 — またはウィンドウにドロップ",
     "modelLabel": "このメッセージに使うモデル",
-    "pekosModel": "Peko のモデル",
     "hint": "↵ で送信 · ⇧↵ で改行",
     "sendTitle": "送信（Enter）"
   },

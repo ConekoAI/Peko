@@ -15,7 +15,6 @@
     "placeholder": "给你的 peko 发消息…",
     "attachTitle": "添加附件——或把文件拖到窗口上",
     "modelLabel": "这条消息使用的模型",
-    "pekosModel": "Peko 的模型",
     "hint": "↵ 发送 · ⇧↵ 换行",
     "sendTitle": "发送（Enter）"
   },

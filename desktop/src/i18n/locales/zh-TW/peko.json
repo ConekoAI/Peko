@@ -129,13 +129,11 @@
         "hint": "可在 PekoHub 上被找到"
       }
     },
-    "ownerLocal": "你（僅這台電腦）",
-    "ownerHubNamed": "你（PekoHub 上的 {{name}}）",
-    "ownerHub": "你（在 PekoHub 上）",
     "notFound": "找不到 peko",
     "hub": "PekoHub",
     "preferredModel": "偏好的模型",
     "owner": "擁有者",
+    "manage": "用量、分享等",
     "shareLink": "分享連結",
     "copyLink": "複製連結",
     "inviteLink": "邀請連結",
@@ -188,6 +186,7 @@
   },
   "code": {
     "label": "代碼",
+    "copy": "複製代碼",
     "ownHint": "唸給想確認聯絡的確實是 {{name}} 的人聽。",
     "remoteHint": "請 {{name}} 的主人唸出他們看到的代碼。如果一致，你聯絡的就是他們認識的 {{name}}。",
     "unknown": "這台電腦還沒有遇過它，所以沒有代碼。"

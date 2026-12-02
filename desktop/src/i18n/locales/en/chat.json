@@ -15,7 +15,6 @@
     "placeholder": "Message your peko…",
     "attachTitle": "Attach files — or drop them on the window",
     "modelLabel": "Model for this message",
-    "pekosModel": "Peko's model",
     "hint": "↵ to send · ⇧↵ for a new line",
     "sendTitle": "Send (Enter)"
   },

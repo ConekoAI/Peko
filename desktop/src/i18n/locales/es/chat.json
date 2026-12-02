@@ -15,7 +15,6 @@
     "placeholder": "Escribe a tu peko…",
     "attachTitle": "Adjuntar archivos — o suéltalos en la ventana",
     "modelLabel": "Modelo para este mensaje",
-    "pekosModel": "Modelo del peko",
     "hint": "↵ para enviar · ⇧↵ para una línea nueva",
     "sendTitle": "Enviar (Intro)"
   },

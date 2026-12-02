@@ -13,6 +13,17 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A peko's profile and the model picker, tidied.** The Owner row names
+  you (your PekoHub name, or the one set on this computer) instead of
+  "You"; Edit opens on the peko's current avatar, description, status,
+  PekoHub and model every time, not an empty form after the profile was
+  closed once. Usage, sharing, links, export and removal sit behind one
+  owner's button, and the Code row is a copy button. The message box's
+  model picker lists only configured models, in a menu that opens upward:
+  it starts on the peko's preferred model, or the first one there is when
+  that is unset or gone. A host lists its peko's own model first, so your
+  other computer starts on it too.
+
 - **A friendlier Windows installer, and updates without it.** The setup
   wizard shows the Peko sprout and icon instead of NSIS's stock art, today's
   Windows fonts (Segoe UI, Microsoft YaHei UI and the Japanese, Korean and

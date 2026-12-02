@@ -143,6 +143,15 @@ vi.mock("../components/modals/CreatePrincipalModal", () => ({
 
 import Chat from "../pages/Chat";
 
+/** The composer's model picker. */
+const modelPicker = () => screen.getByRole("button", { name: /model for this message/i });
+
+/** Open the model picker and choose `name`. */
+function pickModel(name: string) {
+  fireEvent.click(modelPicker());
+  fireEvent.click(screen.getByRole("option", { name }));
+}
+
 function sendMessage(text: string) {
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: text },
@@ -700,50 +709,77 @@ describe("Chat ToS gate", () => {
     expect(sendMut.mutateAsync.mock.calls[0][0]).toMatchObject({ message: "line one" });
   });
 
-  it("sends with the model picked for this message", async () => {
+  it("defaults to the peko's model, offers only configured ones, and sends a pick", async () => {
     modelsState.data = [
       { id: "fast", displayName: "Fast model", enabled: true },
+      { id: "slow", displayName: "Slow model", enabled: true },
       { id: "off", displayName: "Disabled", enabled: false },
+    ];
+    principalsState.data = [
+      { name: "alice", owner: "user:local", runtimeId: "local", preferredModelId: "slow" },
     ];
     sendMut.mutateAsync.mockResolvedValue("");
     render(<Chat />);
-    const picker = screen.getByRole("combobox", { name: /model for this message/i });
-    expect(screen.queryByRole("option", { name: "Disabled" })).toBeNull();
-    sendMessage("default first");
+    expect(modelPicker()).toHaveTextContent("Slow model");
+    fireEvent.click(modelPicker());
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Fast model",
+      "Slow model",
+    ]);
+    fireEvent.click(modelPicker());
+    sendMessage("its own model");
     await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
     expect(sendMut.mutateAsync.mock.calls[0][0].overrideModel).toBeUndefined();
 
-    fireEvent.change(picker, { target: { value: "fast" } });
+    pickModel("Fast model");
+    expect(modelPicker()).toHaveTextContent("Fast model");
     sendMessage("now fast");
     await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(2));
     expect(sendMut.mutateAsync.mock.calls[1][0].overrideModel).toBe("fast");
   });
 
-  it("remembers each peko's model when switching pekos", async () => {
-    modelsState.data = [{ id: "fast", displayName: "Fast model", enabled: true }];
+  it("uses the first model when the peko's is unset or gone", async () => {
+    modelsState.data = [
+      { id: "fast", displayName: "Fast model", enabled: true },
+      { id: "slow", displayName: "Slow model", enabled: true },
+    ];
     principalsState.data = [
-      { name: "alice", owner: "user:local", runtimeId: "local" },
-      { name: "bob", owner: "user:local", runtimeId: "local" },
+      { name: "alice", owner: "user:local", runtimeId: "local", preferredModelId: "gone" },
+    ];
+    sendMut.mutateAsync.mockResolvedValue("");
+    render(<Chat />);
+    expect(modelPicker()).toHaveTextContent("Fast model");
+    sendMessage("on what there is");
+    await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(sendMut.mutateAsync.mock.calls[0][0].overrideModel).toBe("fast");
+  });
+
+  it("remembers each peko's model when switching pekos", async () => {
+    modelsState.data = [
+      { id: "fast", displayName: "Fast model", enabled: true },
+      { id: "slow", displayName: "Slow model", enabled: true },
+    ];
+    principalsState.data = [
+      { name: "alice", owner: "user:local", runtimeId: "local", preferredModelId: "fast" },
+      { name: "bob", owner: "user:local", runtimeId: "local", preferredModelId: "fast" },
     ];
     sendMut.mutateAsync.mockResolvedValue("");
     const { rerender } = render(<Chat />);
-    const picker = () =>
-      screen.getByRole<HTMLSelectElement>("combobox", { name: /model for this message/i });
-    fireEvent.change(picker(), { target: { value: "fast" } });
+    pickModel("Slow model");
     routeState.pekoName = "bob";
     rerender(<Chat />);
-    expect(picker().value).toBe("");
+    expect(modelPicker()).toHaveTextContent("Fast model");
     routeState.pekoName = "alice";
     rerender(<Chat />);
-    expect(picker().value).toBe("fast");
-    sendMessage("still fast");
+    expect(modelPicker()).toHaveTextContent("Slow model");
+    sendMessage("still slow");
     await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
-    expect(sendMut.mutateAsync.mock.calls[0][0]).toMatchObject({ name: "alice", overrideModel: "fast" });
+    expect(sendMut.mutateAsync.mock.calls[0][0]).toMatchObject({ name: "alice", overrideModel: "slow" });
 
     // A pick whose model is gone falls back to the peko's own.
-    modelsState.data = [{ id: "other", displayName: "Other", enabled: true }];
+    modelsState.data = [{ id: "fast", displayName: "Fast model", enabled: true }];
     rerender(<Chat />);
-    expect(picker().value).toBe("");
+    expect(modelPicker()).toHaveTextContent("Fast model");
     sendMessage("own model");
     await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(2));
     expect(sendMut.mutateAsync.mock.calls[1][0].overrideModel).toBeUndefined();
@@ -753,7 +789,10 @@ describe("Chat ToS gate", () => {
     principalsState.data = [];
     // This computer's own models are not the host's.
     modelsState.data = [{ id: "fast", displayName: "Fast model", enabled: true }];
-    hostModelsState.data = [{ id: "work", displayName: "Work model" }];
+    hostModelsState.data = [
+      { id: "work", displayName: "Work model" },
+      { id: "play", displayName: "Play model" },
+    ];
     const mine = {
       runtimeId: "hub:https://pekohub.example",
       principalName: "alice",
@@ -766,16 +805,23 @@ describe("Chat ToS gate", () => {
     searchState.runtimeId = mine.runtimeId;
     sendMut.mutateAsync.mockResolvedValue("");
     const { rerender, unmount } = render(<Chat />);
-    const picker = screen.getByRole("combobox", { name: /model for this message/i });
-    expect(screen.getByRole("option", { name: "Work model" })).toBeInTheDocument();
+    // The host lists its peko's own model first: the default, sent as no pick.
+    expect(modelPicker()).toHaveTextContent("Work model");
+    fireEvent.click(modelPicker());
+    expect(screen.getByRole("option", { name: "Play model" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Fast model" })).toBeNull();
+    fireEvent.click(modelPicker());
     expect(hostModelsState.asked).toContainEqual([mine.runtimeId, "alice", true]);
-    fireEvent.change(picker, { target: { value: "work" } });
-    sendMessage("on the work model");
+    sendMessage("on its own model");
     await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
-    expect(sendMut.mutateAsync.mock.calls[0][0]).toMatchObject({
+    expect(sendMut.mutateAsync.mock.calls[0][0]).toMatchObject({ runtimeId: mine.runtimeId });
+    expect(sendMut.mutateAsync.mock.calls[0][0].overrideModel).toBeUndefined();
+    pickModel("Play model");
+    sendMessage("on the play model");
+    await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(2));
+    expect(sendMut.mutateAsync.mock.calls[1][0]).toMatchObject({
       runtimeId: mine.runtimeId,
-      overrideModel: "work",
+      overrideModel: "play",
     });
     rerender(<Chat />);
     unmount();
@@ -786,7 +832,7 @@ describe("Chat ToS gate", () => {
     remoteState.record = theirs;
     hostModelsState.asked = [];
     render(<Chat />);
-    expect(screen.queryByRole("combobox", { name: /model for this message/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /model for this message/i })).toBeNull();
     expect(hostModelsState.asked.every(([, , enabled]) => !enabled)).toBe(true);
   });
 

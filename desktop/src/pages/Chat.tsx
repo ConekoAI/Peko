@@ -954,11 +954,30 @@ export default function Chat() {
     }
     return ownRemote ? (hostModels ?? []) : [];
   }, [runtimeId, ownRemote, models, hostModels]);
-  // A remembered pick that is not offered (yet, or any more) shows and
-  // sends as the peko's own model; it stays remembered in case it comes
-  // back.
-  const effectiveModel =
-    modelChoice && composerModels.some((m) => m.id === modelChoice) ? modelChoice : null;
+  // The picker always names a configured model. Unpicked, it is the
+  // peko's preferred model when that is offered (a host lists its peko's
+  // own first), else the first one offered. A remembered pick that is
+  // not offered (yet, or any more) falls back the same way; it stays
+  // remembered in case it comes back.
+  const offered = (id: string | null | undefined): id is string =>
+    !!id && composerModels.some((m) => m.id === id);
+  const preferredModel =
+    runtimeId === "local"
+      ? (principals?.find((p) => p.name === selectedPrincipal)?.preferredModelId ?? null)
+      : null;
+  const defaultModel = offered(preferredModel) ? preferredModel : (composerModels[0]?.id ?? null);
+  const shownModel = offered(modelChoice) ? modelChoice : defaultModel;
+  // Sent only when it is not what the peko uses by itself: a pick, or —
+  // here, where the preferred model is known — a stand-in for one that
+  // is unset or gone.
+  const overrideModel = offered(modelChoice)
+    ? modelChoice
+    : runtimeId === "local" && shownModel !== preferredModel
+      ? shownModel
+      : null;
+  function pickModel(id: string) {
+    setModelChoice(id === defaultModel ? null : id);
+  }
   // How the peko works — thinking, tools, steps — stays inside it; the
   // chat shows only that it is working. `awaitingToken` is true while
   // no text of the current step has arrived yet (the indicator shows),
@@ -1167,7 +1186,7 @@ export default function Chat() {
         name: selectedPrincipal,
         message,
         runtimeId,
-        overrideModel: effectiveModel ?? undefined,
+        overrideModel: overrideModel ?? undefined,
         attachments: files,
         answers,
         replyTo,
@@ -1692,8 +1711,8 @@ export default function Chat() {
           onChange={setInput}
           onSend={handleSend}
           models={composerModels}
-          model={effectiveModel}
-          onModelChange={setModelChoice}
+          model={shownModel}
+          onModelChange={pickModel}
           attachments={pendingFiles}
           onAttach={canAttach ? () => void chooseFiles() : undefined}
           onRemoveAttachment={(path) => setPendingFiles((prev) => prev.filter((p) => p !== path))}
