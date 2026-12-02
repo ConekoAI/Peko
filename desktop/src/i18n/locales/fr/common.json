@@ -37,5 +37,6 @@
   "delete": "Supprimer",
   "error": "Erreur",
   "retry": "Réessayer",
-  "loadEarlier": "Charger les messages précédents"
+  "loadEarlier": "Charger les messages précédents",
+  "jumpToLatest": "Aller au plus récent"
 }

@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useRef, type RefObject } from "react";
 import { Paperclip, Send } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PendingAttachments } from "./Attachments";
+import { useAutoGrow } from "../../hooks/useAutoGrow";
 
 /** A configured model the picker offers for one message. */
 export interface ComposerModel {
@@ -12,7 +13,6 @@ export interface ComposerModel {
 
 /** Max textarea height before it scrolls, in px. */
 const MAX_HEIGHT = 200;
-
 
 /**
  * The chat input: a textarea that grows with its text, where Enter
@@ -34,6 +34,8 @@ export default function Composer({
   onAttach,
   onRemoveAttachment,
   onPasteFiles,
+  onEscape,
+  inputRef,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -49,21 +51,24 @@ export default function Composer({
   onRemoveAttachment?: (path: string) => void;
   /** Files pasted into the message (e.g. a screenshot). */
   onPasteFiles?: (files: File[]) => void;
+  /** Escape pressed in the text (e.g. to cancel a reply). */
+  onEscape?: () => void;
+  /** The textarea, for the page to focus. */
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const { t } = useTranslation();
-  const ref = useRef<HTMLTextAreaElement>(null);
-
-  // Grow with the text, up to MAX_HEIGHT.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
-  }, [value]);
+  const ownRef = useRef<HTMLTextAreaElement>(null);
+  const ref = inputRef ?? ownRef;
+  useAutoGrow(ref, value, MAX_HEIGHT);
 
   const canSend = value.trim().length > 0 || attachments.length > 0;
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Escape" && onEscape && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      onEscape();
+      return;
+    }
     // Enter sends; Shift+Enter adds a line; an IME composition's Enter
     // confirms the candidate and never sends.
     if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -76,6 +81,8 @@ export default function Composer({
       onSubmit={(e) => {
         e.preventDefault();
         if (canSend) onSend();
+        // A click on Send leaves you in the text, ready for the next one.
+        ref.current?.focus();
       }}
       className="rounded-xl border border-line-strong bg-surface-card shadow-sm transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft"
     >
@@ -84,6 +91,7 @@ export default function Composer({
         ref={ref}
         rows={1}
         aria-label={t("chat.composer.label")}
+        spellCheck
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={handleKeyDown}

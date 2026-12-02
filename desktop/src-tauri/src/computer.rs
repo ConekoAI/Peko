@@ -161,6 +161,12 @@ fn strip(app: &AppHandle) -> Option<WebviewWindow> {
     .skip_taskbar(true)
     .focused(false)
     .visible(false);
+    // The same engine arguments as the main window: WebView2 refuses a
+    // window with others on the same profile.
+    let window = match crate::webview_language::browser_args() {
+        Some(args) => window.additional_browser_args(args),
+        None => window,
+    };
     // One click on Stop works even while Peko is not the active app.
     #[cfg(target_os = "macos")]
     let window = window.accept_first_mouse(true);

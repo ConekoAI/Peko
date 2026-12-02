@@ -209,5 +209,47 @@ describe("ChannelComposer", () => {
       await waitFor(() => expect(channelPostMock).toHaveBeenCalled());
     });
   });
-});
 
+  it("checks spelling and grows with the text", () => {
+    renderComposer();
+    const input = screen.getByTestId("channel-composer-input") as HTMLTextAreaElement;
+    expect(input).toHaveAttribute("spellcheck", "true");
+    expect(input.rows).toBe(1);
+  });
+
+  it("focuses the text when you reply, and Escape cancels the reply", () => {
+    const onReplyDone = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ChannelComposer
+          channelId="chan_alpha"
+          replying={{ msgId: "m1", author: "juno", text: "hi" }}
+          onReplyDone={onReplyDone}
+        />
+      </QueryClientProvider>,
+    );
+    const input = screen.getByTestId("channel-composer-input");
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onReplyDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps each group's draft apart", () => {
+    localStorage.clear();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const at = (channelId: string) => (
+      <QueryClientProvider client={qc}>
+        <ChannelComposer channelId={channelId} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(at("chan_alpha"));
+    const input = () => screen.getByTestId("channel-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(input(), { target: { value: "for alpha" } });
+    rerender(at("chan_beta"));
+    expect(input().value).toBe("");
+    rerender(at("chan_alpha"));
+    expect(input().value).toBe("for alpha");
+    localStorage.clear();
+  });
+});

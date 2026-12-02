@@ -14,6 +14,7 @@ pub mod telemetry;
 pub mod tray;
 pub mod updater;
 pub mod usage;
+pub mod webview_language;
 pub mod window_fit;
 
 /// The peko-runtime version this app needs: the one its release bundles
@@ -30,6 +31,14 @@ pub fn run() {
     // Crash reports (pekohub ADR-014). Held until the app ends, so what is
     // still queued is sent. `None` in a build without a Sentry address.
     let _crash_reports = telemetry::init();
+    // The web engine starts in the app's language, not only the system's
+    // (webview_language.rs): its menu and spell check follow the app.
+    let mut context = tauri::generate_context!();
+    if let Some(args) = webview_language::startup_args(&context.config().identifier) {
+        for window in &mut context.config_mut().app.windows {
+            window.additional_browser_args = Some(args.to_string());
+        }
+    }
     tauri::Builder::default()
         // One copy of the app. Its window can be hidden while the engine
         // keeps running (see the close handling in `run` below), so opening
@@ -213,7 +222,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(commands::register_commands())
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             // The window is the front end; the tray is the app. Closing
