@@ -197,7 +197,7 @@ function Rail({ current }: { current: number }) {
   return (
     <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-surface-raised p-6 md:flex">
       <div className="flex items-center gap-2.5">
-        <PekoMark small className="h-6 w-6" />
+        <PekoMark className="h-6 w-6" />
         <span className="h-section">Peko</span>
       </div>
       <ol className="mt-8 space-y-1" aria-label={t("setup.steps.label")}>
