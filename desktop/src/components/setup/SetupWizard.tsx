@@ -197,10 +197,10 @@ function Rail({ current }: { current: number }) {
   return (
     <aside className="relative hidden w-64 shrink-0 flex-col overflow-hidden bg-gradient-to-b from-peko-600 to-peko-800 p-7 text-white md:flex">
       {/* The sprout, large and faint, behind the steps. */}
-      <PekoMark className="pointer-events-none absolute -bottom-10 -right-12 h-64 w-64 opacity-[0.12] [&_path]:!fill-white [&_path]:!stroke-white" />
+      <PekoMark className="pointer-events-none absolute -bottom-10 -right-12 h-64 w-64 opacity-[0.12] [&_path]:!fill-white" />
       <div className="flex items-center gap-2.5">
         <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/95 shadow-sm">
-          <PekoMark className="h-6 w-6" />
+          <PekoMark small className="h-6 w-6" />
         </span>
         <span className="text-lg font-semibold tracking-tight">Peko</span>
       </div>

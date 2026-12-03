@@ -76,7 +76,7 @@ export default function TitleBar() {
           the bar stays empty, like other Mac apps. */}
       {!IS_MAC && (
         <div className="flex items-center gap-2 px-3">
-          <PekoMark className="h-4 w-4" />
+          <PekoMark small className="h-4 w-4" />
           <span className="text-xs font-semibold tracking-tight text-fg-soft">Peko</span>
         </div>
       )}

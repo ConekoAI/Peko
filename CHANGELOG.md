@@ -31,6 +31,16 @@ All notable changes to Peko.
 
 ### Changed
 
+- **The Peko icon has a gap between its leaves, and rounder tips.** The
+  back leaf is cut away round the front one in every form (the mark, the
+  app icon, the tray icons, the favicon, the installer), where before only
+  the tray and favicon tile kept the leaves apart. Tips are rounder, and
+  sizes of 32px and under (the title bar, small app icons, the tray) use a
+  small drawing with fatter tips and a wider gap, so the shape no longer
+  breaks into stray pixels on a 1x screen. Colours are unchanged.
+  `desktop/DESIGN.md` is the new design guide for the app, PekoHub and the
+  phone.
+
 - **A peko's profile and the model picker, tidied.** The Owner row names
   you (your PekoHub name, or the one set on this computer) instead of
   "You"; Edit opens on the peko's current avatar, description, status,

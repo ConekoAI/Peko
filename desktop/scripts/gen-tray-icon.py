@@ -1,6 +1,6 @@
 """Draw the tray icons from PekoHub's favicon (`public/favicon.svg`, the
 same file PekoHub serves): two white leaves on a teal rounded tile, the
-front leaf set apart from the back one by a teal outline.
+tile showing through the gap between them.
 
 - `tray.png` (Windows, Linux): the favicon itself, 32 px, filling the
   square like the icons beside it.
@@ -9,75 +9,56 @@ front leaf set apart from the back one by a teal outline.
   tints it for light and dark mode. 36 px for an 18 pt slot at 2x, with a
   little air around the tile like other menu bar icons.
 
-Rendered large and scaled down for clean edges.
+The favicon's leaves are plain filled outlines (the brand generator
+writes them), so this only reads them and fills polygons. Rendered large
+and scaled down for clean edges.
 
     python -I scripts/gen-tray-icon.py   # writes into src-tauri/icons/
 """
 
-import math
+import re
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+HERE = Path(__file__).resolve().parent
+FAVICON = HERE.parent / "public" / "favicon.svg"
+
 SCALE = 32  # supersampling factor
 TEAL = (0, 136, 128, 255)  # #008880
 WHITE = (255, 255, 255, 255)
 
-# favicon.svg, in its 100x100 viewBox.
-TILE_RADIUS = 22.5
-GROUP_OFFSET = (7.09, 1.27)
-GROUP_SCALE = 0.91
-ORIGIN = (50.0, 88.0)
-# (rotation in degrees, quadratic control point, tip): the path
-# `M0 0 Q cx cy tx 0 Q cx -cy 0 0`, placed at ORIGIN.
-BACK_LEAF = (-110, (22.2, 46.0), 74.0)
-FRONT_LEAF = (-58, (15.0, 32.0), 50.0)
-LEAF_STROKE = 3.0  # each leaf is stroked in its own colour, round joins
-GAP_STROKE = 17.0  # the teal outline that sets the front leaf apart
+NUMBER = r"(-?\d+(?:\.\d+)?)"
 
 
-def leaf_outline(rotation, control, tip, steps=128):
-    """The leaf as a polygon, in viewBox coordinates."""
-    cx, cy = control
-    pts = []
-    for sign in (1, -1):
-        for i in range(steps + 1):
-            t = i / steps if sign == 1 else 1 - i / steps
-            x = 2 * (1 - t) * t * cx + t * t * tip
-            y = 2 * (1 - t) * t * cy * sign
-            pts.append((x, y))
-    a = math.radians(rotation)
-    out = []
-    for x, y in pts:
-        # rotate, place at ORIGIN, then the group's scale and offset
-        gx = ORIGIN[0] + x * math.cos(a) - y * math.sin(a)
-        gy = ORIGIN[1] + x * math.sin(a) + y * math.cos(a)
-        out.append((GROUP_OFFSET[0] + gx * GROUP_SCALE, GROUP_OFFSET[1] + gy * GROUP_SCALE))
-    return out
+def outline(d):
+    """A path of straight segments (`M x yL x y…Z`) as a list of points."""
+    if re.search(r"[^MLZ\d\s.\-]", d):
+        raise ValueError("expected a path of M, L and Z only")
+    return [(float(x), float(y)) for x, y in re.findall(rf"{NUMBER} {NUMBER}", d)]
 
 
-def fill_stroked(draw, outline, stroke, colour, k):
-    """Fill `outline` and stroke it `stroke` wide with round joins
-    (stroke in the group's units, like the SVG)."""
-    pts = [(x * k, y * k) for x, y in outline]
-    draw.polygon(pts, fill=colour)
-    r = stroke * GROUP_SCALE * k / 2
-    draw.line(pts + [pts[0]], fill=colour, width=max(1, round(2 * r)))
-    for x, y in pts:
-        draw.ellipse((x - r, y - r, x + r, y + r), fill=colour)
+def read_favicon(path=FAVICON):
+    """The tile's corner radius and its leaves, in the 100x100 viewBox."""
+    svg = path.read_text(encoding="utf-8")
+    radius = float(re.search(rf'<rect[^>]*rx="{NUMBER}"', svg).group(1))
+    dx, dy, k = map(float, re.search(rf"translate\({NUMBER} {NUMBER}\) scale\({NUMBER}\)", svg).groups())
+    leaves = [[(dx + x * k, dy + y * k) for x, y in outline(d)] for d in re.findall(r'<path d="([^"]+)"', svg)]
+    if len(leaves) != 2:
+        raise ValueError(f"expected two leaves in {path}, found {len(leaves)}")
+    return radius, leaves
 
 
 def favicon(size_px):
     """The favicon at `size_px` (supersampled), RGBA."""
+    radius, leaves = read_favicon()
     k = size_px / 100
     img = Image.new("RGBA", (size_px, size_px), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((0, 0, size_px - 1, size_px - 1), radius=TILE_RADIUS * k, fill=TEAL)
-    fill_stroked(d, leaf_outline(*BACK_LEAF), LEAF_STROKE, WHITE, k)
-    front = leaf_outline(*FRONT_LEAF)
-    fill_stroked(d, front, GAP_STROKE, TEAL, k)
-    fill_stroked(d, front, LEAF_STROKE, WHITE, k)
+    d.rounded_rectangle((0, 0, size_px - 1, size_px - 1), radius=radius * k, fill=TEAL)
+    for leaf in leaves:
+        d.polygon([(x * k, y * k) for x, y in leaf], fill=WHITE)
     return img
 
 
@@ -111,5 +92,4 @@ def main(out_dir: Path) -> None:
 
 
 if __name__ == "__main__":
-    here = Path(__file__).resolve().parent
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else here.parent / "src-tauri" / "icons")
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "src-tauri" / "icons")

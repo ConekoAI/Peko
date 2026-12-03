@@ -10,6 +10,7 @@ screen; Windows scales it down on others.
 """
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 
-# The leaf geometry is the tray icon's: same paths, same strokes.
+# The tray icon script knows how to read the outlines.
 _spec = importlib.util.spec_from_file_location("tray", HERE / "gen-tray-icon.py")
 tray = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tray)
@@ -46,24 +47,34 @@ def gradient(w, h):
     return img
 
 
+LOGO = HERE.parent / "docs" / "media" / "logo.svg"
+
+
+def read_logo(path=LOGO):
+    """The back and front leaves of the sprout, as the logo draws them."""
+    svg = path.read_text(encoding="utf-8")
+    leaves = [tray.outline(d) for d in re.findall(r'<path[^>]*? d="([^"]+)"', svg)]
+    if len(leaves) != 2:
+        raise ValueError(f"expected two leaves in {path}, found {len(leaves)}")
+    return leaves
+
+
 def sprout(width_px):
     """The two leaves, `width_px` wide, RGBA on clear."""
-    back = tray.leaf_outline(*tray.BACK_LEAF)
-    front = tray.leaf_outline(*tray.FRONT_LEAF)
+    back, front = read_logo()
     pts = back + front
-    pad = tray.LEAF_STROKE * tray.GROUP_SCALE / 2
-    x0 = min(x for x, _ in pts) - pad
-    y0 = min(y for _, y in pts) - pad
-    x1 = max(x for x, _ in pts) + pad
-    y1 = max(y for _, y in pts) + pad
+    x0 = min(x for x, _ in pts)
+    y0 = min(y for _, y in pts)
+    x1 = max(x for x, _ in pts)
+    y1 = max(y for _, y in pts)
 
     k = width_px * SCALE / (x1 - x0)
     size = (round((x1 - x0) * k), round((y1 - y0) * k))
     img = Image.new("RGBA", size, (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    shift = lambda outline: [(x - x0, y - y0) for x, y in outline]
-    tray.fill_stroked(d, shift(back), tray.LEAF_STROKE, LIME + (255,), k)
-    tray.fill_stroked(d, shift(front), tray.LEAF_STROKE, TEAL + (255,), k)
+    place = lambda outline: [((x - x0) * k, (y - y0) * k) for x, y in outline]
+    d.polygon(place(back), fill=LIME + (255,))
+    d.polygon(place(front), fill=TEAL + (255,))
     out = (round(size[0] / SCALE), round(size[1] / SCALE))
     return img.convert("RGBa").resize(out, Image.LANCZOS).convert("RGBA")
 
