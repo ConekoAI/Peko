@@ -616,6 +616,11 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return [
         { id: "cred_1", namespace: "anthropic", name: "Anthropic key", kind: "api_key", hasKey: true, lastTestedOk: true },
       ];
+    // The mock is signed out of PekoHub: no one's face or profile from there.
+    case "hub_people":
+      return [];
+    case "hub_person":
+      return null;
     case "hub_account":
     case "paired_phones":
     case "paired_phone_remove":
@@ -627,10 +632,25 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     case "local_user_account":
       return null;
     case "local_person":
-      return { name: mockPersonName, handle: null };
+      return { name: mockPersonName, handle: null, ...mockPersonProfile };
     case "person_name_set":
       mockPersonName = String(args.name).trim();
       return null;
+    case "person_profile_set": {
+      if (typeof args.bio === "string") mockPersonProfile.bio = args.bio.trim() || null;
+      if (typeof args.avatar === "string") {
+        mockPersonProfile.avatarChosen = args.avatar !== "";
+        mockPersonProfile.avatar = args.avatar || "garden:tortoise";
+      }
+      return null;
+    }
+    case "person_avatar_set": {
+      const hash = mockPictureHash(String(args.image));
+      mockPictures.set(hash, `data:image/png;base64,${String(args.image)}`);
+      mockPersonProfile.avatar = `img:${hash}`;
+      mockPersonProfile.avatarChosen = true;
+      return null;
+    }
     case "hub_get":
       if (args.resource !== "seeds") return null;
       return {
@@ -757,6 +777,12 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
 
 /** What the mock engine calls you (runtime ADR-124). */
 let mockPersonName = "mira";
+/** The person's profile here: a preset picked for them, and no bio yet. */
+const mockPersonProfile: { avatar: string | null; avatarChosen: boolean; bio: string | null } = {
+  avatar: "garden:tortoise",
+  avatarChosen: false,
+  bio: null,
+};
 
 /** Pictures "uploaded" in the mock, by a made-up 26-character name. */
 const mockPictures = new Map<string, string>();

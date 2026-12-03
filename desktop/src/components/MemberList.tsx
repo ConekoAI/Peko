@@ -11,10 +11,11 @@ import type { ChannelPerson, WakePolicy } from "../lib/api";
 import { managedHere } from "../lib/channelPeople";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
 import { shownAddress } from "../lib/format";
-import { Globe, Loader2, User } from "lucide-react";
+import { Globe, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { usePekoDirectory } from "../hooks/usePekoDirectory";
 import PekoAvatar from "./peko/PekoAvatar";
+import { PersonFaceButton } from "./PersonFace";
 import RuntimeBadge from "./RuntimeBadge";
 import type { MemberProvenance } from "../types";
 
@@ -123,9 +124,13 @@ export default function MemberList({
                 {who.peko ? (
                   <PekoAvatar peko={who.peko} size="sm" />
                 ) : (
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg">
-                    <User className="h-3.5 w-3.5" />
-                  </span>
+                  <PersonFaceButton
+                    address={did}
+                    name={who.label}
+                    handle={who.handle}
+                    isYou={who.isYou}
+                    size="sm"
+                  />
                 )}
                 <span className="min-w-0 flex-1 truncate">
                   <span className="font-medium">{who.label}</span>
@@ -208,9 +213,13 @@ function PeopleList({
         {who.peko ? (
           <PekoAvatar peko={who.peko} size="sm" />
         ) : (
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg">
-            <User className="h-3.5 w-3.5" />
-          </span>
+          <PersonFaceButton
+            address={p.address}
+            name={who.label}
+            handle={who.handle}
+            isYou={who.isYou}
+            size="sm"
+          />
         )}
         <span className="min-w-0 flex-1 truncate">
           <span className="font-medium">{who.label}</span>

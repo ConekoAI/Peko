@@ -17,9 +17,18 @@
     "unknownError": "不明なエラー",
     "signInFailed": "サインインに失敗しました。ブラウザーを確認して、もう一度お試しください。",
     "disconnectFailed": "このコンピューターの接続を解除できませんでした: {{error}}",
-    "uploadPicture": "画像をアップロード",
     "useSignInPicture": "サインイン時の画像を使う",
-    "pictureFailed": "画像を変更できませんでした: {{error}}"
+    "editProfile": "プロフィールを編集"
+  },
+  "profile": {
+    "title": "あなたのプロフィール",
+    "onHub": "PekoHub のプロフィール @{{handle}}：変更は PekoHub に保存されます。",
+    "local": "このコンピューター上のプロフィールです。PekoHub にサインインすると PekoHub のプロフィールが使われます。",
+    "name": "名前",
+    "bioPlaceholder": "あなたについて数行で",
+    "saveFailed": "プロフィールを保存できませんでした: {{error}}",
+    "of": "{{name}} のプロフィール",
+    "notOnHub": "PekoHub にはいません"
   },
   "disconnect": {
     "title": "このコンピューターの接続を解除しますか？",

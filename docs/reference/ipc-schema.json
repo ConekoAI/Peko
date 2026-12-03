@@ -1711,6 +1711,60 @@
           "type": "object"
         },
         {
+          "description": "Set the bio and picture of this computer's person's profile here\n(signed in, the app edits their PekoHub profile instead). `bio`\n(at most 300 characters, lines kept; `\"\"` clears it) and `avatar`\n(a garden preset, `img:<hash>` of their own picture kept here, or\n`\"\"` for the preset picked for them at random); an absent field is\nleft as it is. Local callers only. Answered with `Done`;\n`tunnel_status` then reports them.",
+          "properties": {
+            "avatar": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bio": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "person_profile_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Make `image` (standard base64) this computer's person's own picture\nhere, made as a peko's is (ADR-137). Local callers only. Answered\nwith `Done`; `tunnel_status` then reports it as `person_avatar`.",
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "person_avatar_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "image"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Publish a seed on PekoHub as this computer's person (ADR-127 D10):\nthe seed is theirs, under their handle, exactly as if they had\npublished it on the website. The engine reads `path` (and\n`readme_path`), absolute files on this computer, and signs the\nrequest with this computer's key, which PekoHub takes for the\nperson it is registered to. Refused when this computer is not\nsigned in. Local callers only. Answered with `SeedPublished`.",
           "properties": {
             "path": {
@@ -8610,6 +8664,62 @@
           "x-stability": "stable"
         },
         {
+          "description": "Set the bio and picture of this computer's person's profile here\n(signed in, the app edits their PekoHub profile instead). `bio`\n(at most 300 characters, lines kept; `\"\"` clears it) and `avatar`\n(a garden preset, `img:<hash>` of their own picture kept here, or\n`\"\"` for the preset picked for them at random); an absent field is\nleft as it is. Local callers only. Answered with `Done`;\n`tunnel_status` then reports them.",
+          "properties": {
+            "avatar": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bio": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "person_profile_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Make `image` (standard base64) this computer's person's own picture\nhere, made as a peko's is (ADR-137). Local callers only. Answered\nwith `Done`; `tunnel_status` then reports it as `person_avatar`.",
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "person_avatar_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "image"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "Publish a seed on PekoHub as this computer's person (ADR-127 D10):\nthe seed is theirs, under their handle, exactly as if they had\npublished it on the website. The engine reads `path` (and\n`readme_path`), absolute files on this computer, and signs the\nrequest with this computer's key, which PekoHub takes for the\nperson it is registered to. Refused when this computer is not\nsigned in. Local callers only. Answered with `SeedPublished`.",
           "properties": {
             "path": {
@@ -14186,6 +14296,24 @@
             },
             "hub_url": {
               "description": "The hub this runtime is registered with (`https://pekohub.ai`);\nabsent when unregistered, and from older daemons.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "person_avatar": {
+              "description": "Their picture here: one they chose (a garden preset or\n`img:<hash>`, which `avatar_get` serves), else a preset picked\nfor them at random. Absent from older daemons.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "person_avatar_chosen": {
+              "description": "Whether they chose `person_avatar`.",
+              "type": "boolean"
+            },
+            "person_bio": {
+              "description": "The bio they wrote here.",
               "type": [
                 "string",
                 "null"

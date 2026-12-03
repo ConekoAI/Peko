@@ -1321,6 +1321,37 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Set the bio and picture of this computer's person's profile here
+    /// (runtime `person_profile_set`); `None` leaves one as it is.
+    pub async fn person_profile_set(
+        &self,
+        bio: Option<&str>,
+        avatar: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "person_profile_set",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "bio": bio,
+            "avatar": avatar,
+        });
+        self.request_response(req).await
+    }
+
+    /// Make `image` (standard base64) this computer's person's own picture
+    /// here (runtime `person_avatar_set`).
+    pub async fn person_avatar_set(&self, image: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "person_avatar_set",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "image": image,
+        });
+        self.request_response(req).await
+    }
+
     /// Register this runtime and its local user with the hub at `hub`
     /// under the account `token` signs in as; the daemon connects the
     /// tunnel at once. Answered with `runtime_registered`.

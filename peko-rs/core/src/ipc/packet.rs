@@ -586,6 +586,28 @@ pub enum RequestPacket {
     #[serde(rename = "person_name_set")]
     PersonNameSet { request_id: u64, name: String },
 
+    /// Set the bio and picture of this computer's person's profile here
+    /// (signed in, the app edits their PekoHub profile instead). `bio`
+    /// (at most 300 characters, lines kept; `""` clears it) and `avatar`
+    /// (a garden preset, `img:<hash>` of their own picture kept here, or
+    /// `""` for the preset picked for them at random); an absent field is
+    /// left as it is. Local callers only. Answered with `Done`;
+    /// `tunnel_status` then reports them.
+    #[serde(rename = "person_profile_set")]
+    PersonProfileSet {
+        request_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bio: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+    },
+
+    /// Make `image` (standard base64) this computer's person's own picture
+    /// here, made as a peko's is (ADR-137). Local callers only. Answered
+    /// with `Done`; `tunnel_status` then reports it as `person_avatar`.
+    #[serde(rename = "person_avatar_set")]
+    PersonAvatarSet { request_id: u64, image: String },
+
     /// Publish a seed on PekoHub as this computer's person (ADR-127 D10):
     /// the seed is theirs, under their handle, exactly as if they had
     /// published it on the website. The engine reads `path` (and
@@ -1743,6 +1765,8 @@ impl RequestPacket {
             | Self::RuntimeRegister { request_id, .. }
             | Self::RuntimeUnregister { request_id, .. }
             | Self::PersonNameSet { request_id, .. }
+            | Self::PersonProfileSet { request_id, .. }
+            | Self::PersonAvatarSet { request_id, .. }
             | Self::SeedPublish { request_id, .. }
             | Self::Status { request_id }
             | Self::InstanceSetStatus { request_id, .. }
@@ -3203,6 +3227,17 @@ pub enum ResponsePacket {
         /// Their PekoHub handle, while signed in (ADR-124).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         person_handle: Option<String>,
+        /// Their picture here: one they chose (a garden preset or
+        /// `img:<hash>`, which `avatar_get` serves), else a preset picked
+        /// for them at random. Absent from older daemons.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person_avatar: Option<String>,
+        /// Whether they chose `person_avatar`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        person_avatar_chosen: bool,
+        /// The bio they wrote here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person_bio: Option<String>,
         /// ADR-125: how this computer connects (`pekohub`, `automatic`,
         /// `direct`). Absent from older daemons.
         #[serde(default, skip_serializing_if = "Option::is_none")]

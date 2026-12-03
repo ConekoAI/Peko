@@ -17,9 +17,18 @@
     "unknownError": "unknown error",
     "signInFailed": "Sign-in failed. Check your browser and try again.",
     "disconnectFailed": "This computer couldn't disconnect: {{error}}",
-    "uploadPicture": "Upload a picture",
     "useSignInPicture": "Use my sign-in picture",
-    "pictureFailed": "Couldn't change your picture: {{error}}"
+    "editProfile": "Edit profile"
+  },
+  "profile": {
+    "title": "Your profile",
+    "onHub": "Your PekoHub profile, @{{handle}}: changes are saved there.",
+    "local": "On this computer. Signed in to PekoHub, your PekoHub profile is used instead.",
+    "name": "Name",
+    "bioPlaceholder": "A few lines about you",
+    "saveFailed": "Couldn't save your profile: {{error}}",
+    "of": "{{name}}'s profile",
+    "notOnHub": "Not on PekoHub"
   },
   "disconnect": {
     "title": "Disconnect this computer?",

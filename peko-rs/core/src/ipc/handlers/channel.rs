@@ -423,7 +423,7 @@ impl ChannelHandler {
             Some(store) => crate::tunnel::people::person_in(store).await,
             None => crate::tunnel::people::Person {
                 name: crate::tunnel::people::person_name(None, None),
-                handle: None,
+                ..Default::default()
             },
         };
         let me = port.actor_info(&ActorRef::User("local".into())).await;

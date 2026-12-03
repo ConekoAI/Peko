@@ -17,9 +17,18 @@
     "unknownError": "erreur inconnue",
     "signInFailed": "Échec de la connexion. Vérifiez votre navigateur et réessayez.",
     "disconnectFailed": "Impossible de dissocier cet ordinateur : {{error}}",
-    "uploadPicture": "Importer une image",
     "useSignInPicture": "Utiliser mon image de connexion",
-    "pictureFailed": "Impossible de changer votre image : {{error}}"
+    "editProfile": "Modifier le profil"
+  },
+  "profile": {
+    "title": "Ton profil",
+    "onHub": "Ton profil PekoHub, @{{handle}} : les modifications y sont enregistrées.",
+    "local": "Sur cet ordinateur. Connecté à PekoHub, c'est ton profil PekoHub qui est utilisé.",
+    "name": "Nom",
+    "bioPlaceholder": "Quelques lignes sur toi",
+    "saveFailed": "Impossible d'enregistrer ton profil : {{error}}",
+    "of": "Profil de {{name}}",
+    "notOnHub": "Pas sur PekoHub"
   },
   "disconnect": {
     "title": "Dissocier cet ordinateur ?",

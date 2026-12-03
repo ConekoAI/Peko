@@ -42,6 +42,7 @@ import {
 } from "../hooks/useRemotePrincipals";
 import { useNetworkStatus } from "../hooks/useNetwork";
 import PekoAvatar from "../components/peko/PekoAvatar";
+import { PersonFaceButton } from "../components/PersonFace";
 import SetupPanel from "../components/peko/SetupPanel";
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
 import UsageMeter from "../components/peko/UsageMeter";
@@ -51,7 +52,6 @@ import {
   Loader2,
   MessageCircle,
   X,
-  User,
   Plus,
   Check,
   Copy,
@@ -253,9 +253,7 @@ function ChatMessage({
     <div className="group relative flex w-full gap-3 rounded-lg px-3 py-1.5 transition-colors hover:bg-surface-raised">
       <div className="mt-0.5 shrink-0">
         {isUser ? (
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand text-brand-fg">
-            <User className="h-4 w-4" />
-          </div>
+          <PersonFaceButton name={yourName} isYou />
         ) : isError ? (
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-danger-soft">
             <X className="h-4 w-4 text-danger" />

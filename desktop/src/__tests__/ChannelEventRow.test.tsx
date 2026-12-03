@@ -12,6 +12,9 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 // Pekos on this runtime: actors resolve to their names.
+// A person's face has its own tests (PersonFace.test.tsx).
+vi.mock("../components/PersonFace", () => ({ PersonFaceButton: () => null, PersonFace: () => null }));
+
 vi.mock("../hooks/usePrincipals", () => ({
   useLocalUserAccount: () => ({ data: null }),
   useYourName: () => "maya",

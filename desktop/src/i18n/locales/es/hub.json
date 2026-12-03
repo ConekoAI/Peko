@@ -17,9 +17,18 @@
     "unknownError": "error desconocido",
     "signInFailed": "No se pudo iniciar sesión. Revisa el navegador e inténtalo de nuevo.",
     "disconnectFailed": "Este ordenador no pudo desconectarse: {{error}}",
-    "uploadPicture": "Subir una imagen",
     "useSignInPicture": "Usar mi imagen de inicio de sesión",
-    "pictureFailed": "No se pudo cambiar tu imagen: {{error}}"
+    "editProfile": "Editar perfil"
+  },
+  "profile": {
+    "title": "Tu perfil",
+    "onHub": "Tu perfil de PekoHub, @{{handle}}: los cambios se guardan allí.",
+    "local": "En este ordenador. Con la sesión iniciada en PekoHub, se usa tu perfil de PekoHub.",
+    "name": "Nombre",
+    "bioPlaceholder": "Unas líneas sobre ti",
+    "saveFailed": "No se pudo guardar tu perfil: {{error}}",
+    "of": "Perfil de {{name}}",
+    "notOnHub": "No está en PekoHub"
   },
   "disconnect": {
     "title": "¿Desconectar este ordenador?",

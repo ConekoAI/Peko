@@ -3127,6 +3127,21 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
             .await
     }
 
+    async fn set_person_profile(
+        &self,
+        bio: Option<&str>,
+        avatar: Option<&str>,
+    ) -> anyhow::Result<crate::tunnel::people::Person> {
+        crate::tunnel::people::set_person_profile(&self.path_resolver, bio, avatar).await
+    }
+
+    async fn set_person_picture(
+        &self,
+        image: &str,
+    ) -> anyhow::Result<crate::tunnel::people::Person> {
+        crate::tunnel::people::set_person_picture(&self.path_resolver, image).await
+    }
+
     async fn publish_seed(
         &self,
         seed: &str,
