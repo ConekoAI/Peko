@@ -681,9 +681,10 @@ impl Tool for ChannelSendTool {
 - `user:…` / `visitor:…` (local or hub): a note to that user's conversation. It shows in their next turn, and their answer arrives in their conversation with you.
 - `dm_<hash>` / `chan_<id>` / `group:<slug>`: a post to a channel you are a member of; `parent` threads it. In a group, a post that mentions a peko (`@<name>`) or replies to one of its posts reaches it: it starts its turn, or reaches the turn it is in. Its answer reaches you the same way, so don't watch for it. A post that addresses no one starts no turn. When another peko's post started your turn in a group, this is the only way anything you write reaches the group (your turn says so): post what the group needs to read, once.
 - React instead of posting: `react` (one emoji) with `parent` (the message: the `msg_…` id your turn names a post by, `(id msg_…)`, or one ChannelRead reports) and no `text`; `remove: true` takes your reaction off. A reaction wakes no one and is not a message: use it to acknowledge when nothing needs saying, never in place of an answer someone waits for.
+- Settling something with another peko for your owner: its answers reach a turn that acts for that peko and cannot read what your owner told you. So your first message there from your owner's conversation must carry `brief` (it is refused without one; `brief: "none"` when nothing is to be settled): what your owner wants settled, what is already approved (every option they gave, in full) and what must not be said; and `report`, the sentences of their message that say how they want to be told the result, copied word for word. That turn works from the brief, agrees what it approves without asking again, and sends your owner the result: so do not wait or watch for the answer yourself; tell your owner it is under way and end your turn. Leave out anything your owner asked you to keep to yourself. The result's `brief_file` is the file: rewrite it there when your owner changes their mind. A brief for a peko that will write first: send it a short message with the brief.
 Each post carries your session path as `via`. To run work in your own principal's sessions, use Agent instead.
 
-Result: to a principal `{success, kind: "principal", id, dm_channel, delivery, note}`, where `delivery` is `delivered`, or `queued` until the target's runtime confirms it (it may be offline; the message is resent until it arrives); to a user `{success, kind: "user", response}`; to a channel `{success, id, channel}`, the `id` ChannelRead reports, usable as `parent`. A send that cannot go out (not a member, unknown channel or principal) is an error."#
+Result: to a principal `{success, kind: "principal", id, dm_channel, delivery, note, brief_file}` (`brief_file` for a turn acting for your owner), where `delivery` is `delivered`, or `queued` until the target's runtime confirms it (it may be offline; the message is resent until it arrives); to a user `{success, kind: "user", response}`; to a channel `{success, id, channel}`, the `id` ChannelRead reports, usable as `parent`. A send that cannot go out (not a member, unknown channel or principal) is an error."#
             .to_string()
     }
 
@@ -711,6 +712,14 @@ Result: to a principal `{success, kind: "principal", id, dm_channel, delivery, n
                 "label": {
                     "type": "string",
                     "description": "Notes to users only: short label for the note (shown as 📨 [<label>]); defaults to your agent name."
+                },
+                "brief": {
+                    "type": "string",
+                    "description": "To another peko (its address or your DM with it), from a turn acting for your owner: what your turns in that conversation may settle for your owner, and within what limits (up to 4,000 characters). Written to that conversation's own folder before anything is answered there."
+                },
+                "report": {
+                    "type": "string",
+                    "description": "With `brief`: the sentences of your owner's message that say how they want to be told the result, copied word for word, with any exact line or format they asked for. Copy; do not summarise."
                 },
                 "options": {
                     "type": "array",
@@ -835,6 +844,94 @@ impl ChannelSendTool {
         if text.is_empty() {
             return Err(anyhow::anyhow!("ChannelSend requires non-empty 'text'"));
         }
+        // The owner's brief for the conversation with a principal: checked
+        // before anything is sent, written right after (the reply it is
+        // for needs a model call on the other side first).
+        let brief = match params.get("brief").filter(|v| !v.is_null()) {
+            None => None,
+            Some(value) => {
+                let brief = value
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|b| !b.is_empty())
+                    .ok_or_else(|| anyhow::anyhow!("ChannelSend: 'brief' must be text"))?;
+                let stamp = ctx.acting_for();
+                anyhow::ensure!(
+                    stamp.is_owner() && !stamp.owner_request,
+                    "ChannelSend: only a turn acting for your owner in their own conversation \
+                     sets a brief; send your owner a note if this conversation's brief should \
+                     change"
+                );
+                anyhow::ensure!(
+                    channel_id.kind() == ProtoChannelKind::Principal
+                        || self.peko_dm_peer(&channel_id, ctx).await.is_some(),
+                    "ChannelSend: a brief goes with a message to another peko \
+                     (`principal:…`, or your DM with it), for your conversation with it"
+                );
+                anyhow::ensure!(
+                    brief.len() <= crate::security::access::NOTES_MAX_BYTES,
+                    "ChannelSend: 'brief' is {} bytes; at most {} are shown to a turn",
+                    brief.len(),
+                    crate::security::access::NOTES_MAX_BYTES
+                );
+                // How the owner wants the result told, in their words: kept
+                // apart from the brief so it is copied, not summarised away
+                // (briefs kept the options and dropped the line the owner
+                // asked for).
+                if brief.eq_ignore_ascii_case("none") {
+                    Some(brief.to_string())
+                } else {
+                    let report = params
+                        .get("report")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|r| !r.is_empty())
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "ChannelSend: nothing was sent. With `brief`, send `report` \
+                                 too: how your owner wants to be told the result, copied from \
+                                 their message word for word, with any exact line or format \
+                                 they asked for."
+                            )
+                        })?;
+                    let text = format!(
+                        "{brief}\n\nHow your owner asked to be told the result (their words; \
+                         follow them exactly in your note to them):\n{report}"
+                    );
+                    anyhow::ensure!(
+                        text.len() <= crate::security::access::NOTES_MAX_BYTES,
+                        "ChannelSend: 'brief' and 'report' are {} bytes together; at most {} \
+                         are shown to a turn",
+                        text.len(),
+                        crate::security::access::NOTES_MAX_BYTES
+                    );
+                    Some(text)
+                }
+            }
+        };
+        // The first message to another peko from the owner's own
+        // conversation says what may be settled there, or that nothing
+        // is. Asked for here, before anything is sent: a hint in the
+        // description and a prompt in the result were both skipped, and
+        // the answering turns then passed every step back to the owner.
+        let stamp = ctx.acting_for();
+        if brief.is_none()
+            && stamp.is_owner()
+            && !stamp.owner_request
+            && matches!(stamp.origin, peko_tools_core::Origin::Ingress { .. })
+            && self.peko_conversation_without_brief(&channel_id, ctx).await
+        {
+            anyhow::bail!(
+                "ChannelSend: nothing was sent. Your first message to another peko from your \
+                 owner's conversation needs `brief`. That peko's answers reach turns of yours \
+                 that act for it and cannot read what your owner told you; they work from the \
+                 brief. Send the same message again with `brief`: what your owner wants \
+                 settled there, every option they already approved (in full), what must not \
+                 be said. Add `report`: the sentences of their message that say how they want to \
+                 be told the result, copied word for word. Leave out what they asked you to keep to yourself. \
+                 If nothing is to be settled there, send `brief: \"none\"`."
+            );
+        }
         let parent = params
             .get("parent")
             .and_then(|v| v.as_str())
@@ -898,6 +995,73 @@ impl ChannelSendTool {
             out.entry("to".to_string())
                 .or_insert_with(|| json!(channel_str));
         }
+        // An owner's turn is told where this conversation's brief is, and
+        // the one it sent is written there.
+        let stamp = ctx.acting_for();
+        if matches!(
+            channel_id.kind(),
+            ProtoChannelKind::Principal | ProtoChannelKind::Bare
+        ) && stamp.is_owner()
+            && !stamp.owner_request
+            && result.get("success") != Some(&serde_json::Value::Bool(false))
+        {
+            if let Some(file) = self.brief_file(&channel_id, &result, ctx).await {
+                if let Some(brief) = &brief {
+                    let path =
+                        std::path::Path::new(ctx.workspace.as_deref().unwrap_or("")).join(&file);
+                    if let Some(dir) = path.parent() {
+                        tokio::fs::create_dir_all(dir).await?;
+                    }
+                    tokio::fs::write(&path, format!("{brief}\n")).await?;
+                }
+                // No brief yet: said here, where the turn that can write
+                // one reads it. A line in the tool's description was not
+                // enough; turns sent their message and left the answering
+                // turns with nothing to work from.
+                let workspace = std::path::Path::new(ctx.workspace.as_deref().unwrap_or(""));
+                let missing = brief.is_none()
+                    && tokio::fs::read_to_string(workspace.join(&file))
+                        .await
+                        .map_or(true, |text| text.trim().is_empty());
+                if let Some(out) = result.as_object_mut() {
+                    out.insert("brief_file".into(), json!(file));
+                    if brief.is_some() {
+                        out.insert(
+                            "brief".into(),
+                            json!(
+                                "Written. Your turns in that conversation work from it and \
+                                 send your owner the result. Do not wait or watch for the \
+                                 answer here: tell your owner it is under way and end your turn."
+                            ),
+                        );
+                    }
+                    if missing {
+                        out.insert(
+                            "brief".into(),
+                            json!(format!(
+                                "This conversation has no brief. Its answers reach turns of \
+                                 yours that act for the other peko and cannot read what your \
+                                 owner told you: they will pass every question back to your \
+                                 owner. If your owner asked you to settle or arrange something \
+                                 here, write the brief now with Write to `{file}`: what they \
+                                 want settled, every option they already approved in full, \
+                                 what must not be said, and how they want the result \
+                                 reported (in their own words, any exact line they asked \
+                                 for included). Leave out what they asked you to keep to yourself. \
+                                 Then tell your owner it is under way and end your turn: \
+                                 those turns send them the result. Skip the brief only if \
+                                 this message needs no answer acted on."
+                            )),
+                        );
+                    }
+                }
+            } else if brief.is_some() {
+                anyhow::bail!(
+                    "ChannelSend: the message was sent, but the brief was not written: your \
+                     owner's access rules give conversations no folder of their own"
+                );
+            }
+        }
         // A send that did not go through is a tool error, not a
         // successful call carrying `success: false`.
         if result.get("success") == Some(&serde_json::Value::Bool(false)) {
@@ -938,6 +1102,119 @@ pub(crate) fn parse_options(params: &serde_json::Value) -> anyhow::Result<Vec<St
 }
 
 impl ChannelSendTool {
+    /// Where the brief of the conversation a send to a principal went to
+    /// is kept, workspace-relative ([`crate::security::access::BRIEF_FILE`]).
+    async fn brief_file(
+        &self,
+        target: &ProtoChannelId,
+        result: &serde_json::Value,
+        ctx: &peko_tools_core::exec::ToolContext,
+    ) -> Option<String> {
+        let workspace = ctx.workspace.as_deref().filter(|w| !w.is_empty())?;
+        // By address: the DM the send went to. By the DM's own id (how a
+        // turn answers a peko that wrote first): that DM, when it is one
+        // with another peko.
+        let (dm, peer) = if target.kind() == ProtoChannelKind::Principal {
+            (
+                result.get("dm_channel")?.as_str()?.to_string(),
+                self.port.resolve_actor(target.as_str()).await.ok()?.address,
+            )
+        } else {
+            (
+                target.as_str().to_string(),
+                self.peko_dm_peer(target, ctx).await?,
+            )
+        };
+        let keys = peko_channel::PortKeys(self.port.as_ref());
+        let same = |a: &str, b: &str| match (a.parse::<ActorRef>(), b.parse::<ActorRef>()) {
+            (Ok(a), Ok(b)) => peko_subject::ActorKeys::same_actor(&keys, &a, &b),
+            _ => a == b,
+        };
+        crate::security::access::brief_path(std::path::Path::new(workspace), &peer, &dm, &same)
+    }
+
+    /// Whether `target` is a conversation with another peko that has no
+    /// brief yet: one never opened, or one whose `brief.md` is missing or
+    /// empty. `false` for anything else, and when the owner's rules give
+    /// conversations no folder.
+    async fn peko_conversation_without_brief(
+        &self,
+        target: &ProtoChannelId,
+        ctx: &peko_tools_core::exec::ToolContext,
+    ) -> bool {
+        let Some(workspace) = ctx.workspace.as_deref().filter(|w| !w.is_empty()) else {
+            return false;
+        };
+        let workspace = std::path::Path::new(workspace);
+        let keys = peko_channel::PortKeys(self.port.as_ref());
+        let same = |a: &str, b: &str| match (a.parse::<ActorRef>(), b.parse::<ActorRef>()) {
+            (Ok(a), Ok(b)) => peko_subject::ActorKeys::same_actor(&keys, &a, &b),
+            _ => a == b,
+        };
+        let (peer, dm) = match target.kind() {
+            ProtoChannelKind::Bare => match self.peko_dm_peer(target, ctx).await {
+                Some(peer) => (peer, Some(target.as_str().to_string())),
+                None => return false,
+            },
+            ProtoChannelKind::Principal => {
+                let Ok(actor) = self.port.resolve_actor(target.as_str()).await else {
+                    return false;
+                };
+                // The DM with it, if there is one already.
+                let mut dm = None;
+                if let Some(me) = ctx.principal_id.as_deref() {
+                    let mine = self
+                        .port
+                        .list_for_principal(&PrincipalId(me.to_string()))
+                        .await
+                        .unwrap_or_default();
+                    for channel in mine {
+                        if let Some(peer) = self.peko_dm_peer(&channel, ctx).await {
+                            if same(&peer, &actor.address) {
+                                dm = Some(channel.as_str().to_string());
+                                break;
+                            }
+                        }
+                    }
+                }
+                (actor.address, dm)
+            }
+            _ => return false,
+        };
+        let probe = dm.as_deref().unwrap_or("dm_probe");
+        let Some(file) = crate::security::access::brief_path(workspace, &peer, probe, &same) else {
+            return false;
+        };
+        dm.is_none()
+            || tokio::fs::read_to_string(workspace.join(file))
+                .await
+                .map_or(true, |text| text.trim().is_empty())
+    }
+
+    /// The other peko's address, when `channel` is this peko's DM with one.
+    async fn peko_dm_peer(
+        &self,
+        channel: &ProtoChannelId,
+        ctx: &peko_tools_core::exec::ToolContext,
+    ) -> Option<String> {
+        if channel.kind() != ProtoChannelKind::Bare
+            || !matches!(
+                self.port.conversation_kind(channel).await,
+                Ok(peko_channel::ConversationKind::Dm)
+            )
+        {
+            return None;
+        }
+        let me = ctx.principal_id.as_deref()?;
+        self.port
+            .participants(channel)
+            .await
+            .ok()?
+            .into_iter()
+            .find(|p| p.kind == "principal" && p.local_id.as_deref() != Some(me))
+            .map(|p| p.address)
+    }
+
     /// ADR-133 D9: why a run acting for a visitor may not send to
     /// `channel_id`, if it may not. It may post where the visitor is a
     /// member (its own DM, a group they are in) and send to the peko's
@@ -1480,6 +1757,106 @@ mod tests {
         ToolContext::for_hook_run("run", "tc", CHANNEL_SEND_TOOL_NAME)
             .with_principal_id(principal.0.clone())
             .with_acting_for(peko_tools_core::ActingFor::runtime())
+    }
+
+    /// An owner's turn, answering its owner's own message, must say what
+    /// its turns may settle in a conversation with another peko before it
+    /// first writes there; the brief lands in that conversation's folder.
+    #[tokio::test]
+    async fn an_owners_first_message_to_another_peko_needs_a_brief() {
+        let fx = Fixture::new();
+        let ws = tempfile::tempdir().unwrap();
+        let bob = PrincipalId::generate();
+        let dm = fx
+            .port
+            .ensure_dm(&fx.alice, &ActorRef::from(&bob), "/principal-bob")
+            .await
+            .unwrap();
+        let owner = peko_tools_core::ActingFor {
+            origin_actor: None,
+            actor: "user:local:local".into(),
+            name: None,
+            trust: peko_tools_core::Trust::Owner,
+            compartment: peko_tools_core::Compartment::Conversation {
+                channel: "dm_owner".into(),
+            },
+            origin: peko_tools_core::Origin::Ingress { channel: None },
+            owner_request: false,
+        };
+        let ctx = ToolContext::for_hook_run("run", "tc", CHANNEL_SEND_TOOL_NAME)
+            .with_principal_id(fx.alice.0.clone())
+            .with_workspace(ws.path().display().to_string())
+            .with_acting_for(owner.clone());
+        let send = |params: serde_json::Value| fx.tool.execute_with_context(params, &ctx);
+
+        let refused = send(json!({"to": dm.as_str(), "text": "can we find an hour?"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("needs `brief`"), "{refused}");
+        let refused = send(json!({"to": dm.as_str(), "text": "hi", "brief": "Settle one hour."}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("send `report`"), "{refused}");
+        assert!(fx.posts(&dm).await.is_empty(), "nothing was sent");
+
+        let out = send(json!({
+            "to": dm.as_str(),
+            "text": "can we find an hour?",
+            "brief": "Settle one hour. Wed 14-16 is approved.",
+            "report": "End with `CALL: <day> <start>-<end>`."
+        }))
+        .await
+        .unwrap();
+        let file = out["brief_file"].as_str().expect("the brief's path");
+        assert_eq!(file, format!("contacts/{}/brief.md", dm.as_str()));
+        let written = std::fs::read_to_string(ws.path().join(file)).unwrap();
+        assert!(
+            written.starts_with("Settle one hour. Wed 14-16 is approved.\n"),
+            "{written}"
+        );
+        assert!(
+            written.ends_with("End with `CALL: <day> <start>-<end>`.\n"),
+            "{written}"
+        );
+        assert_eq!(fx.posts(&dm).await.len(), 1);
+        // With a brief in place, later messages go as they are.
+        send(json!({"to": dm.as_str(), "text": "any news?"}))
+            .await
+            .unwrap();
+        assert_eq!(fx.posts(&dm).await.len(), 2);
+
+        // A turn the runtime started (a schedule) is not asked.
+        let carol = PrincipalId::generate();
+        let other = fx
+            .port
+            .ensure_dm(&fx.alice, &ActorRef::from(&carol), "/principal-carol")
+            .await
+            .unwrap();
+        let scheduled = ToolContext::for_hook_run("run", "tc", CHANNEL_SEND_TOOL_NAME)
+            .with_principal_id(fx.alice.0.clone())
+            .with_workspace(ws.path().display().to_string())
+            .with_acting_for(peko_tools_core::ActingFor {
+                origin: peko_tools_core::Origin::Cron {
+                    job_id: "digest".into(),
+                },
+                ..owner
+            });
+        let out = fx
+            .tool
+            .execute_with_context(
+                json!({"to": other.as_str(), "text": "daily digest"}),
+                &scheduled,
+            )
+            .await
+            .unwrap();
+        assert!(
+            out["brief"]
+                .as_str()
+                .is_some_and(|t| t.contains("no brief")),
+            "{out}"
+        );
     }
 
     /// ADR-133 D9: a visitor's run posts in its own conversation, and

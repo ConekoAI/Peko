@@ -4,6 +4,24 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **A peko can settle something with another peko for its owner.** A turn
+  that answers another peko acts for that peko and cannot read what its own
+  owner said, so two pekos asked to agree a call time kept passing each step
+  back to their owners and never told them a result. An owner's turn now
+  sends its first message to another peko with a `brief` (`ChannelSend`):
+  what to settle, what is already approved, what must not be said; and a
+  `report`, the owner's own words on how to be told the result. They are
+  kept in that conversation's folder (`brief.md`), shown to every turn
+  there, and written only by the owner's turns, so the other side cannot
+  talk the limits wider. Those turns agree what the brief approves and send
+  the owner one note with the result. The first message is refused without
+  a brief (`brief: "none"` when nothing is to be settled). In a test where
+  two owners each asked their peko to find a one-hour call, both were told
+  the right hour within three minutes, in three posts; before, neither was
+  told in thirty.
+
 ### Fixed
 
 - **A visitor's request reaches the owner.** A turn acting for a visitor

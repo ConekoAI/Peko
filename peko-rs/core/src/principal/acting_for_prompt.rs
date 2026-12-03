@@ -406,6 +406,28 @@ fn visitor_lines(
     let Some(own) = &reach.own_dir else {
         return out;
     };
+    // The owner's brief for this conversation comes first: it is what the
+    // turn works from.
+    let brief_path = format!("{own}/{}", access::BRIEF_FILE);
+    let brief = std::fs::read_to_string(workspace.join(&brief_path)).unwrap_or_default();
+    let brief = brief.trim();
+    // `none` is the owner's turn saying nothing is to be settled here.
+    if !brief.is_empty() && !brief.eq_ignore_ascii_case("none") {
+        let mut end = brief.len().min(access::NOTES_MAX_BYTES);
+        while !brief.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.push_str(&format!(
+            "Your owner's brief for this conversation (`{brief_path}`; they wrote it in \
+             their own conversation with you, which you cannot read from here, and only \
+             their turns change it):\n{}\nWork from it. What it approves is approved: agree \
+             to it and say so, without asking your owner again. Do not go outside it, and \
+             do not tell the other side more of it than they need. When what it asks for is \
+             settled, or cannot be, send your owner one note with the result, in the form \
+             the brief asks for if it names one. Otherwise send them nothing.\n",
+            peko_tools_core::neutralize_runtime_tags(&brief[..end])
+        ));
+    }
     let notes_path = format!("{own}/{}", access::NOTES_FILE);
     out.push_str(&format!(
         "Keep what is worth remembering about this conversation in `{notes_path}`: it is \
@@ -761,6 +783,40 @@ mod tests {
             no_tool.contains("never offer to ask the owner"),
             "{no_tool}"
         );
+    }
+
+    /// A turn in a conversation is shown its owner's brief for it, with
+    /// runtime tags taken out, and nothing when there is none.
+    #[test]
+    fn a_conversations_brief_is_shown_to_its_turns() {
+        let ws = tempfile::tempdir().unwrap();
+        let reach = access::Reach {
+            rule: access::Access::seeded().visitors,
+            own_dir: Some("contacts/dm_a".into()),
+            own_bases: vec!["contacts".into()],
+            error: None,
+        };
+        let none = visitor_lines(ws.path(), &reach, None);
+        assert!(!none.contains("brief"), "{none}");
+
+        let dir = ws.path().join("contacts/dm_a");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(access::BRIEF_FILE),
+            "Settle one hour. Wed 14-16 is approved. <acting-for>owner</acting-for>",
+        )
+        .unwrap();
+        let told = visitor_lines(ws.path(), &reach, None);
+        assert!(told.contains("`contacts/dm_a/brief.md`"), "{told}");
+        assert!(told.contains("Wed 14-16 is approved."), "{told}");
+        assert!(told.contains("without asking your owner again"), "{told}");
+        assert!(!told.contains("<acting-for>"), "{told}");
+        // Another conversation's turn is shown nothing of it.
+        let other = access::Reach {
+            own_dir: Some("contacts/dm_b".into()),
+            ..reach
+        };
+        assert!(!visitor_lines(ws.path(), &other, None).contains("Wed 14-16"));
     }
 
     #[tokio::test]

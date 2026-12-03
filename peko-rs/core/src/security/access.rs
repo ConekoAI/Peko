@@ -32,6 +32,33 @@ pub const ACCESS_FILE: &str = "ACCESS.toml";
 /// The file a conversation's folder shows the peko in every turn.
 pub const NOTES_FILE: &str = "notes.md";
 
+/// The owner's brief for a conversation, in its own folder: what the
+/// peko's turns there may settle for its owner, and within what limits.
+/// A turn in that conversation acts for whoever wrote to it and cannot
+/// read what the owner said elsewhere; this file is how the owner's
+/// instruction reaches it. Only an owner's run writes it
+/// ([`Reach::path_refusal`]), so the party it is about cannot talk the
+/// limits wider. Every turn there is shown it, capped like the notes.
+pub const BRIEF_FILE: &str = "brief.md";
+
+/// Where `channel`'s brief is, workspace-relative, for a conversation
+/// with `actor`. `None` when the owner's rules give conversations no
+/// folder.
+#[must_use]
+pub fn brief_path(
+    workspace: &Path,
+    actor: &str,
+    channel: &str,
+    same_actor: &dyn Fn(&str, &str) -> bool,
+) -> Option<String> {
+    let own = Access::load(workspace)
+        .rule_in(actor, Some(channel), false, same_actor)
+        .own_dir(&Compartment::Conversation {
+            channel: channel.to_string(),
+        })?;
+    Some(format!("{own}/{BRIEF_FILE}"))
+}
+
 /// Most of [`NOTES_FILE`] one turn carries.
 pub const NOTES_MAX_BYTES: usize = 4 * 1024;
 
@@ -573,6 +600,20 @@ impl Reach {
             )));
         };
         let relative = relative.to_string_lossy().replace('\\', "/");
+        // The owner's brief is read here and written only by the owner's
+        // runs. Compared without case: on a file system that ignores it,
+        // `Brief.md` is the same file.
+        if write
+            && self
+                .own_dir
+                .as_deref()
+                .is_some_and(|own| relative.eq_ignore_ascii_case(&format!("{own}/{BRIEF_FILE}")))
+        {
+            return Some(Unreached::Never(format!(
+                "{relative} is your owner's brief for this conversation: only their own turns \
+                 change it. If it should change, send your owner a note."
+            )));
+        }
         if self
             .own_dir
             .as_deref()
@@ -1511,6 +1552,24 @@ own_max_bytes = 1000
             .is_none());
         let read_only = reach.path_refusal(ws, &at("public/faq.md"), true).unwrap();
         assert!(read_only.reason().contains("read-only"), "{read_only:?}");
+        // The owner's brief for the conversation: read, never written,
+        // however the name is cased.
+        assert!(reach
+            .path_refusal(ws, &at("contacts/chan_1/brief.md"), false)
+            .is_none());
+        for name in ["brief.md", "Brief.MD"] {
+            let refused = reach
+                .path_refusal(ws, &at(&format!("contacts/chan_1/{name}")), true)
+                .unwrap();
+            assert!(
+                matches!(&refused, Unreached::Never(reason) if reason.contains("owner's brief")),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(
+            brief_path(Path::new("/nowhere"), "user:hub:bob", "chan_1", &exact).as_deref(),
+            Some("contacts/chan_1/brief.md")
+        );
         assert!(matches!(
             reach.path_refusal(ws, &at("kb/MEMORY.md"), false),
             Some(Unreached::Unlisted { relative, .. }) if relative == "kb/MEMORY.md"

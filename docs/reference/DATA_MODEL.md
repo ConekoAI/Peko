@@ -388,6 +388,12 @@ registered to, while the computer is on their device list; the answer is
   `contacts/<channel id>/`): one conversation's own folder, created on first
   write and reachable only by runs in that conversation (and owner runs). Its
   `notes.md` rides that conversation's `<acting-for>` block, first 4096 bytes.
+  `brief.md` there is the owner's brief for the conversation: what the peko's
+  turns in it may settle for the owner. It rides the block the same way, ahead
+  of the notes. Only an owner's run writes it (`ChannelSend` `brief` and
+  `report`, or the file tools; a file holding only `none` means nothing is to
+  be settled there and is not shown); a write by a run acting for anyone else is refused, whatever
+  the name's case.
 - `<workspace>/kb/inbox/<compartment>/<ts>-<path>.proposal.md`: a non-owner
   run's write to a protected file, with the proposer's stamp and the change.
   The same directory holds the `kb/MEMORY.md` and `kb/CONVENTIONS.md` lines a
