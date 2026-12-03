@@ -347,6 +347,53 @@ fn read_state_from(value: &serde_json::Value) -> Result<Vec<ReadState>, String> 
         .collect())
 }
 
+/// A peko answering in one of your conversations (runtime ADR-140 D4).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Answering {
+    pub channel: String,
+    /// The peko's address, as the conversation's posts name it.
+    pub actor: String,
+    /// `thinking`, `working` or `writing`.
+    pub phase: String,
+    /// When its turn began (RFC 3339).
+    pub since: String,
+}
+
+fn answering_from(value: &serde_json::Value) -> Vec<Answering> {
+    let text = |row: &serde_json::Value, key: &str| {
+        row.get(key).and_then(|v| v.as_str()).map(str::to_string)
+    };
+    value
+        .get("channels")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some(Answering {
+                channel: text(row, "channel")?,
+                actor: text(row, "actor")?,
+                phase: text(row, "phase")?,
+                since: text(row, "since")?,
+            })
+        })
+        .collect()
+}
+
+/// Who is answering in your conversations right now. An engine that
+/// does not know the request (older than this app) answers no one.
+#[tauri::command]
+pub async fn answering() -> Result<Vec<Answering>, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    Ok(client
+        .channel_activity()
+        .await
+        .map(|value| answering_from(&value))
+        .unwrap_or_default())
+}
+
 /// Where you have read up to in each of your conversations.
 #[tauri::command]
 pub async fn read_state() -> Result<Vec<ReadState>, String> {
@@ -435,6 +482,24 @@ mod tests {
         assert_eq!(shown.code, "K7DX-KQ7R-MTPZ");
         let json = serde_json::to_value(&shown).unwrap();
         assert!(json.get("expiresAt").is_some() && json.get("qr").is_none());
+    }
+
+    #[test]
+    fn reads_who_is_answering() {
+        let value = serde_json::json!({"type": "channel_activity_result", "request_id": 1, "channels": [
+            {"channel": "dm_aa", "actor": "principal:hub:c1e709c9", "phase": "working",
+             "since": "2026-12-03T10:00:00Z"},
+            {"channel": "chan_cc", "actor": "principal:local:prin_kit"},
+        ]});
+        let rows = answering_from(&value);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].channel.as_str(), rows[0].phase.as_str()),
+            ("dm_aa", "working")
+        );
+        // An engine that refuses the request names no one.
+        let refusal = serde_json::json!({"type": "error", "request_id": 1, "message": "unknown"});
+        assert!(answering_from(&refusal).is_empty());
     }
 
     #[test]

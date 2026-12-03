@@ -70,6 +70,7 @@
 
 #![allow(clippy::module_inception)]
 
+pub mod answering;
 pub mod attention;
 pub mod board;
 pub mod cli_handlers;
@@ -86,6 +87,7 @@ pub mod subscription;
 // Flat re-exports — channel callers should not need to know which
 // submodule a type lives in. Mirrors `peko_cron::lib.rs:59-65` and
 // `peko-rs/cron/src/lib.rs:53-67`.
+pub use answering::{Answering, AnsweringEntry, AnsweringPhase, AnsweringTurn};
 pub use attention::{AttentionItem, ChannelAttention};
 pub use board::{Authority, Board, BoardItem, Covered};
 pub use cli_handlers::ChannelCliRouter;

@@ -135,8 +135,12 @@
   "dropFiles": "放開即可附加檔案",
   "begin": "傳一則訊息開始吧…",
   "historyFailed": "無法載入你與 {{name}} 的對話。對話仍然在，請重試。",
-  "working": "{{name}} 正在工作",
-  "workingFor": "{{name}} 正在工作 · {{seconds}} 秒",
+  "status": {
+    "thinking": "正在思考",
+    "working": "正在工作",
+    "writing": "正在輸入",
+    "elapsed": "{{status}} · {{seconds}} 秒"
+  },
   "waitsSameNetwork": "等到你們在同一網路時送出",
   "message": {
     "reply": "回覆",

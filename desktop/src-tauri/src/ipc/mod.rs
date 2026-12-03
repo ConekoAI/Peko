@@ -2088,6 +2088,18 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Who is answering in your conversations (runtime ADR-140 D4).
+    /// Answered with `channel_activity_result`.
+    pub async fn channel_activity(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_activity",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response(req).await
+    }
+
     /// You have seen `channel` up to `at` (RFC 3339): the newest post at
     /// or before then (runtime ADR-108 D5). Answered with
     /// `channel_read_marked`.

@@ -23,11 +23,14 @@ vi.mock("../hooks/usePrincipals", () => ({
 }));
 
 import ChannelHeader from "../components/ChannelHeader";
+import type { Answering } from "../lib/api";
 
 function renderHeader(
   props: Partial<React.ComponentProps<typeof ChannelHeader>> = {},
+  answering: Answering[] = [],
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(["answering"], answering);
   return render(
     <QueryClientProvider client={qc}>
       <ChannelHeader channelId="chan_alpha" onInviteClick={() => {}} onLeaveClick={() => {}} {...props} />
@@ -59,6 +62,18 @@ describe("ChannelHeader", () => {
     infoState.data = { kind: "dm", pekos: [] };
     renderHeader();
     expect(screen.getByTestId("channel-kind-badge")).toHaveTextContent("Direct message");
+  });
+
+  // Runtime ADR-140: the header names who is answering in the group.
+  it("names the pekos answering here, each with one word", () => {
+    useChannelMock.mockReturnValue({ data: detail });
+    infoState.data = { kind: "group", pekos: [] };
+    renderHeader({}, [
+      { channel: "chan_alpha", actor: "principal:local:prin_alice", phase: "writing", since: "2026-12-03T10:00:00Z" },
+      { channel: "chan_other", actor: "principal:local:prin_alice", phase: "working", since: "2026-12-03T10:00:00Z" },
+    ]);
+    expect(screen.getByTestId("channel-answering")).toHaveTextContent("alice · Writing");
+    expect(screen.queryByText(/Created by/)).toBeNull();
   });
 
   it("names the creator", () => {

@@ -82,6 +82,9 @@ impl DeviceHost for FakeDeviceHost {
     ) -> Result<bool, String> {
         Err("not in this test".into())
     }
+    async fn answering(&self) -> Vec<peko_channel::AnsweringEntry> {
+        Vec::new()
+    }
     async fn read_state(&self) -> Result<Vec<ChannelReadInfo>, String> {
         Ok(Vec::new())
     }

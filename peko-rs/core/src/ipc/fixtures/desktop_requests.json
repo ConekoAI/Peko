@@ -109,6 +109,7 @@
   {"type": "security_decide", "protocol_version": 1, "request_id": 1, "id": "apr_keychange0123456789", "approve": true},
   {"type": "channel_mark_read", "protocol_version": 1, "request_id": 1, "channel": "dm_0000000000000000000000000000000000000000000000000000000000000000", "at": "2026-11-15T00:30:16Z"},
   {"type": "channel_read_state", "protocol_version": 1, "request_id": 1},
+  {"type": "channel_activity", "protocol_version": 1, "request_id": 1},
   {"type": "principal_access_get", "protocol_version": 1, "request_id": 1, "name": "helper"},
   {"type": "chatgpt_sign_in_start", "protocol_version": 1, "request_id": 1, "name": "chatgpt"},
   {"type": "chatgpt_sign_in_status", "protocol_version": 1, "request_id": 1, "flow_id": "f-1", "pasted_url": "http://127.0.0.1:1455/auth/callback?code=c&state=s"},

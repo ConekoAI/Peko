@@ -505,6 +505,26 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return null;
     case "principal_stop_setup":
       return true;
+    case "principal_send_stream": {
+      // A reply that takes a while: thinks, runs a tool, then writes.
+      const emit = (msg: unknown) =>
+        (args.onEvent as { onmessage?: (m: unknown) => void } | undefined)?.onmessage?.(msg);
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      return (async () => {
+        emit({ kind: "iteration", iteration: 1 });
+        await wait(5000);
+        emit({ kind: "toolStart", toolId: "t1", name: "Bash", input: null });
+        await wait(5000);
+        emit({ kind: "toolEnd", toolId: "t1", name: "Bash", success: true, durationMs: 5000, output: "" });
+        emit({ kind: "iteration", iteration: 2 });
+        await wait(1500);
+        for (const word of "Here is what I found. This reply comes from the mock.".split(" ")) {
+          emit({ kind: "chunk", delta: `${word} ` });
+          await wait(250);
+        }
+        return null;
+      })();
+    }
     case "principal_log":
       return {
         principal: args.name,
@@ -678,12 +698,33 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return new Promise((_resolve, reject) => setTimeout(() => reject(new Error("mock: no update to install")), 1500));
     case "hub_notifications":
       return { status: 200, body: JSON.stringify({ items: [], unread: 0 }) };
+    // Who is answering (runtime ADR-140): for a while after the page
+    // loads, bolt answers you and aria answers in a group, so each place
+    // that shows it can be seen.
+    case "answering": {
+      const secs = Math.floor((Date.now() - now) / 1000);
+      if (secs > 40) return [];
+      const phase = ["thinking", "working", "writing"][Math.floor(secs / 6) % 3];
+      const since = new Date(now).toISOString();
+      return [
+        { channel: "dm_bolt", actor: "principal:local:prin_bolt", phase, since },
+        { channel: "chan_launch", actor: "principal:local:prin_aria", phase, since },
+      ];
+    }
+    case "read_state":
+      return ["aria", "bolt"].map((name) => ({
+        channel: `dm_${name}`,
+        kind: "dm",
+        peerKind: "principal",
+        peerLocalId: `prin_${name}`,
+        unread: 0,
+        marked: true,
+      }));
     case "person_dms":
     case "dm_requests":
     case "group_invitations":
     case "person_groups":
     case "blocked_people":
-    case "read_state":
     case "remote_peko_undelivered":
       return [];
     // ChatGPT plan sign-in (runtime ADR-115): done on the second ask.

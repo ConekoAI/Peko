@@ -2430,6 +2430,22 @@ export interface ReadState {
   marked: boolean;
 }
 
+/** A peko answering in one of your conversations (runtime ADR-140 D4). */
+export interface Answering {
+  channel: string;
+  /** The peko's address, as the conversation's posts name it. */
+  actor: string;
+  /** `thinking`, `working` or `writing`. */
+  phase: string;
+  /** When its turn began (ISO). */
+  since: string;
+}
+
+/** Who is answering in your conversations right now. */
+export async function answering(): Promise<Answering[]> {
+  return invoke<Answering[]>("answering");
+}
+
 /** Where you have read up to in each of your conversations. */
 export async function readState(): Promise<ReadState[]> {
   return invoke<ReadState[]>("read_state");

@@ -70,6 +70,12 @@ impl MemberRemoval {
 /// for distributed deployments — slot in without changing call sites.
 #[async_trait]
 pub trait ChannelPort: Send + Sync + 'static {
+    /// Who is answering in each conversation (ADR-140). `None` for a port
+    /// that keeps no such record.
+    fn answering(&self) -> Option<std::sync::Arc<crate::Answering>> {
+        None
+    }
+
     /// Register local storage identity → canonical actor identity. Storage keys
     /// remain authorization keys; callers see the returned canonical address.
     async fn register_principal(&self, _id: &PrincipalId, _did: &str, _name: &str) -> Result<()> {

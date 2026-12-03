@@ -64,6 +64,8 @@ use std::str::FromStr;
 mod user_dm;
 pub use user_dm::{human_dm_channel_id, HubDm};
 
+#[path = "activity.rs"]
+pub(crate) mod activity;
 #[path = "dm_history.rs"]
 mod dm_history;
 
@@ -146,6 +148,8 @@ pub struct TunnelChannelPort {
     received: Arc<ReceivedLog>,
     /// Set once the periodic resend task runs.
     resender_started: Arc<std::sync::atomic::AtomicBool>,
+    /// Who is answering in each conversation (ADR-140).
+    answering: Arc<peko_channel::Answering>,
     /// History requests waiting for the host's answer (ADR-091 D2).
     history_pending: Arc<std::sync::Mutex<HashMap<String, dm_history::PendingHistory>>>,
     /// Requests to PekoHub waiting for its answer (ADR-092 D4/D5).
@@ -206,6 +210,7 @@ impl TunnelChannelPort {
             outbox: Arc::new(ChannelOutbox::new(delivery_dir.join("outbox"))),
             received: Arc::new(ReceivedLog::new(delivery_dir.join("received.jsonl"))),
             resender_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            answering: peko_channel::Answering::new(),
             history_pending: Arc::new(std::sync::Mutex::new(HashMap::new())),
             hub_pending: Arc::default(),
             attachment_pending: Arc::default(),
@@ -474,6 +479,8 @@ impl TunnelChannelPort {
                 port.flush(false).await;
             }
         });
+        // ADR-140 D3: who is answering here, told to the other computers.
+        runtime.spawn(self.clone().run_activity());
     }
 
     /// The tunnel (re)connected: resend everything pending now.
@@ -1813,6 +1820,10 @@ impl TunnelChannelPort {
 
 #[async_trait]
 impl ChannelPort for TunnelChannelPort {
+    fn answering(&self) -> Option<Arc<peko_channel::Answering>> {
+        Some(Arc::clone(&self.answering))
+    }
+
     async fn unhost_principal(&self, id: &PrincipalId) -> Result<()> {
         self.local.unhost_principal(id).await
     }
@@ -3466,6 +3477,130 @@ mod tests {
             .await
             .expect("post must succeed even without tunnel");
         assert_eq!(line, "1");
+    }
+
+    /// ADR-140 D3: what a peko answering here is doing goes to the other
+    /// computers of its conversation, signed; and a computer believes it
+    /// only from the one that hosts that member of its own copy.
+    #[tokio::test]
+    async fn who_is_answering_is_told_to_the_conversations_other_computers() {
+        use super::activity::{sign_activity, verify_activity};
+        use crate::tunnel::cross_runtime_channel::TestPrincipalKeys;
+        use ed25519_dalek::SigningKey;
+        use peko_channel::AnsweringPhase;
+
+        let did_of =
+            |key: &SigningKey| crate::tunnel::verifying_key_to_did_key(&key.verifying_key());
+        let key_a = Arc::new(SigningKey::from_bytes(&[21u8; 32]));
+        let runtime_a = did_of(&key_a);
+        let runtime_b = did_of(&SigningKey::from_bytes(&[22u8; 32]));
+        let key_c = SigningKey::from_bytes(&[23u8; 32]);
+        let runtime_c = did_of(&key_c);
+        let alice_key = Arc::new(SigningKey::from_bytes(&[24u8; 32]));
+        let alice_did = did_of(&alice_key);
+        let since = chrono::Utc::now();
+
+        // Computer A hosts alice, in a conversation computer B also holds.
+        let tmp_a = TempDir::new().unwrap();
+        let port_a =
+            TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
+                runtime_dir: tmp_a.path().to_path_buf(),
+                shared_dir: None,
+            })));
+        let (tx, mut rx) = mpsc::channel::<crate::tunnel::TunnelMessage>(16);
+        *port_a.ctx.write().await = Some(Arc::new(CrossRuntimeChannelCtx {
+            directory: Arc::new(FakeAgentDirectory::default()),
+            signing_key: Arc::clone(&key_a),
+            caller_runtime_id: runtime_a.clone(),
+            tunnel: Arc::new(RwLock::new(Some(TunnelHandle::new(tx)))),
+            principal_keys: Arc::new(TestPrincipalKeys(vec![(
+                PrincipalId("prin_alice".into()),
+                Arc::clone(&alice_key),
+            )])),
+        }));
+        let channel = port_a
+            .create(
+                &PrincipalId("prin_alice".into()),
+                CreateOpts::runtime("team"),
+            )
+            .await
+            .unwrap();
+        port_a
+            .add_remote_member(&channel, &runtime_b, "prin_bob")
+            .await
+            .unwrap();
+        port_a
+            .tell_activity(
+                channel.as_str(),
+                "prin_alice",
+                Some(AnsweringPhase::Working),
+                since,
+            )
+            .await;
+        let statement = match rx.try_recv().expect("one frame goes out") {
+            crate::tunnel::TunnelMessage::TunnelChannelActivity {
+                source_runtime_id,
+                recipient_runtime_id,
+                statement,
+                ..
+            } => {
+                assert_eq!(source_runtime_id, runtime_a);
+                assert_eq!(recipient_runtime_id, runtime_b);
+                statement
+            }
+            other => panic!("{other:?}"),
+        };
+        assert!(rx.try_recv().is_err(), "one frame per other computer");
+        let (signed, phase) = verify_activity(&statement, &runtime_a).unwrap();
+        assert_eq!(signed.channel_id, channel.as_str());
+        assert_eq!(signed.actor, alice_did);
+        assert_eq!(phase, Some(AnsweringPhase::Working));
+
+        // Computer B holds its copy, with alice as a member A hosts.
+        let tmp_b = TempDir::new().unwrap();
+        let port_b =
+            TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
+                runtime_dir: tmp_b.path().to_path_buf(),
+                shared_dir: None,
+            })));
+        let copy = port_b
+            .create(&PrincipalId("prin_bob".into()), CreateOpts::runtime("team"))
+            .await
+            .unwrap();
+        port_b
+            .add_remote_member(&copy, &runtime_a, &alice_did)
+            .await
+            .unwrap();
+        let board = port_b.answering().unwrap();
+        let say = |key: &SigningKey, runtime: &str, phase| {
+            sign_activity(key, runtime, copy.as_str(), &alice_did, phase, since)
+        };
+
+        // Another computer in the conversation cannot speak for alice.
+        port_b
+            .on_activity(
+                &runtime_c,
+                &say(&key_c, &runtime_c, Some(AnsweringPhase::Writing)),
+            )
+            .await;
+        assert!(board.list().is_empty());
+
+        port_b
+            .on_activity(
+                &runtime_a,
+                &say(&key_a, &runtime_a, Some(AnsweringPhase::Working)),
+            )
+            .await;
+        let heard = board.list();
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        assert_eq!(heard[0].channel, copy.as_str());
+        assert_eq!(heard[0].phase, AnsweringPhase::Working);
+        assert!(board.local().is_empty());
+
+        port_b
+            .on_activity(&runtime_a, &say(&key_a, &runtime_a, None))
+            .await;
+        assert!(board.list().is_empty());
     }
 
     /// The request id of a `TunnelChannelEvent`, plus its signature.

@@ -137,8 +137,12 @@
   "dropFiles": "Drop files to attach",
   "begin": "Send a message to begin...",
   "historyFailed": "Couldn't load your conversation with {{name}}. It's still there; try again.",
-  "working": "{{name}} is working",
-  "workingFor": "{{name}} is working · {{seconds}}s",
+  "status": {
+    "thinking": "Thinking",
+    "working": "Working",
+    "writing": "Writing",
+    "elapsed": "{{status}} · {{seconds}}s"
+  },
   "waitsSameNetwork": "Waits until you are on the same network",
   "message": {
     "reply": "Reply",

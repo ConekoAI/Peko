@@ -81,6 +81,7 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::TunnelPekoBrowserRequest { .. } => "tunnel_peko_browser_request",
         TunnelMessage::TunnelPekoBrowser { .. } => "tunnel_peko_browser",
         TunnelMessage::TunnelDirectAddresses { .. } => "tunnel_direct_addresses",
+        TunnelMessage::TunnelChannelActivity { .. } => "tunnel_channel_activity",
         TunnelMessage::TunnelDeviceRequest { .. } => "tunnel_device_request",
         TunnelMessage::TunnelDeviceResponse { .. } => "tunnel_device_response",
         TunnelMessage::TunnelDeviceEvent { .. } => "tunnel_device_event",
@@ -158,6 +159,7 @@ const ALL_VARIANTS: &[&str] = &[
     "tunnel_peko_browser_request",
     "tunnel_peko_browser",
     "tunnel_direct_addresses",
+    "tunnel_channel_activity",
     "tunnel_device_request",
     "tunnel_device_response",
     "tunnel_device_event",
@@ -725,6 +727,12 @@ fn samples() -> Vec<TunnelMessage> {
             source_runtime_id: RUNTIME_A.into(),
             recipient_runtime_id: RUNTIME_B.into(),
             statement: "runtime-signed-addresses".into(),
+        },
+        TunnelMessage::TunnelChannelActivity {
+            request_id: "act-1".into(),
+            source_runtime_id: RUNTIME_A.into(),
+            recipient_runtime_id: RUNTIME_B.into(),
+            statement: "runtime-signed-activity".into(),
         },
         TunnelMessage::TunnelDeviceRequest {
             request_id: "dreq-1".into(),

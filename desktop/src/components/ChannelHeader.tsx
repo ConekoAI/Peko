@@ -8,6 +8,7 @@ import { groupMonogram } from "../lib/format";
 import RuntimeBadge from "./RuntimeBadge";
 import MemberList from "./MemberList";
 import GroupSharePanel from "./GroupSharePanel";
+import { useAnsweringIn } from "../hooks/useAnswering";
 
 /**
  * Channel header. Renders the channel's metadata snapshot (name,
@@ -48,6 +49,8 @@ export default function ChannelHeader({
   const directory = useChannelDirectory(channelId);
   const [showMembers, setShowMembers] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  // Runtime ADR-140: the pekos answering here, each with one word.
+  const answering = useAnsweringIn(channelId);
   // ADR-082: a channel is a DM (two members, always wakes) or a group.
   const kind = info?.kind ?? (channelId.startsWith("dm_") ? "dm" : "group");
 
@@ -110,7 +113,20 @@ export default function ChannelHeader({
             </div>
             {/* A DM with a person (titled for them) starts on each side when
                 it is opened or accepted, so who "created" this copy says nothing. */}
-            {!title && (
+            {answering.length > 0 ? (
+              <div
+                data-testid="channel-answering"
+                role="status"
+                className="flex items-center gap-1.5 truncate text-xs leading-tight text-brand-text"
+              >
+                <span aria-hidden className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-brand" />
+                <span className="truncate">
+                  {answering
+                    .map((a) => `${directory.resolve(a.actor).label} · ${t(`chat.status.${a.phase}`)}`)
+                    .join(", ")}
+                </span>
+              </div>
+            ) : !title && (
               <div className="truncate text-xs leading-tight text-fg-subtle">
                 <Trans
                   i18nKey="channel.header.createdBy"

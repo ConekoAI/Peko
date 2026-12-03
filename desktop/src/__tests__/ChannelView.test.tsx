@@ -30,6 +30,23 @@ const markReadMock = vi.fn(async (_channel: string, _at: string) => true);
 // A person's face has its own tests (PersonFace.test.tsx).
 vi.mock("../components/PersonFace", () => ({ PersonFaceButton: () => null, PersonFace: () => null }));
 
+// Who is answering (runtime ADR-140), as the engine would tell it.
+const answeringState: { list: { channel: string; actor: string; phase: string; since: string }[] } = {
+  list: [],
+};
+vi.mock("../hooks/useAnswering", () => {
+  const word: Record<string, string> = { thinking: "Thinking", working: "Working", writing: "Writing" };
+  const inChannel = (channel?: string | null) => answeringState.list.filter((a) => a.channel === channel);
+  return {
+    useAnswering: () => answeringState.list,
+    useAnsweringIn: inChannel,
+    useAnsweringLine: (channel?: string | null) => {
+      const first = inChannel(channel)[0];
+      return first ? word[first.phase] : null;
+    },
+  };
+});
+
 vi.mock("../lib/api", () => ({
   markRead: (channel: string, at: string) => markReadMock(channel, at),
   channelEvents: (...args: unknown[]) => channelEventsMock(...args),

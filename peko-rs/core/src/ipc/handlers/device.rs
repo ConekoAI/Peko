@@ -52,6 +52,9 @@ pub(crate) trait DeviceHost: Send + Sync {
 
     /// The person's read state in each of their conversations.
     async fn read_state(&self) -> Result<Vec<ChannelReadInfo>, String>;
+
+    /// Who is answering in the person's conversations (ADR-140 D4).
+    async fn answering(&self) -> Vec<peko_channel::AnsweringEntry>;
 }
 
 /// `device` domain request handler.
@@ -82,6 +85,7 @@ impl RequestHandler for DeviceHandler {
                 | RequestPacket::SecurityDecide { .. }
                 | RequestPacket::ChannelMarkRead { .. }
                 | RequestPacket::ChannelReadState { .. }
+                | RequestPacket::ChannelActivity { .. }
         )
     }
 
@@ -182,6 +186,10 @@ impl RequestHandler for DeviceHandler {
                     channels,
                 },
                 Err(message) => error(message),
+            },
+            RequestPacket::ChannelActivity { .. } => ResponsePacket::ChannelActivityResult {
+                request_id,
+                channels: self.host.answering().await,
             },
             _ => unreachable!("DeviceHandler::matches allowed an unhandled variant"),
         };
