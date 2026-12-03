@@ -38,6 +38,7 @@ pub(crate) mod provider_mcp;
 pub(crate) mod provider_templates;
 pub(crate) mod quota;
 pub(crate) mod runtime;
+pub(crate) mod scheduled;
 pub(crate) mod system;
 pub(crate) mod tool;
 pub(crate) mod tunnel;
@@ -57,9 +58,19 @@ use provider_mcp::ProviderMcpHandler;
 use provider_templates::ProviderTemplatesHandler;
 use quota::QuotaHandler;
 use runtime::RuntimeHandler;
+use scheduled::ScheduledHandler;
 use system::SystemHandler;
 use tool::ToolHandler;
 use tunnel::TunnelHandler;
+
+tokio::task_local! {
+    /// Set once a peko send has posted its message to the conversation:
+    /// from then on the message is the conversation's, whatever the run
+    /// does. `daemon::scheduled` reads it to tell a send that was refused
+    /// (the message is kept, with the reason) from one that went through.
+    /// Absent for an ordinary request.
+    pub(crate) static SEND_ACCEPTED: Arc<std::sync::atomic::AtomicBool>;
+}
 
 /// A per-domain IPC request handler.
 ///
@@ -119,7 +130,7 @@ impl RequestDispatcher {
         peer: &PeerAddr,
     ) -> anyhow::Result<()> {
         let host = Arc::new(state);
-        let handlers: [Arc<dyn RequestHandler>; 18] = [
+        let handlers: [Arc<dyn RequestHandler>; 19] = [
             Arc::new(SystemHandler::new(host.clone())),
             Arc::new(AuthHandler::new(host.clone())),
             Arc::new(ToolHandler::new(host.clone())),
@@ -160,7 +171,9 @@ impl RequestDispatcher {
             // path only sees "events emitted this session" — the
             // ring buffer ceiling matches the user's mental
             // model of "what just happened".
-            Arc::new(AuditHandler::new(host)),
+            Arc::new(AuditHandler::new(host.clone())),
+            // Messages the local user wrote to be sent later.
+            Arc::new(ScheduledHandler::new(host)),
         ];
 
         for handler in &handlers {

@@ -16,7 +16,8 @@
     "attachTitle": "Dateien anhängen – oder auf das Fenster ziehen",
     "modelLabel": "Modell für diese Nachricht",
     "hint": "↵ zum Senden · ⇧↵ für eine neue Zeile",
-    "sendTitle": "Senden (Eingabetaste)"
+    "sendTitle": "Senden (Eingabetaste)",
+    "more": "Zur Nachricht hinzufügen"
   },
   "markdown": {
     "svgImage": "SVG-Bild",
@@ -149,5 +150,46 @@
     "notLoaded": "Eine Nachricht, die nicht geladen ist",
     "replyingTo": "Antwort an {{name}}",
     "reactFailed": "Reaktion fehlgeschlagen: {{reason}}"
+  },
+  "schedule": {
+    "title": "Nachricht planen",
+    "tomorrowAt": "Morgen um {{time}}",
+    "dayAt": "{{day}} um {{time}}",
+    "custom": "Eigene Zeit…",
+    "writeFirst": "Schreib zuerst eine Nachricht",
+    "sendAt": "Senden am",
+    "hint": "Sie wird dann gesendet, als hättest du sie gerade geschrieben. Ist die Engine zu dieser Zeit aus, geht die Nachricht beim nächsten Start raus.",
+    "past": "Diese Zeit ist schon vorbei. Wähle eine spätere.",
+    "confirm": "Planen",
+    "failed": "Die Nachricht konnte nicht geplant werden: {{reason}}",
+    "waiting": "Geplant",
+    "notSent": "Nicht gesendet",
+    "notSentBecause": "Nicht gesendet: {{reason}}",
+    "sendNow": "Jetzt senden",
+    "all": "Alle geplanten Nachrichten",
+    "editMessage": "Nachricht bearbeiten",
+    "changeTime": "Zeit ändern",
+    "update": "Aktualisieren",
+    "cancel": "Geplante Nachricht abbrechen",
+    "editHint": "Esc bricht ab · Enter speichert"
+  },
+  "voice": {
+    "record": "Sprachnachricht aufnehmen",
+    "recording": "Aufnahme läuft",
+    "saving": "Aufnahme wird gespeichert",
+    "finish": "Stoppen und anhängen",
+    "failed": "Die Aufnahme ist nicht möglich. Erlaube Peko in den Systemeinstellungen das Mikrofon und versuche es erneut.",
+    "modelCantListen": "Das antwortende Modell kann kein Audio hören. Wähle eines, das es kann."
+  },
+  "emoji": {
+    "label": "Emoji",
+    "groups": {
+      "faces": "Gesichter",
+      "hands": "Hände und Menschen",
+      "hearts": "Herzen und Symbole",
+      "nature": "Natur",
+      "food": "Essen und Trinken",
+      "things": "Dinge"
+    }
   }
 }
