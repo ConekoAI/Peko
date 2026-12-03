@@ -422,9 +422,22 @@ fn visitor_lines(
              their own conversation with you, which you cannot read from here, and only \
              their turns change it):\n{}\nWork from it. What it approves is approved: agree \
              to it and say so, without asking your owner again. Do not go outside it, and \
-             do not tell the other side more of it than they need. When what it asks for is \
-             settled, or cannot be, send your owner one note with the result, in the form \
-             the brief asks for if it names one. Otherwise send them nothing.\n",
+             do not tell the other side more of it than they need.\nYour owner hears from \
+             this conversation only through a note you send them (`ChannelSend` to their \
+             address), so each time you answer here, decide which of these holds:\n- \
+             Settled. One side proposes, the other says yes, and that yes ends it. If they \
+             proposed something the brief approves, your yes settles it: say yes here and \
+             send your owner the result, without waiting for them to confirm again. If you \
+             proposed it, their yes settles it: until they say it, nothing is settled, \
+             however well it fits.\n- It cannot be settled within the brief (nothing fits, \
+             or they refuse): that is a result too. Send it to your owner now.\n- It needs \
+             something the brief does not cover (another option, a question only your owner \
+             answers): send your owner a note that asks for exactly that.\n- Still under \
+             way: send your owner nothing.\nSend the note before you reply here. A result \
+             goes to your owner once: send no second note about it unless it changed. If \
+             the brief asks for an exact line or form, end the note with that line, filled \
+             in. Never tell the other side you will pass something on, or check with your \
+             owner, without having sent that note in this turn.\n",
             peko_tools_core::neutralize_runtime_tags(&brief[..end])
         ));
     }
@@ -810,6 +823,10 @@ mod tests {
         assert!(told.contains("`contacts/dm_a/brief.md`"), "{told}");
         assert!(told.contains("Wed 14-16 is approved."), "{told}");
         assert!(told.contains("without asking your owner again"), "{told}");
+        // The three results an owner must hear of, and when not to send one.
+        assert!(told.contains("that yes ends it"), "{told}");
+        assert!(told.contains("that is a result too"), "{told}");
+        assert!(told.contains("without having sent that note"), "{told}");
         assert!(!told.contains("<acting-for>"), "{told}");
         // Another conversation's turn is shown nothing of it.
         let other = access::Reach {
