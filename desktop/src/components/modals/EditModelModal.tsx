@@ -205,6 +205,8 @@ export default function EditModelModal({
             onClick={onClose}
             className="btn-icon -mr-1.5"
             data-testid="edit-model-close"
+            aria-label={t("common.close")}
+            title={t("common.close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -377,7 +379,7 @@ export default function EditModelModal({
               <button
                 type="button"
                 onClick={addHeader}
-                className="btn-secondary text-[11px]"
+                className="btn-secondary text-2xs"
               >
                 <Plus className="h-3 w-3" /> {t("models.edit.addHeader")}
               </button>

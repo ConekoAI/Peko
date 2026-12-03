@@ -171,7 +171,7 @@ export function PersonProfileModal({
     <div className="modal-backdrop" onClick={onClose} data-testid="person-profile-modal">
       <div className="modal-panel w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
         <div className="flex justify-end p-2 pb-0">
-          <button onClick={onClose} className="btn-icon" aria-label={t("common.close")}>
+          <button onClick={onClose} className="btn-icon" aria-label={t("common.close")} title={t("common.close")}>
             <X className="h-4 w-4" />
           </button>
         </div>

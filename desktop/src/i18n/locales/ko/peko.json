@@ -241,6 +241,7 @@
     }
   },
   "meter": {
+    "settings": "사용량 설정",
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} ({{period}})",
     "tokens": "토큰 {{n}}개 ({{period}})",

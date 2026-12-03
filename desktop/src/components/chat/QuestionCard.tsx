@@ -75,7 +75,7 @@ export default function QuestionCard({
       className="mt-2 max-w-xl space-y-3 rounded-xl border border-line-strong bg-surface-card p-3"
     >
       {forLabel && (
-        <p className="text-[11px] text-fg-subtle" data-testid="question-card-for">
+        <p className="text-2xs text-fg-subtle" data-testid="question-card-for">
           {t("chat.questions.for", { name: forLabel })}
         </p>
       )}
@@ -88,7 +88,7 @@ export default function QuestionCard({
             <p className="text-sm font-medium text-fg">
               {q.text}
               {q.multi && options.length > 0 && (
-                <span className="ml-1.5 text-[11px] font-normal text-fg-subtle">
+                <span className="ml-1.5 text-2xs font-normal text-fg-subtle">
                   {t("chat.questions.pickAny")}
                 </span>
               )}
@@ -157,7 +157,7 @@ export default function QuestionCard({
         </div>
       ) : (
         answered && (
-          <p className="text-[11px] text-fg-subtle" data-testid="question-card-answered">
+          <p className="text-2xs text-fg-subtle" data-testid="question-card-answered">
             {t("chat.questions.answered")}
           </p>
         )

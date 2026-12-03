@@ -78,6 +78,7 @@ export default function ChannelInviteToast({
         onClick={onDismiss}
         className="btn-icon shrink-0 p-1"
         aria-label={t("channel.inviteToast.dismiss")}
+        title={t("channel.inviteToast.dismiss")}
       >
         <X className="h-3 w-3" />
       </button>

@@ -118,6 +118,8 @@ export default function AddRemotePrincipalModal({
           <button
             onClick={onClose}
             className="btn-icon -mr-1.5"
+            aria-label={t("common.close")}
+            title={t("common.close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -180,7 +182,7 @@ export default function AddRemotePrincipalModal({
                   {resolved.description}
                 </p>
               )}
-              <p className="mt-2 text-[10px] uppercase tracking-wider text-fg-subtle">
+              <p className="mt-2 text-2xs text-fg-subtle">
                 {t("peko.addRemote.status", { status: resolved.status })}
               </p>
             </div>
@@ -213,7 +215,7 @@ export default function AddRemotePrincipalModal({
             <button
               onClick={handleAdd}
               disabled={!canAdd}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-brand-hover disabled:opacity-50"
+              className="btn-primary"
             >
               <Check className="h-3.5 w-3.5" />
               {addMut.isPending ? t("peko.addRemote.adding") : t("peko.addRemote.add")}
@@ -248,7 +250,7 @@ function ExposureBadge({ exposure }: { exposure: string }) {
   const cls = palette[exposure] ?? palette.private;
   return (
     <span
-      className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${cls}`}
+      className={`badge ${cls}`}
     >
       {key ? t(key) : exposure}
     </span>

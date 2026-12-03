@@ -201,7 +201,7 @@ export default function ChannelComposer({
           </div>
         )
       )}
-      <div className="relative flex items-end gap-2 rounded-xl border border-line-strong bg-surface-card p-1.5 shadow-sm transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft">
+      <div className="relative flex items-end gap-2 rounded-xl border border-line-strong bg-surface-card p-1.5 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft">
         {menuOpen && (
           <ul
             role="listbox"
@@ -272,7 +272,7 @@ export default function ChannelComposer({
         </button>
       </div>
       {addressesNoOne && (
-        <p className="mt-1.5 px-1 text-[11px] text-fg-muted" data-testid="channel-composer-no-mention">
+        <p className="mt-1.5 px-1 text-2xs text-fg-muted" data-testid="channel-composer-no-mention">
           {t("channel.composer.noMention")}
         </p>
       )}

@@ -35,7 +35,7 @@ export default function RuntimeBadge({
     >
       <Icon className={sizeClass} aria-hidden="true" />
       {showLabel && (
-        <span className="text-[10px] font-medium uppercase tracking-wider">
+        <span className="text-2xs font-medium">
           {isLocal ? t("layout.runtimeBadge.local") : runtimeId}
         </span>
       )}

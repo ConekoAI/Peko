@@ -40,7 +40,7 @@ export default function EffortPicker({
           </option>
         ))}
       </select>
-      <span className="mt-1 block text-[11px] text-fg-subtle">
+      <span className="mt-1 block text-2xs text-fg-subtle">
         {known ? t("models.effort.hint") : t("models.effort.unknownLevels")}
       </span>
     </label>

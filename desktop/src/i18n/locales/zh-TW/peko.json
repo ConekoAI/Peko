@@ -241,6 +241,7 @@
     }
   },
   "meter": {
+    "settings": "用量設定",
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}}（{{period}}）",
     "tokens": "{{n}} token（{{period}}）",

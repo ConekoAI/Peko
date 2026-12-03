@@ -41,7 +41,7 @@ export default function ComputerStrip({ initial }: { initial?: ComputerStripStat
 
   return (
     <div
-      className="flex h-full items-center gap-2 rounded-xl border border-line bg-surface-raised px-3 text-sm text-fg shadow-lg"
+      className="flex h-full items-center gap-2 rounded-xl border border-line bg-surface-raised px-3 text-sm text-fg shadow-pop"
       data-testid="computer-strip"
       data-tauri-drag-region
     >

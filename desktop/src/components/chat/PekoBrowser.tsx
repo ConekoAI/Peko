@@ -294,6 +294,7 @@ function BrowserViewer({
               send([{ t: "back" }]);
               window.setTimeout(() => void refresh(), 1500);
             }}
+            title={t("chat.browser.back")}
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
@@ -303,6 +304,7 @@ function BrowserViewer({
             disabled={!held}
             aria-label={t("chat.browser.reload")}
             onClick={() => send([{ t: "reload" }])}
+            title={t("chat.browser.reload")}
           >
             <RotateCw className="h-4 w-4" />
           </button>
@@ -344,7 +346,7 @@ function BrowserViewer({
               {t("chat.browser.take")}
             </button>
           )}
-          <button type="button" className="btn-icon" aria-label={t("common.close")} onClick={onClose} data-testid="browser-close">
+          <button type="button" className="btn-icon" aria-label={t("common.close")} onClick={onClose} data-testid="browser-close" title={t("common.close")}>
             <X className="h-4 w-4" />
           </button>
         </div>

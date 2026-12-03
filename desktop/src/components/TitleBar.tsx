@@ -98,12 +98,14 @@ export default function TitleBar() {
             onClick={handleMinimize}
             className="flex h-9 w-9 items-center justify-center text-fg-muted transition-colors hover:bg-surface-sunken hover:text-fg"
             title={t("layout.titleBar.minimize")}
+            aria-label={t("layout.titleBar.minimize")}
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={handleMaximize}
-            className="flex h-9 w-9 items-center justify-center text-fg-muted transition-colors hover:bg-surface-sunken hover:text-fg-soft"
+            className="flex h-9 w-9 items-center justify-center text-fg-muted transition-colors hover:bg-surface-sunken hover:text-fg"
+            aria-label={isMaximized ? t("layout.titleBar.restore") : t("layout.titleBar.maximize")}
             title={isMaximized ? t("layout.titleBar.restore") : t("layout.titleBar.maximize")}
           >
             {isMaximized ? (
@@ -114,8 +116,9 @@ export default function TitleBar() {
           </button>
           <button
             onClick={handleClose}
-            className="flex h-9 w-9 items-center justify-center text-fg-muted transition-colors hover:bg-rose-600 hover:text-white"
+            className="flex h-9 w-9 items-center justify-center text-fg-muted transition-colors hover:bg-danger hover:text-danger-fg"
             title={t("layout.titleBar.close")}
+            aria-label={t("layout.titleBar.close")}
           >
             <X className="h-3.5 w-3.5" />
           </button>

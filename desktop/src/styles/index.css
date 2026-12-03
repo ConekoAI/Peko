@@ -82,7 +82,7 @@
  *   brand-soft      a teal tint for selected and active rows
  *   accent(-soft)   focus rings (teal)
  *   lime(-text/-soft/-fg)   Peko lime, the secondary: online, unread
- *   danger(-soft) / warn(-soft) / ok(-soft)   status
+ *   danger(-soft/-fg) / warn(-soft) / ok(-soft)   status
  *
  * Dark matches the hub; light is its daytime counterpart.
  */
@@ -111,6 +111,7 @@
   --lime-soft: #eef7d6;
   --danger: #c8344f;
   --danger-soft: #fdeef1;
+  --danger-fg: #ffffff;
   --warn: #a35c06;
   --warn-soft: #fdf5e6;
   --ok: #17845e;
@@ -146,6 +147,7 @@
   --lime-soft: rgb(183 221 107 / 0.14);
   --danger: #fb7185;
   --danger-soft: rgb(251 113 133 / 0.1);
+  --danger-fg: #17181b;
   --warn: #fbbf24;
   --warn-soft: rgb(251 191 36 / 0.1);
   --ok: #34d399;
@@ -179,6 +181,7 @@
   --color-lime-soft: var(--lime-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-danger-fg: var(--danger-fg);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
   --color-ok: var(--ok);
@@ -186,8 +189,8 @@
 }
 
 /*
- * Peko accents: each peko gets one hue (from its id) for its avatar and
- * reply accents — a soft fill and a strong foreground, per theme.
+ * Avatar fallback only: the ground behind initials or an old emoji when a
+ * peko has no picture. Nothing else uses these hues (DESIGN.md §2.3).
  */
 :root {
   --peko-emerald-soft: #d1fae5; --peko-emerald-fg: #047857;
@@ -323,7 +326,7 @@ select option {
   @apply btn text-danger hover:bg-danger-soft;
 }
 @utility btn-danger-solid {
-  @apply btn bg-rose-600 text-white shadow-sm hover:bg-rose-500;
+  @apply btn bg-danger text-danger-fg shadow-sm hover:bg-danger/90;
 }
 @utility btn-sm {
   @apply gap-1.5 rounded-md px-2.5 py-1.5 text-xs;
@@ -347,7 +350,7 @@ select option {
 }
 @utility select {
   @apply input cursor-pointer appearance-none bg-[length:0.75rem] bg-[right_0.65rem_center] bg-no-repeat pr-8;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%238a8a8a' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
 }
 
 /* Surfaces */
@@ -401,7 +404,7 @@ select option {
   @apply relative flex items-center gap-2 px-1 py-3 text-sm text-fg-muted transition-colors hover:text-fg;
 }
 @utility tab-active {
-  @apply text-fg after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-fg after:content-[''];
+  @apply text-fg after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-brand after:content-[''];
 }
 
 /* Segmented control */
@@ -495,6 +498,19 @@ select option {
 .dark .hljs-title, .dark .hljs-title.function_, .dark .hljs-section, .dark .hljs-name, .dark .hljs-selector-id, .dark .hljs-selector-class { color: #d2a8ff; }
 .dark .hljs-meta, .dark .hljs-params, .dark .hljs-attribute { color: #ffa657; }
 .dark .hljs-deletion { color: #ffa198; }
+
+/* Motion says where something came from; for people who asked for less,
+   entrances and colour changes are instant. Spinners and skeletons keep
+   going: they say "waiting", not "arriving". */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-fade-up, .animate-fade-in, .animate-scale-in {
+    animation: none !important;
+  }
+}
 
 input[type="checkbox"], input[type="radio"], input[type="range"] {
   accent-color: var(--brand);

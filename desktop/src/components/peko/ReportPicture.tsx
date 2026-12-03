@@ -71,7 +71,7 @@ export default function ReportPicture({ hub, hash }: { hub: string; hash: string
           ))}
         </select>
       </label>
-      {error && <p className="text-[11px] text-danger">{error}</p>}
+      {error && <p className="text-2xs text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" onClick={() => setOpen(false)} className="btn-secondary">
           {t("common.cancel")}

@@ -84,7 +84,7 @@ export function ReactButton({ onPick }: { onPick: (emoji: string) => void }) {
         title={t("chat.message.react")}
         aria-expanded={open}
         data-testid="message-react"
-        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
+        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
       >
         <SmilePlus className="h-3.5 w-3.5" />
         {t("chat.message.react")}
@@ -133,7 +133,7 @@ export function ReplyButton({ onReply }: { onReply: () => void }) {
       aria-label={t("chat.message.reply")}
       title={t("chat.message.reply")}
       data-testid="message-reply"
-      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
+      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
     >
       <CornerUpLeft className="h-3.5 w-3.5" />
       {t("chat.message.reply")}
@@ -169,7 +169,7 @@ export function QuotedLine({
           <span className="truncate">{quoteText(quoted.text)}</span>
         </>
       ) : (
-        <span className="italic">{t("chat.message.notLoaded")}</span>
+        <span>{t("chat.message.notLoaded")}</span>
       )}
     </button>
   );

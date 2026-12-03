@@ -44,7 +44,7 @@ export default function ConfirmModal({
             <h2 id="confirm-title" className="modal-title">{title}</h2>
             <p className="mt-1.5 text-sm leading-relaxed text-fg-muted">{message}</p>
           </div>
-          <button onClick={onCancel} aria-label={t("common.close")} className="btn-icon -mr-2 -mt-2">
+          <button onClick={onCancel} aria-label={t("common.close")} className="btn-icon -mr-2 -mt-2" title={t("common.close")}>
             <X className="h-4 w-4" />
           </button>
         </div>

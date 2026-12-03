@@ -72,6 +72,7 @@ export default function VersionMismatchBanner({
         onClick={onDismiss}
         aria-label={t("layout.versionMismatch.dismiss")}
         className="rounded-md p-1 text-warn transition-colors hover:bg-warn/10"
+        title={t("layout.versionMismatch.dismiss")}
       >
         <X className="h-4 w-4" />
       </button>

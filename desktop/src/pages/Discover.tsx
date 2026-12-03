@@ -169,7 +169,7 @@ function ResultCard({
     <article className="card card-hover flex flex-col p-5">
       <header className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="truncate text-[15px] font-medium text-fg">
+          <h3 className="h-section truncate">
             {avatar && (
               <AvatarGlyph avatar={avatar} source={{ public: true }} className="mr-1.5 select-none" />
             )}

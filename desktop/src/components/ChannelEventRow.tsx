@@ -104,7 +104,7 @@ export default function ChannelEventRow({
               >
                 {who.label}
               </span>
-              <span className="text-[11px] text-fg-subtle">{new Date(event.at).toLocaleString(currentLocale())}</span>
+              <span className="text-2xs text-fg-subtle">{new Date(event.at).toLocaleString(currentLocale())}</span>
             </div>
             {/* Under the name, as in a DM (Chat.tsx). */}
             {quote !== undefined && <QuotedLine quoted={quote} onJump={onJumpToQuote} />}

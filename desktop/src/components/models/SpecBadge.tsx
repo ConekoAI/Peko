@@ -1,10 +1,9 @@
 // src/components/models/SpecBadge.tsx
 //
 // Compact capability chip used in the model gallery card and the
-// model pickers (PR 4 / feature/model-first-config). The pill
-// styling mirrors the existing apiType / Key / Local chips in
-// AddModelModal — `rounded-md border ... text-[10px]` — so the
-// visual language of the catalog stays consistent.
+// model pickers. Every capability is the same neutral chip: what a
+// model can do is a fact, not a status, so it gets no colour
+// (DESIGN.md §2.5). The label tells them apart.
 
 import type { SpecBadgeKind } from "../../lib/model-spec";
 
@@ -16,19 +15,19 @@ interface SpecBadgeProps {
 
 const COLOR_TIERS: Record<SpecBadgeKind, string> = {
   vision:
-    "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/30 dark:text-violet-300",
+    "border-line bg-surface-sunken text-fg-muted",
   audio:
-    "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300",
+    "border-line bg-surface-sunken text-fg-muted",
   video:
-    "border-warn/25 bg-warn-soft text-warn",
+    "border-line bg-surface-sunken text-fg-muted",
   tools:
-    "border-line-strong bg-brand-soft text-fg-soft",
+    "border-line bg-surface-sunken text-fg-muted",
   thinking:
-    "border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-300",
+    "border-line bg-surface-sunken text-fg-muted",
   json:
-    "border-ok/25 bg-ok-soft text-ok",
+    "border-line bg-surface-sunken text-fg-muted",
   pricing:
-    "border-line bg-surface-raised text-fg-soft",
+    "border-line bg-surface-sunken text-fg-muted",
 };
 
 export default function SpecBadge({ kind, label, testId }: SpecBadgeProps) {
@@ -36,7 +35,7 @@ export default function SpecBadge({ kind, label, testId }: SpecBadgeProps) {
     <span
       data-testid={testId}
       className={[
-        "rounded-md border px-1.5 py-0.5 text-[10px] font-medium",
+        "rounded-md border px-1.5 py-0.5 text-2xs font-medium",
         COLOR_TIERS[kind],
       ].join(" ")}
     >

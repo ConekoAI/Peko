@@ -210,7 +210,7 @@ const STATE_STYLE: Record<BoardItem["state"], string> = {
 function StateChip({ state }: { state: BoardItem["state"] }) {
   const { t } = useTranslation();
   return (
-    <span className={`badge shrink-0 uppercase tracking-wide ${STATE_STYLE[state]}`}>
+    <span className={`badge shrink-0 ${STATE_STYLE[state]}`}>
       {t(`board.state.${state}`)}
     </span>
   );

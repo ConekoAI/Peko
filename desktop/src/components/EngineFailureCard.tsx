@@ -38,7 +38,7 @@ export default function EngineFailureCard({ message }: { message: string }) {
           {showDetails && (
             <pre
               data-testid="engine-failure-details"
-              className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap rounded border border-danger/25 bg-surface/60 p-2 font-mono text-[11px] text-danger"
+              className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap rounded border border-danger/25 bg-surface/60 p-2 font-mono text-2xs text-danger"
             >
               {message}
             </pre>

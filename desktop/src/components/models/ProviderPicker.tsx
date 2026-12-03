@@ -35,7 +35,7 @@ function Row({
       >
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm text-fg">{provider.name}</span>
-          <span className="block truncate font-mono text-[11px] text-fg-subtle">
+          <span className="block truncate font-mono text-2xs text-fg-subtle">
             {shortUrl(provider.baseUrl)}
           </span>
         </span>
@@ -100,7 +100,7 @@ export default function ProviderPicker({
           <>
             <p
               data-testid="provider-more"
-              className="border-y border-line bg-surface-sunken px-3 py-1.5 text-[11px] text-fg-subtle"
+              className="border-y border-line bg-surface-sunken px-3 py-1.5 text-2xs text-fg-subtle"
             >
               {t("models.provider.more")}
             </p>
@@ -112,7 +112,7 @@ export default function ProviderPicker({
           </>
         )}
         {searching && (
-          <p className="flex items-center gap-1.5 px-3 py-2 text-[11px] text-fg-subtle">
+          <p className="flex items-center gap-1.5 px-3 py-2 text-2xs text-fg-subtle">
             <Loader2 className="h-3 w-3 animate-spin" /> {t("models.provider.searching")}
           </p>
         )}
@@ -132,7 +132,7 @@ export default function ProviderPicker({
         <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
         <span className="min-w-0 flex-1">
           <span className="block text-sm text-fg">{t("models.provider.custom")}</span>
-          <span className="block text-[11px] text-fg-subtle">{t("models.provider.customHint")}</span>
+          <span className="block text-2xs text-fg-subtle">{t("models.provider.customHint")}</span>
         </span>
       </button>
     </div>

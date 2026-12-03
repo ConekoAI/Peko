@@ -267,7 +267,7 @@ function ChatMessage({
           <span className="text-sm font-semibold text-fg">
             {isUser ? yourName : isError ? t("common.error") : peko.name}
           </span>
-          <span className="text-[11px] text-fg-subtle">
+          <span className="text-2xs text-fg-subtle">
             {formatTime(event.timestamp)}
           </span>
         </div>
@@ -284,7 +284,7 @@ function ChatMessage({
         </div>
         {waitingFor && (
           <p
-            className="mt-0.5 flex items-center gap-1 text-[11px] text-fg-subtle"
+            className="mt-0.5 flex items-center gap-1 text-2xs text-fg-subtle"
             data-testid="message-waiting"
           >
             <Clock className="h-3 w-3" />
@@ -384,7 +384,7 @@ function MessageAction({
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
+      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
     >
       {children}
       {label}
@@ -644,7 +644,7 @@ function RemoveFromGroup({ group, actor }: { group: string; actor: string }) {
         {t("chat.approval.visitorBlockRemove", { group: name })}
       </button>
       {remove.error && (
-        <span role="alert" className="mt-0.5 text-[10px] text-danger">
+        <span role="alert" className="mt-0.5 text-2xs text-danger">
           {remove.error.message}
         </span>
       )}
@@ -727,7 +727,7 @@ function PrincipalToolbar({
       >
         <PekoAvatar peko={peko} size="md" />
         <div className="min-w-0">
-          <h3 className="truncate text-[15px] font-semibold leading-tight tracking-tight text-fg">{peko.name}</h3>
+          <h3 className="h-section truncate leading-tight">{peko.name}</h3>
           <p className="truncate text-xs leading-tight text-fg-muted">
             {description || t("chat.yourPeko")}
             {computer && <span data-testid="peko-computer"> {t("chat.onComputer", { computer })}</span>}
@@ -1500,7 +1500,7 @@ export default function Chat() {
       {dragging && (
         <div
           data-testid="chat-drop-overlay"
-          className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-brand bg-brand-soft/80 text-brand-text"
+          className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-brand bg-brand-soft/80 text-brand-text"
         >
           <Paperclip className="h-6 w-6" />
           <p className="text-sm font-medium">{t("chat.dropFiles")}</p>

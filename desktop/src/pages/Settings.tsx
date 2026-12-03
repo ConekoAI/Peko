@@ -297,11 +297,11 @@ function CredentialRow({ credential }: { credential: CredentialDetail }) {
           <span className="font-mono text-xs text-fg">
             {credential.namespace}/{credential.name}
           </span>
-          <span className="badge-neutral uppercase">
+          <span className="badge-neutral font-mono">
             {credential.kind}
           </span>
           {credential.lastTestedAt && (
-            <span className="text-[10px] text-fg-subtle">
+            <span className="text-2xs text-fg-subtle">
               {credential.lastTestedOk ? "✓" : "✗"}{" "}
               {new Date(credential.lastTestedAt).toLocaleString(currentLocale())}
             </span>
@@ -331,7 +331,7 @@ function RevealButton({ id }: { id: string }) {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg-soft"
+        className="inline-flex items-center gap-1 text-2xs text-fg-muted hover:text-fg-soft"
       >
         {open ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
         {open ? t("settings.keys.hide") : t("settings.keys.reveal")}
@@ -345,7 +345,7 @@ function RevealButton({ id }: { id: string }) {
               type="text"
               readOnly
               value={data ?? ""}
-              className="input input-sm bg-surface-sunken font-mono text-[11px]"
+              className="input input-sm bg-surface-sunken font-mono text-2xs"
             />
           )}
         </div>
@@ -590,7 +590,7 @@ export default function Settings() {
         className="flex w-64 shrink-0 flex-col border-r border-line bg-surface-raised"
       >
         <div className="flex h-12 shrink-0 items-center border-b border-line px-4">
-          <h2 className="text-[15px] font-semibold tracking-tight text-fg">{t("settings.title")}</h2>
+          <h2 className="h-section">{t("settings.title")}</h2>
         </div>
         <div className="space-y-0.5 p-2">
           {SECTIONS.map(({ id, icon: Icon }) => (

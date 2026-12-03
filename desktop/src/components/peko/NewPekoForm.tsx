@@ -225,7 +225,7 @@ export default function NewPekoForm({
             </p>
           )}
           {starterError && (
-            <p className="mt-1.5 text-[11px] text-danger">{t("peko.new.starterFailed")}</p>
+            <p className="mt-1.5 text-2xs text-danger">{t("peko.new.starterFailed")}</p>
           )}
         </div>
       )}
@@ -249,7 +249,7 @@ export default function NewPekoForm({
             className="input"
           />
           {trimmed.length > 0 && !nameOk && (
-            <span className="mt-1 block text-[11px] text-danger">
+            <span className="mt-1 block text-2xs text-danger">
               {takenNames.includes(trimmed)
                 ? t("peko.new.nameTaken")
                 : t("peko.new.nameInvalid")}
@@ -305,10 +305,10 @@ export default function NewPekoForm({
               />
             </label>
           )}
-          <span className="mt-1 block text-[11px] text-fg-subtle">
+          <span className="mt-1 block text-2xs text-fg-subtle">
             {t("peko.new.seedHint")}
           </span>
-          {seedError && <span className="mt-1 block text-[11px] text-danger">{seedError}</span>}
+          {seedError && <span className="mt-1 block text-2xs text-danger">{seedError}</span>}
           {bringsSomething && (
             <div
               className="mt-2 space-y-2 rounded-lg border border-warn/25 bg-warn-soft p-3 text-xs text-warn"
@@ -341,7 +341,7 @@ export default function NewPekoForm({
                         {file.content !== null && (
                           <>
                             <span className="block">{t("peko.new.fileRuns")}</span>
-                            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-sunken p-2 font-mono text-[11px] text-fg-soft">
+                            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-sunken p-2 font-mono text-2xs text-fg-soft">
                               {file.content}
                             </pre>
                           </>
@@ -498,7 +498,7 @@ export function Disclosure({
         <ChevronRight className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
         {label}
       </button>
-      {open && <div className="mt-2 space-y-3 border-l-2 border-line pl-3">{children}</div>}
+      {open && <div className="mt-2 space-y-3 border-l border-line pl-3">{children}</div>}
     </div>
   );
 }

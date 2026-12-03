@@ -91,21 +91,55 @@ describe("UsagePanel", () => {
     expect(spendTone(1, 1)).toBe("over");
   });
 
-  it("shows the chat meter against the budget and opens usage on click", async () => {
+  it("shows the chat meter as a ring, with the numbers and the way to settings behind a click", async () => {
     api.principalUsage.mockResolvedValue(usage(1.27, 1.5));
     const open = vi.fn();
     wrap(<UsageMeter name="seer" onOpen={open} />);
     const meter = await screen.findByTestId("usage-meter");
-    expect(meter).toHaveTextContent("$1.27 / $1.50");
+    expect(meter).toHaveAccessibleName("Today: $1.27 / $1.50");
     expect(meter).toHaveAttribute("data-tone", "near");
+    expect(screen.queryByTestId("usage-card")).not.toBeInTheDocument();
+
     fireEvent.click(meter);
-    expect(open).toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    const card = screen.getByTestId("usage-card");
+    expect(card).toHaveTextContent("$1.27 of $1.50 budget");
+    expect(screen.getByTestId("usage-percent")).toHaveTextContent("85%");
+    expect(card).toHaveTextContent(/resets/i);
+    expect(card).toHaveTextContent("81.7K in · 19 out");
+    expect(card).toHaveTextContent("2 requests");
+
+    // The same click closes it again; Escape does too.
+    fireEvent.click(meter);
+    expect(screen.queryByTestId("usage-card")).not.toBeInTheDocument();
+    fireEvent.click(meter);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("usage-card")).not.toBeInTheDocument();
+
+    fireEvent.click(meter);
+    fireEvent.click(screen.getByRole("button", { name: "Usage settings" }));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("usage-card")).not.toBeInTheDocument();
+  });
+
+  it("says when the budget is spent", async () => {
+    api.principalUsage.mockResolvedValue(usage(1.8, 1.5));
+    wrap(<UsageMeter name="seer" onOpen={() => {}} />);
+    const meter = await screen.findByTestId("usage-meter");
+    expect(meter).toHaveAttribute("data-tone", "over");
+    fireEvent.click(meter);
+    expect(screen.getByTestId("usage-percent")).toHaveTextContent("120%");
+    expect(screen.getByTestId("usage-card")).toHaveTextContent(/Over budget/);
   });
 
   it("shows the chat meter's spend without a budget, and nothing when nothing was used", async () => {
     api.principalUsage.mockResolvedValue(usage(0.42));
     const { unmount } = wrap(<UsageMeter name="seer" onOpen={() => {}} />);
-    expect(await screen.findByTestId("usage-meter")).toHaveTextContent("$0.42 today");
+    const meter = await screen.findByTestId("usage-meter");
+    expect(meter).toHaveAccessibleName("Today: $0.42 today");
+    fireEvent.click(meter);
+    expect(screen.getByTestId("usage-card")).toHaveTextContent("$0.42 spent");
+    expect(screen.getByTestId("usage-percent")).toHaveTextContent("No limit");
     unmount();
     api.principalUsage.mockResolvedValue({
       ...usage(0),

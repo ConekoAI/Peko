@@ -123,7 +123,7 @@ export default function UsagePanel({
           <Wallet className="h-3.5 w-3.5 text-fg-muted" />
           {t("peko.usage.title", { period: t(`peko.usage.period.${state.cycle}`) })}
         </h3>
-        <span className="text-[11px] text-fg-subtle">
+        <span className="text-2xs text-fg-subtle">
           {t("peko.usage.resets", {
             date: new Date(state.window_end).toLocaleString(currentLocale(), {
               dateStyle: "medium",
@@ -159,7 +159,7 @@ export default function UsagePanel({
           />
         </div>
       )}
-      <p className="mt-1.5 text-[11px] text-fg-muted">
+      <p className="mt-1.5 text-2xs text-fg-muted">
         {t("peko.usage.tokensIn", { n: formatTokens(state.input_tokens) })}
         {(state.cache_read_tokens ?? 0) > 0 && (
           <span data-testid="usage-cached">
@@ -171,12 +171,12 @@ export default function UsagePanel({
         {t("peko.usage.requests", { count: state.request_count })}
       </p>
       {over && (
-        <p className="mt-1.5 text-[11px] text-danger" data-testid="usage-over-budget">
+        <p className="mt-1.5 text-2xs text-danger" data-testid="usage-over-budget">
           {t("peko.usage.over")}
         </p>
       )}
       {!priced && (
-        <p className="mt-1.5 text-[11px] text-fg-subtle">
+        <p className="mt-1.5 text-2xs text-fg-subtle">
           {t("peko.usage.unpriced")}
         </p>
       )}
@@ -199,11 +199,11 @@ export default function UsagePanel({
             data-testid="usage-budget-slider"
             className="h-1.5 min-w-0 flex-1 cursor-pointer"
           />
-          <span className="w-16 shrink-0 text-right text-[11px] tabular-nums text-fg-muted" aria-hidden>
+          <span className="w-16 shrink-0 text-right text-2xs tabular-nums text-fg-muted" aria-hidden>
             {budget.trim() === "" ? t("peko.usage.noBudget") : budgetValid ? formatUsd(parsed) : "—"}
           </span>
         </div>
-        <label htmlFor="usage-budget" className="text-[11px] text-fg-muted">
+        <label htmlFor="usage-budget" className="text-2xs text-fg-muted">
           {t("peko.usage.budget")}
         </label>
         <div className="flex items-center rounded-md border border-line-strong bg-surface-card transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft">
@@ -236,10 +236,10 @@ export default function UsagePanel({
         >
           {save.isPending ? t("common.saving") : t("common.save")}
         </button>
-        {!budgetValid && <span className="text-[11px] text-danger">{t("peko.usage.budgetInvalid")}</span>}
+        {!budgetValid && <span className="text-2xs text-danger">{t("peko.usage.budgetInvalid")}</span>}
       </form>
       {save.error && (
-        <p className="mt-1 text-[11px] text-danger">
+        <p className="mt-1 text-2xs text-danger">
           {save.error instanceof Error ? save.error.message : String(save.error)}
         </p>
       )}

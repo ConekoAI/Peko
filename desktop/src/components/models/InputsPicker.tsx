@@ -53,7 +53,7 @@ export default function InputsPicker({
           );
         })}
       </div>
-      <p className="mt-1 text-[11px] text-fg-subtle">
+      <p className="mt-1 text-2xs text-fg-subtle">
         {t("models.inputs.hint")}
       </p>
     </fieldset>

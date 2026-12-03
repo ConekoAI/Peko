@@ -194,7 +194,7 @@ export default function AccountDevices({ className }: { className?: string }) {
                 <img
                   src={`data:image/svg+xml;utf8,${encodeURIComponent(shown.svg)}`}
                   alt={t("settings.devices.codeAlt")}
-                  className="h-52 w-52 shrink-0 rounded-md border border-border bg-white"
+                  className="h-52 w-52 shrink-0 rounded-md border border-line bg-white"
                 />
                 <div className="min-w-0 flex-1 basis-56 space-y-2 text-sm text-fg">
                   <p className="font-mono text-2xl tracking-wider" data-testid="account-devices-code-text">
@@ -249,7 +249,7 @@ export default function AccountDevices({ className }: { className?: string }) {
           )}
 
           {data?.onList && data.code && (
-            <div className="mt-5 border-t border-border pt-4">
+            <div className="mt-5 border-t border-line pt-4">
               <IdentityCodeView
                 code={data.code}
                 label={t("settings.devices.accountCode")}
@@ -307,7 +307,7 @@ function DeviceRow({
       </div>
       {!onList ? null : confirming ? (
         <div className="flex shrink-0 items-center gap-1.5">
-          <span className="text-[11px] text-fg-muted">
+          <span className="text-2xs text-fg-muted">
             {device.this ? t("settings.devices.removeThisConfirm") : t("settings.devices.removeConfirm")}
           </span>
           <button

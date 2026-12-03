@@ -438,16 +438,9 @@ footer { margin-top:20px; color:var(--fg-subtle); font-size:12px; }
       <header><h2>Where the code differs today</h2><span class="eyebrow">Fix as files are touched</span></header>
       <div class="tablewrap"><table>
         <tr><th>Today</th><th>This guide</th></tr>
-        <tr><td>PekoHub styles with raw <span class="mono">ink-*</span> / <span class="mono">slate-*</span>, dark only</td><td>The semantic token names</td></tr>
-        <tr><td>Active tab underline: text colour on desktop, teal on Hub</td><td>Teal on both</td></tr>
-        <tr><td>Active nav: teal-soft fill + plain text on desktop, teal text on Hub</td><td>Desktop's</td></tr>
-        <tr><td>Hub's primary button glows</td><td>Glow only on the landing page's main button</td></tr>
-        <tr><td>84 <span class="mono">text-[11px]</span> and 18 <span class="mono">text-[10px]</span> on desktop</td><td><span class="mono">text-2xs</span>; 10px only in the count badge</td></tr>
-        <tr><td>About 55 raw rose / amber / violet / cyan classes across both</td><td><span class="mono">danger</span>, <span class="mono">warn</span>, or neutral</td></tr>
+        <tr><td>PekoHub has the tokens for light and dark, but ships dark only</td><td>A light theme can follow</td></tr>
         <tr><td>Phone: black and white primary buttons, dark accent <span class="mono">#30a097</span></td><td>Teal <span class="mono">brand</span>, as on desktop</td></tr>
-        <tr><td>Lime is <span class="mono">lime-*</span> on desktop, <span class="mono">leaf-*</span> on Hub; small timing and padding drifts</td><td>Desktop's names and values</td></tr>
-        <tr><td>Hub loads Inter 700 and 800, used nowhere</td><td>400, 500, 600</td></tr>
-        <tr><td>No reduced-motion rule in any of the three; three stray <span class="mono">shadow-md/lg/xl</span></td><td>One global rule each; pop or lifted</td></tr>
+        <tr><td>No reduced-motion rule on the phone</td><td>One global rule, as on desktop and Hub</td></tr>
       </table></div>
     </section>
   </div>

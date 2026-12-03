@@ -6,6 +6,29 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **The title bar's update button updates on the first click.** It used to
+  open a card with a second button. Now one click downloads the new version,
+  installs it and restarts; a tooltip on the button says so beforehand and
+  shows how far along it is. Where the app can't replace itself, or the
+  update didn't go through, the click opens the download page.
+- **A peko's spend in the chat header is a small ring, with the numbers one
+  click away.** The pill that spelled out "$1.27 / $1.50" is now a ring that
+  fills toward the budget (amber from 80%, red at it; dashed when there is no
+  budget). Clicking it opens a card with what was spent, the share of the
+  budget, when it resets, tokens and requests, and a "Usage settings" button.
+  As before, only pekos on this computer have one, so only their owner sees
+  it.
+- **Peko Desktop follows its design guide throughout** (`desktop/DESIGN.md`).
+  Every colour is a token that works in light and dark: capability chips,
+  the export field and the close button no longer use raw hues, and hand-made
+  buttons that put white text on teal (unreadable in dark) are the shared
+  button classes. The setup wizard's side panel is flat grey instead of a
+  teal gradient. Small text is 11px or larger, badges are no longer all-caps,
+  shadows are `pop` or `lifted` only, the active tab underline is teal, every
+  icon-only button has a label and a tooltip, and entrances are instant under
+  "reduce motion". PekoHub's site was brought onto the same tokens in its
+  own repository.
+
 - **A peko settling something for its owner tells them when it cannot be
   settled, and does not report a result early.** With a brief in place, a
   turn answering another peko once told the other side it would pass a "no"

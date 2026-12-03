@@ -49,7 +49,7 @@ export function WhatsNewDialog({ onClose }: { onClose: () => void }) {
           <h2 id="whats-new-title" className="modal-title">
             {t("layout.whatsNew.title", { version })}
           </h2>
-          <button onClick={onClose} aria-label={t("common.close")} className="btn-icon -mr-2">
+          <button onClick={onClose} aria-label={t("common.close")} className="btn-icon -mr-2" title={t("common.close")}>
             <X className="h-4 w-4" />
           </button>
         </div>

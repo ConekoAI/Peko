@@ -110,6 +110,7 @@ export default function RemotePekoProfile({
             onClick={onClose}
             aria-label={t("common.close")}
             className="btn-icon -mr-1.5"
+            title={t("common.close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -126,7 +127,7 @@ export default function RemotePekoProfile({
                   <span data-testid="remote-status-label">
                     {status.isLoading && !status.data ? "…" : badge.label}
                   </span>
-                  <span className="text-[10px] font-normal text-fg-subtle">{t("peko.remote.viaHub")}</span>
+                  <span className="text-2xs font-normal text-fg-subtle">{t("peko.remote.viaHub")}</span>
                 </span>
               </Row>
               {record.fromAccount && (

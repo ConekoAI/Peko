@@ -229,7 +229,7 @@ function PeopleList({
             </span>
           )}
         </span>
-        <span className="shrink-0 text-[10px] text-fg-muted">
+        <span className="shrink-0 text-2xs text-fg-muted">
           {p.kind === "principal" ? t("channel.members.peko") : t("channel.members.person")}
         </span>
         {wakePeko && (
@@ -276,7 +276,7 @@ function RemoveMember({ channelId, address, name }: { channelId: string; address
     return (
       <button
         type="button"
-        className="btn-ghost btn-sm shrink-0 text-[11px] text-fg-muted hover:text-danger"
+        className="btn-ghost btn-sm shrink-0 text-2xs text-fg-muted hover:text-danger"
         title={t("channel.members.remove.title", { name })}
         data-testid={`remove-member-${address}`}
         onClick={() => setAsking(true)}
@@ -287,7 +287,7 @@ function RemoveMember({ channelId, address, name }: { channelId: string; address
   }
   return (
     <span className="flex shrink-0 flex-col items-end gap-1" data-testid={`remove-member-confirm-${address}`}>
-      <span className="max-w-[14rem] text-right text-[11px] text-fg-soft">
+      <span className="max-w-[14rem] text-right text-2xs text-fg-soft">
         {t("channel.members.remove.confirm", { name })}
       </span>
       <span className="flex gap-1">
@@ -304,7 +304,7 @@ function RemoveMember({ channelId, address, name }: { channelId: string; address
         </button>
       </span>
       {remove.error && (
-        <span role="alert" className="max-w-[14rem] text-right text-[10px] text-danger">
+        <span role="alert" className="max-w-[14rem] text-right text-2xs text-danger">
           {remove.error.message}
         </span>
       )}
@@ -356,7 +356,7 @@ function WakeLimit({ channelId, pekoName }: { channelId: string; pekoName: strin
           setOpen((o) => !o);
         }}
         className={[
-          "rounded-md border px-1.5 py-1 text-[11px] tabular-nums",
+          "rounded-md border px-1.5 py-1 text-2xs tabular-nums",
           wakes.held > 0 ? "border-warn/40 bg-warn-soft text-fg" : "border-line text-fg-muted hover:bg-surface-sunken",
         ].join(" ")}
       >
@@ -448,7 +448,7 @@ function WakePicker({
         disabled={setWake.isPending}
         title={t(`channel.members.wake.${current}.hint`)}
         onChange={(e) => setWake.mutate({ pekoName, wake: e.target.value as WakePolicy })}
-        className="select input-sm w-auto py-1 pr-7 text-[11px] text-fg-soft disabled:opacity-60"
+        className="select input-sm w-auto py-1 pr-7 text-2xs text-fg-soft disabled:opacity-60"
       >
         {WAKE_OPTIONS.map((o) => (
           <option key={o} value={o}>
@@ -457,7 +457,7 @@ function WakePicker({
         ))}
       </select>
       {setWake.error && (
-        <span role="alert" className="mt-0.5 max-w-[12rem] truncate text-[10px] text-danger" title={setWake.error.message}>
+        <span role="alert" className="mt-0.5 max-w-[12rem] truncate text-2xs text-danger" title={setWake.error.message}>
           {setWake.error.message}
         </span>
       )}

@@ -242,6 +242,7 @@
     }
   },
   "meter": {
+    "settings": "Usage settings",
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} {{period}}",
     "tokens": "{{n}} tokens {{period}}",
