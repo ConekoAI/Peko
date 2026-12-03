@@ -7,7 +7,7 @@ and, for Docker tests, the workflow's `mock_tests` path filter.
 | Target | Dependencies | Coverage |
 | --- | --- | --- |
 | `make test` | Rust | Workspace library tests |
-| `make test-native` | Rust, CLI/daemon binaries | CLI basics, snapshot inspection/import, permission IPC, CLI streaming/model override, provider stream termination, local credential/identity storage |
+| `make test-native` | Rust, CLI/daemon binaries | CLI basics, snapshot inspection/import, permission IPC, scheduled messages, CLI streaming/model override, provider stream termination, local credential/identity storage |
 | `make test-integration-mock` | Rust, Docker, sibling `../pekohub` | CLI send/DM persistence, Agent delegation, file/shell tool wiring, blocking CLI creation/genesis, mock sequencing, Hub permissions and tunnel protocol/chat |
 | `make test-integration` | Both native and mock dependencies | Native plus mock integration suites |
 | `make test-integration-llm` | Native dependencies, Docker, real provider environment | Native, tunnel protocol and real-provider CLI/tunnel chat tests (local opt-in) |

@@ -16,7 +16,8 @@
     "attachTitle": "添加附件——或把文件拖到窗口上",
     "modelLabel": "这条消息使用的模型",
     "hint": "↵ 发送 · ⇧↵ 换行",
-    "sendTitle": "发送（Enter）"
+    "sendTitle": "发送（Enter）",
+    "more": "添加到消息"
   },
   "markdown": {
     "svgImage": "SVG 图像",
@@ -151,5 +152,46 @@
     "notLoaded": "未加载的消息",
     "replyingTo": "回复 {{name}}",
     "reactFailed": "无法回应：{{reason}}"
+  },
+  "schedule": {
+    "title": "定时发送",
+    "tomorrowAt": "明天 {{time}}",
+    "dayAt": "{{day}} {{time}}",
+    "custom": "自定义…",
+    "writeFirst": "请先写一条消息",
+    "sendAt": "发送时间",
+    "hint": "到时会像你刚写完一样发出。如果那时引擎没有运行，消息会在它下次启动时发出。",
+    "past": "这个时间已经过了，请选一个更晚的时间。",
+    "confirm": "定时发送",
+    "failed": "无法定时发送这条消息：{{reason}}",
+    "waiting": "待发送",
+    "notSent": "未发送",
+    "notSentBecause": "未发送：{{reason}}",
+    "sendNow": "立即发送",
+    "all": "所有定时消息",
+    "editMessage": "编辑消息",
+    "changeTime": "更改时间",
+    "update": "更新",
+    "cancel": "取消定时消息",
+    "editHint": "Esc 取消 · Enter 保存"
+  },
+  "voice": {
+    "record": "录制语音消息",
+    "recording": "正在录音",
+    "saving": "正在保存录音",
+    "finish": "停止并添加",
+    "failed": "无法录音。请在系统设置中允许 Peko 使用麦克风，然后重试。",
+    "modelCantListen": "当前回答的模型听不了音频，请换一个能听的模型。"
+  },
+  "emoji": {
+    "label": "表情",
+    "groups": {
+      "faces": "表情",
+      "hands": "手势与人物",
+      "hearts": "爱心与符号",
+      "nature": "自然",
+      "food": "食物与饮料",
+      "things": "物品"
+    }
   }
 }

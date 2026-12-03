@@ -8,6 +8,7 @@ import { routeTree } from "./routeTree.gen";
 import { initTheme } from "./lib/theme";
 import { initLanguage } from "./i18n";
 import { installErrorReporting, reportError } from "./lib/errorReporting";
+import { installContextMenuGuard } from "./lib/contextMenu";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles/index.css";
@@ -31,6 +32,7 @@ const queryClient = new QueryClient({
 // Errors the window does not handle go into a crash report, if the owner
 // has left those on (pekohub ADR-014).
 installErrorReporting();
+installContextMenuGuard();
 
 const router = createRouter({ routeTree, defaultOnCatch: (error) => reportError(error) });
 

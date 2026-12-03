@@ -342,7 +342,7 @@ jobs:
         # non-admin user hits (the pipe's owner bug, fixed 2026-11-03).
         run: |
           cargo build -p peko-cli -p peko-daemon --bins
-          cargo test -p peko --test cli_basics --test packaging_integration --test cli_principal_import --test s6_principal_grant_revoke_roundtrip --test cli_send_streaming --test provider_stream_terminates --test tunnel_security -- --include-ignored
+          cargo test -p peko --test cli_basics --test packaging_integration --test cli_principal_import --test s6_principal_grant_revoke_roundtrip --test s7_scheduled_messages --test cli_send_streaming --test provider_stream_terminates --test tunnel_security -- --include-ignored
 
   # ── Tier 1: PR gate — Docker + PekoHub + mock LLM ─────────────────────
   # Path-aware gate: mock/Hub tests, shared fixtures, built-in tools, Docker

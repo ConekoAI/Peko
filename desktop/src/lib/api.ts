@@ -2926,3 +2926,77 @@ export async function privacyGet(): Promise<PrivacyChoices> {
 export async function privacySet(choices: PrivacyChoices): Promise<PrivacyChoices> {
   return invoke("privacy_set", { choices });
 }
+
+// ─── Scheduled messages ──────────────────────────────────────────
+//
+// A message you wrote now, which the engine sends later exactly as if
+// you had sent it then. The engine keeps it (with its own copy of the
+// files), so it is sent late if the engine was off at its time. This
+// computer's engine only.
+
+/** Where a scheduled message goes: your chat with a peko, or a group. */
+export type ScheduledTarget =
+  | { kind: "peko"; name: string }
+  | { kind: "channel"; channel: string };
+
+/** A message waiting to be sent. */
+export interface ScheduledMessage {
+  id: string;
+  target: ScheduledTarget;
+  text: string;
+  /** The engine's copies of the files, as paths on this computer. */
+  attachments: string[];
+  model: string | null;
+  reply_to: string | null;
+  /** RFC 3339. */
+  deliver_at: string;
+  created_at: string;
+  /** Why it could not be sent when its time came. */
+  error: string | null;
+}
+
+export interface ScheduledAddArgs {
+  target: ScheduledTarget;
+  text: string;
+  deliverAt: Date;
+  attachments?: string[];
+  model?: string | null;
+  replyTo?: string | null;
+}
+
+export async function scheduledAdd(args: ScheduledAddArgs): Promise<ScheduledMessage> {
+  return invoke<ScheduledMessage>("scheduled_add", {
+    target: args.target,
+    text: args.text,
+    deliverAt: args.deliverAt.toISOString(),
+    attachments: args.attachments ?? [],
+    model: args.model ?? null,
+    replyTo: args.replyTo ?? null,
+  });
+}
+
+/** Every message waiting to be sent, soonest first. */
+export async function scheduledList(): Promise<ScheduledMessage[]> {
+  return invoke<ScheduledMessage[]>("scheduled_list");
+}
+
+/** Change what a waiting message says, when it is sent, or both. */
+export async function scheduledUpdate(
+  id: string,
+  change: { text?: string; deliverAt?: Date },
+): Promise<ScheduledMessage> {
+  return invoke<ScheduledMessage>("scheduled_update", {
+    id,
+    text: change.text ?? null,
+    deliverAt: change.deliverAt?.toISOString() ?? null,
+  });
+}
+
+export async function scheduledCancel(id: string): Promise<void> {
+  await invoke("scheduled_cancel", { id });
+}
+
+/** Send a waiting message now, whether or not it could be sent before. */
+export async function scheduledSendNow(id: string): Promise<void> {
+  await invoke("scheduled_send_now", { id });
+}

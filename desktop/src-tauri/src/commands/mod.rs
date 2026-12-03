@@ -11,6 +11,7 @@ pub mod oauth_callback;
 pub mod principal;
 pub mod remote_principal;
 pub mod runtime;
+pub mod scheduled;
 pub mod settings;
 pub mod system;
 pub mod update;
@@ -152,6 +153,11 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         attachments::attachment_pending_preview,
         attachments::attachment_open,
         attachments::attachment_stage,
+        scheduled::scheduled_add,
+        scheduled::scheduled_list,
+        scheduled::scheduled_update,
+        scheduled::scheduled_cancel,
+        scheduled::scheduled_send_now,
         system::system_doctor,
         system::system_clean,
         runtime::runtime_list,

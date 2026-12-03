@@ -16,7 +16,8 @@
     "attachTitle": "附加檔案——或把檔案拖曳到視窗上",
     "modelLabel": "這則訊息使用的模型",
     "hint": "↵ 傳送 · ⇧↵ 換行",
-    "sendTitle": "傳送（Enter）"
+    "sendTitle": "傳送（Enter）",
+    "more": "加入訊息"
   },
   "markdown": {
     "svgImage": "SVG 圖片",
@@ -151,5 +152,46 @@
     "notLoaded": "未載入的訊息",
     "replyingTo": "回覆 {{name}}",
     "reactFailed": "無法回應：{{reason}}"
+  },
+  "schedule": {
+    "title": "排程傳送",
+    "tomorrowAt": "明天 {{time}}",
+    "dayAt": "{{day}} {{time}}",
+    "custom": "自訂…",
+    "writeFirst": "請先寫一則訊息",
+    "sendAt": "傳送時間",
+    "hint": "到時會像你剛寫完一樣送出。如果那時引擎沒有執行，訊息會在它下次啟動時送出。",
+    "past": "這個時間已經過了，請選一個更晚的時間。",
+    "confirm": "排程傳送",
+    "failed": "無法排程這則訊息：{{reason}}",
+    "waiting": "待傳送",
+    "notSent": "未傳送",
+    "notSentBecause": "未傳送：{{reason}}",
+    "sendNow": "立即傳送",
+    "all": "所有排程訊息",
+    "editMessage": "編輯訊息",
+    "changeTime": "更改時間",
+    "update": "更新",
+    "cancel": "取消排程訊息",
+    "editHint": "Esc 取消 · Enter 儲存"
+  },
+  "voice": {
+    "record": "錄製語音訊息",
+    "recording": "正在錄音",
+    "saving": "正在儲存錄音",
+    "finish": "停止並附加",
+    "failed": "無法錄音。請在系統設定中允許 Peko 使用麥克風，然後再試一次。",
+    "modelCantListen": "目前回答的模型無法聽音訊，請換一個可以聽的模型。"
+  },
+  "emoji": {
+    "label": "表情符號",
+    "groups": {
+      "faces": "表情",
+      "hands": "手勢與人物",
+      "hearts": "愛心與符號",
+      "nature": "自然",
+      "food": "食物與飲料",
+      "things": "物品"
+    }
   }
 }

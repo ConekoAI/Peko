@@ -40,6 +40,13 @@ const principalsState: { data: unknown; isLoading: boolean } = {
 };
 
 const pekohubBundleMock = vi.fn(() => ({ data: null as unknown }));
+// Scheduled messages have tests of their own (composerExtras.test.tsx).
+vi.mock("../hooks/useScheduled", () => {
+  const idle = { mutate: () => {}, mutateAsync: async () => {}, isPending: false, error: null };
+  return {
+    useScheduled: () => ({ messages: [], add: idle, update: idle, cancel: idle, sendNow: idle }),
+  };
+});
 vi.mock("../hooks/useRuntimes", () => ({
   usePekohubBundle: () => pekohubBundleMock(),
 }));

@@ -16,7 +16,8 @@
     "attachTitle": "ファイルを添付 — またはウィンドウにドロップ",
     "modelLabel": "このメッセージに使うモデル",
     "hint": "↵ で送信 · ⇧↵ で改行",
-    "sendTitle": "送信（Enter）"
+    "sendTitle": "送信（Enter）",
+    "more": "メッセージに追加"
   },
   "markdown": {
     "svgImage": "SVG 画像",
@@ -151,5 +152,46 @@
     "notLoaded": "読み込まれていないメッセージ",
     "replyingTo": "{{name}} に返信",
     "reactFailed": "リアクションできませんでした: {{reason}}"
+  },
+  "schedule": {
+    "title": "メッセージを予約",
+    "tomorrowAt": "明日 {{time}}",
+    "dayAt": "{{day}} {{time}}",
+    "custom": "日時を指定…",
+    "writeFirst": "先にメッセージを書いてください",
+    "sendAt": "送信日時",
+    "hint": "その時刻に、いま書いたかのように送信されます。その時刻にエンジンが止まっている場合は、次に起動したときに送信されます。",
+    "past": "その時刻は過ぎています。もっと後の時刻を選んでください。",
+    "confirm": "予約",
+    "failed": "メッセージを予約できませんでした: {{reason}}",
+    "waiting": "予約済み",
+    "notSent": "未送信",
+    "notSentBecause": "送信できませんでした: {{reason}}",
+    "sendNow": "今すぐ送信",
+    "all": "予約済みのメッセージすべて",
+    "editMessage": "メッセージを編集",
+    "changeTime": "時刻を変更",
+    "update": "更新",
+    "cancel": "予約を取り消す",
+    "editHint": "Esc でキャンセル · Enter で保存"
+  },
+  "voice": {
+    "record": "音声メッセージを録音",
+    "recording": "録音中",
+    "saving": "録音を保存しています",
+    "finish": "停止して添付",
+    "failed": "録音できませんでした。システム設定で Peko にマイクを許可してから、もう一度お試しください。",
+    "modelCantListen": "応答するモデルは音声を聞けません。聞けるモデルを選んでください。"
+  },
+  "emoji": {
+    "label": "絵文字",
+    "groups": {
+      "faces": "顔",
+      "hands": "手と人",
+      "hearts": "ハートと記号",
+      "nature": "自然",
+      "food": "食べ物と飲み物",
+      "things": "もの"
+    }
   }
 }

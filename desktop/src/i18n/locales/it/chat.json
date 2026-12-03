@@ -16,7 +16,8 @@
     "attachTitle": "Allega file — oppure trascinali sulla finestra",
     "modelLabel": "Modello per questo messaggio",
     "hint": "↵ per inviare · ⇧↵ per andare a capo",
-    "sendTitle": "Invia (Invio)"
+    "sendTitle": "Invia (Invio)",
+    "more": "Aggiungi al messaggio"
   },
   "markdown": {
     "svgImage": "Immagine SVG",
@@ -155,5 +156,46 @@
     "notLoaded": "Un messaggio non caricato",
     "replyingTo": "Risposta a {{name}}",
     "reactFailed": "Impossibile reagire: {{reason}}"
+  },
+  "schedule": {
+    "title": "Programma messaggio",
+    "tomorrowAt": "Domani alle {{time}}",
+    "dayAt": "{{day}} alle {{time}}",
+    "custom": "Personalizza…",
+    "writeFirst": "Scrivi prima un messaggio",
+    "sendAt": "Invia il",
+    "hint": "Viene inviato allora, come se lo avessi appena scritto. Se a quell'ora il motore è spento, il messaggio parte al prossimo avvio.",
+    "past": "Quell'ora è già passata. Scegline una successiva.",
+    "confirm": "Programma",
+    "failed": "Impossibile programmare il messaggio: {{reason}}",
+    "waiting": "Programmati",
+    "notSent": "Non inviato",
+    "notSentBecause": "Non inviato: {{reason}}",
+    "sendNow": "Invia ora",
+    "all": "Tutti i messaggi programmati",
+    "editMessage": "Modifica messaggio",
+    "changeTime": "Cambia orario",
+    "update": "Aggiorna",
+    "cancel": "Annulla messaggio programmato",
+    "editHint": "Esc per annullare · Invio per salvare"
+  },
+  "voice": {
+    "record": "Registra messaggio vocale",
+    "recording": "Registrazione",
+    "saving": "Salvataggio della registrazione",
+    "finish": "Ferma e allega",
+    "failed": "Impossibile registrare. Consenti il microfono a Peko nelle impostazioni di sistema, poi riprova.",
+    "modelCantListen": "Il modello che risponde non può ascoltare l'audio. Scegline uno che può."
+  },
+  "emoji": {
+    "label": "Emoji",
+    "groups": {
+      "faces": "Facce",
+      "hands": "Mani e persone",
+      "hearts": "Cuori e simboli",
+      "nature": "Natura",
+      "food": "Cibo e bevande",
+      "things": "Oggetti"
+    }
   }
 }

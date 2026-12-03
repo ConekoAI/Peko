@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Check, ChevronUp, Paperclip, Send } from "lucide-react";
+import { Check, ChevronUp, Send, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PendingAttachments } from "./Attachments";
+import ComposerMenu from "./ComposerMenu";
+import EmojiPicker from "./EmojiPicker";
 import { useAutoGrow } from "../../hooks/useAutoGrow";
+import { useVoiceRecorder } from "../../hooks/useVoiceRecorder";
+import { insertAt } from "../../lib/emoji";
+import { canRecordVoice } from "../../lib/voice";
 
 /** A configured model the picker offers for one message. */
 export interface ComposerModel {
@@ -19,9 +24,13 @@ const MAX_HEIGHT = 200;
  * sends and Shift+Enter adds a line, plus a per-message model
  * picker. It is always open: a message sent while the peko works
  * reaches it at once, like writing to a person who is busy — there is
- * no Stop; saying "stop" is a message too. Files picked with the
- * paperclip (or dropped on the window) show as chips above the text
- * and go with the next message; a message may be files alone.
+ * no Stop; saying "stop" is a message too.
+ *
+ * The "+" opens what else a message can carry or do: attach files,
+ * schedule it for later, record a voice message. Files (picked, dropped
+ * on the window, or a recording) show as chips above the text and go
+ * with the next message; a message may be files alone. The smiley opens
+ * the emoji, which go in where the caret is.
  */
 export default function Composer({
   value,
@@ -34,6 +43,9 @@ export default function Composer({
   onAttach,
   onRemoveAttachment,
   onPasteFiles,
+  onSchedule,
+  onVoice,
+  voiceOff,
   onEscape,
   inputRef,
 }: {
@@ -51,6 +63,12 @@ export default function Composer({
   onRemoveAttachment?: (path: string) => void;
   /** Files pasted into the message (e.g. a screenshot). */
   onPasteFiles?: (files: File[]) => void;
+  /** Send what is written at this time instead of now; absent where that is unavailable. */
+  onSchedule?: (at: Date) => void;
+  /** A voice message was recorded; absent where files cannot be attached. */
+  onVoice?: (file: File) => void;
+  /** Why a voice message cannot be recorded here, when it cannot. */
+  voiceOff?: string;
   /** Escape pressed in the text (e.g. to cancel a reply). */
   onEscape?: () => void;
   /** The textarea, for the page to focus. */
@@ -62,6 +80,24 @@ export default function Composer({
   useAutoGrow(ref, value, MAX_HEIGHT);
 
   const canSend = value.trim().length > 0 || attachments.length > 0;
+  const voice = useVoiceRecorder((file) => onVoice?.(file));
+  const canRecord = !!onVoice && canRecordVoice();
+
+  /** Put an emoji where the caret is, and leave the caret after it. */
+  function addEmoji(emoji: string) {
+    const el = ref.current;
+    const next = insertAt(
+      value,
+      emoji,
+      el?.selectionStart ?? value.length,
+      el?.selectionEnd ?? value.length,
+    );
+    onChange(next.text);
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(next.caret, next.caret);
+    });
+  }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Escape" && onEscape && !e.nativeEvent.isComposing) {
@@ -87,6 +123,44 @@ export default function Composer({
       className="rounded-xl border border-line-strong bg-surface-card transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft"
     >
       <PendingAttachments paths={attachments} onRemove={(path) => onRemoveAttachment?.(path)} />
+      {voice.state !== "idle" && (
+        <div
+          role="status"
+          className="flex items-center gap-2 px-4 pt-3 text-sm text-fg-soft"
+          data-testid="voice-recording"
+        >
+          <span className="h-2 w-2 shrink-0 rounded-full bg-lime" aria-hidden="true" />
+          <span>{t(voice.state === "saving" ? "chat.voice.saving" : "chat.voice.recording")}</span>
+          <span className="font-mono text-xs tabular-nums text-fg-muted">
+            {clock(voice.seconds)}
+          </span>
+          <button
+            type="button"
+            onClick={voice.cancel}
+            disabled={voice.state === "saving"}
+            className="btn-ghost btn-sm ml-auto"
+          >
+            {t("common.cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void voice.finish()}
+            disabled={voice.state === "saving"}
+            className="btn-secondary btn-sm"
+          >
+            <Square className="h-3.5 w-3.5" aria-hidden="true" />
+            {t("chat.voice.finish")}
+          </button>
+        </div>
+      )}
+      {voice.failed && (
+        <p className="flex items-start gap-2 px-4 pt-3 text-xs text-danger" role="alert">
+          <span className="flex-1">{t("chat.voice.failed")}</span>
+          <button type="button" onClick={voice.dismiss} className="link shrink-0">
+            {t("common.close")}
+          </button>
+        </p>
+      )}
       <textarea
         ref={ref}
         rows={1}
@@ -105,23 +179,20 @@ export default function Composer({
         className="block max-h-[200px] w-full resize-none bg-transparent px-4 pt-3 pb-1 text-sm text-fg outline-none placeholder:text-fg-subtle"
       />
       <div className="flex items-center gap-2 px-2 pb-2">
-        {onAttach && (
-          <button
-            type="button"
-            onClick={onAttach}
-            aria-label={t("common.attachFiles")}
-            title={t("chat.composer.attachTitle")}
-            className="btn-icon"
-          >
-            <Paperclip className="h-4 w-4" />
-          </button>
-        )}
+        <ComposerMenu
+          onAttach={onAttach}
+          onSchedule={onSchedule}
+          canSchedule={canSend}
+          onRecord={canRecord && voice.state === "idle" ? () => void voice.start() : undefined}
+          recordOff={voiceOff}
+        />
         {models.length > 0 && (
           <ModelPicker models={models} value={model} onChange={onModelChange} />
         )}
         <span className="ml-auto hidden text-2xs text-fg-subtle sm:inline">
           {t("chat.composer.hint")}
         </span>
+        <EmojiPicker onPick={addEmoji} />
         <button
           type="submit"
           disabled={!canSend}
@@ -134,6 +205,11 @@ export default function Composer({
       </div>
     </form>
   );
+}
+
+/** Seconds as `m:ss`. */
+function clock(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 /**

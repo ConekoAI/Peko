@@ -16,7 +16,8 @@
     "attachTitle": "Attach files — or drop them on the window",
     "modelLabel": "Model for this message",
     "hint": "↵ to send · ⇧↵ for a new line",
-    "sendTitle": "Send (Enter)"
+    "sendTitle": "Send (Enter)",
+    "more": "Add to message"
   },
   "markdown": {
     "svgImage": "SVG image",
@@ -153,5 +154,46 @@
     "notLoaded": "A message that isn't loaded",
     "replyingTo": "Replying to {{name}}",
     "reactFailed": "Couldn't react: {{reason}}"
+  },
+  "schedule": {
+    "title": "Schedule message",
+    "tomorrowAt": "Tomorrow at {{time}}",
+    "dayAt": "{{day}} at {{time}}",
+    "custom": "Custom…",
+    "writeFirst": "Write a message first",
+    "sendAt": "Send at",
+    "hint": "It is sent then, as if you had just written it. If the engine is off at that time, the message goes out when it next starts.",
+    "past": "That time has passed. Pick a later one.",
+    "confirm": "Schedule",
+    "failed": "Couldn't schedule the message: {{reason}}",
+    "waiting": "Scheduled",
+    "notSent": "Not sent",
+    "notSentBecause": "Not sent: {{reason}}",
+    "sendNow": "Send now",
+    "all": "All scheduled messages",
+    "editMessage": "Edit message",
+    "changeTime": "Change time",
+    "update": "Update",
+    "cancel": "Cancel scheduled message",
+    "editHint": "Esc to cancel · Enter to save"
+  },
+  "voice": {
+    "record": "Record voice message",
+    "recording": "Recording",
+    "saving": "Saving the recording",
+    "finish": "Stop and attach",
+    "failed": "Couldn't record. Allow the microphone for Peko in your system settings, then try again.",
+    "modelCantListen": "The model answering can't listen to audio. Pick one that can."
+  },
+  "emoji": {
+    "label": "Emoji",
+    "groups": {
+      "faces": "Faces",
+      "hands": "Hands and people",
+      "hearts": "Hearts and symbols",
+      "nature": "Nature",
+      "food": "Food and drink",
+      "things": "Things"
+    }
   }
 }

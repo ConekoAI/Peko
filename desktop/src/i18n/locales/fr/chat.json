@@ -16,7 +16,8 @@
     "attachTitle": "Joindre des fichiers — ou déposez-les sur la fenêtre",
     "modelLabel": "Modèle pour ce message",
     "hint": "↵ pour envoyer · ⇧↵ pour un retour à la ligne",
-    "sendTitle": "Envoyer (Entrée)"
+    "sendTitle": "Envoyer (Entrée)",
+    "more": "Ajouter au message"
   },
   "markdown": {
     "svgImage": "Image SVG",
@@ -155,5 +156,46 @@
     "notLoaded": "Un message non chargé",
     "replyingTo": "Réponse à {{name}}",
     "reactFailed": "Réaction impossible : {{reason}}"
+  },
+  "schedule": {
+    "title": "Programmer le message",
+    "tomorrowAt": "Demain à {{time}}",
+    "dayAt": "{{day}} à {{time}}",
+    "custom": "Personnaliser…",
+    "writeFirst": "Écrivez d'abord un message",
+    "sendAt": "Envoyer le",
+    "hint": "Il est envoyé à ce moment-là, comme si vous veniez de l'écrire. Si le moteur est arrêté à cette heure, le message part à son prochain démarrage.",
+    "past": "Cette heure est déjà passée. Choisissez-en une plus tard.",
+    "confirm": "Programmer",
+    "failed": "Impossible de programmer le message : {{reason}}",
+    "waiting": "Programmés",
+    "notSent": "Non envoyé",
+    "notSentBecause": "Non envoyé : {{reason}}",
+    "sendNow": "Envoyer maintenant",
+    "all": "Tous les messages programmés",
+    "editMessage": "Modifier le message",
+    "changeTime": "Changer l'heure",
+    "update": "Mettre à jour",
+    "cancel": "Annuler le message programmé",
+    "editHint": "Échap pour annuler · Entrée pour enregistrer"
+  },
+  "voice": {
+    "record": "Enregistrer un message vocal",
+    "recording": "Enregistrement",
+    "saving": "Sauvegarde de l'enregistrement",
+    "finish": "Arrêter et joindre",
+    "failed": "Impossible d'enregistrer. Autorisez le micro pour Peko dans les réglages du système, puis réessayez.",
+    "modelCantListen": "Le modèle qui répond ne peut pas écouter d'audio. Choisissez-en un qui le peut."
+  },
+  "emoji": {
+    "label": "Emoji",
+    "groups": {
+      "faces": "Visages",
+      "hands": "Mains et personnes",
+      "hearts": "Cœurs et symboles",
+      "nature": "Nature",
+      "food": "Nourriture et boissons",
+      "things": "Objets"
+    }
   }
 }

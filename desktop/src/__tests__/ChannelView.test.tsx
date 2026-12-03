@@ -47,6 +47,13 @@ vi.mock("../hooks/useAnswering", () => {
   };
 });
 
+// Scheduled messages have tests of their own (composerExtras.test.tsx).
+vi.mock("../hooks/useScheduled", () => {
+  const idle = { mutate: () => {}, mutateAsync: async () => {}, isPending: false, error: null };
+  return {
+    useScheduled: () => ({ messages: [], add: idle, update: idle, cancel: idle, sendNow: idle }),
+  };
+});
 vi.mock("../lib/api", () => ({
   markRead: (channel: string, at: string) => markReadMock(channel, at),
   channelEvents: (...args: unknown[]) => channelEventsMock(...args),

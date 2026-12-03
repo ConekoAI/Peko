@@ -22,6 +22,9 @@ import CreatePrincipalModal from "../components/modals/CreatePrincipalModal";
 import { requestPekohubSignIn } from "../lib/pekohubSignIn";
 import { usePekohubBundle } from "../hooks/useRuntimes";
 import Composer, { type ComposerModel } from "../components/chat/Composer";
+import ScheduledMessages from "../components/chat/ScheduledMessages";
+import { useScheduled } from "../hooks/useScheduled";
+import { inputsOf } from "../lib/model-spec";
 import {
   MAX_ATTACHMENTS,
   MessageAttachments,
@@ -996,6 +999,21 @@ export default function Chat() {
   function pickModel(id: string) {
     setModelChoice(id === defaultModel ? null : id);
   }
+  // A voice message is an audio file: say so when the model answering
+  // is known not to listen. A model nothing is recorded about may.
+  const shownSpec =
+    runtimeId === "local" ? models?.find((m) => m.id === shownModel)?.spec : undefined;
+  const voiceOff =
+    shownSpec && !inputsOf(shownSpec).audio ? t("chat.voice.modelCantListen") : undefined;
+  // This computer's engine keeps scheduled messages, for its own pekos.
+  const scheduleTarget = useMemo(
+    () =>
+      runtimeId === "local" && !remotePeko && selectedPrincipal
+        ? ({ kind: "peko", name: selectedPrincipal } as const)
+        : null,
+    [runtimeId, remotePeko, selectedPrincipal],
+  );
+  const scheduled = useScheduled(scheduleTarget);
   // How the peko works — its thoughts, tool calls, steps — stays inside
   // it; the chat shows only what it is doing, in a word beside its
   // picture: thinking, working (a tool is running) or writing (the
@@ -1128,6 +1146,29 @@ export default function Chat() {
     const replyTo = replying?.msgId;
     setReplying(null);
     void sendText(message, files, undefined, replyTo);
+  }
+
+  /** Keep what's in the composer for the engine to send at `at`. */
+  async function handleSchedule(at: Date) {
+    const message = input.trim();
+    const files = pendingFiles;
+    if (!message && files.length === 0) return;
+    setError(null);
+    try {
+      await scheduled.add.mutateAsync({
+        text: message,
+        deliverAt: at,
+        attachments: files,
+        model: overrideModel,
+        replyTo: replying?.msgId,
+      });
+      setInput("");
+      setPendingFiles([]);
+      setReplying(null);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      setError(t("chat.schedule.failed", { reason }));
+    }
   }
 
   /** Put `emoji` on a message of this thread, or take yours off. */
@@ -1712,6 +1753,7 @@ export default function Chat() {
 
       <div className="bg-surface px-4 pb-4 pt-2">
         {reactError && <p className="mb-1 text-xs text-danger">{reactError}</p>}
+        <ScheduledMessages messages={scheduled.messages} />
         {replying && (
           <ReplyingBar
             author={replying.author}
@@ -1730,6 +1772,9 @@ export default function Chat() {
           onAttach={canAttach ? () => void chooseFiles() : undefined}
           onRemoveAttachment={(path) => setPendingFiles((prev) => prev.filter((p) => p !== path))}
           onPasteFiles={canAttach ? (files) => void pasteFiles(files) : undefined}
+          onSchedule={scheduleTarget ? (at) => void handleSchedule(at) : undefined}
+          onVoice={canAttach ? (file) => void pasteFiles([file]) : undefined}
+          voiceOff={voiceOff}
           onEscape={replying ? () => setReplying(null) : undefined}
           inputRef={composerRef}
         />

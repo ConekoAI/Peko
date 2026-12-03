@@ -119,5 +119,10 @@
   {"type": "turn_undo", "protocol_version": 1, "request_id": 1, "name": "helper", "turn": "019a7c3e-0000-7000-8000-000000000001"},
   {"type": "secret_provide", "protocol_version": 1, "request_id": 1, "name": "helper", "id": "sec_3f2a9c1b7d4e", "value": "ghp_example"},
   {"type": "secret_decline", "protocol_version": 1, "request_id": 1, "name": "helper", "id": "sec_3f2a9c1b7d4e"},
-  {"type": "principal_access_set", "protocol_version": 1, "request_id": 1, "name": "helper", "visitors": {"tools": ["Read", "Fetch"], "mcp": [], "read": ["public/"], "write": [], "ask_owner": false}, "people": [{"address": "visitor:local:+15550100", "rule": {"tools": ["Read"], "mcp": ["orders"], "read": ["public/", "orders/"], "write": [], "ask_owner": true}}]}
+  {"type": "principal_access_set", "protocol_version": 1, "request_id": 1, "name": "helper", "visitors": {"tools": ["Read", "Fetch"], "mcp": [], "read": ["public/"], "write": [], "ask_owner": false}, "people": [{"address": "visitor:local:+15550100", "rule": {"tools": ["Read"], "mcp": ["orders"], "read": ["public/", "orders/"], "write": [], "ask_owner": true}}]},
+  {"type": "scheduled_add", "protocol_version": 1, "request_id": 1, "target": {"kind": "peko", "name": "mochi"}, "text": "good morning", "deliver_at": "2026-12-04T09:00:00Z", "attachments": ["/tmp/a.png"], "model": null, "reply_to": null},
+  {"type": "scheduled_list", "protocol_version": 1, "request_id": 1},
+  {"type": "scheduled_update", "protocol_version": 1, "request_id": 1, "id": "a1", "text": "good evening", "deliver_at": null},
+  {"type": "scheduled_cancel", "protocol_version": 1, "request_id": 1, "id": "a1"},
+  {"type": "scheduled_send_now", "protocol_version": 1, "request_id": 1, "id": "a1"}
 ]

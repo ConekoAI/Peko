@@ -16,6 +16,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const channelPostMock = vi.fn();
 
+// Scheduled messages have tests of their own (composerExtras.test.tsx).
+vi.mock("../hooks/useScheduled", () => {
+  const idle = { mutate: () => {}, mutateAsync: async () => {}, isPending: false, error: null };
+  return {
+    useScheduled: () => ({ messages: [], add: idle, update: idle, cancel: idle, sendNow: idle }),
+  };
+});
 vi.mock("../lib/api", () => ({
   channelPost: (...args: unknown[]) => channelPostMock(...args),
   channelInfo: async () => ({

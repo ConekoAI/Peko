@@ -4640,6 +4640,158 @@
             "request_id"
           ],
           "type": "object"
+        },
+        {
+          "description": "Keep a message and send it at `deliver_at`, the way\n`principal_send_stream` (a peko) or `channel_post` (a channel)\nwould send it then. Only the engine's own computer may schedule.\nThe engine copies the attached files when it takes the request,\nso they may change or go afterwards. A message whose time passed\nwhile the engine was off is sent when it starts. Answered with\n`ScheduledSaved`.",
+          "properties": {
+            "attachments": {
+              "description": "Absolute paths of files to send with the message.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "deliver_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reply_to": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target": {
+              "$ref": "#/$defs/ScheduledTarget"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "scheduled_add",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "target",
+            "text",
+            "deliver_at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The messages waiting to be sent, soonest first. Answered with\n`ScheduledListResult`.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "scheduled_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Drop a waiting message. Answered with `Done`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "scheduled_cancel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Send a waiting message now, whether its time has come or it\ncould not be sent before. Answered with `Done` once it is due:\nthe send itself follows.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "scheduled_send_now",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change a waiting message: what it says, when it is sent, or both.\nWhat is left out stays. A new time must be in the future, and\nclears the reason of a message that could not be sent before.\nAnswered with `ScheduledSaved`.",
+          "properties": {
+            "deliver_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "scheduled_update",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "id"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -11709,6 +11861,163 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "Keep a message and send it at `deliver_at`, the way\n`principal_send_stream` (a peko) or `channel_post` (a channel)\nwould send it then. Only the engine's own computer may schedule.\nThe engine copies the attached files when it takes the request,\nso they may change or go afterwards. A message whose time passed\nwhile the engine was off is sent when it starts. Answered with\n`ScheduledSaved`.",
+          "properties": {
+            "attachments": {
+              "description": "Absolute paths of files to send with the message.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "deliver_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reply_to": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target": {
+              "$ref": "#/$defs/ScheduledTarget"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "scheduled_add",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "target",
+            "text",
+            "deliver_at"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "The messages waiting to be sent, soonest first. Answered with\n`ScheduledListResult`.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "scheduled_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Drop a waiting message. Answered with `Done`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "scheduled_cancel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Send a waiting message now, whether its time has come or it\ncould not be sent before. Answered with `Done` once it is due:\nthe send itself follows.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "scheduled_send_now",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Change a waiting message: what it says, when it is sent, or both.\nWhat is left out stays. A new time must be in the future, and\nclears the reason of a message that could not be sent before.\nAnswered with `ScheduledSaved`.",
+          "properties": {
+            "deliver_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "scheduled_update",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
         }
       ]
     },
@@ -11982,6 +12291,57 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "A message was kept to be sent later, or a waiting one changed.",
+          "properties": {
+            "message": {
+              "$ref": "#/$defs/ScheduledMessage"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "scheduled_saved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "message"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "The messages waiting to be sent, soonest first.",
+          "properties": {
+            "messages": {
+              "items": {
+                "$ref": "#/$defs/ScheduledMessage"
+              },
+              "type": "array"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "scheduled_list_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "messages"
+          ],
+          "type": "object",
+          "x-stability": "internal"
         },
         {
           "description": "Peek result — full event list since the requested cursor.",
@@ -15962,6 +16322,103 @@
         "host_info"
       ],
       "type": "object"
+    },
+    "ScheduledMessage": {
+      "description": "A message the local user wrote to be sent later.",
+      "properties": {
+        "attachments": {
+          "description": "The engine's own copies of the attached files, as absolute paths;\neach file keeps its name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "deliver_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "error": {
+          "description": "Why the message could not be sent when its time came. A message\nwith an error waits for `scheduled_send_now` or `scheduled_cancel`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "description": "A configured model to answer with, as on the send it becomes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reply_to": {
+          "description": "The `msg_id` of the message this one replies to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/ScheduledTarget"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "target",
+        "text",
+        "deliver_at",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "ScheduledTarget": {
+      "description": "What a scheduled message is sent to.",
+      "oneOf": [
+        {
+          "description": "The local user's conversation with the peko `name`, as\n`principal_send_stream` sends it.",
+          "properties": {
+            "kind": {
+              "const": "peko",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The channel `channel`, as `channel_post` posts it.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "channel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "channel"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "SecretRequestInfo": {
       "description": "One secret request waiting for the owner (ADR-116).",

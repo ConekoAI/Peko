@@ -8,6 +8,11 @@ import { mentionablePekos } from "../lib/channelPeople";
 import { isChannelForbidden } from "../lib/channelErrors";
 import type { RuntimeId } from "../lib/api";
 import { ReplyingBar } from "./chat/Reactions";
+import ComposerMenu from "./chat/ComposerMenu";
+import EmojiPicker from "./chat/EmojiPicker";
+import ScheduledMessages from "./chat/ScheduledMessages";
+import { useScheduled } from "../hooks/useScheduled";
+import { insertAt } from "../lib/emoji";
 import { useAutoGrow } from "../hooks/useAutoGrow";
 import { saveDraft, useDraft } from "../hooks/useDraft";
 import { useTypeToFocus } from "../hooks/useTypeToFocus";
@@ -32,6 +37,10 @@ import { useTypeToFocus } from "../hooks/useTypeToFocus";
  * with several pekos, a draft that mentions none says so before it is
  * sent, unless it is a reply or one of your pekos here takes posts that
  * address no one.
+ *
+ * The "+" schedules the draft for later (this computer's engine sends
+ * it then, as you); the messages waiting show over the composer. The
+ * smiley opens the emoji.
  */
 export default function ChannelComposer({
   channelId,
@@ -73,6 +82,14 @@ export default function ChannelComposer({
     if (replying) textareaRef.current?.focus();
   }, [replying]);
   const mutation = useChannelPost(runtimeId);
+  // This computer's engine keeps scheduled messages.
+  const scheduleTarget = useMemo(
+    () =>
+      !runtimeId || runtimeId === "local" ? ({ kind: "channel", channel: channelId } as const) : null,
+    [runtimeId, channelId],
+  );
+  const scheduled = useScheduled(scheduleTarget);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const { data: info } = useChannelInfo(channelId);
   // The group's pekos: those here, and those on other computers.
   const pekoNames = useMemo(() => {
@@ -148,6 +165,44 @@ export default function ChannelComposer({
     }
   }
 
+  /** Keep the draft for the engine to post at `at`. */
+  async function schedule(at: Date) {
+    if (!trimmed) return;
+    const sentFrom = draftKey;
+    setScheduleError(null);
+    try {
+      await scheduled.add.mutateAsync({
+        text: trimmed,
+        deliverAt: at,
+        replyTo: replying?.msgId,
+      });
+      if (draftKeyRef.current === sentFrom) setDraft("");
+      else saveDraft(sentFrom, "");
+      onReplyDone?.();
+      textareaRef.current?.focus();
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      setScheduleError(t("chat.schedule.failed", { reason }));
+    }
+  }
+
+  /** Put an emoji where the caret is, and leave the caret after it. */
+  function addEmoji(emoji: string) {
+    const el = textareaRef.current;
+    const next = insertAt(
+      draft,
+      emoji,
+      el?.selectionStart ?? draft.length,
+      el?.selectionEnd ?? draft.length,
+    );
+    setDraft(next.text);
+    setCaret(next.caret);
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(next.caret, next.caret);
+    });
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     // While mentioning: arrows pick, Enter/Tab insert, Escape closes.
     if (menuOpen && !e.nativeEvent.isComposing) {
@@ -181,6 +236,12 @@ export default function ChannelComposer({
 
   return (
     <div className="bg-surface px-4 pb-4 pt-2">
+      <ScheduledMessages messages={scheduled.messages} />
+      {scheduleError && (
+        <div className="note-danger mb-2 text-xs" data-testid="channel-composer-schedule-error">
+          {scheduleError}
+        </div>
+      )}
       {replying && onReplyDone && (
         <ReplyingBar author={replying.author} text={replying.text} onCancel={onReplyDone} />
       )}
@@ -227,6 +288,11 @@ export default function ChannelComposer({
             ))}
           </ul>
         )}
+        <ComposerMenu
+          onSchedule={scheduleTarget ? (at) => void schedule(at) : undefined}
+          canSchedule={trimmed.length > 0}
+          className="h-9 w-9"
+        />
         <textarea
           ref={textareaRef}
           value={draft}
@@ -253,6 +319,7 @@ export default function ChannelComposer({
           data-testid="channel-composer-input"
           className="block max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent px-2.5 py-2 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-subtle read-only:opacity-50"
         />
+        <EmojiPicker onPick={addEmoji} className="h-9 w-9" />
         <button
           type="button"
           onClick={() => {

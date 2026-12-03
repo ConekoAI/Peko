@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import PekoMark from "./PekoMark";
 import UpdateButton from "./AppUpdate";
 import WhatsNewButton from "./WhatsNew";
+import ScheduledButton from "./ScheduledButton";
 
 /**
  * macOS draws its own window buttons over the top-left of the page
@@ -84,9 +85,11 @@ export default function TitleBar() {
       {/* Center — empty, draggable */}
       <div className="flex-1" />
 
-      {/* What's new after an update, and the update itself when one is
-          waiting. Each renders nothing otherwise. */}
+      {/* The messages scheduled for later, what's new after an update,
+          and the update itself when one is waiting. Each renders nothing
+          otherwise. */}
       <div className="flex items-center gap-1 px-2">
+        <ScheduledButton />
         <WhatsNewButton />
         <UpdateButton />
       </div>

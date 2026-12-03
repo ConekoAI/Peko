@@ -405,5 +405,9 @@ name = "s6_principal_grant_revoke_roundtrip"
 path = "tests/scenarios/s6_principal_grant_revoke_roundtrip.rs"
 
 [[test]]
+name = "s7_scheduled_messages"
+path = "tests/scenarios/s7_scheduled_messages.rs"
+
+[[test]]
 name = "tunnel_security"
 path = "tests/tunnel_security.rs"
