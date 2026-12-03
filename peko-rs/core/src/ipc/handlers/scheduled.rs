@@ -302,7 +302,7 @@ mod tests {
         let ResponsePacket::ScheduledListResult { messages, .. } = listed else {
             panic!("expected ScheduledListResult");
         };
-        assert_eq!(messages, [message.clone()]);
+        assert_eq!(messages, std::slice::from_ref(&message));
 
         let later = chrono::Utc::now() + chrono::Duration::days(1);
         let ResponsePacket::ScheduledSaved {
