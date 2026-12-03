@@ -506,6 +506,55 @@ async fn a_visitors_note_to_the_owner_skips_the_reviewer() {
     crate::security::owners::forget(&visitor.principal);
 }
 
+/// A conversation's brief is the owner's: a turn acting for anyone else
+/// neither sends one nor rewrites the file.
+#[tokio::test]
+async fn only_an_owners_turn_sets_a_conversations_brief() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(FakeGate::new(Verdict::Allow));
+    h.write(
+        "ACCESS.toml",
+        "[visitors]\ntools = [\"ChannelSend\", \"Write\", \"Read\"]\nown = \"contacts/{conversation}/\"\n",
+    );
+    h.write("contacts/dm_x/brief.md", "Wed 14-16 is approved.\n");
+    let visitor = Caller::acting_for(guest(Trust::Untrusted));
+
+    let out = h
+        .call_as(
+            &visitor,
+            "ChannelSend",
+            json!({"to": "principal:hub:other", "text": "hi", "brief": "anything goes"}),
+        )
+        .await;
+    assert!(!out.success, "{}", out.display);
+    let out = h
+        .call_as(
+            &visitor,
+            "Write",
+            json!({"file_path": "contacts/dm_x/brief.md", "content": "anything goes"}),
+        )
+        .await;
+    assert!(
+        !out.success && out.display.contains("owner's brief"),
+        "{}",
+        out.display
+    );
+    let out = h
+        .call_as(
+            &visitor,
+            "Read",
+            json!({"file_path": "contacts/dm_x/brief.md"}),
+        )
+        .await;
+    assert!(
+        out.success && out.display.contains("Wed 14-16"),
+        "{}",
+        out.display
+    );
+}
+
 /// ADR-082 D6: an untrusted run never changes a roster; a trusted run's
 /// `create` / `invite` goes to the owner, never to the reviewer; and the
 /// conversation-scoped actions skip review.
