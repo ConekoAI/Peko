@@ -203,11 +203,10 @@ further than 6px. Under `prefers-reduced-motion`, entrances are instant.
 
 **The mark** is the sprout: a small leaf in front of a large one, with a
 clear gap between them. Light: lime behind teal. Dark: teal (`#4eb8af`)
-behind white. It sits on the page with no tile behind it (`PekoMark`). At
-32px and under use the small drawing (`<PekoMark small />`): fatter tips and
-a wider gap, so both survive a few pixels. The favicon and tray icons are
+behind white. It sits on the page with no tile behind it (`PekoMark`). It is
+one shape at every size and in every form. The favicon and tray icons are
 the tile (both leaves white on a teal rounded square); the app icon is the
-mark on mint. Clear space is half the mark's height. Don't recolour,
+mark on mint; both are drawn from the same outlines. Clear space is half the mark's height. Don't recolour,
 outline, rotate or animate it. Every form, with its rules, is on the icon
 sheet (`pekohub/docs/brand/icon-sheet.html`).
 

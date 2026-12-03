@@ -4,6 +4,14 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **The Peko logo is one shape at every size.** Since 0.9.4 the title bar,
+  the tray icon, the favicon and the small app icon sizes used a second
+  drawing with fatter tips and a wider gap, which read as a different logo
+  beside the larger ones. That drawing is gone: every size and every form
+  (mark, tile, app icon, tray) is drawn from the same outlines.
+
 ## [0.9.4] - 2026-12-03
 
 ### Added
