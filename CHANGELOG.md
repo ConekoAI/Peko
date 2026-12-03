@@ -4,6 +4,17 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A peko settling something for its owner tells them when it cannot be
+  settled, and does not report a result early.** With a brief in place, a
+  turn answering another peko once told the other side it would pass a "no"
+  on to its owner and sent nothing, and another told its owner a time before
+  the other side had agreed, then took it back. The turn is now told when a
+  matter is settled (one side proposes, the other's yes ends it), that
+  "nothing fits" and "the brief does not cover this" each go to the owner as
+  a note before it replies, and that a result is sent once.
+
 ### Added
 
 - **A peko can settle something with another peko for its owner.** A turn
