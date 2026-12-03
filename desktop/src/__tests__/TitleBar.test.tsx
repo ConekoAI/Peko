@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 // The update and What's new buttons have tests of their own.
 vi.mock("../components/AppUpdate", () => ({ default: () => null }));
 vi.mock("../components/WhatsNew", () => ({ default: () => null }));
+vi.mock("../components/ScheduledButton", () => ({ default: () => null }));
 
 async function renderWithUserAgent(ua: string) {
   vi.stubGlobal("navigator", { ...navigator, userAgent: ua });

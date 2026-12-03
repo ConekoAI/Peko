@@ -16,7 +16,8 @@
     "attachTitle": "파일 첨부 — 또는 창에 끌어다 놓기",
     "modelLabel": "이 메시지에 사용할 모델",
     "hint": "↵ 보내기 · ⇧↵ 줄바꿈",
-    "sendTitle": "보내기 (Enter)"
+    "sendTitle": "보내기 (Enter)",
+    "more": "메시지에 추가"
   },
   "markdown": {
     "svgImage": "SVG 이미지",
@@ -147,5 +148,46 @@
     "notLoaded": "불러오지 않은 메시지",
     "replyingTo": "{{name}}님에게 답장",
     "reactFailed": "반응하지 못했어요: {{reason}}"
+  },
+  "schedule": {
+    "title": "메시지 예약",
+    "tomorrowAt": "내일 {{time}}",
+    "dayAt": "{{day}} {{time}}",
+    "custom": "직접 지정…",
+    "writeFirst": "먼저 메시지를 작성하세요",
+    "sendAt": "보낼 시간",
+    "hint": "그 시간에 방금 쓴 것처럼 전송됩니다. 그 시간에 엔진이 꺼져 있으면 다음에 시작할 때 전송됩니다.",
+    "past": "이미 지난 시간입니다. 더 나중 시간을 선택하세요.",
+    "confirm": "예약",
+    "failed": "메시지를 예약하지 못했습니다: {{reason}}",
+    "waiting": "예약됨",
+    "notSent": "전송 안 됨",
+    "notSentBecause": "전송하지 못했습니다: {{reason}}",
+    "sendNow": "지금 보내기",
+    "all": "예약된 모든 메시지",
+    "editMessage": "메시지 수정",
+    "changeTime": "시간 변경",
+    "update": "업데이트",
+    "cancel": "예약 메시지 취소",
+    "editHint": "Esc로 취소 · Enter로 저장"
+  },
+  "voice": {
+    "record": "음성 메시지 녹음",
+    "recording": "녹음 중",
+    "saving": "녹음을 저장하는 중",
+    "finish": "중지하고 첨부",
+    "failed": "녹음하지 못했습니다. 시스템 설정에서 Peko에 마이크를 허용한 뒤 다시 시도하세요.",
+    "modelCantListen": "응답하는 모델은 오디오를 들을 수 없습니다. 들을 수 있는 모델을 선택하세요."
+  },
+  "emoji": {
+    "label": "이모지",
+    "groups": {
+      "faces": "얼굴",
+      "hands": "손과 사람",
+      "hearts": "하트와 기호",
+      "nature": "자연",
+      "food": "음식과 음료",
+      "things": "사물"
+    }
   }
 }

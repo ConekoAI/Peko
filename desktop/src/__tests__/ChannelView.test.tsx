@@ -30,6 +30,13 @@ const markReadMock = vi.fn(async (_channel: string, _at: string) => true);
 // A person's face has its own tests (PersonFace.test.tsx).
 vi.mock("../components/PersonFace", () => ({ PersonFaceButton: () => null, PersonFace: () => null }));
 
+// Scheduled messages have tests of their own (composerExtras.test.tsx).
+vi.mock("../hooks/useScheduled", () => {
+  const idle = { mutate: () => {}, mutateAsync: async () => {}, isPending: false, error: null };
+  return {
+    useScheduled: () => ({ messages: [], add: idle, update: idle, cancel: idle, sendNow: idle }),
+  };
+});
 vi.mock("../lib/api", () => ({
   markRead: (channel: string, at: string) => markReadMock(channel, at),
   channelEvents: (...args: unknown[]) => channelEventsMock(...args),

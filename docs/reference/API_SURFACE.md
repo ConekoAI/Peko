@@ -1625,6 +1625,42 @@ delivery stack. New/changed public items:
 
 ---
 
+### Scheduled messages (2026-12-03)
+
+A message the local user wrote now and the engine sends later, as the
+request the user would have sent then. Not a cron job: a cron job is the
+peko's own, runs a turn for it, and is listed and changed by it; a
+scheduled message is the user's words, which the peko first sees when
+they arrive.
+
+IPC (`internal`; the engine's own computer only, `[forbidden]`
+otherwise — not a JWT caller, not an `owner` key):
+
+- `scheduled_add { target, text, deliver_at, attachments?, model?,
+  reply_to? }` → `scheduled_saved { message }`. `target` is
+  `ScheduledTarget`: `{kind: "peko", name}` or `{kind: "channel",
+  channel}`. Refused: an unknown peko (`[not_found]`), an invalid channel
+  id, no text and no file, a time not in the future, a file that is not
+  an absolute path to a file, a hundred already waiting (`[invalid]`).
+- `scheduled_list` → `scheduled_list_result { messages }`, soonest first.
+- `scheduled_update { id, text?, deliver_at? }` → `scheduled_saved`.
+  What is left out stays; a new time clears `error`.
+- `scheduled_cancel { id }`, `scheduled_send_now { id }` → `done`.
+  `[not_found]` when the message was sent or removed in the meantime.
+
+Every request is answered with one packet; a refusal is an `error`.
+
+`daemon::scheduled`: `ScheduledStore` (the file, see DATA_MODEL
+"Scheduled messages") and `start`, the task that takes each due message
+out of the store and dispatches `principal_send_stream` (a peko) or
+`channel_post` (a channel) as `CallerContext::local()` with a sink that
+keeps only whether the send went through. A peko send counts as sent
+once its message is posted to the conversation
+(`ipc::handlers::SEND_ACCEPTED`, set by `run_principal_send` after the
+ingress posted, queued or parked it); a channel post once
+`channel_posted` comes back. Anything else puts the message back with
+the reason as `error`.
+
 ## Test Coverage Requirements
 
 ### Critical Paths

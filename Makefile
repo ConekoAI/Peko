@@ -24,7 +24,7 @@
 
 # Offline integration coverage runs in the native Linux job, without Docker.
 NATIVE_TESTS := cli_basics packaging_integration cli_principal_import \
-                s6_principal_grant_revoke_roundtrip cli_send_streaming \
+                s6_principal_grant_revoke_roundtrip s7_scheduled_messages cli_send_streaming \
                 provider_stream_terminates tunnel_security
 NATIVE_TEST_FLAGS := $(addprefix --test ,$(NATIVE_TESTS))
 

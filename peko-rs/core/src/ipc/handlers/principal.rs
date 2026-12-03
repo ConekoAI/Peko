@@ -3297,6 +3297,17 @@ async fn run_principal_send(
             IngressMode::Interactive,
         )
         .await;
+    // A scheduled send learns here that its message is in the
+    // conversation: posted, then run, queued or saved for a parked run.
+    if matches!(
+        ingress_outcome,
+        Ok(IngressOutcome::Ready { .. }
+            | IngressOutcome::Queued { .. }
+            | IngressOutcome::Parked { .. })
+    ) {
+        let _ = crate::ipc::handlers::SEND_ACCEPTED
+            .try_with(|accepted| accepted.store(true, std::sync::atomic::Ordering::Relaxed));
+    }
     // The `permit` inside the Ready variant is the per-session run
     // permit that gates concurrent `principal_send*` calls — it MUST
     // stay alive for the lifetime of the streaming task that runs

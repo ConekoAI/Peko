@@ -12,6 +12,7 @@ pub(crate) mod config_drift;
 pub(crate) mod continuations;
 pub(crate) mod cron_engine;
 pub(crate) mod cron_runtime;
+pub(crate) mod scheduled;
 pub(crate) mod state;
 
 use crate::daemon::cron_engine::CronEngine;
@@ -425,6 +426,10 @@ impl Daemon {
             app_state.inbox_registry.clone(),
             app_state.channel_port(),
         );
+
+        // Messages the local user scheduled are sent when their time
+        // comes; those whose time passed while the engine was off, now.
+        let _scheduled = scheduled::start(app_state.clone());
 
         // Create polling intervals
         let mut poll_tick = interval(self.config.poll_interval);

@@ -304,6 +304,8 @@ const settings = [
 ];
 
 let privacy = { acknowledged: true, crashReports: true, usageEvents: true };
+// Messages waiting to be sent; the mock engine never sends them.
+let mockScheduled: Record<string, unknown>[] = [];
 let planPolls = 0;
 // Runtime ADR-125: how this computer connects.
 let network = {
@@ -770,6 +772,41 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         },
         { id: "glm-5.4", reported: {} },
       ];
+    case "scheduled_list":
+      return mockScheduled;
+    case "scheduled_add": {
+      const message = {
+        id: `s${Date.now()}`,
+        target: args.target,
+        text: String(args.text ?? ""),
+        attachments: (args.attachments as string[] | undefined) ?? [],
+        model: args.model ?? null,
+        reply_to: args.replyTo ?? null,
+        deliver_at: String(args.deliverAt),
+        created_at: new Date().toISOString(),
+        error: null,
+      };
+      mockScheduled = [...mockScheduled, message].sort((a, b) =>
+        String(a.deliver_at).localeCompare(String(b.deliver_at)),
+      );
+      return message;
+    }
+    case "scheduled_update": {
+      mockScheduled = mockScheduled.map((m) =>
+        m.id === args.id
+          ? {
+              ...m,
+              ...(args.text != null && { text: String(args.text) }),
+              ...(args.deliverAt != null && { deliver_at: String(args.deliverAt), error: null }),
+            }
+          : m,
+      );
+      return mockScheduled.find((m) => m.id === args.id);
+    }
+    case "scheduled_cancel":
+    case "scheduled_send_now":
+      mockScheduled = mockScheduled.filter((m) => m.id !== args.id);
+      return null;
     default:
       return null;
   }

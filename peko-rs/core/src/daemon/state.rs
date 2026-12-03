@@ -172,6 +172,9 @@ pub(crate) struct AppState {
     /// executions without borrowing `Daemon`. Set once at startup
     /// via [`AppState::set_cron_engine`].
     cron_engine: Option<Arc<crate::daemon::cron_engine::CronEngine>>,
+    /// Messages the local user wrote to be sent later
+    /// (`daemon::scheduled`).
+    scheduled: Arc<crate::daemon::scheduled::ScheduledStore>,
 
     /// Runtime metadata (ADR-032)
     pub runtime_metadata: peko_identity::runtime_metadata::RuntimeMetadata,
@@ -1023,6 +1026,9 @@ impl AppState {
             invite_revocation_set,
             idle_detector,
             cron_engine: None,
+            scheduled: Arc::new(crate::daemon::scheduled::ScheduledStore::open(
+                path_resolver.runtime_dir().join("scheduled"),
+            )),
             runtime_metadata,
             auth_config,
             api_key_store,
@@ -1110,6 +1116,11 @@ impl AppState {
     /// the real `PrincipalManager` (the placeholder made before
     /// `AppState` exists is replaced by the daemon and re-attached
     /// here so the IPC handler can dispatch manual triggers).
+    /// The store of scheduled messages.
+    pub(crate) fn scheduled_store(&self) -> Arc<crate::daemon::scheduled::ScheduledStore> {
+        Arc::clone(&self.scheduled)
+    }
+
     pub fn set_cron_engine(&mut self, engine: Arc<crate::daemon::cron_engine::CronEngine>) {
         // ADR-086: peer posts bring the recipient's keepalive forward.
         self.channel_binding_supervisor.set_peer_nudge(
@@ -3593,6 +3604,24 @@ impl crate::ipc::handlers::provider_edit::ModelEditHost for AppState {
             Err(message) => left.balance_error = Some(message),
         }
         Ok(left)
+    }
+}
+
+/// The port the `scheduled` IPC domain handler uses.
+#[async_trait::async_trait]
+impl crate::ipc::handlers::scheduled::ScheduledHost for AppState {
+    fn scheduled_store(&self) -> Arc<crate::daemon::scheduled::ScheduledStore> {
+        Arc::clone(&self.scheduled)
+    }
+
+    async fn has_peko(&self, name: &str) -> bool {
+        self.principal_manager.get_by_name(name).await.is_some()
+            || self
+                .path_resolver
+                .principal_layout(name)
+                .shared
+                .config_file
+                .exists()
     }
 }
 

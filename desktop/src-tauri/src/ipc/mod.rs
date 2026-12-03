@@ -2774,6 +2774,91 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Keep a message for the engine to send at `deliver_at` (RFC 3339),
+    /// to a peko or a channel (`target`: `{kind: "peko", name}` or
+    /// `{kind: "channel", channel}`). The engine copies the files now.
+    /// Answered with `scheduled_saved { message }`.
+    pub async fn scheduled_add(
+        &self,
+        target: &serde_json::Value,
+        text: &str,
+        deliver_at: &str,
+        attachments: &[String],
+        model: Option<&str>,
+        reply_to: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "scheduled_add",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "target": target,
+            "text": text,
+            "deliver_at": deliver_at,
+            "attachments": attachments,
+            "model": model,
+            "reply_to": reply_to,
+        });
+        self.request_response(req).await
+    }
+
+    /// The messages waiting to be sent, soonest first:
+    /// `scheduled_list_result { messages }`.
+    pub async fn scheduled_list(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "scheduled_list",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response(req).await
+    }
+
+    /// Change what a waiting message says (`text`), when it is sent
+    /// (`deliver_at`, RFC 3339), or both; `None` leaves that as it is.
+    /// Answered with `scheduled_saved { message }`.
+    pub async fn scheduled_update(
+        &self,
+        id: &str,
+        text: Option<&str>,
+        deliver_at: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "scheduled_update",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "id": id,
+            "text": text,
+            "deliver_at": deliver_at,
+        });
+        self.request_response(req).await
+    }
+
+    /// Drop a waiting message.
+    pub async fn scheduled_cancel(&self, id: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "scheduled_cancel",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "id": id,
+        });
+        self.request_response(req).await
+    }
+
+    /// Send a waiting message now.
+    pub async fn scheduled_send_now(&self, id: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "scheduled_send_now",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "id": id,
+        });
+        self.request_response(req).await
+    }
+
     /// Put your `emoji` on the message `to` (a `msg_id`) on `channel`,
     /// or take it off (`remove`): runtime ADR-126 D1. A reaction is a
     /// post the engine writes; it wakes no one.

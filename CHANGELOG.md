@@ -4,7 +4,29 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **Schedule a message.** The composer's new "+" has "Schedule message":
+  pick tomorrow morning, tomorrow after lunch, next Monday, or any time,
+  and what you wrote (with its files) is sent then, to a peko or a group,
+  exactly as if you had just sent it. The engine keeps it, so it goes out
+  late if the engine was off at its time. Messages waiting show over the
+  composer and, for every conversation at once, under "Scheduled" in the
+  title bar; each can be sent now, reworded, moved to another time or
+  cancelled. A message that could not be sent stays there with the reason.
+  This computer's pekos and groups only.
+- **Record a voice message.** "Record voice message" in the same menu
+  records from the microphone and attaches the recording as a WAV file,
+  which a model that takes audio hears. The menu says so when the model
+  answering cannot.
+- **An emoji picker in the composer.** The smiley beside Send opens a
+  sheet of emoji; the one you pick goes in where the caret is.
+
 ### Changed
+
+- **Attach files moved into the composer's "+".** The paperclip is the
+  first entry of the new menu; dropping files on the window and pasting
+  them work as before.
 
 - **The Peko logo is one shape at every size.** Since 0.9.4 the title bar,
   the tray icon, the favicon and the small app icon sizes used a second

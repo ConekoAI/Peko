@@ -202,6 +202,31 @@ HKDF-SHA256, ChaCha20-Poly1305, `info` = `peko-device-notify/1`), sent as
 base64url of the encapsulated key followed by the ciphertext. Types:
 `peko-rs/core/src/tunnel/devices.rs`.
 
+## Scheduled messages
+
+**`<config>/runtime/scheduled/messages.json`** — the messages the local
+user wrote to be sent later: a JSON array of `ScheduledMessage`
+`{ id, target, text, attachments?, model?, reply_to?, deliver_at,
+created_at, error? }`. `target` is `{ "kind": "peko", "name" }` (the
+user's conversation with that peko) or `{ "kind": "channel", "channel" }`.
+`deliver_at` and `created_at` are RFC 3339 in UTC. `attachments` are
+absolute paths of the engine's own copies, under
+**`<config>/runtime/scheduled/files/<id>/<n>/<file name>`**, made when the
+message is scheduled and removed when it is sent or cancelled. `error` is
+why the message could not be sent when its time came; such a message
+waits for `scheduled_send_now`, a new time, or `scheduled_cancel`. At most
+100 messages wait at once.
+
+A message leaves the file before its send starts and comes back, with
+`error`, only when the send was refused before anything was posted: it is
+sent at most once. One whose time passed while the engine was off is sent
+when it starts. A file that cannot be read is renamed
+`messages.json.unreadable` and the list starts empty. A missing file is
+an empty list.
+
+The same `ScheduledMessage` is the wire type of `scheduled_saved` and
+`scheduled_list_result`.
+
 ## The seed a peko grew from, and a seed's ancestry (ADR-127)
 
 At creation (`principal::provision`) the runtime writes, once, into the new

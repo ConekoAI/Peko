@@ -47,6 +47,43 @@ pub struct SendAs {
     pub name: Option<String>,
 }
 
+/// What a scheduled message is sent to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduledTarget {
+    /// The local user's conversation with the peko `name`, as
+    /// `principal_send_stream` sends it.
+    Peko { name: String },
+    /// The channel `channel`, as `channel_post` posts it.
+    Channel { channel: String },
+}
+
+/// A message the local user wrote to be sent later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ScheduledMessage {
+    pub id: String,
+    pub target: ScheduledTarget,
+    pub text: String,
+    /// The engine's own copies of the attached files, as absolute paths;
+    /// each file keeps its name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+    /// A configured model to answer with, as on the send it becomes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The `msg_id` of the message this one replies to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    pub deliver_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Why the message could not be sent when its time came. A message
+    /// with an error waits for `scheduled_send_now` or `scheduled_cancel`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// Request sent from CLI → Daemon
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1709,6 +1746,57 @@ pub enum RequestPacket {
     /// `ChannelReadStateResult`.
     #[serde(rename = "channel_read_state")]
     ChannelReadState { request_id: u64 },
+
+    /// Keep a message and send it at `deliver_at`, the way
+    /// `principal_send_stream` (a peko) or `channel_post` (a channel)
+    /// would send it then. Only the engine's own computer may schedule.
+    /// The engine copies the attached files when it takes the request,
+    /// so they may change or go afterwards. A message whose time passed
+    /// while the engine was off is sent when it starts. Answered with
+    /// `ScheduledSaved`.
+    #[serde(rename = "scheduled_add")]
+    ScheduledAdd {
+        request_id: u64,
+        target: ScheduledTarget,
+        text: String,
+        deliver_at: chrono::DateTime<chrono::Utc>,
+        /// Absolute paths of files to send with the message.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
+    },
+
+    /// The messages waiting to be sent, soonest first. Answered with
+    /// `ScheduledListResult`.
+    #[serde(rename = "scheduled_list")]
+    ScheduledList { request_id: u64 },
+
+    /// Drop a waiting message. Answered with `Done`.
+    #[serde(rename = "scheduled_cancel")]
+    ScheduledCancel { request_id: u64, id: String },
+
+    /// Send a waiting message now, whether its time has come or it
+    /// could not be sent before. Answered with `Done` once it is due:
+    /// the send itself follows.
+    #[serde(rename = "scheduled_send_now")]
+    ScheduledSendNow { request_id: u64, id: String },
+
+    /// Change a waiting message: what it says, when it is sent, or both.
+    /// What is left out stays. A new time must be in the future, and
+    /// clears the reason of a message that could not be sent before.
+    /// Answered with `ScheduledSaved`.
+    #[serde(rename = "scheduled_update")]
+    ScheduledUpdate {
+        request_id: u64,
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deliver_at: Option<chrono::DateTime<chrono::Utc>>,
+    },
 }
 
 impl RequestPacket {
@@ -1753,6 +1841,11 @@ impl RequestPacket {
             | Self::SystemStatus { request_id }
             | Self::SystemDoctor { request_id }
             | Self::AuditQuery { request_id, .. }
+            | Self::ScheduledAdd { request_id, .. }
+            | Self::ScheduledList { request_id }
+            | Self::ScheduledCancel { request_id, .. }
+            | Self::ScheduledSendNow { request_id, .. }
+            | Self::ScheduledUpdate { request_id, .. }
             | Self::SystemClean { request_id, .. }
             | Self::RuntimeId { request_id }
             | Self::RuntimeInfo { request_id }
@@ -2402,6 +2495,20 @@ pub enum ResponsePacket {
         request_id: u64,
         channel: peko_protocol::channel::ChannelId,
         task_id: String,
+    },
+
+    /// A message was kept to be sent later, or a waiting one changed.
+    #[serde(rename = "scheduled_saved")]
+    ScheduledSaved {
+        request_id: u64,
+        message: ScheduledMessage,
+    },
+
+    /// The messages waiting to be sent, soonest first.
+    #[serde(rename = "scheduled_list_result")]
+    ScheduledListResult {
+        request_id: u64,
+        messages: Vec<ScheduledMessage>,
     },
 
     /// Peek result — full event list since the requested cursor.
@@ -4619,6 +4726,8 @@ impl ResponsePacket {
             | Self::ChannelCreated { request_id, .. }
             | Self::ChannelInvited { request_id, .. }
             | Self::ChannelPosted { request_id, .. }
+            | Self::ScheduledSaved { request_id, .. }
+            | Self::ScheduledListResult { request_id, .. }
             | Self::ChannelPeekResult { request_id, .. }
             | Self::ChannelEventReceived { request_id, .. }
             | Self::ChannelMembersResult { request_id, .. }
@@ -4747,6 +4856,8 @@ impl ResponsePacket {
             Self::ChannelCreated { .. } => "ChannelCreated",
             Self::ChannelInvited { .. } => "ChannelInvited",
             Self::ChannelPosted { .. } => "ChannelPosted",
+            Self::ScheduledSaved { .. } => "ScheduledSaved",
+            Self::ScheduledListResult { .. } => "ScheduledListResult",
             Self::ChannelPeekResult { .. } => "ChannelPeekResult",
             Self::ChannelEventReceived { .. } => "ChannelEventReceived",
             Self::ChannelMembersResult { .. } => "ChannelMembersResult",

@@ -18,6 +18,13 @@ vi.mock("../hooks/useRemotePrincipals", () => ({
 }));
 
 vi.mock("../lib/api", () => api);
+// Scheduled messages have tests of their own (composerExtras.test.tsx).
+vi.mock("../hooks/useScheduled", () => {
+  const idle = { mutate: () => {}, mutateAsync: async () => {}, isPending: false, error: null };
+  return {
+    useScheduled: () => ({ messages: [], add: idle, update: idle, cancel: idle, sendNow: idle }),
+  };
+});
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string, protocol = "asset") => `${protocol}://localhost${path}`,
 }));
@@ -124,11 +131,13 @@ describe("attachments", () => {
       onModelChange: () => {},
     };
     const { rerender } = render(<Composer {...props} />);
-    expect(screen.queryByRole("button", { name: "Attach files" })).toBeNull();
+    // With nothing to add, there is no "+".
+    expect(screen.queryByRole("button", { name: "Add to message" })).toBeNull();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 
     rerender(<Composer {...props} attachments={["/a/clip.mp4"]} onAttach={onAttach} />);
-    fireEvent.click(screen.getByRole("button", { name: "Attach files" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add to message" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Attach files" }));
     expect(onAttach).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalled();
