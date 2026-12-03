@@ -60,6 +60,7 @@ the difference and which side is right.
 | `lime-text` | `#5b8a17` | `#c9e68c` | Lime as text |
 | `lime-soft` | `#eef7d6` | lime 14% | Search-match highlight |
 | `danger` / `-soft` | `#c8344f` / `#fdeef1` | `#fb7185` / 10% | Destructive actions, errors |
+| `danger-fg` | `#ffffff` | `#17181b` | Text on a `danger` fill |
 | `warn` / `-soft` | `#a35c06` / `#fdf5e6` | `#fbbf24` / 10% | Needs attention, limits near |
 | `ok` / `-soft` | `#17845e` / `#e7f6ef` | `#34d399` / 10% | Done, healthy |
 
@@ -220,7 +221,9 @@ sheet (`pekohub/docs/brand/icon-sheet.html`).
 | 20 | `h-5 w-5` | App rail, page-level actions |
 | 24 | `h-6 w-6` | Empty states |
 
-An icon-only button has an `aria-label` and a tooltip. Icons rest at
+An icon-only button has an `aria-label` and a tooltip: `title` for a name,
+the `Tooltip` component when the button needs a sentence (what a click
+does, how far along it is). Icons rest at
 `fg-muted`; a decorative icon that needs colour is teal, not lime.
 
 ---
@@ -228,7 +231,9 @@ An icon-only button has an `aria-label` and a tooltip. Icons rest at
 ## 8. Components
 
 These classes exist under the same names in the desktop and Hub stylesheets.
-Compose them; don't re-derive their colours inline.
+Compose them; don't re-derive their colours inline. On the Hub (Tailwind 3) the tokens are
+colour channels in `pekohub/frontend/src/index.css`, mapped in its
+`tailwind.config.js`; the names and values are the same.
 
 - **Buttons** `btn-primary` (one per view), `btn-secondary` (default),
   `btn-ghost` (toolbars, cancel), `btn-danger` (text) and `btn-danger-solid`
@@ -292,22 +297,15 @@ A new component earns a class here when it appears a third time.
 ## 11. Where the code differs today
 
 Each line is a known gap, with the side this guide takes. Fix them as the
-files are touched; none needs its own project.
+files are touched; none needs its own project. The desktop app and PekoHub
+have none left in their components: their rows were closed on 2026-12-03,
+which is why the numbers skip.
 
 | # | Today | Guide |
 |---|---|---|
-| 1 | PekoHub is dark only and styles with raw `ink-*` / `slate-*` classes | Semantic tokens; Hub adopts the token names (a light theme can follow) |
-| 2 | Active tab underline is `fg` on desktop, teal on Hub | Teal on both |
-| 3 | Active nav is teal-soft + `fg` text on desktop, teal tint + teal text on Hub | Desktop's |
-| 4 | Hub's primary button has a teal glow | Glow only on the landing page's main button; flat `shadow-sm` elsewhere |
-| 5 | `btn-icon` padding 6 vs 8; scale-in from 0.97 vs 0.98; fade-in 200 vs 250ms | Desktop's values |
-| 6 | Desktop has 84 `text-[11px]` (identical to `text-2xs`) and 18 `text-[10px]` | `text-2xs`; 10px only in `count-badge` |
-| 7 | Raw hues in components: desktop rose/violet/cyan/amber (~23 uses), Hub rose/amber (~32); `btn-danger-solid` is `rose-600` | `danger` / `warn` tokens, or neutral |
+| 1 | PekoHub has the semantic tokens with light and dark values, but ships dark only (`<html class="dark">`) | A light theme can follow: a toggle, and a check of each page in light |
 | 8 | Phone: primary buttons are black/white, dark accent is `#30a097` | Teal `brand` (`#008880` / `#4eb8af` with dark text) |
-| 9 | Lime is `lime-*` on desktop, `leaf-*` on Hub | `lime` |
-| 10 | Hub loads Inter 700 and 800, used nowhere | Load 400, 500, 600 |
-| 11 | No `prefers-reduced-motion` handling in any of the three | Add one global rule per app |
-| 12 | Desktop uses `shadow-md` / `shadow-lg` once each; Hub `shadow-xl` once | `shadow-pop` or `shadow-lifted` |
+| 11 | No `prefers-reduced-motion` handling on the phone | One global rule, as in the desktop and Hub stylesheets |
 
 ---
 

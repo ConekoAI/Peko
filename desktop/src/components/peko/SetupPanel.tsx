@@ -123,6 +123,7 @@ export default function SetupPanel({ name, runtimeId }: { name: string; runtimeI
                 onClick={hide}
                 aria-label={t("peko.setup.hide")}
                 data-testid="setup-hide"
+                title={t("peko.setup.hide")}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -145,7 +146,7 @@ export default function SetupPanel({ name, runtimeId }: { name: string; runtimeI
         (status.steps.length === 0 ? (
           <p className="mt-2 text-fg-muted">{t("peko.setup.empty")}</p>
         ) : (
-          <ol className="mt-2 max-h-32 space-y-0.5 overflow-y-auto border-t border-line pt-2 font-mono text-[11px] text-fg-soft">
+          <ol className="mt-2 max-h-32 space-y-0.5 overflow-y-auto border-t border-line pt-2 font-mono text-2xs text-fg-soft">
             {status.steps.map((call) => (
               <li key={call.callId} className="flex items-start gap-1.5" data-testid="setup-step">
                 {call.outcome === null ? (
@@ -168,7 +169,7 @@ export default function SetupPanel({ name, runtimeId }: { name: string; runtimeI
 
       {report && (
         <pre
-          className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] text-fg-soft"
+          className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-words font-mono text-2xs text-fg-soft"
           data-testid="setup-report"
         >
           {report}

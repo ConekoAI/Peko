@@ -4,7 +4,7 @@ import { avatarPreset, pictureHash } from "../../lib/avatarPresets";
 import { accentStyle, type PekoIdentity } from "../../lib/pekoIdentity";
 
 const SIZES = {
-  sm: "h-6 w-6 text-[10px]",
+  sm: "h-6 w-6 text-2xs",
   md: "h-8 w-8 text-xs",
   lg: "h-12 w-12 text-base",
   xl: "h-11 w-11 text-sm",

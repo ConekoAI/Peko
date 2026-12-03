@@ -88,7 +88,7 @@ export default function ChannelHeader({
           </span>
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-2">
-              <h2 className="truncate text-[15px] font-semibold leading-tight tracking-tight text-fg">
+              <h2 className="h-section truncate leading-tight">
                 {title ?? detail.name}
               </h2>
               <span

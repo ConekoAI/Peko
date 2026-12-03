@@ -69,6 +69,7 @@ export default function ChannelLeaveConfirmModal({
             onClick={onCancel}
             aria-label={t("common.close")}
             className="btn-icon -mr-2 ml-auto"
+            title={t("common.close")}
           >
             <X className="h-4 w-4" />
           </button>

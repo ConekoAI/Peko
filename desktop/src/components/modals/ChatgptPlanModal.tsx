@@ -177,7 +177,7 @@ export default function ChatgptPlanModal({
             <Sparkles className="h-5 w-5 text-brand-text" />
             <h2 className="modal-title">{t("models.plan.title")}</h2>
           </div>
-          <button onClick={close} aria-label={t("common.close")} className="btn-icon -mr-1.5">
+          <button onClick={close} aria-label={t("common.close")} className="btn-icon -mr-1.5" title={t("common.close")}>
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -271,7 +271,7 @@ export default function ChatgptPlanModal({
                 data-testid="chatgpt-plan-done"
               >
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ok text-surface-card">
-                  <Check className="h-4 w-4" strokeWidth={2.5} />
+                  <Check className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-fg">{t("models.plan.signedInTitle")}</p>
@@ -290,7 +290,7 @@ export default function ChatgptPlanModal({
                         <li key={m.slug} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                           <div className="min-w-0">
                             <p className="truncate text-sm font-medium text-fg">{m.displayName}</p>
-                            <p className="truncate font-mono text-[11px] text-fg-subtle">{m.slug}</p>
+                            <p className="truncate font-mono text-2xs text-fg-subtle">{m.slug}</p>
                           </div>
                           {existing ? (
                             <span

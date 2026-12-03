@@ -70,7 +70,7 @@ export default function SharingPanel({ name }: { name: string }) {
   }
   if (access.error) {
     return (
-      <p className="text-[11px] text-danger" data-testid="sharing-error">
+      <p className="text-2xs text-danger" data-testid="sharing-error">
         {access.error instanceof Error ? access.error.message : String(access.error)}
       </p>
     );
@@ -94,10 +94,10 @@ export default function SharingPanel({ name }: { name: string }) {
         <Users className="h-3.5 w-3.5 text-fg-muted" />
         {t("peko.sharing.title")}
       </h3>
-      <p className="mt-1 text-[11px] text-fg-muted">{t("peko.sharing.intro", { name })}</p>
+      <p className="mt-1 text-2xs text-fg-muted">{t("peko.sharing.intro", { name })}</p>
 
       {data.problem ? (
-        <p className="mt-2 text-[11px] text-danger" data-testid="sharing-problem">
+        <p className="mt-2 text-2xs text-danger" data-testid="sharing-problem">
           {t("peko.sharing.problem", { name, problem: data.problem })}
         </p>
       ) : (
@@ -173,12 +173,12 @@ export default function SharingPanel({ name }: { name: string }) {
               </select>
             ) : (
               draft.people.length === 0 && (
-                <p className="mt-1 text-[11px] text-fg-subtle">{t("peko.sharing.noOneYet", { name })}</p>
+                <p className="mt-1 text-2xs text-fg-subtle">{t("peko.sharing.noOneYet", { name })}</p>
               )
             )}
           </div>
 
-          <p className="mt-3 text-[11px] text-fg-subtle">{t("peko.sharing.own")}</p>
+          <p className="mt-3 text-2xs text-fg-subtle">{t("peko.sharing.own")}</p>
 
           <div className="mt-3 flex items-center gap-2">
             <button
@@ -196,13 +196,13 @@ export default function SharingPanel({ name }: { name: string }) {
               </button>
             )}
             {savedOnce && !changed && (
-              <span className="text-[11px] text-fg-muted" data-testid="sharing-saved">
+              <span className="text-2xs text-fg-muted" data-testid="sharing-saved">
                 {t("peko.sharing.saved")}
               </span>
             )}
           </div>
           {save.error && (
-            <p className="mt-1 text-[11px] text-danger" data-testid="sharing-save-error">
+            <p className="mt-1 text-2xs text-danger" data-testid="sharing-save-error">
               {save.error instanceof Error ? save.error.message : String(save.error)}
             </p>
           )}
@@ -252,15 +252,15 @@ function RuleEditor({
     <div className="mt-2 space-y-3">
       {(["read", "write"] as const).map((list) => (
         <div key={list}>
-          <p className="text-[11px] text-fg-muted">{t(`peko.sharing.${list}`)}</p>
+          <p className="text-2xs text-fg-muted">{t(`peko.sharing.${list}`)}</p>
           {rule[list].length === 0 ? (
-            <p className="text-[11px] text-fg-subtle">{t("peko.sharing.none")}</p>
+            <p className="text-2xs text-fg-subtle">{t("peko.sharing.none")}</p>
           ) : (
             <ul className="mt-1 flex flex-wrap gap-1.5">
               {rule[list].map((path) => (
                 <li
                   key={path}
-                  className="flex items-center gap-1 rounded-md bg-surface-sunken px-1.5 py-0.5 font-mono text-[11px] text-fg"
+                  className="flex items-center gap-1 rounded-md bg-surface-sunken px-1.5 py-0.5 font-mono text-2xs text-fg"
                 >
                   {path}
                   <button
@@ -268,6 +268,7 @@ function RuleEditor({
                     aria-label={t("peko.sharing.remove", { path })}
                     onClick={() => onChange({ ...rule, [list]: rule[list].filter((p) => p !== path) })}
                     className="text-fg-subtle hover:text-fg"
+                    title={t("peko.sharing.remove", { path })}
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -295,7 +296,7 @@ function RuleEditor({
           </div>
         </div>
       ))}
-      {outside && <p className="text-[11px] text-danger">{t("peko.sharing.outside", { name })}</p>}
+      {outside && <p className="text-2xs text-danger">{t("peko.sharing.outside", { name })}</p>}
 
       <div className="space-y-1.5">
         <label className="flex cursor-pointer items-center gap-2 text-xs text-fg">
@@ -323,7 +324,7 @@ function RuleEditor({
       </div>
 
       <div className="flex items-center gap-2">
-        <label htmlFor={`sharing-${id}-ask`} className="text-[11px] text-fg-muted">
+        <label htmlFor={`sharing-${id}-ask`} className="text-2xs text-fg-muted">
           {t("peko.sharing.ask")}
         </label>
         <select

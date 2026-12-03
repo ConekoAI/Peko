@@ -244,6 +244,7 @@
     }
   },
   "meter": {
+    "settings": "Настройки использования",
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} ({{period}})",
     "tokens": "{{n}} токенов ({{period}})",

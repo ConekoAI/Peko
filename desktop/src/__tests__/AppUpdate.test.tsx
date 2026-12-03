@@ -36,10 +36,11 @@ function wrap(node: ReactNode) {
 const offer = (over: Partial<Status> = {}) =>
   checkMock.mockResolvedValue({ current: "0.1.5", available: "0.1.6", canInstall: true, ...over });
 
-/** Open the card behind the title bar's download icon. */
-async function openCard() {
-  fireEvent.click(await screen.findByTestId("update-button"));
-  return screen.getByTestId("update-card");
+/** Hover the title bar's icon and read what its tooltip says. */
+async function hoverButton() {
+  const button = await screen.findByTestId("update-button");
+  fireEvent.mouseEnter(button.parentElement!);
+  return { button, tip: screen.getByTestId("update-tooltip") };
 }
 
 beforeEach(() => {
@@ -66,55 +67,61 @@ describe("UpdateButton (title bar)", () => {
     expect(screen.queryByTestId("update-button")).toBeNull();
   });
 
-  it("offers a newer version behind the icon, without naming the engine", async () => {
+  it("explains itself in a tooltip, without naming the engine", async () => {
     offer();
     wrap(<UpdateButton />);
-    expect(await screen.findByTestId("update-button")).toHaveAccessibleName(
-      "Peko Desktop 0.1.6 is available",
-    );
-    expect(screen.queryByTestId("update-card")).toBeNull();
-    const card = await openCard();
-    expect(card).toHaveTextContent("Peko Desktop 0.1.6 is available");
-    expect(card.textContent).not.toMatch(/runtime|daemon|engine|sidecar/i);
-    expect(screen.getByRole("button", { name: "Update and restart" })).toBeEnabled();
+    expect(screen.queryByTestId("update-tooltip")).toBeNull();
+    const { button, tip } = await hoverButton();
+    expect(button).toHaveAccessibleName("Update and restart");
+    expect(tip).toHaveTextContent("Update and restart");
+    expect(tip).toHaveTextContent("Peko Desktop 0.1.6 is available");
+    expect(tip.textContent).not.toMatch(/runtime|daemon|engine|sidecar/i);
+    expect(installMock).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByTestId("update-card")).toBeNull();
+    fireEvent.mouseLeave(button.parentElement!);
+    expect(screen.queryByTestId("update-tooltip")).toBeNull();
   });
 
-  it("downloads with progress, then installs", async () => {
+  it("starts updating on the first click, and shows how far along it is", async () => {
     offer();
     wrap(<UpdateButton />);
-    await openCard();
-    fireEvent.click(screen.getByRole("button", { name: "Update and restart" }));
+    const { button, tip } = await hoverButton();
+    fireEvent.click(button);
     expect(installMock).toHaveBeenCalledTimes(1);
-    const button = await screen.findByRole("button", { name: "Downloading…" });
-    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleName("Downloading…");
+    expect(tip).toHaveTextContent("Downloading…");
+
+    // A second click while it runs starts nothing new.
+    fireEvent.click(button);
+    expect(installMock).toHaveBeenCalledTimes(1);
 
     await waitFor(() => expect(progress).not.toBeNull());
     act(() => progress?.({ payload: { downloaded: 250, total: 1000 } }));
-    expect(screen.getByRole("button", { name: "Downloading… 25%" })).toBeDisabled();
+    expect(button).toHaveAccessibleName("Downloading… 25%");
     act(() => progress?.({ payload: { downloaded: 1000, total: 1000 } }));
-    expect(screen.getByRole("button", { name: "Installing…" })).toBeDisabled();
+    expect(button).toHaveAccessibleName("Installing…");
   });
 
   it("points to the download page when the update doesn't go through", async () => {
     offer();
     installMock.mockRejectedValue(new Error("The update couldn't be installed"));
     wrap(<UpdateButton />);
-    await openCard();
-    fireEvent.click(screen.getByRole("button", { name: "Update and restart" }));
+    const { button } = await hoverButton();
+    fireEvent.click(button);
     expect(await screen.findByText(/didn't go through/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Open the download page/ }));
+    expect(button).toHaveAccessibleName("Open the download page");
+    fireEvent.click(button);
     expect(openUrlMock).toHaveBeenCalledWith("https://pekohub.ai/download");
+    expect(installMock).toHaveBeenCalledTimes(1);
   });
 
-  it("links the download page where the app can't replace itself", async () => {
+  it("opens the download page where the app can't replace itself", async () => {
     offer({ canInstall: false });
     wrap(<UpdateButton />);
-    await openCard();
-    expect(screen.queryByRole("button", { name: "Update and restart" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Open the download page/ }));
+    const { button, tip } = await hoverButton();
+    expect(button).toHaveAccessibleName("Open the download page");
+    expect(tip).toHaveTextContent("Peko Desktop 0.1.6 is available");
+    fireEvent.click(button);
     expect(openUrlMock).toHaveBeenCalledWith("https://pekohub.ai/download");
     expect(installMock).not.toHaveBeenCalled();
   });

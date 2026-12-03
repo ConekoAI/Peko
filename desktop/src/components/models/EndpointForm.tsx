@@ -193,7 +193,7 @@ export default function EndpointForm({
         >
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium text-fg">{provider.name}</span>
-            <span className="block truncate font-mono text-[11px] text-fg-subtle">
+            <span className="block truncate font-mono text-2xs text-fg-subtle">
               {value.baseUrl}
             </span>
           </span>
@@ -264,7 +264,7 @@ export default function EndpointForm({
             ))}
           </select>
         </label>
-        {formatHint && <p className="mt-1 text-[11px] text-fg-subtle">{formatHint}</p>}
+        {formatHint && <p className="mt-1 text-2xs text-fg-subtle">{formatHint}</p>}
       </div>
       </>
       )}
@@ -285,7 +285,7 @@ export default function EndpointForm({
               className={`${INPUT} font-mono`}
             />
           </label>
-          <p className="mt-1 text-[11px] text-fg-subtle">
+          <p className="mt-1 text-2xs text-fg-subtle">
             {t("models.endpoint.keyHint")}
             {provider?.keyUrl && (
               <>
@@ -323,7 +323,7 @@ export default function EndpointForm({
           />
         </label>
         {listed.isFetching && (
-          <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-fg-subtle">
+          <p className="mt-1 inline-flex items-center gap-1 text-2xs text-fg-subtle">
             <Loader2 className="h-3 w-3 animate-spin" /> {t("models.endpoint.listing")}
           </p>
         )}
@@ -348,7 +348,7 @@ export default function EndpointForm({
           </label>
         )}
         {!listed.isFetching && listed.error && (
-          <p data-testid="endpoint-models-error" className="mt-1 text-[11px] text-fg-subtle">
+          <p data-testid="endpoint-models-error" className="mt-1 text-2xs text-fg-subtle">
             {t("models.endpoint.listFailed", {
               error: listed.error instanceof Error ? listed.error.message : String(listed.error),
             })}
@@ -367,7 +367,7 @@ export default function EndpointForm({
           {t("common.advanced")}
         </button>
         {advanced && (
-          <div className="mt-2 space-y-3 border-l-2 border-line pl-3">
+          <div className="mt-2 space-y-3 border-l border-line pl-3">
             <div>
               <label className="block">
                 <span className={LABEL}>{t("models.endpoint.name")}</span>
@@ -383,7 +383,7 @@ export default function EndpointForm({
                 />
               </label>
               {nameBad && (
-                <p className="mt-1 text-[11px] text-danger">{t("models.endpoint.nameInvalid")}</p>
+                <p className="mt-1 text-2xs text-danger">{t("models.endpoint.nameInvalid")}</p>
               )}
             </div>
             <label className="flex items-center gap-2 text-xs text-fg-soft">

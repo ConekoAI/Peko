@@ -88,6 +88,7 @@ export default function ImportPekoModal({
             onClick={onClose}
             aria-label={t("common.close")}
             className="btn-icon -mr-1.5"
+            title={t("common.close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -168,7 +169,7 @@ export default function ImportPekoModal({
           {importMut.isSuccess ? (
             <button
               onClick={onClose}
-              className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-brand-hover"
+              className="btn-primary"
             >
               {t("common.done")}
             </button>
@@ -185,7 +186,7 @@ export default function ImportPekoModal({
                   onClick={handleImport}
                   disabled={blocked || importMut.isPending}
                   data-testid="import-peko-submit"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-brand-hover disabled:opacity-50"
+                  className="btn-primary"
                 >
                   {importMut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   {t("peko.import.wake", { name: preview.name })}
@@ -195,7 +196,7 @@ export default function ImportPekoModal({
                   onClick={handleReview}
                   disabled={!path.trim() || previewMut.isPending}
                   data-testid="import-peko-review"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-brand-hover disabled:opacity-50"
+                  className="btn-primary"
                 >
                   {previewMut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   {t("peko.import.review")}

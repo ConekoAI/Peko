@@ -43,7 +43,7 @@ function Meter({
       ? t("models.left.leftOf", { left: number.format(left), limit: number.format(limit) })
       : t("models.left.leftOnly", { left: number.format(left) });
   return (
-    <div data-testid={testId} className="text-[11px]">
+    <div data-testid={testId} className="text-2xs">
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-fg-muted">{label}</span>
         <span className={`truncate tabular-nums ${TONE_TEXT[tone]}`}>{amount}</span>
@@ -60,7 +60,7 @@ function Meter({
           <div className={`h-full ${TONE_BAR[tone]}`} style={{ width: `${Math.round(share * 100)}%` }} />
         </div>
       )}
-      {reset && <p className="mt-0.5 text-[10px] text-fg-subtle">{t("models.left.resets", { when: reset })}</p>}
+      {reset && <p className="mt-0.5 text-2xs text-fg-subtle">{t("models.left.resets", { when: reset })}</p>}
     </div>
   );
 }
@@ -87,7 +87,7 @@ export default function ModelStanding({ id, left }: { id: string; left?: ModelLe
   return (
     <div data-testid={`model-card-left-${id}`} className="mb-2 space-y-1.5">
       {balanceText && (
-        <p className="text-[11px] text-fg-muted">{t("models.left.balance", { amount: balanceText })}</p>
+        <p className="text-2xs text-fg-muted">{t("models.left.balance", { amount: balanceText })}</p>
       )}
       {limits?.requestsRemaining !== undefined && (
         <Meter
@@ -108,7 +108,7 @@ export default function ModelStanding({ id, left }: { id: string; left?: ModelLe
         />
       )}
       {hasLimits && limits && (
-        <p className="text-[10px] text-fg-subtle">{t("models.left.asOf", { when: timeAgo(limits.seenAt) })}</p>
+        <p className="text-2xs text-fg-subtle">{t("models.left.asOf", { when: timeAgo(limits.seenAt) })}</p>
       )}
     </div>
   );

@@ -117,7 +117,7 @@ export default function ModelGalleryCard({ model }: ModelGalleryCardProps) {
       <div className="mb-2 flex flex-wrap items-center gap-1.5">
           <span
             title={t("models.endpoint.apiFormat")}
-            className="badge-neutral uppercase tracking-wide"
+            className="badge-neutral font-mono"
           >
             {apiFormatShort(model.apiFormat)}
           </span>
@@ -160,7 +160,7 @@ export default function ModelGalleryCard({ model }: ModelGalleryCardProps) {
       )}
 
       {/* Metadata */}
-      <div className="mb-4 flex-1 space-y-1 text-[11px] text-fg-muted">
+      <div className="mb-4 flex-1 space-y-1 text-2xs text-fg-muted">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
           <span className="font-mono" title={model.modelId}>
             {model.modelId}
@@ -173,7 +173,7 @@ export default function ModelGalleryCard({ model }: ModelGalleryCardProps) {
           )}
         </div>
         <div
-          className="truncate font-mono text-[10px] text-fg-subtle"
+          className="truncate font-mono text-2xs text-fg-subtle"
           title={model.baseUrl}
         >
           {model.baseUrl}
@@ -184,7 +184,7 @@ export default function ModelGalleryCard({ model }: ModelGalleryCardProps) {
       {feedback && (
         <div
           className={[
-            "mb-2 text-[11px]",
+            "mb-2 text-2xs",
             feedback.ok
               ? "text-brand-text"
               : "text-danger",
@@ -200,7 +200,7 @@ export default function ModelGalleryCard({ model }: ModelGalleryCardProps) {
 
       {/* Actions */}
       <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
-        <label className="flex cursor-pointer items-center gap-1 text-[11px] text-fg-muted">
+        <label className="flex cursor-pointer items-center gap-1 text-2xs text-fg-muted">
           <input
             type="checkbox"
             checked={model.enabled}
@@ -229,12 +229,13 @@ export default function ModelGalleryCard({ model }: ModelGalleryCardProps) {
             title={t("common.edit")}
             data-testid={`model-card-edit-${model.id}`}
             className="btn-icon"
+            aria-label={t("common.edit")}
           >
             <Edit3 className="h-3.5 w-3.5" />
           </button>
           {confirmingRemove ? (
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-fg-muted">
+              <span className="text-2xs text-fg-muted">
                 {t("models.card.removeConfirm")}
               </span>
               <button
@@ -264,6 +265,7 @@ export default function ModelGalleryCard({ model }: ModelGalleryCardProps) {
               title={t("common.remove")}
               data-testid={`model-card-remove-${model.id}`}
               className="btn-icon hover:bg-danger-soft hover:text-danger"
+              aria-label={t("common.remove")}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>

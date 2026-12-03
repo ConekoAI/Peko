@@ -38,7 +38,7 @@ export default function BioField({
       />
       {used > BIO_MAX - 60 && (
         <span
-          className={`pointer-events-none absolute bottom-1.5 right-2.5 text-[10px] tabular-nums ${
+          className={`pointer-events-none absolute bottom-1.5 right-2.5 text-2xs tabular-nums ${
             used >= BIO_MAX ? "text-warn" : "text-fg-subtle"
           }`}
           data-testid="bio-count"

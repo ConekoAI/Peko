@@ -39,6 +39,7 @@ export default function CreatePrincipalModal({
             onClick={onClose}
             aria-label={t("common.close")}
             className="btn-icon -mr-1.5"
+            title={t("common.close")}
           >
             <X className="h-4 w-4" />
           </button>

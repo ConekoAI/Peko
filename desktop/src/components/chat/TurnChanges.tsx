@@ -68,7 +68,7 @@ export default function TurnChangesPanel({
       <div className="rounded-xl border border-line bg-surface-raised px-3.5 py-2.5 text-sm">
         <div className="flex items-center gap-2">
           <p className="min-w-0 flex-1 truncate font-medium text-fg">{t("chat.changes.title")}</p>
-          <button type="button" onClick={onClose} aria-label={t("chat.changes.dismiss")} className="btn-icon shrink-0">
+          <button type="button" onClick={onClose} aria-label={t("chat.changes.dismiss")} className="btn-icon shrink-0" title={t("chat.changes.dismiss")}>
             <X className="h-3.5 w-3.5" />
           </button>
         </div>

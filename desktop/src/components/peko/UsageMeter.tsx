@@ -1,4 +1,6 @@
-import { useTranslation } from "react-i18next";
+import { useEffect, useRef, useState } from "react";
+import { SlidersHorizontal, Wallet } from "lucide-react";
+import { Trans, useTranslation } from "react-i18next";
 
 import { currentLocale } from "../../i18n";
 import { timeUntil } from "../../lib/format";
@@ -6,19 +8,45 @@ import { spendTone, usePekoUsage } from "../../hooks/usePekoUsage";
 import { formatTokens, formatUsd } from "./UsagePanel";
 
 const TONE = {
-  ok: { pill: "border-line text-fg-muted hover:bg-surface-sunken", bar: "bg-brand" },
-  near: { pill: "border-warn bg-warn-soft text-warn", bar: "bg-warn" },
-  over: { pill: "border-danger bg-danger-soft text-danger", bar: "bg-danger" },
+  ok: { ring: "stroke-brand", bar: "bg-brand", text: "text-fg-muted" },
+  near: { ring: "stroke-warn", bar: "bg-warn", text: "text-warn" },
+  over: { ring: "stroke-danger", bar: "bg-danger", text: "text-danger" },
 } as const;
 
+/** The ring's radius and length, in its 16-unit drawing. */
+const R = 6;
+const LENGTH = 2 * Math.PI * R;
+
 /**
- * A local peko's spend this cycle, in the chat header: what it spent of
- * its budget, amber from 80% and red at the budget. Clicking it opens
- * the usage settings. Nothing shows until there is something to show.
+ * A local peko's spend this cycle, in the chat header: a small ring that
+ * fills toward the budget, amber from 80% and red at it. Clicking it
+ * opens a card with the numbers (spent, share, when it resets, tokens)
+ * and a button to the usage settings. Only pekos on this computer have one,
+ * so only their owner sees it. Nothing shows until there is something
+ * to show.
  */
 export default function UsageMeter({ name, onOpen }: { name: string; onOpen: () => void }) {
   const { t } = useTranslation();
   const { data } = usePekoUsage(name);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   if (!data) return null;
   const { state, config } = data;
   const spent = state.cost_usd ?? 0;
@@ -30,35 +58,127 @@ export default function UsageMeter({ name, onOpen }: { name: string; onOpen: () 
   else if (spent > 0) text = t("peko.meter.spent", { spent: formatUsd(spent), period: period.toLowerCase() });
   else if (tokens > 0) text = t("peko.meter.tokens", { n: formatTokens(tokens), period: period.toLowerCase() });
   else return null;
+
   const tone = spendTone(spent, budget);
   const share = budget ? Math.min(1, spent / budget) : undefined;
+  const percent = budget ? Math.round((spent / budget) * 100) : undefined;
   const resets = new Date(state.window_end).toLocaleString(currentLocale(), {
     weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
   });
   const soon = timeUntil(state.window_end);
-  const title = [
-    `${period}: ${text}`,
-    t("peko.usage.resets", { date: soon ? `${resets} (${soon})` : resets }),
-    tone === "over" ? t("peko.meter.overHint") : t("peko.meter.hint"),
-  ].join("\n");
+  const resetsLine = t("peko.usage.resets", { date: soon ? `${resets} (${soon})` : resets });
+  const summary = `${period}: ${text}`;
+  const hint = tone === "over" ? t("peko.meter.overHint") : t("peko.meter.hint");
+
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      title={title}
-      aria-label={title}
-      data-testid="usage-meter"
-      data-tone={tone}
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] tabular-nums transition-colors ${TONE[tone].pill}`}
-    >
-      {share !== undefined && (
-        <span className="h-1.5 w-8 overflow-hidden rounded-full bg-surface-sunken" aria-hidden>
-          <span className={`block h-full ${TONE[tone].bar}`} style={{ width: `${Math.round(share * 100)}%` }} />
-        </span>
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((was) => !was)}
+        title={open ? undefined : [summary, resetsLine, hint].join("\n")}
+        aria-label={summary}
+        aria-expanded={open}
+        data-testid="usage-meter"
+        data-tone={tone}
+        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-surface-sunken ${
+          open ? "bg-surface-sunken" : ""
+        }`}
+      >
+        <svg viewBox="0 0 16 16" className="h-4 w-4 -rotate-90" fill="none" strokeWidth="2" aria-hidden>
+          {/* No budget: a dashed ring, since there is nothing to fill toward. */}
+          <circle
+            cx="8"
+            cy="8"
+            r={R}
+            className={share === undefined ? "stroke-fg-subtle" : "stroke-line-strong"}
+            strokeDasharray={share === undefined ? "2 2.7" : undefined}
+          />
+          {share !== undefined && share > 0 && (
+            <circle
+              cx="8"
+              cy="8"
+              r={R}
+              className={TONE[tone].ring}
+              strokeLinecap="round"
+              strokeDasharray={`${share * LENGTH} ${LENGTH}`}
+            />
+          )}
+        </svg>
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label={t("peko.usage.title", { period })}
+          data-testid="usage-card"
+          className="popover absolute right-0 top-full z-30 mt-1.5 w-72 space-y-3 p-3.5"
+        >
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-fg">
+            <Wallet className="h-3.5 w-3.5 text-fg-muted" />
+            {t("peko.usage.title", { period })}
+          </h3>
+
+          <div>
+            <div className="flex items-baseline justify-between gap-3 text-xs">
+              <span className="font-medium text-fg">
+                {budget != null ? (
+                  <Trans
+                    i18nKey="peko.usage.spentOfBudget"
+                    values={{ cap: formatUsd(budget) }}
+                    components={{ amount: <span className="tabular-nums">{formatUsd(spent)}</span> }}
+                  />
+                ) : (
+                  <Trans
+                    i18nKey="peko.usage.spent"
+                    components={{ amount: <span className="tabular-nums">{formatUsd(spent)}</span> }}
+                  />
+                )}
+              </span>
+              <span className={`shrink-0 tabular-nums ${TONE[tone].text}`} data-testid="usage-percent">
+                {percent !== undefined ? `${percent}%` : t("peko.usage.noBudget")}
+              </span>
+            </div>
+            {share !== undefined && (
+              <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-sunken" aria-hidden>
+                <div className={`h-full rounded-full ${TONE[tone].bar}`} style={{ width: `${share * 100}%` }} />
+              </div>
+            )}
+          </div>
+
+          <dl className="space-y-1 text-xs text-fg-muted">
+            <div className="flex justify-between gap-3">
+              <dt className="first-letter:uppercase">{resetsLine}</dt>
+            </div>
+            <div className="flex justify-between gap-3 tabular-nums">
+              <dt>
+                {t("peko.usage.tokensIn", { n: formatTokens(state.input_tokens) })}
+                {" · "}
+                {t("peko.usage.tokensOut", { n: formatTokens(state.output_tokens) })}
+              </dt>
+              <dd>{t("peko.usage.requests", { count: state.request_count })}</dd>
+            </div>
+          </dl>
+
+          {tone === "over" && <p className="note-danger px-2.5 py-2 text-xs">{t("peko.usage.over")}</p>}
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpen();
+              }}
+              data-testid="usage-settings"
+              className="btn-secondary btn-sm"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {t("peko.meter.settings")}
+            </button>
+          </div>
+        </div>
       )}
-      {text}
-    </button>
+    </div>
   );
 }

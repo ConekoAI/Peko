@@ -46,7 +46,7 @@ export default function PriceFields({
         {field("cacheRead", t("models.price.cacheRead"))}
         {field("cacheWrite", t("models.price.cacheWrite"))}
       </div>
-      <p className={`mt-1 text-[11px] ${invalid ? "text-danger" : "text-fg-subtle"}`}>
+      <p className={`mt-1 text-2xs ${invalid ? "text-danger" : "text-fg-subtle"}`}>
         {invalid
           ? t("models.price.invalid")
           : t("models.price.hint")}

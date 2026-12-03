@@ -75,7 +75,8 @@ export default function Terminal({ lines, className = "" }: TerminalProps) {
   return (
     <div
       className={[
-        "overflow-auto rounded-lg border border-line bg-ink-950 p-4 font-mono text-neutral-100",
+        // Always the dark palette: the ANSI colours are picked for a dark ground.
+        "dark overflow-auto rounded-lg border border-line bg-surface p-4 font-mono text-fg",
         className,
       ].join(" ")}
     >

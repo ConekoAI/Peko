@@ -434,7 +434,7 @@ export default function PrincipalSidebar({
   return (
     <div className="flex h-full w-64 shrink-0 flex-col border-r border-line bg-surface-raised">
       <div className="flex h-12 shrink-0 items-center border-b border-line px-4">
-        <h3 className="truncate text-[15px] font-semibold tracking-tight text-fg">
+        <h3 className="h-section truncate">
           {t("sidebar.title")}
         </h3>
       </div>
@@ -546,7 +546,7 @@ export default function PrincipalSidebar({
                   onClick={() => setShowAway((v) => !v)}
                   aria-expanded={showAway}
                   data-testid="away-pekos-toggle"
-                  className="mt-2 flex w-full items-center gap-1 px-2 py-1 text-left text-[11px] font-medium text-fg-subtle hover:text-fg-muted"
+                  className="mt-2 flex w-full items-center gap-1 px-2 py-1 text-left text-2xs font-medium text-fg-subtle hover:text-fg-muted"
                 >
                   {showAway ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                   {t("sidebar.away", { days: AWAY_AFTER_DAYS, n: awayRemote.length })}

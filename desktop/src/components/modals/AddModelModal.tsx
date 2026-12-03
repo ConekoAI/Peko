@@ -180,6 +180,7 @@ export default function AddModelModal({
             onClick={onClose}
             aria-label={t("common.close")}
             className="btn-icon -mr-1.5"
+            title={t("common.close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -201,7 +202,7 @@ export default function AddModelModal({
           {!picking && (
           <>
           {shownSources.length > 0 && (
-            <div data-testid="add-model-sources" className="space-y-0.5 text-[11px] text-fg-subtle">
+            <div data-testid="add-model-sources" className="space-y-0.5 text-2xs text-fg-subtle">
               {shownSources.includes("provider") && <p>{t("models.add.fromProvider")}</p>}
               {shownSources.includes("suggested") && <p>{t("models.add.suggested")}</p>}
             </div>
@@ -232,7 +233,7 @@ export default function AddModelModal({
                 className="input font-mono"
               />
             </label>
-            <p className="text-[11px] text-fg-subtle sm:col-span-2">
+            <p className="text-2xs text-fg-subtle sm:col-span-2">
               {contextTokens === null || outputTokens === null
                 ? t("models.add.limitsInvalid")
                 : t("models.add.limitsHint")}

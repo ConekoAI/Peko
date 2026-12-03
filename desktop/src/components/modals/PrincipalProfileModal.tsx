@@ -575,6 +575,8 @@ function LocalPekoProfile({
             <button
               onClick={onClose}
               className="btn-icon -mr-1.5"
+              aria-label={t("common.close")}
+              title={t("common.close")}
             >
               <X className="h-4 w-4" />
             </button>
@@ -663,7 +665,7 @@ function LocalPekoProfile({
                       <p className="text-xs font-semibold text-fg">
                         {t("peko.profile.shareLink")}
                       </p>
-                      <p className="mt-0.5 break-all font-mono text-[11px] text-fg-muted">
+                      <p className="mt-0.5 break-all font-mono text-2xs text-fg-muted">
                         {shareUrl}
                       </p>
                       <button
@@ -705,12 +707,12 @@ function LocalPekoProfile({
                       <p className="text-xs font-semibold text-fg">
                         {t("peko.profile.inviteLink")}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-fg-muted">
+                      <p className="mt-0.5 text-2xs text-fg-muted">
                         {t("peko.profile.inviteHint")}
                       </p>
                       {mintError && (
                         <p
-                          className="note-danger mt-2 px-2.5 py-1.5 text-[11px]"
+                          className="note-danger mt-2 px-2.5 py-1.5 text-2xs"
                           data-testid="invite-error"
                         >
                           {mintError}
@@ -719,12 +721,12 @@ function LocalPekoProfile({
                       {mintedInvite ? (
                         <>
                           <p
-                            className="mt-2 break-all font-mono text-[11px] text-fg-soft"
+                            className="mt-2 break-all font-mono text-2xs text-fg-soft"
                             data-testid="invite-url"
                           >
                             {mintedInvite.url}
                           </p>
-                          <p className="mt-1 text-[10px] text-fg-subtle">
+                          <p className="mt-1 text-2xs text-fg-subtle">
                             {t("peko.profile.inviteMeta", {
                               jti: mintedInvite.claims.jti.slice(0, 8),
                               date: new Date(mintedInvite.claims.exp * 1000).toLocaleString(
@@ -799,12 +801,12 @@ function LocalPekoProfile({
                       <p className="text-xs font-medium text-warn">
                         {t("peko.profile.exportTitle")}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-warn">
+                      <p className="mt-0.5 text-2xs text-warn">
                         <Trans i18nKey="peko.profile.exportWarning" components={{ strong: <strong /> }} />
                       </p>
                       <label
                         htmlFor="peko-export-path"
-                        className="mb-1 mt-2 block text-[11px] font-medium text-warn"
+                        className="mb-1 mt-2 block text-2xs font-medium text-warn"
                       >
                         {t("peko.profile.exportPath")}
                       </label>
@@ -812,10 +814,10 @@ function LocalPekoProfile({
                         id="peko-export-path"
                         value={exportPath}
                         onChange={(e) => setExportPath(e.target.value)}
-                        className="w-full rounded-lg border border-warn/25 bg-surface px-2.5 py-1.5 font-mono text-[11px] text-fg outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
+                        className="input input-sm font-mono"
                       />
                       {trimmedExportPath.length > 0 && !exportPathValid && (
-                        <p className="mt-1 text-[11px] text-warn">
+                        <p className="mt-1 text-2xs text-warn">
                           <Trans i18nKey="peko.profile.exportPathInvalid" components={{ code: <code /> }} />
                         </p>
                       )}
@@ -823,7 +825,7 @@ function LocalPekoProfile({
                         onClick={handleExport}
                         disabled={!exportPathValid || exportMut.isPending}
                         data-testid="export-peko-submit"
-                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-warn/40 bg-surface px-2.5 py-1 text-xs font-medium text-warn transition-colors hover:bg-amber-100 disabled:opacity-50"
+                        className="btn-secondary btn-sm mt-2"
                       >
                         {exportMut.isPending ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -835,7 +837,7 @@ function LocalPekoProfile({
                       {exportError && (
                         <p
                           data-testid="export-peko-error"
-                          className="note-danger mt-2 px-2.5 py-1.5 text-[11px]"
+                          className="note-danger mt-2 px-2.5 py-1.5 text-2xs"
                         >
                           {exportError}
                         </p>
@@ -843,7 +845,7 @@ function LocalPekoProfile({
                       {exportedTo && (
                         <p
                           data-testid="export-peko-success"
-                          className="mt-2 break-all text-[11px] text-brand-text"
+                          className="mt-2 break-all text-2xs text-brand-text"
                         >
                           <Trans
                             i18nKey="peko.profile.exportedTo"
@@ -863,7 +865,7 @@ function LocalPekoProfile({
               >
                 <h3
                   id="peko-danger-zone"
-                  className="text-xs font-semibold uppercase tracking-wide text-danger"
+                  className="eyebrow text-danger"
                 >
                   {t("peko.profile.dangerZone")}
                 </h3>
@@ -888,7 +890,7 @@ function LocalPekoProfile({
                         onClick={handleRemove}
                         disabled={removeMut.isPending}
                         data-testid="confirm-remove-peko"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-danger px-3 py-1.5 text-xs font-medium text-white transition-colors hover:opacity-90 disabled:opacity-50"
+                        className="btn-danger-solid btn-sm"
                       >
                         {removeMut.isPending ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -906,7 +908,7 @@ function LocalPekoProfile({
                     </p>
                     <button
                       onClick={() => setConfirmingRemove(true)}
-                      className="shrink-0 rounded-lg border border-danger/30 px-3 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-danger-soft"
+                      className="btn-danger btn-sm shrink-0 border border-danger/30"
                     >
                       {t("peko.profile.removeEllipsis")}
                     </button>
@@ -1016,7 +1018,7 @@ function LocalPekoProfile({
                         </option>
                       ))}
                     </select>
-                    <p className="mt-1 text-[11px] text-fg-subtle">
+                    <p className="mt-1 text-2xs text-fg-subtle">
                       {isRegistration(exposure) ? t(`peko.profile.registration.${exposure}.hint`) : ""}
                     </p>
                   </div>
@@ -1174,7 +1176,7 @@ function StatusBadgeRow({
         />
         <span data-testid="live-status-label">{loading ? "…" : badge.label}</span>
         {isRemote && (
-          <span className="ml-1 text-[10px] font-normal text-fg-subtle">{t("peko.remote.viaHub")}</span>
+          <span className="ml-1 text-2xs font-normal text-fg-subtle">{t("peko.remote.viaHub")}</span>
         )}
       </span>
     </div>

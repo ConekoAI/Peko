@@ -345,7 +345,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 
   return (
     <div className="not-prose my-2 overflow-hidden rounded-lg border border-line bg-surface">
-      <div className="flex items-center justify-between border-b border-line bg-surface-raised px-3 py-1 font-mono text-[11px] text-fg-subtle">
+      <div className="flex items-center justify-between border-b border-line bg-surface-raised px-3 py-1 font-mono text-2xs text-fg-subtle">
         <span>{language ?? t("chat.markdown.code")}</span>
         <span className="flex items-center gap-1">
           {isSvg && (

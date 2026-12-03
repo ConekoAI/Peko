@@ -84,7 +84,7 @@ export default function Composer({
         // A click on Send leaves you in the text, ready for the next one.
         ref.current?.focus();
       }}
-      className="rounded-xl border border-line-strong bg-surface-card shadow-sm transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft"
+      className="rounded-xl border border-line-strong bg-surface-card transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft"
     >
       <PendingAttachments paths={attachments} onRemove={(path) => onRemoveAttachment?.(path)} />
       <textarea
@@ -119,7 +119,7 @@ export default function Composer({
         {models.length > 0 && (
           <ModelPicker models={models} value={model} onChange={onModelChange} />
         )}
-        <span className="ml-auto hidden text-[11px] text-fg-subtle sm:inline">
+        <span className="ml-auto hidden text-2xs text-fg-subtle sm:inline">
           {t("chat.composer.hint")}
         </span>
         <button

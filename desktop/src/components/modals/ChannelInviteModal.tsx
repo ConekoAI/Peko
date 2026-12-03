@@ -185,6 +185,8 @@ export default function ChannelInviteModal({
           <button
             onClick={onClose}
             className="btn-icon -mr-1.5"
+            aria-label={t("common.close")}
+            title={t("common.close")}
           >
             <X className="h-4 w-4" />
           </button>

@@ -241,6 +241,7 @@
     }
   },
   "meter": {
+    "settings": "使用量の設定",
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}}（{{period}}）",
     "tokens": "{{n}} トークン（{{period}}）",

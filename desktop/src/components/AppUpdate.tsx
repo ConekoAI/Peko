@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { Download, ExternalLink, Loader2 } from "lucide-react";
+import { useState } from "react";
+import { AlertCircle, Download, ExternalLink, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { DOWNLOAD_PAGE_URL } from "../lib/api";
+import Tooltip from "./Tooltip";
 import { useAppUpdate, useUpdateInstall, type InstallState } from "../hooks/useAppUpdate";
 
 /** What the update button says while the update is under way. */
@@ -19,76 +20,64 @@ export function installLabel(state: InstallState, t: TFunction): string {
 
 /**
  * A download icon in the title bar, shown only while a newer Peko
- * Desktop exists. It opens a small card saying what updating does, with
- * one button that downloads it, installs it and restarts the app. Where
- * the app can't replace itself (a Linux package install), the card links
- * the download page instead. Settings → About always has it too.
+ * Desktop exists. One click downloads it, installs it and restarts the
+ * app; the tooltip says so before the click and shows how far along it
+ * is after. Where the app can't replace itself (a Linux package
+ * install), or when the update didn't go through, the click opens the
+ * download page instead. Settings → About always has it too.
  */
 export default function UpdateButton() {
   const { t } = useTranslation();
   const { data } = useAppUpdate();
   const { state, busy, install } = useUpdateInstall();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onMouseDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onMouseDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onMouseDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   const version = data?.available;
   if (!version) return null;
 
+  const failed = state.phase === "failed";
+  const installs = data.canInstall && !failed;
+  // What a click does, and what it means for the person.
+  const action = installs ? installLabel(state, t) : t("layout.update.downloadPage");
+  const about = failed ? t("layout.update.failed") : t("layout.update.available", { version });
+
   return (
-    <div ref={ref} className="relative" data-no-drag>
+    <Tooltip
+      keepOnClick
+      label={
+        <span data-testid="update-tooltip">
+          <span className="block text-fg">{action}</span>
+          <span className="block font-normal text-fg-muted">{about}</span>
+        </span>
+      }
+    >
       <button
         type="button"
-        onClick={() => setOpen((was) => !was)}
-        aria-label={t("layout.update.label", { version })}
-        aria-expanded={open}
-        title={t("layout.update.label", { version })}
+        onClick={() => {
+          if (busy) return;
+          if (installs) void install();
+          else void openUrl(DOWNLOAD_PAGE_URL);
+        }}
+        aria-label={action}
+        aria-disabled={busy || undefined}
+        data-no-drag
         data-testid="update-button"
-        className="flex h-7 w-7 items-center justify-center rounded-md text-brand transition-colors hover:bg-surface-sunken"
+        className={[
+          "flex h-7 w-7 items-center justify-center rounded-md transition-colors",
+          failed ? "text-danger" : "text-brand-text",
+          busy ? "cursor-default" : "hover:bg-surface-sunken",
+        ].join(" ")}
       >
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+        {busy ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : failed ? (
+          <AlertCircle className="h-3.5 w-3.5" />
+        ) : installs ? (
+          <Download className="h-3.5 w-3.5" />
+        ) : (
+          <ExternalLink className="h-3.5 w-3.5" />
+        )}
       </button>
-      {open && (
-        <div
-          role="dialog"
-          aria-label={t("layout.update.label", { version })}
-          data-testid="update-card"
-          className="absolute right-0 top-full z-50 mt-1 w-72 space-y-3 rounded-xl border border-line bg-surface p-4 text-sm text-fg-soft shadow-pop"
-        >
-          <p>{state.phase === "failed" ? t("layout.update.failed") : t("layout.update.available", { version })}</p>
-          {data.canInstall && state.phase !== "failed" ? (
-            <button type="button" onClick={() => void install()} disabled={busy} className="btn-primary w-full justify-center">
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {installLabel(state, t)}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void openUrl(DOWNLOAD_PAGE_URL)}
-              className="btn-secondary w-full justify-center"
-            >
-              {t("layout.update.downloadPage")}
-              <ExternalLink className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+    </Tooltip>
   );
 }
 
@@ -112,7 +101,7 @@ export function UpdateRow() {
       <dt className="min-w-0 text-fg-muted" aria-live="polite">
         {note ?? t("settings.about.updates")}
       </dt>
-      <dd className="flex flex-shrink-0 items-center gap-2">
+      <dd className="flex shrink-0 items-center gap-2">
         {version && update.data?.canInstall && state.phase !== "failed" ? (
           <button type="button" onClick={() => void install()} disabled={busy} className="btn-primary">
             {installLabel(state, t)}

@@ -195,16 +195,12 @@ export default function SetupWizard({
 function Rail({ current }: { current: number }) {
   const { t } = useTranslation();
   return (
-    <aside className="relative hidden w-64 shrink-0 flex-col overflow-hidden bg-gradient-to-b from-peko-600 to-peko-800 p-7 text-white md:flex">
-      {/* The sprout, large and faint, behind the steps. */}
-      <PekoMark className="pointer-events-none absolute -bottom-10 -right-12 h-64 w-64 opacity-[0.12] [&_path]:!fill-white" />
+    <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-surface-raised p-6 md:flex">
       <div className="flex items-center gap-2.5">
-        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/95 shadow-sm">
-          <PekoMark small className="h-6 w-6" />
-        </span>
-        <span className="text-lg font-semibold tracking-tight">Peko</span>
+        <PekoMark small className="h-6 w-6" />
+        <span className="h-section">Peko</span>
       </div>
-      <ol className="relative mt-12 space-y-1" aria-label={t("setup.steps.label")}>
+      <ol className="mt-8 space-y-1" aria-label={t("setup.steps.label")}>
         {STEPS.map((key, i) => {
           const done = i < current;
           const active = i === current;
@@ -214,20 +210,20 @@ function Rail({ current }: { current: number }) {
               aria-current={active ? "step" : undefined}
               className={[
                 "flex items-center gap-3 rounded-lg px-2 py-2 text-sm transition-colors",
-                active ? "bg-white/15 font-medium text-white" : done ? "text-white/85" : "text-white/55",
+                active ? "bg-brand-soft font-medium text-fg" : done ? "text-fg-soft" : "text-fg-subtle",
               ].join(" ")}
             >
               <span
                 className={[
                   "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors",
                   done
-                    ? "bg-lime text-lime-fg"
+                    ? "bg-brand-soft text-brand-text"
                     : active
-                      ? "bg-white text-peko-700"
-                      : "border border-white/40",
+                      ? "bg-brand text-brand-fg"
+                      : "border border-line-strong",
                 ].join(" ")}
               >
-                {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}
+                {done ? <Check className="h-3.5 w-3.5" /> : i + 1}
               </span>
               {t(`setup.steps.${key}`)}
             </li>
@@ -503,7 +499,7 @@ function FolderStep({
         />
       </div>
       {stillMissing ? (
-        <p className="note-warn mt-4 text-[13px]" data-testid="setup-still-missing">
+        <p className="note-warn mt-4" data-testid="setup-still-missing">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           {t("setup.folder.stillMissing")}
         </p>
@@ -560,15 +556,15 @@ function FolderOption({
       }}
       data-testid={testid}
       className={[
-        "flex min-w-0 cursor-pointer items-start gap-3.5 rounded-xl border p-4 outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-accent-soft",
+        "flex min-w-0 cursor-pointer items-start gap-3.5 rounded-xl border p-4 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-accent-soft",
         selected
-          ? "border-brand bg-brand-soft/60 shadow-sm ring-1 ring-brand/30"
+          ? "border-brand bg-brand-soft"
           : "border-line bg-surface-card hover:border-line-strong hover:bg-surface-sunken/60",
       ].join(" ")}
     >
       <span
         className={[
-          "mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
+          "mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border transition-colors",
           selected ? "border-brand bg-brand" : "border-line-strong",
         ].join(" ")}
         aria-hidden
@@ -641,7 +637,7 @@ function FolderNotes({ check, picked }: { check: FolderCheck; picked: string | n
       {notes.map((n) => {
         const Icon = icon[n.tone];
         return (
-          <li key={n.key} className={`${style[n.tone]} text-[13px]`}>
+          <li key={n.key} className={style[n.tone]}>
             <Icon className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{n.text}</span>
           </li>

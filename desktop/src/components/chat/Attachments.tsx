@@ -126,9 +126,10 @@ function PendingAttachment({ path, onRemove }: { path: string; onRemove: () => v
       aria-label={t("chat.attachments.remove", { name })}
       className={
         preview && !broken
-          ? "absolute right-0.5 top-0.5 rounded-full bg-surface-card/90 p-0.5 text-fg-soft shadow-sm hover:bg-surface-sunken hover:text-fg"
+          ? "absolute right-0.5 top-0.5 rounded-full bg-surface-card/90 p-0.5 text-fg-soft hover:bg-surface-sunken hover:text-fg"
           : "-mr-0.5 rounded p-0.5 text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
       }
+      title={t("chat.attachments.remove", { name })}
     >
       <X className="h-3 w-3" />
     </button>
@@ -307,7 +308,7 @@ function PageView({ attachment }: { attachment: ChatLogAttachment }) {
           <div className="modal-panel flex h-[90vh] w-[90vw] max-w-none flex-col">
             <div className="modal-header shrink-0 justify-between">
               <h2 className="modal-title truncate">{attachment.name}</h2>
-              <button onClick={() => setFull(false)} aria-label={t("common.close")} className="btn-icon -mr-1.5">
+              <button onClick={() => setFull(false)} aria-label={t("common.close")} className="btn-icon -mr-1.5" title={t("common.close")}>
                 <X className="h-4 w-4" />
               </button>
             </div>
