@@ -24,6 +24,21 @@ All notable changes to Peko.
 
 ### Changed
 
+- **What a peko is doing shows beside its picture, wherever it runs
+  (ADR-140).** While a peko answers, the line under its name at the top of
+  the chat says Thinking, Working (a tool is running) or Writing, with the
+  seconds once it has been a few. Its row in the Chats list says the same,
+  and a group's header names who is answering. The "… is working" line at
+  the end of the conversation is gone. This now shows for a peko on another
+  computer and for a turn started somewhere else (your phone, another peko,
+  a check-in), not only for the reply the window you typed in is streaming:
+  the engine keeps who is answering in each conversation and tells the
+  conversation's other computers in a sealed `tunnel_channel_activity`
+  frame. No tool name, thought or text is told, to anyone. IPC:
+  `channel_activity`. Both computers need this version, and PekoHub must
+  relay the new frame; otherwise the conversation works as before, without
+  the status.
+
 - **Attach files moved into the composer's "+".** The paperclip is the
   first entry of the new menu; dropping files on the window and pasting
   them work as before.

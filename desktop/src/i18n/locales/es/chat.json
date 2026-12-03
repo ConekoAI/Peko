@@ -140,8 +140,12 @@
   "dropFiles": "Suelta los archivos para adjuntarlos",
   "begin": "Envía un mensaje para empezar…",
   "historyFailed": "No se pudo cargar tu conversación con {{name}}. Sigue ahí; inténtalo de nuevo.",
-  "working": "{{name}} está trabajando",
-  "workingFor": "{{name}} está trabajando · {{seconds}} s",
+  "status": {
+    "thinking": "Pensando",
+    "working": "Trabajando",
+    "writing": "Escribiendo",
+    "elapsed": "{{status}} · {{seconds}} s"
+  },
   "waitsSameNetwork": "Espera hasta que estéis en la misma red",
   "message": {
     "reply": "Responder",

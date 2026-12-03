@@ -125,6 +125,19 @@ a compact JWS by the source runtime's key over `{ v:
 PekoHub between any two runtimes (or carried on a link); the one sealed
 type `direct` still sends and takes through PekoHub.
 
+**`tunnel_channel_activity`** (ADR-140 D3) — sealed, header `{ type,
+requestId, sourceRuntimeId, recipientRuntimeId }`, body `{ statement }`:
+a compact JWS by the source runtime's key over `{ v:
+"peko-channel-activity/1", runtime_id, channel_id, actor, phase, since,
+iat }`. `actor` is the answering peko's signing DID; `phase` is
+`thinking`, `working`, `writing` or `idle`. Sent to each computer the
+conversation's posts go to: on a phase change (at most once a second),
+every 10 s while the turn runs, and `idle` at its end. Never queued or
+resent. A receiver believes it only when the source signed it within the
+last 60 s and hosts that member of its copy, and forgets it 30 s after
+the last one. Kept in memory only; nothing of it is written to a
+conversation's log.
+
 **`seq`** — the sealed body of `tunnel_channel_event` and
 `tunnel_channel_invite` carries `seq: { e, n }`: `e` is the sender's
 count of this start (16 hex), `n` the frame's number to that recipient

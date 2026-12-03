@@ -140,8 +140,12 @@
   "dropFiles": "Solte os arquivos para anexar",
   "begin": "Envie uma mensagem para começar…",
   "historyFailed": "Não foi possível carregar sua conversa com {{name}}. Ela ainda está lá; tente de novo.",
-  "working": "{{name}} está trabalhando",
-  "workingFor": "{{name}} está trabalhando · {{seconds}} s",
+  "status": {
+    "thinking": "Pensando",
+    "working": "Trabalhando",
+    "writing": "Escrevendo",
+    "elapsed": "{{status}} · {{seconds}} s"
+  },
   "waitsSameNetwork": "Espera até vocês estarem na mesma rede",
   "message": {
     "reply": "Responder",

@@ -2062,6 +2062,17 @@ impl TunnelDispatcher {
                 // believed and what it may ask.
                 self.host.device_message(message).await;
             }
+            TunnelMessage::TunnelChannelActivity {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                // ADR-140 D3: what a peko that computer hosts is doing.
+                self.host
+                    .tunnel_channel_port()
+                    .on_activity(&source_runtime_id, &statement)
+                    .await;
+            }
             _ => {
                 debug!("Ignoring tunnel message: {:?}", msg);
             }

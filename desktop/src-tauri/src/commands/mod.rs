@@ -92,6 +92,7 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         device::security_decide,
         device::identity_code,
         device::read_state,
+        device::answering,
         device::mark_read,
         channel::group_join,
         channel::group_register,

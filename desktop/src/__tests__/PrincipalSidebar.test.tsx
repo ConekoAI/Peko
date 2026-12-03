@@ -104,7 +104,26 @@ vi.mock("../hooks/useRemotePrincipals", async (importOriginal) => ({
   useRemotePrincipalAdopt: () => ({ mutate: adoptMock, isPending: false }),
 }));
 
+// Who is answering (runtime ADR-140), as the engine would tell it.
+const answeringState: { list: { channel: string; actor: string; phase: string; since: string }[] } = {
+  list: [],
+};
+vi.mock("../hooks/useAnswering", () => {
+  const word: Record<string, string> = { thinking: "Thinking", working: "Working", writing: "Writing" };
+  const inChannel = (channel?: string | null) => answeringState.list.filter((a) => a.channel === channel);
+  return {
+    useAnswering: () => answeringState.list,
+    useAnsweringIn: inChannel,
+    useAnsweringLine: (channel?: string | null) => {
+      const first = inChannel(channel)[0];
+      return first ? word[first.phase] : null;
+    },
+  };
+});
+
 vi.mock("../lib/unread", () => ({
+  // Each chat's conversation is known by its key.
+  channelOf: (key: string) => `dm:${key}`,
   // A reply from the remote peko landed while you were elsewhere.
   useUnreadCounts: () => ({ "hub:http://localhost:3000#remy": 2 }),
   unreadKey: (name: string, runtimeId?: string | null) =>
@@ -131,6 +150,7 @@ describe("PrincipalSidebar", () => {
     bundleMock.mockReset().mockReturnValue({ data: null });
     accessibleMock.mockReset().mockReturnValue({ data: undefined, isSuccess: false });
     remoteList.data = [REMY];
+    answeringState.list = [];
     adoptMock.mockReset();
     removeMock.mockReset();
   });
@@ -168,6 +188,22 @@ describe("PrincipalSidebar", () => {
     expect(screen.queryByRole("button", { name: /^connect$/i })).toBeNull();
     // remy is someone else's peko (not from your account): it stays.
     expect(removeMock).not.toHaveBeenCalled();
+  });
+
+  // Runtime ADR-140: the row says what the peko is doing in your
+  // conversation with it, in place of its dot.
+  it("says what a peko is doing in its row while it answers you", () => {
+    answeringState.list = [
+      {
+        channel: "dm:hub:http://localhost:3000#remy",
+        actor: "principal:hub:remy",
+        phase: "thinking",
+        since: "2026-12-03T10:00:00Z",
+      },
+    ];
+    render(<PrincipalSidebar />);
+    expect(screen.getByTestId("principal-answering-remy")).toHaveTextContent("Thinking");
+    expect(screen.queryByTestId("principal-status-remy")).toBeNull();
   });
 
   it("lists local and remote pekos together, with no Remote heading", () => {

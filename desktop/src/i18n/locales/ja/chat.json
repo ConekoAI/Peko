@@ -136,8 +136,12 @@
   "dropFiles": "ドロップして添付",
   "begin": "メッセージを送って始めましょう…",
   "historyFailed": "{{name}} との会話を読み込めませんでした。会話は残っています。もう一度お試しください。",
-  "working": "{{name}} が作業中",
-  "workingFor": "{{name}} が作業中 · {{seconds}} 秒",
+  "status": {
+    "thinking": "考え中",
+    "working": "作業中",
+    "writing": "入力中",
+    "elapsed": "{{status}} · {{seconds}} 秒"
+  },
   "waitsSameNetwork": "同じネットワークに来るまで待っています",
   "message": {
     "reply": "返信",

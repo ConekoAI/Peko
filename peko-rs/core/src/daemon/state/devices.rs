@@ -1885,6 +1885,26 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
         Ok(self.person_mark_read(&channel, &msg_id).await? == peko_channel::PersonMarkMove::Moved)
     }
 
+    async fn answering(&self) -> Vec<peko_channel::AnsweringEntry> {
+        let entries = self.tunnel_channel_port.answering_now().await;
+        if entries.is_empty() {
+            return entries;
+        }
+        // Only the conversations the person is in.
+        let mine: std::collections::HashSet<String> = self
+            .store()
+            .person_channels()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(channel, _)| channel.as_str().to_string())
+            .collect();
+        entries
+            .into_iter()
+            .filter(|entry| mine.contains(&entry.channel))
+            .collect()
+    }
+
     async fn read_state(&self) -> Result<Vec<crate::ipc::packet::ChannelReadInfo>, String> {
         let store = self.store();
         let own = me();
@@ -2903,6 +2923,57 @@ mod tests {
     /// The app on this computer (ADR-108 D5): read state names each
     /// conversation's other side, and what has been shown is named by
     /// time, the way an app that draws a thread knows it.
+    /// ADR-140 D4: the app is told who is answering in the person's
+    /// conversations, and nothing about conversations they are not in.
+    #[tokio::test]
+    async fn the_app_is_told_who_is_answering_in_its_conversations() {
+        use crate::ipc::handlers::RequestDispatcher;
+        use peko_channel::{AnsweringPhase, ChannelPort};
+        let rig = Rig::new().await;
+        let (dm, peko) = rig.dm().await;
+        let peer = crate::ipc::server::PeerAddr::Ip(([127, 0, 0, 1], 0).into());
+        let answering = || async {
+            let sink = Collect(Mutex::new(Vec::new()));
+            RequestDispatcher::dispatch(
+                rig.app.clone(),
+                RequestPacket::ChannelActivity { request_id: 1 },
+                &CallerContext::local(),
+                &sink,
+                &peer,
+            )
+            .await
+            .unwrap();
+            match sink.0.into_inner().unwrap().pop().unwrap() {
+                ResponsePacket::ChannelActivityResult { channels, .. } => channels,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(answering().await.is_empty());
+
+        let board = rig.app.tunnel_channel_port.answering().unwrap();
+        let since = chrono::Utc::now();
+        board.heard(
+            dm.as_str(),
+            &peko.to_string(),
+            Some(AnsweringPhase::Working),
+            since,
+        );
+        board.heard(
+            "chan_someone_elses",
+            "principal:hub:other",
+            Some(AnsweringPhase::Writing),
+            since,
+        );
+        let told = answering().await;
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0].channel, dm.as_str());
+        assert_eq!(told[0].actor, peko.to_string());
+        assert_eq!(told[0].phase, AnsweringPhase::Working);
+
+        board.heard(dm.as_str(), &peko.to_string(), None, since);
+        assert!(answering().await.is_empty());
+    }
+
     #[tokio::test]
     async fn the_app_reads_and_moves_the_mark_by_time() {
         use crate::ipc::handlers::RequestDispatcher;

@@ -163,6 +163,54 @@
         }
       ]
     },
+    "AnsweringEntry": {
+      "description": "One peko answering in one conversation.",
+      "properties": {
+        "actor": {
+          "description": "The peko, as its posts in this copy of the conversation name it.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "The conversation's channel id.",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/AnsweringPhase"
+        },
+        "since": {
+          "description": "When the turn began.",
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "actor",
+        "phase",
+        "since"
+      ],
+      "type": "object"
+    },
+    "AnsweringPhase": {
+      "description": "What a peko is doing while it answers (ADR-140 D2). Nothing finer is\ntold: no tool name, thought or text.",
+      "oneOf": [
+        {
+          "const": "thinking",
+          "description": "The turn or a step of it has started and no text has come yet.",
+          "type": "string"
+        },
+        {
+          "const": "working",
+          "description": "A tool is running.",
+          "type": "string"
+        },
+        {
+          "const": "writing",
+          "description": "The reply's text is arriving.",
+          "type": "string"
+        }
+      ]
+    },
     "Answers": {
       "description": "A person's answers to an [`Ask`] card (ADR-114 D1). The post's\n`text` is a readable rendering of them, so every reader that ignores\nthis field still reads the whole answer.",
       "properties": {
@@ -4565,6 +4613,25 @@
             },
             "type": {
               "const": "channel_read_state",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-140 D4: who is answering in the person's conversations, on\nthis computer or heard from another. Answered from memory; a\nclient that shows it asks about once a second.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_activity",
               "type": "string"
             }
           },
@@ -11776,6 +11843,26 @@
           "x-stability": "stable"
         },
         {
+          "description": "ADR-140 D4: who is answering in the person's conversations, on\nthis computer or heard from another. Answered from memory; a\nclient that shows it asks about once a second.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_activity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
           "description": "Keep a message and send it at `deliver_at`, the way\n`principal_send_stream` (a peko) or `channel_post` (a channel)\nwould send it then. Only the engine's own computer may schedule.\nThe engine copies the attached files when it takes the request,\nso they may change or go afterwards. A message whose time passed\nwhile the engine was off is sent when it starts. Answered with\n`ScheduledSaved`.",
           "properties": {
             "attachments": {
@@ -13362,6 +13449,33 @@
             },
             "type": {
               "const": "channel_read_state_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channels"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Response to `ChannelActivity` (ADR-140 D4): each peko answering,\nwith its conversation, phase and when its turn began.",
+          "properties": {
+            "channels": {
+              "items": {
+                "$ref": "#/$defs/AnsweringEntry"
+              },
+              "type": "array"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_activity_result",
               "type": "string"
             }
           },

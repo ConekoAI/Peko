@@ -138,8 +138,12 @@
   "dropFiles": "Dateien zum Anhängen hier ablegen",
   "begin": "Sende eine Nachricht, um zu beginnen…",
   "historyFailed": "Dein Gespräch mit {{name}} konnte nicht geladen werden. Es ist noch da; versuche es erneut.",
-  "working": "{{name}} arbeitet",
-  "workingFor": "{{name}} arbeitet · {{seconds}} s",
+  "status": {
+    "thinking": "Denkt nach",
+    "working": "Arbeitet",
+    "writing": "Schreibt",
+    "elapsed": "{{status}} · {{seconds}} s"
+  },
   "waitsSameNetwork": "Wartet, bis ihr im selben Netzwerk seid",
   "message": {
     "reply": "Antworten",

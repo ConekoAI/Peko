@@ -136,8 +136,12 @@
   "dropFiles": "松开即可添加附件",
   "begin": "发一条消息开始吧…",
   "historyFailed": "无法加载你与 {{name}} 的对话。对话仍然在，请重试。",
-  "working": "{{name}} 正在工作",
-  "workingFor": "{{name}} 正在工作 · {{seconds}} 秒",
+  "status": {
+    "thinking": "正在思考",
+    "working": "正在工作",
+    "writing": "正在输入",
+    "elapsed": "{{status}} · {{seconds}} 秒"
+  },
   "waitsSameNetwork": "等到你们在同一网络时发送",
   "message": {
     "reply": "回复",

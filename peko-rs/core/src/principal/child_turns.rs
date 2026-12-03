@@ -1187,6 +1187,25 @@ impl PeerChildTurns {
                 .and_then(crate::security::policy::load)
                 .is_some_and(|policy| policy.review_replies);
         let reviewed_stamp = acting_for.clone();
+        // ADR-140: while this turn runs, the conversation shows that this
+        // peko is answering, and in a word what it is doing.
+        let answering = conversation_channel.as_deref().and_then(|channel| {
+            let board = self.channel_port.as_ref()?.answering()?;
+            Some(Arc::new(board.begin(channel, &self.principal_id.0)))
+        });
+        let on_event: AgenticEventSink = match &answering {
+            Some(turn) => {
+                let turn = Arc::clone(turn);
+                let inner = on_event;
+                Arc::new(move |event| {
+                    if let Some(phase) = answering_phase(&event) {
+                        turn.phase(phase);
+                    }
+                    inner(event);
+                })
+            }
+            None => on_event,
+        };
         let sink = on_event;
         let on_event: AgenticEventSink = if review_reply {
             let inner = Arc::clone(&sink);
@@ -1290,6 +1309,21 @@ impl PeerChildTurns {
             });
         }
         Ok(outcome)
+    }
+}
+
+/// What an event of a turn says the peko is doing (ADR-140 D2); `None`
+/// for events that change nothing.
+fn answering_phase(event: &peko_engine::AgenticEvent) -> Option<peko_channel::AnsweringPhase> {
+    use peko_channel::AnsweringPhase;
+    use peko_engine::AgenticEvent;
+    match event {
+        AgenticEvent::IterationBoundary { .. }
+        | AgenticEvent::Thinking { .. }
+        | AgenticEvent::ToolEnd { .. } => Some(AnsweringPhase::Thinking),
+        AgenticEvent::ToolStart { .. } => Some(AnsweringPhase::Working),
+        AgenticEvent::AssistantDelta { .. } => Some(AnsweringPhase::Writing),
+        _ => None,
     }
 }
 
@@ -2517,6 +2551,50 @@ mod tests {
 
     /// Only turns a person started mark the principal active: cron
     /// turns and completion wakes leave the idle window alone.
+    /// ADR-140 D2: a turn's events say thinking, working or writing, and
+    /// nothing finer.
+    #[test]
+    fn a_turns_events_map_to_three_phases() {
+        use peko_channel::AnsweringPhase;
+        use peko_engine::AgenticEvent;
+        let run_id = "run-1".to_string();
+        assert_eq!(
+            answering_phase(&AgenticEvent::AssistantDelta {
+                run_id: run_id.clone(),
+                text: "Hi".into(),
+                sequence: 0,
+                is_interstitial: false,
+            }),
+            Some(AnsweringPhase::Writing)
+        );
+        assert_eq!(
+            answering_phase(&AgenticEvent::IterationBoundary {
+                run_id: run_id.clone(),
+                iteration: 2
+            }),
+            Some(AnsweringPhase::Thinking)
+        );
+        assert_eq!(
+            answering_phase(&AgenticEvent::ToolStart {
+                run_id: run_id.clone(),
+                tool_id: "t1".into(),
+                name: "Bash".into(),
+                params: serde_json::json!({}),
+            }),
+            Some(AnsweringPhase::Working)
+        );
+        // The finished text changes nothing: the turn is ending.
+        assert_eq!(
+            answering_phase(&AgenticEvent::AssistantText {
+                run_id,
+                text: "Hi".into(),
+                sequence: 0,
+                is_interstitial: false,
+            }),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn only_ingress_turns_count_as_activity() {
         let (_dir, session_manager, _store) = dm_fixture().await;

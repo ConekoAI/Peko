@@ -44,6 +44,8 @@ import {
   useUndeliveredMessages,
 } from "../hooks/useRemotePrincipals";
 import { useNetworkStatus } from "../hooks/useNetwork";
+import { useAnsweringLine } from "../hooks/useAnswering";
+import { workStatusLine, type WorkPhase } from "../lib/answering";
 import PekoAvatar from "../components/peko/PekoAvatar";
 import { PersonFaceButton } from "../components/PersonFace";
 import SetupPanel from "../components/peko/SetupPanel";
@@ -705,12 +707,15 @@ function PrincipalToolbar({
   peko,
   runtimeId,
   description,
+  status,
   computer,
   actions,
 }: {
   peko: PekoIdentity;
   runtimeId: string;
   description?: string | null;
+  /** What it is doing right now; shown in place of the description. */
+  status?: string | null;
   /** The other computer it runs on, when it isn't this one. */
   computer?: string | null;
   /** Buttons at the header's end. */
@@ -731,10 +736,21 @@ function PrincipalToolbar({
         <PekoAvatar peko={peko} size="md" />
         <div className="min-w-0">
           <h3 className="h-section truncate leading-tight">{peko.name}</h3>
-          <p className="truncate text-xs leading-tight text-fg-muted">
-            {description || t("chat.yourPeko")}
-            {computer && <span data-testid="peko-computer"> {t("chat.onComputer", { computer })}</span>}
-          </p>
+          {status ? (
+            <p
+              data-testid="peko-status"
+              role="status"
+              className="flex items-center gap-1.5 truncate text-xs leading-tight text-brand-text"
+            >
+              <span aria-hidden className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-brand" />
+              <span className="truncate tabular-nums">{status}</span>
+            </p>
+          ) : (
+            <p className="truncate text-xs leading-tight text-fg-muted">
+              {description || t("chat.yourPeko")}
+              {computer && <span data-testid="peko-computer"> {t("chat.onComputer", { computer })}</span>}
+            </p>
+          )}
         </div>
       </button>
       <div className="flex shrink-0 items-center gap-2">
@@ -821,6 +837,10 @@ export default function Chat() {
   // just the caller's own thread.
   const logQuery = usePrincipalLog(selectedPrincipal || undefined, callerSubject, runtimeId);
   const logData = logQuery.data;
+  // Runtime ADR-140: what the peko is doing in this conversation, as its
+  // engine tells it. It covers what this window is not streaming: a peko
+  // on another computer, and a turn started somewhere else.
+  const answeringLine = useAnsweringLine(logData?.channel);
 
   // New DM rows (replies to queued messages, cron posts, approval
   // requests, stop markers) refresh the thread while it is open.
@@ -994,12 +1014,12 @@ export default function Chat() {
     [runtimeId, remotePeko, selectedPrincipal],
   );
   const scheduled = useScheduled(scheduleTarget);
-  // How the peko works — thinking, tools, steps — stays inside it; the
-  // chat shows only that it is working. `awaitingToken` is true while
-  // no text of the current step has arrived yet (the indicator shows),
-  // and `newIterationRef` makes the next step's text replace the
-  // reply's instead of adding to it.
-  const [awaitingToken, setAwaitingToken] = useState(true);
+  // How the peko works — its thoughts, tool calls, steps — stays inside
+  // it; the chat shows only what it is doing, in a word beside its
+  // picture: thinking, working (a tool is running) or writing (the
+  // reply's text is arriving). `newIterationRef` makes the next step's
+  // text replace the reply's instead of adding to it.
+  const [phase, setPhase] = useState<WorkPhase>("thinking");
   const newIterationRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1200,7 +1220,7 @@ export default function Chat() {
     } else {
       setChatItems((prev) => [...prev, userItem]);
       newIterationRef.current = false;
-      setAwaitingToken(true);
+      setPhase("thinking");
       setWorkStartedAt(Date.now());
     }
     activeSendsRef.current += 1;
@@ -1232,16 +1252,23 @@ export default function Chat() {
         onEvent: (msg: ChatStreamMsg) => {
           if (msg.kind === "queued" || msg.kind === "runSummary") return;
           promote();
-          // Thinking and tool calls are the peko's own business.
-          if (msg.kind === "thinking" || msg.kind === "toolStart" || msg.kind === "toolEnd") return;
-          if (msg.kind === "iteration") {
-            // A new step: the indicator shows until its text arrives,
-            // and that text becomes the reply.
-            newIterationRef.current = true;
-            setAwaitingToken(true);
+          // Thinking and tool calls are the peko's own business: only
+          // that they are happening shows.
+          if (msg.kind === "thinking" || msg.kind === "toolEnd") {
+            setPhase("thinking");
             return;
           }
-          setAwaitingToken(false);
+          if (msg.kind === "toolStart") {
+            setPhase("working");
+            return;
+          }
+          if (msg.kind === "iteration") {
+            // A new step: its text becomes the reply.
+            newIterationRef.current = true;
+            setPhase("thinking");
+            return;
+          }
+          setPhase("writing");
           const delta = msg.delta;
           const newIteration = newIterationRef.current;
           newIterationRef.current = false;
@@ -1276,7 +1303,7 @@ export default function Chat() {
       activeSendsRef.current -= 1;
       setActiveSends(activeSendsRef.current);
       if (activeSendsRef.current === 0) {
-        setAwaitingToken(true);
+        setPhase("thinking");
         setWorkStartedAt(null);
         newIterationRef.current = false;
         logWatch.pausedRef.current = false;
@@ -1558,6 +1585,7 @@ export default function Chat() {
               (remotePeko.fromAccount ? undefined : t("chat.ownersPeko", { owner: remotePeko.owner }))
             : principals?.find((p) => p.name === selectedPrincipal)?.description
         }
+        status={isStreaming ? workStatusLine(phase, workingSecs) : answeringLine}
         computer={remotePeko?.runtimeName}
         actions={
           ownsSecrets && (hasRecentChanges || changesOpen) ? (
@@ -1668,19 +1696,6 @@ export default function Chat() {
                 </div>
               </Fragment>
             ))}
-            {isStreaming && awaitingToken && (
-              <div
-                data-testid="working-indicator"
-                className="flex items-center gap-2 px-4 py-1.5 text-xs text-fg-subtle"
-              >
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>
-                  {workingSecs >= 3
-                    ? t("chat.workingFor", { name: pekoFace.name, seconds: workingSecs })
-                    : t("chat.working", { name: pekoFace.name })}
-                </span>
-              </div>
-            )}
             {shownQueued.map((item, idx) => (
               <ChatMessage key={`queued-${item.event.timestamp ?? idx}`} item={item} peko={pekoFace} />
             ))}

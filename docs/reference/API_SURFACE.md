@@ -222,6 +222,16 @@ are no longer filed on peko chats. `channel_mark_read { channel, msg_id |
 at }` → `channel_read_marked { channel, moved }`; `channel_read_state` →
 `channel_read_state_result { channels: [{ channel, kind, peer?, unread,
 read? }] }`.
+
+**Who is answering (ADR-140).** `channel_activity` →
+`channel_activity_result { channels: [{ channel, actor, phase, since }] }`:
+each peko answering in a conversation the person is in, on this computer
+or heard from the computer that hosts it; `phase` is `thinking`,
+`working` or `writing`. Local callers only; answered from memory.
+`peko_channel::{Answering, AnsweringTurn, AnsweringEntry, AnsweringPhase}`
+hold the entries (`ChannelPort::answering`); `PeerChildTurns::drive_turn`
+makes one per conversation turn; `tunnel::tunnel_channel_port::activity`
+signs, sends and checks the `tunnel_channel_activity` frame.
 CLI: `peko device add | join <code> | list | remove <id> | approve <id> |
 deny <id>`.
 

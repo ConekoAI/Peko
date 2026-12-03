@@ -105,6 +105,23 @@ vi.mock("../hooks/useChannels", () => ({
   useRemoveGroupMember: () => removeMemberMut,
 }));
 
+// Who is answering (runtime ADR-140), as the engine would tell it.
+const answeringState: { list: { channel: string; actor: string; phase: string; since: string }[] } = {
+  list: [],
+};
+vi.mock("../hooks/useAnswering", () => {
+  const word: Record<string, string> = { thinking: "Thinking", working: "Working", writing: "Writing" };
+  const inChannel = (channel?: string | null) => answeringState.list.filter((a) => a.channel === channel);
+  return {
+    useAnswering: () => answeringState.list,
+    useAnsweringIn: inChannel,
+    useAnsweringLine: (channel?: string | null) => {
+      const first = inChannel(channel)[0];
+      return first ? word[first.phase] : null;
+    },
+  };
+});
+
 vi.mock("../hooks/useNetwork", () => ({
   useNetworkStatus: () => networkState,
 }));
@@ -171,6 +188,7 @@ function sendMessage(text: string) {
 
 describe("Chat ToS gate", () => {
   beforeEach(() => {
+    answeringState.list = [];
     remoteState.list = [];
     remoteState.record = undefined;
     remoteState.asked = [];
@@ -294,13 +312,15 @@ describe("Chat ToS gate", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
   });
 
-  it("shows that the peko is working, with no Stop, while a reply streams", async () => {
+  it("shows what the peko is doing beside its picture, with no Stop, while a reply streams", async () => {
     let settle: (v: string) => void = () => {};
     sendMut.mutateAsync.mockReturnValue(new Promise<string>((r) => (settle = r)));
     render(<Chat />);
     sendMessage("hello");
 
-    expect(await screen.findByTestId("working-indicator")).toHaveTextContent("alice is working");
+    expect(await screen.findByTestId("peko-status")).toHaveTextContent("Thinking");
+    // Beside the picture, in place of the description; not in the thread.
+    expect(screen.queryByText("Your peko")).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     // The composer stays open: the next message reaches the peko at once.
     expect(screen.getByRole("textbox", { name: "Message" })).not.toBeDisabled();
@@ -309,7 +329,7 @@ describe("Chat ToS gate", () => {
     settle("");
     await waitFor(() => expect(logWatch.flush).toHaveBeenCalled());
     expect(logWatch.pausedRef.current).toBe(false);
-    expect(screen.queryByTestId("working-indicator")).toBeNull();
+    expect(screen.queryByTestId("peko-status")).toBeNull();
   });
 
   it("sends a message while the peko is working, shown as a plain message", async () => {
@@ -354,7 +374,7 @@ describe("Chat ToS gate", () => {
     // No tool steps; the step's text stays until the next step's comes.
     expect(screen.queryByText(/bash/i)).toBeNull();
     expect(screen.getByText("Let me check.")).toBeInTheDocument();
-    expect(screen.getByTestId("working-indicator")).toBeInTheDocument();
+    expect(screen.getByTestId("peko-status")).toHaveTextContent("Working");
 
     await act(async () => {
       emit({ kind: "toolEnd", toolId: "c1", name: "Bash", success: true, durationMs: 12, output: "Tue" });
@@ -364,8 +384,9 @@ describe("Chat ToS gate", () => {
     // The reply is the last step's text, in one bubble.
     expect(screen.getByText("It is Tuesday.")).toBeInTheDocument();
     expect(screen.queryByText("Let me check.")).toBeNull();
-    expect(screen.queryByTestId("working-indicator")).toBeNull();
+    expect(screen.getByTestId("peko-status")).toHaveTextContent("Writing");
     await act(async () => settle("It is Tuesday."));
+    expect(screen.queryByTestId("peko-status")).toBeNull();
   });
 
   it("names your own messages by your name, not You", () => {
@@ -1139,6 +1160,38 @@ describe("Chat ToS gate", () => {
     searchState.runtimeId = scout.runtimeId;
     render(<Chat />);
     expect(screen.getByText(subtitle)).toBeInTheDocument();
+  });
+
+  // Runtime ADR-140: a peko on another computer streams nothing to this
+  // window; its engine says what it is doing, and that shows the same way.
+  it("shows what a peko on another computer is doing, beside its picture", () => {
+    principalsState.data = [];
+    const scout = {
+      runtimeId: "hub:https://pekohub.example",
+      principalName: "scout",
+      owner: "bob",
+      hubUrl: "https://pekohub.example",
+      hubId: "7f700f07-e081-4dd8-b0db-ae41c7efbaeb",
+      fromAccount: false,
+    };
+    remoteState.list = [scout];
+    remoteState.record = scout;
+    searchState.runtimeId = scout.runtimeId;
+    logState.data = { messages: [], channel: "dm_scout" };
+    answeringState.list = [
+      { channel: "dm_other", actor: "principal:hub:x", phase: "writing", since: "2026-12-03T10:00:00Z" },
+    ];
+    const { rerender } = render(<Chat />);
+    // Someone answering in another conversation says nothing here.
+    expect(screen.queryByTestId("peko-status")).toBeNull();
+    expect(screen.getByText("bob's peko")).toBeInTheDocument();
+
+    answeringState.list = [
+      { channel: "dm_scout", actor: `principal:hub:${scout.hubId}`, phase: "working", since: "2026-12-03T10:00:00Z" },
+    ];
+    rerender(<Chat />);
+    expect(screen.getByTestId("peko-status")).toHaveTextContent("Working");
+    expect(screen.queryByText("bob's peko")).toBeNull();
   });
 
   it("with only pekos on other computers and none open, asks to pick one", () => {

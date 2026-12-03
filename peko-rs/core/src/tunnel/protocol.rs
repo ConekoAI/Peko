@@ -918,6 +918,21 @@ pub enum TunnelMessage {
         statement: String,
     },
 
+    /// ADR-140 D3: what a peko the source computer hosts is doing in a
+    /// conversation the recipient holds a copy of. `statement` is the
+    /// source runtime's compact JWS over
+    /// `{ v: "peko-channel-activity/1", runtime_id, channel_id, actor, phase, since, iat }`
+    /// (`tunnel::activity::ActivityStatement`). Sealed; PekoHub relays it
+    /// between any two runtimes and reads none of it. Never queued or
+    /// resent. An older runtime does not know the type and ignores it.
+    #[serde(rename = "tunnel_channel_activity", rename_all = "camelCase")]
+    TunnelChannelActivity {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
     /// ADR-108 D3: one device verb for the runtime `runtime_id`, from a
     /// phone on the account's device list (ADR-111 D5). PekoHub relays it
     /// only from a phone signed in to the account that runtime is

@@ -768,6 +768,7 @@ impl TunnelClient {
             | TunnelMessage::TunnelPekoBrowserRequest { .. }
             | TunnelMessage::TunnelPekoBrowser { .. }
             | TunnelMessage::TunnelDirectAddresses { .. }
+            | TunnelMessage::TunnelChannelActivity { .. }
             | TunnelMessage::TunnelDeviceRequest { .. }
             | TunnelMessage::TunnelDeviceResponse { .. }
             | TunnelMessage::TunnelDeviceEvent { .. }

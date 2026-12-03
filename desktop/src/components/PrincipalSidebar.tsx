@@ -42,7 +42,8 @@ import {
 import { configuredHubUrl, type RemotePrincipalSummary } from "../lib/api";
 import PekoAvatar from "./peko/PekoAvatar";
 import { pekoIdentity } from "../lib/pekoIdentity";
-import { unreadKey, useUnreadCounts } from "../lib/unread";
+import { channelOf, unreadKey, useUnreadCounts } from "../lib/unread";
+import { useAnsweringIn } from "../hooks/useAnswering";
 import {
   ChatSectionLabel,
   DmRequests,
@@ -212,9 +213,30 @@ function StatusDot({ status, name }: { status: PrincipalStatusValue; name: strin
   );
 }
 
+/**
+ * A row's status: what the peko is doing in your conversation with it
+ * while it answers (runtime ADR-140), its dot otherwise. `chat` is the
+ * row's unread key.
+ */
+function RowStatus({ chat, status, name }: { chat: string; status: PrincipalStatusValue; name: string }) {
+  const { t } = useTranslation();
+  const answering = useAnsweringIn(channelOf(chat))[0];
+  if (answering) {
+    return (
+      <span
+        className="shrink-0 animate-pulse text-xs font-normal text-brand-text"
+        data-testid={`principal-answering-${name}`}
+      >
+        {t(`chat.status.${answering.phase}`)}
+      </span>
+    );
+  }
+  return <StatusDot status={status} name={name} />;
+}
+
 function LocalStatusDot({ name }: { name: string }) {
   const { data } = usePrincipalStatus("local", name);
-  return <StatusDot status={data?.status ?? "unknown"} name={name} />;
+  return <RowStatus chat={name} status={data?.status ?? "unknown"} name={name} />;
 }
 
 function UnreadBadge({ count, testId }: { count: number; testId: string }) {
@@ -270,7 +292,11 @@ function RemotePekoRow({
         {remote.principalName}
       </span>
       {unread > 0 && <UnreadBadge count={unread} testId={`unread-${remote.principalName}`} />}
-      <StatusDot status={status.data?.status ?? "unknown"} name={remote.principalName} />
+      <RowStatus
+        chat={unreadKey(remote.principalName, remote.runtimeId)}
+        status={status.data?.status ?? "unknown"}
+        name={remote.principalName}
+      />
     </button>
   );
 }

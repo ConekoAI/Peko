@@ -1747,6 +1747,12 @@ pub enum RequestPacket {
     #[serde(rename = "channel_read_state")]
     ChannelReadState { request_id: u64 },
 
+    /// ADR-140 D4: who is answering in the person's conversations, on
+    /// this computer or heard from another. Answered from memory; a
+    /// client that shows it asks about once a second.
+    #[serde(rename = "channel_activity")]
+    ChannelActivity { request_id: u64 },
+
     /// Keep a message and send it at `deliver_at`, the way
     /// `principal_send_stream` (a peko) or `channel_post` (a channel)
     /// would send it then. Only the engine's own computer may schedule.
@@ -1950,7 +1956,8 @@ impl RequestPacket {
             | Self::DeviceRemove { request_id, .. }
             | Self::SecurityDecide { request_id, .. }
             | Self::ChannelMarkRead { request_id, .. }
-            | Self::ChannelReadState { request_id } => *request_id,
+            | Self::ChannelReadState { request_id }
+            | Self::ChannelActivity { request_id } => *request_id,
         }
     }
 
@@ -2873,6 +2880,14 @@ pub enum ResponsePacket {
     ChannelReadStateResult {
         request_id: u64,
         channels: Vec<ChannelReadInfo>,
+    },
+
+    /// Response to `ChannelActivity` (ADR-140 D4): each peko answering,
+    /// with its conversation, phase and when its turn began.
+    #[serde(rename = "channel_activity_result")]
+    ChannelActivityResult {
+        request_id: u64,
+        channels: Vec<peko_channel::AnsweringEntry>,
     },
 
     /// Response to `ChannelSetWake`: the policy now stored.
@@ -4762,7 +4777,8 @@ impl ResponsePacket {
             | Self::NetworkStatusResult { request_id, .. }
             | Self::IdentityCodeResult { request_id, .. }
             | Self::ChannelReadMarked { request_id, .. }
-            | Self::ChannelReadStateResult { request_id, .. } => *request_id,
+            | Self::ChannelReadStateResult { request_id, .. }
+            | Self::ChannelActivityResult { request_id, .. } => *request_id,
         }
     }
 
@@ -4893,6 +4909,7 @@ impl ResponsePacket {
             Self::IdentityCodeResult { .. } => "IdentityCodeResult",
             Self::ChannelReadMarked { .. } => "ChannelReadMarked",
             Self::ChannelReadStateResult { .. } => "ChannelReadStateResult",
+            Self::ChannelActivityResult { .. } => "ChannelActivityResult",
         }
     }
 
