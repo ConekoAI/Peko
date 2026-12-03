@@ -1,0 +1,33 @@
+---
+description: Scheduling with `Cron`; what each kind of job costs, how runs are spaced, changing or checking a job, and the jobs the runtime keeps for you
+audience: all
+---
+
+# Schedules
+
+`Cron` keeps your scheduled jobs. Name an existing job by its `id` or `label`.
+
+## Two kinds of job
+
+- A `message` job delivers an instruction to you at each fire and runs a full turn: one model call or more every time. Use it for reminders and pings whose text should vary. Its `interval_ms` is at least 60000.
+- A `tool` + `params` job makes that exact call at each fire, with no model call of its own. Use it when the same call does the work.
+
+Every wake-up of a `message` job costs tokens, so schedule only what someone asked for.
+
+## When it runs
+
+`delay` for "in N" one-shots (preferred: no clock arithmetic), `at` (RFC 3339), `cron` with `timezone`, `interval_ms`, or `idle_ms`.
+
+Runs of one job never overlap. An interval keeps its grid: a run that ends past its next slot runs once more at once (one catch-up, never a burst), and a failed run waits for the next slot. So keep each turn shorter than its interval.
+
+A one-shot job deletes itself after firing. Read its runs by the `job_id` that `create` returned: a label resolves only a live job.
+
+## Changing and checking
+
+- `update` changes a job in place and keeps its id; prefer it to deleting and creating again. `enabled` pauses or resumes, and re-enabling resets the failure budget.
+- `trigger` fires a job now, even a disabled one, to check a new job's wiring. It runs in the background and joins a run already in flight.
+- `history` gives a job's runs, newest first, with output and error. `list` shows only the last fire's status.
+
+## The runtime's own jobs
+
+`keepalive` and `memory` are yours but the runtime relies on them: what it does for them holds only under those ids. Retune them with `update`; delete one only at your owner's own request.

@@ -34,7 +34,7 @@ pub const MAX_SKILL_PAGE_BYTES: usize = 8 * 1024;
 /// its body plus the page list rendered for the run (ADR-127 D1). Held
 /// by the bundled skills' tests; a workspace skill is not refused for
 /// a longer one.
-pub const MAX_SKILL_MAP_BYTES: usize = 2 * 1024;
+pub const MAX_SKILL_MAP_BYTES: usize = 5 * 1024;
 
 pub(crate) fn append_skill_text(output: &mut String, text: &str) -> anyhow::Result<()> {
     anyhow::ensure!(

@@ -150,7 +150,7 @@ impl Tool for CronCreateAction {
     }
 
     fn description(&self) -> String {
-        r#"Schedule work. A `message` job delivers an instruction to you at each fire and runs a full turn (a model call per fire; for reminders and pings whose text should vary). A `tool` + `params` job makes that exact call at each fire with no model call of its own. Schedule with `delay` for "in N" one-shots (preferred: no clock arithmetic), `at` (RFC 3339), `cron` (+ `timezone`), `interval_ms`, or `idle_ms`. Runs of one job never overlap. An interval keeps its grid: a run that ends past its next slot runs once more at once (one catch-up, never a burst; a failed run waits for the next slot), so keep each turn shorter than the interval. A `message` job's `interval_ms` is at least 60000."#.to_string()
+        r#"Schedule work. A `message` job delivers an instruction to you at each fire and runs a full turn (a model call per fire; for reminders and pings whose text should vary). A `tool` + `params` job makes that exact call at each fire with no model call of its own. Schedule with `delay` for "in N" one-shots (preferred: no clock arithmetic), `at` (RFC 3339), `cron` (+ `timezone`), `interval_ms`, or `idle_ms`. Keep each turn shorter than its interval; a `message` job's `interval_ms` is at least 60000. The `peko` skill's `schedules` page says how runs are spaced and what each kind of job costs."#.to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {

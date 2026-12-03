@@ -96,7 +96,11 @@ peko is (its name, voice, values) comes from `peko.toml` and
 `kb/CONVENTIONS.md`, and applies to every role. Every peko starts with these
 roles:
 
-- `roles/conversation.md`: how it talks with you and with other people.
+- `roles/conversation.md`: how it talks with you and with other people in
+  direct messages.
+- `roles/group.md`: how it talks in groups. A peko whose
+  `conversation.md` you rewrote before this file existed has none, and
+  uses `conversation.md` in groups too.
 - `roles/root.md`: how it looks after its ongoing work: plans, schedules,
   and check-ins.
 - `roles/worker.md`: how it carries out a task it hands to a helper.

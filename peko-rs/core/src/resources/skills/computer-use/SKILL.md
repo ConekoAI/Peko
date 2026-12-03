@@ -17,8 +17,8 @@ Prefer, in order:
 
 Most apps tell the system what is in their windows: buttons, fields, lists, checkboxes. `Computer` reads that, and acts on a control without the screen: no window is brought forward, the pointer does not move, and your owner can keep typing in another app meanwhile. It costs text, not pictures, so it is cheaper too.
 
-1. `windows` (with `app` to narrow it) to find the window. Note its `window` id and `pid`.
-2. `read` with `window`: each control is a line `[n] kind "label" = value (state)`. Text that is only to be read is shown as plain lines. In a large window, add `query` to get only the lines containing some text (each under its heading, with its usual number).
+1. `windows` (with `app`, a name or process id, to narrow it) lists windows front to back, each with its `window` id, app, `pid`, title and bounds. Note the `window` id and `pid`. `screens` lists the displays.
+2. `read` with `window`: each control is a line `[n] kind "label" = value (state)`. Text that is only to be read is shown as plain lines. A long window continues with `offset`. In a large window, add `query` to get only the lines containing some text, ignoring case (each under its heading, with its usual number).
 3. Act by number: `click` with `ref`; `type` with `ref` and `text` (it replaces what the field holds; for a list it chooses the option of that name; `submit: true` confirms the field where it can, otherwise `click` the form's button); `scroll` with `ref` brings a control into view.
 4. Each action returns the window's controls afterwards and its `effect`:
    - `confirmed`: read back, it took effect.
@@ -36,8 +36,8 @@ Use the screen when a control is refused with `needs_screen` (it offers no way i
 Each screenshot costs a few thousand tokens. Plan the steps first; take a screenshot when you need to see, not after every click.
 
 1. `screenshot` with `window` for one app (clearer, and it works even if covered), or without for the whole screen (menus and dialogs that open outside the window, such as a native `<select>` list, need the screen).
-2. Act on what you saw: `click`, `type`, `key`, `scroll`, `drag`, naming the `frame` the coordinates are in and the `window` the input is for.
-3. Take a new screenshot (or `read`) to check it worked before going on. When the app changes on its own (a save finishing, a dialog opening, a button turning on), `wait` for it instead of guessing a delay: `text` (a line contains it), `enabled` (a control containing it is on) or `title` (a window with that title opened). It returns the moment that holds, or `status: timeout`. Pass `after_ms` to a screenshot only for something `read` cannot see (an animation, a canvas).
+2. Act on what you saw, naming the `frame` the coordinates are in (that picture's pixels) and the `window` the input is for: `click` with `x`, `y` (`button` right or middle, `count: 2` for a double click); `drag` with `from: [x, y]` and `to: [x, y]`; `move` with `x`, `y` to hover; `scroll` with `x`, `y` and `dy` (lines, positive is down) and/or `dx`; `focus` brings the window to the front. Screen input reaches the window it names or nothing.
+3. Take a new screenshot (or `read`) to check it worked before going on. When the app changes on its own (a save finishing, a dialog opening, a button turning on), `wait` for it instead of guessing a delay: `text` (a line contains it), `enabled` (a control containing it is on) or `title` (a window with that title opened). It returns the moment that holds, with the matching lines (their numbers usable at once) or the window, or `status: timeout` after `timeout_ms`. It only reads; it never acts. Pass `after_ms` to a screenshot only for something `read` cannot see (an animation, a canvas).
 
 Small text: zoom with `screenshot` `region: [x, y, width, height]` of an earlier frame; the new frame shows that part at full resolution, and you can click in it.
 

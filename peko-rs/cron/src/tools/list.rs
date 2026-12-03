@@ -29,7 +29,7 @@ impl Tool for CronListAction {
     }
 
     fn description(&self) -> String {
-        r"Your jobs, each with `job_id`, `label`, `schedule` (in create's fields), `message` or `tool` + `params`, `status`, `next_run_at` (UTC), and `run_count`.".to_string()
+        r"Your jobs, each with its `job_id`, `label`, schedule, what it runs, `status` and `next_run_at` (UTC).".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {

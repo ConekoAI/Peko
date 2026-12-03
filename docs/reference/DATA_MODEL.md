@@ -2878,7 +2878,8 @@ session as history.
 `role` (ADR-087 D4, optional, omitted when unset) names the role
 (`roles/<id>.md` or `roles/<id>/ROLE.md`) the principal's turns run in
 that conversation, on either kind. Unset, a turn runs `routing.peer_agent`
-if set, else the seeded `conversation` role, else `root`; a role that does
+if set, else in a group the seeded `group` role, else the seeded
+`conversation` role, else `root`; a role that does
 not resolve falls to the next. Rebinding (a DM's re-ensure, a group's
 `bind`) keeps it. Only the principal sets it (`Channel role`); IPC does
 not expose it.

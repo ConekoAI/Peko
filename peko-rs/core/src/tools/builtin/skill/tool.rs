@@ -571,7 +571,7 @@ mod tests {
     }
 
     /// ADR-127 D1, D3: the map lists the pages for the run's standing,
-    /// and stays within 2 KB for the owner, who sees them all.
+    /// and stays within 5 KB for the owner, who sees them all.
     #[tokio::test]
     async fn the_manual_map_lists_the_pages_for_the_runs_standing() {
         use crate::tools::builtin::skill::MAX_SKILL_MAP_BYTES;
@@ -592,10 +592,14 @@ mod tests {
         assert_eq!(
             owner["pages"],
             json!([
+                "access",
+                "browser",
                 "changing-yourself",
+                "groups",
                 "how-you-work",
                 "improving-peko",
                 "operating-peko",
+                "schedules",
                 "seeds",
                 "standing"
             ])
@@ -608,7 +612,10 @@ mod tests {
             .execute_with_context(json!({"name": "peko"}), &stamped(Trust::Untrusted))
             .await
             .unwrap();
-        assert_eq!(visitor["pages"], json!(["how-you-work", "standing"]));
+        assert_eq!(
+            visitor["pages"],
+            json!(["groups", "how-you-work", "schedules", "standing"])
+        );
         let body = visitor["body"].as_str().unwrap();
         for page in [
             "changing-yourself",
@@ -679,7 +686,7 @@ mod tests {
             .to_string();
         assert_eq!(
             err,
-            "skill 'peko' has no page '../SKILL' — its pages: how-you-work, standing"
+            "skill 'peko' has no page '../SKILL' — its pages: groups, how-you-work, schedules, standing"
         );
         let err = tool
             .execute(json!({"name": "triage", "page": "x"}))
@@ -716,7 +723,13 @@ mod tests {
             .unwrap();
         assert_eq!(
             map["pages"],
-            json!(["house-rules", "how-you-work", "standing"])
+            json!([
+                "groups",
+                "house-rules",
+                "how-you-work",
+                "schedules",
+                "standing"
+            ])
         );
         let page = tool
             .execute_with_context(json!({"name": "peko", "page": "standing"}), &visitor)

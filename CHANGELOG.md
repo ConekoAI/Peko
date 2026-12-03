@@ -4,6 +4,32 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **Every turn sends a smaller prompt, round three.** The prompt had grown
+  by about 60% since November as tools and group rules were added. Three
+  things come out of it:
+  - A new `group` role holds the group rules (the board, who wakes whom,
+    handing work to the owner), and `conversation` keeps only what a direct
+    message needs, at half its size. A group turn runs its binding's role,
+    else `routing.peer_agent`, else `group`, else `conversation`. `chair`
+    is now the group role plus the chair's duties. A peko whose
+    `conversation` role was edited keeps it as it is and gets no `group`
+    role, so its group turns run the role its owner wrote.
+  - `Computer`'s description is a quarter of its size: what each action
+    takes, and the rules that must never be broken. How to use it well is
+    in the `computer-use` skill, which the description says to read before
+    the first call, and a refused call names the skill too.
+  - `Browser`'s description is cut the same way; the rest is a new
+    `browser` page of the `peko` manual.
+  - `Access`, `Channel` and `Cron` keep what each action does; how owners
+    phrase an access change, how wakes, the board and invite links work,
+    and how scheduled runs are spaced moved to new `access`, `groups` and
+    `schedules` pages of the manual. `Access` says to read its page before
+    the first `set`. `Agent` and `ChannelSend` are a little shorter.
+  - The manual's map (its intro and page list) may now be 5 KB, up from 2,
+    to hold the new pages. It is read only when a peko opens the manual.
+
 ### Fixed
 
 - **A peko settling something for its owner tells them when it cannot be
