@@ -353,6 +353,38 @@ impl PrincipalPackager {
                     Err(error) => return Err(error.into()),
                 }
             }
+            // Everything else in the workspace: a peko that moves keeps
+            // what its owner and it put there.
+            let mut entries = tokio::fs::read_dir(workspace_dir).await?;
+            while let Some(entry) = entries.next_entry().await? {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if super::principal_manifest::carried_elsewhere(&name) {
+                    continue;
+                }
+                let path = entry.path();
+                let meta = tokio::fs::symlink_metadata(&path).await?;
+                let packed = format!("{}/{name}", super::principal_manifest::WORKSPACE_REST);
+                if meta.is_dir() {
+                    self.export_dir_recursive(&path, &packed, files, manifest)
+                        .await?;
+                } else if meta.is_file() {
+                    let content = tokio::fs::read(&path).await?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        if meta.permissions().mode() & 0o111 != 0 {
+                            manifest.executable_files.insert(packed.clone());
+                        }
+                    }
+                    manifest.add_file(&packed, &content);
+                    files.insert(packed, content);
+                } else {
+                    anyhow::bail!(
+                        "Snapshot cannot include links or special files: {}",
+                        path.display()
+                    );
+                }
+            }
             // ADR-078 D7 / ADR-081 D5: the owner's policy travels too.
             let policy = workspace_dir.join(crate::security::policy::POLICY_FILE);
             if let Ok(text) = tokio::fs::read_to_string(&policy).await {

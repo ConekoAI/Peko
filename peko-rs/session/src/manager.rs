@@ -3063,10 +3063,10 @@ mod tests {
         handle.add_user("Hello").await.unwrap();
         handle.add_assistant("Hi there!", None, None).await.unwrap();
 
-        // Verify metadata (message_count is not auto-updated on add_user/add_assistant;
-        // it reflects the count at creation or last explicit sync)
+        // The metadata is read from the index as it is on disk now, not
+        // from this handle's copy of it at creation.
         let metadata = handle.get_metadata().await.unwrap();
-        assert_eq!(metadata.message_count, 0);
+        assert_eq!(metadata.message_count, 2);
 
         // Load history — messages are stored in JSONL
         let history = handle.load_history().await.unwrap();

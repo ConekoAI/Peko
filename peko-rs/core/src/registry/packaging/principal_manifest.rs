@@ -84,14 +84,71 @@ pub const WORKSPACE_DIRS: [&str; 8] = [
     "avatar",
 ];
 
+/// The snapshot folder for the rest of the workspace: whatever its owner
+/// or the peko itself put there beside the folders above (`public/`, each
+/// conversation's own folder and notes, received files, a folder the
+/// owner listed in `ACCESS.toml`). A peko that moves keeps all of it.
+pub const WORKSPACE_REST: &str = "workspace";
+
+/// Top-level workspace names a snapshot carries some other way, or never:
+/// they are not packed under [`WORKSPACE_REST`], and an import refuses
+/// them there.
+pub(crate) fn carried_elsewhere(name: &str) -> bool {
+    WORKSPACE_DIRS.contains(&name)
+        || matches!(name, "roles" | "agents" | "peko.toml" | "principal.toml")
+        || name == crate::security::policy::POLICY_FILE
+        || name == crate::security::access::ACCESS_FILE
+        || name.starts_with('.')
+}
+
+/// Where a snapshot path lands under the workspace root, when it is a
+/// workspace file: the path itself for the named folders, and what
+/// follows `workspace/` for the rest.
+pub(crate) fn workspace_destination(path: &str) -> Option<&str> {
+    let (prefix, rest) = path.split_once('/')?;
+    if rest.is_empty() {
+        return None;
+    }
+    if WORKSPACE_DIRS.contains(&prefix) {
+        return Some(path);
+    }
+    let top = rest.split('/').next().unwrap_or(rest);
+    (prefix == WORKSPACE_REST && !carried_elsewhere(top)).then_some(rest)
+}
+
 pub(crate) fn is_workspace_payload(path: &str) -> bool {
-    path.split_once('/')
-        .is_some_and(|(prefix, rest)| WORKSPACE_DIRS.contains(&prefix) && !rest.is_empty())
+    workspace_destination(path).is_some()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_rest_of_the_workspace_lands_beside_the_named_folders() {
+        assert_eq!(workspace_destination("kb/MEMORY.md"), Some("kb/MEMORY.md"));
+        assert_eq!(
+            workspace_destination("workspace/handouts/menu.md"),
+            Some("handouts/menu.md")
+        );
+        assert_eq!(
+            workspace_destination("workspace/contacts/dm_a/notes.md"),
+            Some("contacts/dm_a/notes.md")
+        );
+        // Nothing reaches a protected file or folder by this door.
+        for refused in [
+            "workspace/roles/root.md",
+            "workspace/kb/MEMORY.md",
+            "workspace/peko.toml",
+            "workspace/POLICY.md",
+            "workspace/ACCESS.toml",
+            "workspace/.git/config",
+            "workspace/",
+            "sessions/a.jsonl",
+        ] {
+            assert_eq!(workspace_destination(refused), None, "{refused}");
+        }
+    }
+
     #[test]
     fn flat_manifest_roundtrip() {
         let mut m = PrincipalManifest::new("test", "did:peko:test");

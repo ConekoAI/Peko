@@ -15359,6 +15359,13 @@
             "name": {
               "type": "string"
             },
+            "note": {
+              "description": "What became of the peko's place on PekoHub, when it had one:\nregistered from this computer, or what the owner must do.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "request_id": {
               "format": "uint64",
               "minimum": 0,

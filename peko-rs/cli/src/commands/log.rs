@@ -191,11 +191,18 @@ pub async fn handle_log(cmd: LogCommand, _paths: &GlobalPaths, json: bool) -> Re
     let mut accumulated: Vec<PrincipalLogMessage> = Vec::new();
     let mut resolved_peer: Option<peko_auth::ActorRef> = None;
     let mut run_failure: Option<RunFailureInfo> = None;
-    // Without `--all` exactly one page is read (`--limit` is a hard
-    // cap on it). With `--all`, pages drain until `has_more` is false.
+    // Without `--all`, `--limit` messages are read (50 by default): one
+    // page, or more when long messages made the engine's pages short
+    // (a page fits one packet). With `--all`, pages drain until
+    // `has_more` is false.
     const MAX_PAGES: usize = 25;
-    let max_pages = if all { MAX_PAGES } else { 1 };
-    for _ in 0..max_pages {
+    let wanted = limit.unwrap_or(50).clamp(1, 1000);
+    for _ in 0..MAX_PAGES {
+        let limit = if all {
+            limit
+        } else {
+            Some(wanted.saturating_sub(accumulated.len()))
+        };
         match client
             .principal_log(
                 principal.clone(),
@@ -222,9 +229,12 @@ pub async fn handle_log(cmd: LogCommand, _paths: &GlobalPaths, json: bool) -> Re
                 if run_failure.is_none() {
                     run_failure = page_failure;
                 }
-                accumulated.extend(messages);
+                // Each page is older than the ones before it.
+                let mut page = messages;
+                page.append(&mut accumulated);
+                accumulated = page;
                 cursor = next_cursor;
-                if cursor.is_none() || !has_more {
+                if cursor.is_none() || !has_more || (!all && accumulated.len() >= wanted) {
                     break;
                 }
             }

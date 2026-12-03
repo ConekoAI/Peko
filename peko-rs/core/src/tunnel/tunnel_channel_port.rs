@@ -100,8 +100,10 @@ pub use group_hub::{INVITE_LINK_DAYS, INVITE_LINK_MAX_DAYS};
 pub use person_dm::{person_dm_channel_id, DmRequestAnswer, PersonDm};
 
 /// Unanswered sends to one runtime before the sender asks the directory
-/// whether the members it reaches there moved (ADR-081 D7).
-const RELINK_AFTER_ATTEMPTS: u32 = 3;
+/// whether the members it reaches there moved (ADR-081 D7). Two sends are
+/// about a minute and a half apart; at three, a message sent while a peko
+/// was moving reached it four and a half minutes later.
+const RELINK_AFTER_ATTEMPTS: u32 = 2;
 
 /// Concrete `ChannelPort` impl that wraps a local [`ChannelStore`]
 /// and (in commit 3) fans events out to the channel's remote
@@ -333,6 +335,7 @@ impl TunnelChannelPort {
             .list_remote_members(channel)
             .await
             .map_err(|e| e.to_string())?;
+        let moved = old.iter().any(|previous| previous != runtime);
         for previous in old {
             if remaining.iter().any(|m| m.runtime_id == previous) {
                 continue;
@@ -342,7 +345,47 @@ impl TunnelChannelPort {
                 .await
                 .map_err(|e| e.to_string())?;
         }
+        // A person's DM with a peko that moved: the peko's new computer
+        // takes the person's posts only once it has their invite (ADR-090
+        // D3), and opening the DM again sends none, because the route
+        // already names that computer. Without this the posts were sent
+        // there for ever and never taken.
+        if moved && self.is_person_dm(channel).await {
+            if let Some(ctx) = self.ctx.read().await.clone() {
+                if let Err(e) = self
+                    .send_queued(
+                        &ctx,
+                        runtime,
+                        OutboxItem::UserInvite {
+                            channel: channel.clone(),
+                            invitee: PrincipalId(did.to_string()),
+                        },
+                    )
+                    .await
+                {
+                    warn!(%channel, "a moved peko's new computer was not invited: {e}");
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// Whether `channel` is the DM of a person on this computer with a
+    /// peko elsewhere.
+    async fn is_person_dm(&self, channel: &ChannelId) -> bool {
+        matches!(
+            self.local.conversation_kind(channel).await,
+            Ok(peko_channel::ConversationKind::Dm)
+        ) && self
+            .local
+            .members_with_attribution(channel)
+            .await
+            .is_ok_and(|members| {
+                members.iter().any(|m| {
+                    m.runtime_id.is_none()
+                        && matches!(m.principal.parse::<ActorRef>(), Ok(ActorRef::User(_)))
+                })
+            })
     }
 
     /// Envelopes a runtime keeps leaving unanswered may be for a principal

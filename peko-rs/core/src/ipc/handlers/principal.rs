@@ -807,6 +807,7 @@ impl RequestHandler for PrincipalHandler {
                     author,
                     caller_subject,
                     caller.is_operator(),
+                    crate::ipc::send_response::items_budget(sink),
                 )
                 .await
                 {
@@ -988,10 +989,17 @@ impl RequestHandler for PrincipalHandler {
                 .await
                 {
                     Ok(result) => {
+                        let note = match result.registered_as {
+                            Some(exposure) => {
+                                Some(bring_imported_online(host, &result.name, exposure).await)
+                            }
+                            None => None,
+                        };
                         let response = ResponsePacket::PrincipalImported {
                             request_id,
                             name: result.name,
                             config_path: result.config_path.display().to_string(),
+                            note,
                         };
                         send_response(sink, response).await?;
                     }
@@ -4885,6 +4893,39 @@ async fn import_principal_package(
     Ok(result)
 }
 
+/// A peko that was on PekoHub where it came from is put there from this
+/// computer (ADR-081 D7: one online copy, the last one registered). PekoHub
+/// does not take an imported copy's word that it is hosted here, so
+/// without this a moved peko stayed offline until its owner ran
+/// `peko register`. `exposure` is how it was registered where it came
+/// from. Returns what to tell the owner.
+async fn bring_imported_online(
+    host: &dyn PrincipalHost,
+    name: &str,
+    exposure: peko_auth::Exposure,
+) -> String {
+    let flag = match exposure {
+        peko_auth::Exposure::Private => "--private",
+        _ => "--public",
+    };
+    let retry = format!("`peko register {name} {flag}`");
+    let Some(dispatcher) = host.tunnel_dispatcher().await else {
+        return format!(
+            "It was on PekoHub and is not online here: this computer is not connected to \
+             PekoHub. Once it is, run {retry}."
+        );
+    };
+    match dispatcher.register_principal(name, exposure.into()).await {
+        Ok(_) => "It is on PekoHub from this computer now; a copy left on another computer \
+                  stays offline."
+            .into(),
+        Err(e) => {
+            warn!(principal = %name, "imported peko not registered on PekoHub: {e:#}");
+            format!("It was on PekoHub and is not online here ({e}). Run {retry} to put it there.")
+        }
+    }
+}
+
 /// ADR-137 D9: a snapshot made without its peko's picture (the file is
 /// missing) gets a random preset instead of an avatar nothing can draw.
 async fn replace_missing_picture(host: &dyn PrincipalHost, name: &str) {
@@ -5199,6 +5240,7 @@ async fn read_principal_log(
     author: Option<String>,
     caller: ActorRef,
     operator: bool,
+    max_bytes: usize,
 ) -> Result<PrincipalLogResponse, PrincipalLogError> {
     let resolved = resolve_log_thread(host, name, peer, &caller, operator).await?;
     let principal = resolved.principal;
@@ -5361,8 +5403,23 @@ async fn read_principal_log(
     // Keep the newest `effective_limit` rows (returned oldest→newest).
     // The cursor for the next page is the oldest returned line number.
     let start = collected.len().saturating_sub(effective_limit);
-    let trimmed = start > 0;
-    let page = collected.split_off(start);
+    let mut trimmed = start > 0;
+    let mut page = collected.split_off(start);
+    // The page must also fit in one packet for this client: long
+    // messages make a page of fewer rows, and the cursor carries on from
+    // there. (A page over the packet size used to be sent to no one.)
+    let sizes: Vec<usize> = page
+        .iter()
+        .map(|(_, m)| serde_json::to_vec(m).map_or(0, |b| b.len()))
+        .collect();
+    let keep = crate::ipc::send_response::newest_that_fit(&sizes, max_bytes);
+    if keep < page.len() {
+        page = page.split_off(page.len() - keep);
+        trimmed = true;
+    }
+    if let [(_, only)] = page.as_mut_slice() {
+        cut_to_fit(only, max_bytes);
+    }
     let has_more = trimmed || older_available;
     let next_cursor = if has_more {
         page.first().map(|(line, _)| line.to_string())
@@ -5382,6 +5439,30 @@ async fn read_principal_log(
         parked: principal.parking.for_conversation(&channel.0),
         channel: Some(channel.clone()),
     })
+}
+
+/// A message too long for a page by itself is shown cut, and says so.
+fn cut_to_fit(message: &mut PrincipalLogMessage, max_bytes: usize) {
+    let size = |m: &PrincipalLogMessage| serde_json::to_vec(m).map_or(0, |b| b.len());
+    if size(message) <= max_bytes {
+        return;
+    }
+    let whole = std::mem::take(&mut message.text);
+    let mut end = whole.len().min(max_bytes);
+    loop {
+        while !whole.is_char_boundary(end) {
+            end -= 1;
+        }
+        message.text = format!(
+            "{}\n… (cut here: the message is {} bytes, too long to show whole)",
+            &whole[..end],
+            whole.len()
+        );
+        if end == 0 || size(message) <= max_bytes {
+            return;
+        }
+        end /= 2;
+    }
 }
 
 // ─── peko log --watch stream ────────────────────────────────────────
@@ -6616,8 +6697,65 @@ mod tests {
                 None,
                 fx.owner.clone(),
                 false,
+                usize::MAX,
             )
             .await
+        }
+
+        /// A page fits one packet: long messages make it shorter, the
+        /// cursor carries on, and nothing is lost. (A page over the packet
+        /// size was sent to no one, and `peko log` waited for ever.)
+        #[tokio::test(flavor = "multi_thread")]
+        #[serial_test::serial]
+        async fn a_page_of_long_messages_fits_the_packet_and_pages_on() {
+            let fx = fixture(true).await;
+            let port: Arc<dyn ChannelPort> = fx.store.clone();
+            for i in 0..4 {
+                port.post_attributed(
+                    &fx.channel,
+                    &ActorRef::from(&fx.principal.id),
+                    &fx.peer.to_string(),
+                    PostMsg::root(format!("long {i} {}", "x".repeat(21_000))),
+                )
+                .await
+                .expect("post");
+            }
+            let budget = peko_protocol::ipc::MAX_PACKET_SIZE - 4 * 1024;
+            let page = |cursor: Option<String>| {
+                let fx = &fx;
+                async move {
+                    read_principal_log(
+                        &fx.host,
+                        "loggable",
+                        Some(fx.peer.clone()),
+                        None,
+                        None,
+                        cursor,
+                        None,
+                        None,
+                        fx.owner.clone(),
+                        false,
+                        budget,
+                    )
+                    .await
+                    .expect("read")
+                }
+            };
+            let newest = page(None).await;
+            assert_eq!(newest.messages.len(), 2, "two 21 KB messages fit");
+            assert!(newest.has_more);
+            assert!(serde_json::to_vec(&newest.messages).unwrap().len() <= budget);
+            assert!(newest.messages[1].text.starts_with("long 3 "));
+            let older = page(newest.next_cursor.clone()).await;
+            assert_eq!(older.messages.len(), 2);
+            assert!(older.messages[0].text.starts_with("long 0 "));
+            assert!(!older.has_more);
+
+            // One message too long for a page by itself is shown cut.
+            let mut alone = older.messages[0].clone();
+            cut_to_fit(&mut alone, 4_000);
+            assert!(serde_json::to_vec(&alone).unwrap().len() <= 4_000);
+            assert!(alone.text.contains("cut here"), "{}", &alone.text[..80]);
         }
 
         /// ADR-089 D5: a failed run is reported beside the conversation —
@@ -6822,6 +6960,7 @@ mod tests {
                 None,
                 fx.owner.clone(),
                 false,
+                usize::MAX,
             )
             .await
             .expect("query read");
@@ -6841,6 +6980,7 @@ mod tests {
                 Some(format!("user:local:{}", fx.peer.subject_id())),
                 fx.owner.clone(),
                 false,
+                usize::MAX,
             )
             .await
             .expect("author read");
@@ -6860,6 +7000,7 @@ mod tests {
                 None,
                 fx.owner.clone(),
                 false,
+                usize::MAX,
             )
             .await
             .expect("empty read");
@@ -6885,6 +7026,7 @@ mod tests {
                 None,
                 fx.owner.clone(),
                 false,
+                usize::MAX,
             )
             .await
             .expect("read");
