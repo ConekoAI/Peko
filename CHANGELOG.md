@@ -4,6 +4,26 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-03
+
+### Added
+
+- **A peko can settle something with another peko for its owner.** A turn
+  that answers another peko acts for that peko and cannot read what its own
+  owner said, so two pekos asked to agree a call time kept passing each step
+  back to their owners and never told them a result. An owner's turn now
+  sends its first message to another peko with a `brief` (`ChannelSend`):
+  what to settle, what is already approved, what must not be said; and a
+  `report`, the owner's own words on how to be told the result. They are
+  kept in that conversation's folder (`brief.md`), shown to every turn
+  there, and written only by the owner's turns, so the other side cannot
+  talk the limits wider. Those turns agree what the brief approves and send
+  the owner one note with the result. The first message is refused without
+  a brief (`brief: "none"` when nothing is to be settled). In a test where
+  two owners each asked their peko to find a one-hour call, both were told
+  the right hour within three minutes, in three posts; before, neither was
+  told in thirty.
+
 ### Changed
 
 - **Every turn sends a smaller prompt, round three.** The prompt had grown
@@ -29,6 +49,54 @@ All notable changes to Peko.
     the first `set`. `Agent` and `ChannelSend` are a little shorter.
   - The manual's map (its intro and page list) may now be 5 KB, up from 2,
     to hold the new pages. It is read only when a peko opens the manual.
+- **The Peko icon has a gap between its leaves, and rounder tips.** The
+  back leaf is cut away round the front one in every form (the mark, the
+  app icon, the tray icons, the favicon, the installer), where before only
+  the tray and favicon tile kept the leaves apart. Tips are rounder, and
+  sizes of 32px and under (the title bar, small app icons, the tray) use a
+  small drawing with fatter tips and a wider gap, so the shape no longer
+  breaks into stray pixels on a 1x screen. Colours are unchanged.
+  `desktop/DESIGN.md` is the new design guide for the app, PekoHub and the
+  phone.
+- **A peko's profile and the model picker, tidied.** The Owner row names
+  you (your PekoHub name, or the one set on this computer) instead of
+  "You"; Edit opens on the peko's current avatar, description, status,
+  PekoHub and model every time, not an empty form after the profile was
+  closed once. Usage, sharing, links, export and removal sit behind one
+  owner's button, and the Code row is a copy button. A peko's avatar and
+  description are its profile picture and bio on screen (`avatar` and
+  `description` stay as they are in `peko.toml`). The message box's
+  model picker lists only configured models, in a menu that opens upward:
+  it starts on the peko's preferred model, or the first one there is when
+  that is unset or gone. A host lists its peko's own model first, so your
+  other computer starts on it too.
+- **You have a profile too.** The account button shows your face, and its
+  menu opens on your card (picture, name, handle, bio) with Edit profile.
+  Signed out, the profile is this computer's: it starts with a garden
+  preset picked at random, and you can pick another or use a picture of
+  your own (`person_profile_set`, `person_avatar_set`; `tunnel_status`
+  reports `person_avatar`, `person_avatar_chosen` and `person_bio`).
+  Signed in, it is your PekoHub profile and edits go there, a garden
+  preset included; on signing in, a picture you chose and a bio you
+  wrote here go to PekoHub when it has none. People have faces too: your
+  messages show yours, and the people in groups, DMs and member lists show
+  their PekoHub picture or preset (initials while signed out). A face
+  opens that person's card, with their bio; yours opens your card with
+  Edit profile.
+- **A peko knows its bio is its description.** Its prompt shows the field
+  as `bio (`[identity] description` in peko.toml)`, and its manual says
+  the two are one field, so "update your bio" edits it. A bio may have
+  several lines and is at most 300 characters, the same as a person's on
+  PekoHub: `principal_create` and `principal_update` refuse a longer one,
+  the app's box stops there, and an empty one now clears it.
+- **A friendlier Windows installer, and updates without it.** The setup
+  wizard shows the Peko sprout and icon instead of NSIS's stock art, today's
+  Windows fonts (Segoe UI, Microsoft YaHei UI and the Japanese, Korean and
+  Traditional Chinese UI fonts, in place of SimSun), "© 2026 ConekoAI"
+  instead of "Nullsoft Install System", and the Windows display language
+  among the app's 11. An update from inside the app installs without
+  showing the installer: the app closes and opens again on the new version.
+  This takes effect from the update after the one that carries it.
 
 ### Fixed
 
@@ -54,7 +122,6 @@ All notable changes to Peko.
   icon-only button has a label and a tooltip, and entrances are instant under
   "reduce motion". PekoHub's site was brought onto the same tokens in its
   own repository.
-
 - **A peko settling something for its owner tells them when it cannot be
   settled, and does not report a result early.** With a brief in place, a
   turn answering another peko once told the other side it would pass a "no"
@@ -63,27 +130,6 @@ All notable changes to Peko.
   matter is settled (one side proposes, the other's yes ends it), that
   "nothing fits" and "the brief does not cover this" each go to the owner as
   a note before it replies, and that a result is sent once.
-
-### Added
-
-- **A peko can settle something with another peko for its owner.** A turn
-  that answers another peko acts for that peko and cannot read what its own
-  owner said, so two pekos asked to agree a call time kept passing each step
-  back to their owners and never told them a result. An owner's turn now
-  sends its first message to another peko with a `brief` (`ChannelSend`):
-  what to settle, what is already approved, what must not be said; and a
-  `report`, the owner's own words on how to be told the result. They are
-  kept in that conversation's folder (`brief.md`), shown to every turn
-  there, and written only by the owner's turns, so the other side cannot
-  talk the limits wider. Those turns agree what the brief approves and send
-  the owner one note with the result. The first message is refused without
-  a brief (`brief: "none"` when nothing is to be settled). In a test where
-  two owners each asked their peko to find a one-hour call, both were told
-  the right hour within three minutes, in three posts; before, neither was
-  told in thirty.
-
-### Fixed
-
 - **A visitor's request reaches the owner.** A turn acting for a visitor
   was allowed to send its owner a note with `ChannelSend`, but was never
   told the owner's address, and its `<acting-for>` block said "never offer
@@ -133,7 +179,6 @@ All notable changes to Peko.
   the move, and the sender asks where the peko is after two unanswered
   sends instead of three (about a minute and a half, down from four and a
   half).
-
 - **A peko is told when its owner's name changes.** When you sign in to
   PekoHub and take its name, or choose another, your pekos' notes and
   memories still call you by the old one. For 30 days after the change,
@@ -156,61 +201,6 @@ All notable changes to Peko.
   brief again. It stops a run still writing in a worktree before starting
   another there, and gives a fresh attempt its own worktree. When the agent
   isn't installed, the peko offers to make the change itself.
-
-### Changed
-
-- **The Peko icon has a gap between its leaves, and rounder tips.** The
-  back leaf is cut away round the front one in every form (the mark, the
-  app icon, the tray icons, the favicon, the installer), where before only
-  the tray and favicon tile kept the leaves apart. Tips are rounder, and
-  sizes of 32px and under (the title bar, small app icons, the tray) use a
-  small drawing with fatter tips and a wider gap, so the shape no longer
-  breaks into stray pixels on a 1x screen. Colours are unchanged.
-  `desktop/DESIGN.md` is the new design guide for the app, PekoHub and the
-  phone.
-
-- **A peko's profile and the model picker, tidied.** The Owner row names
-  you (your PekoHub name, or the one set on this computer) instead of
-  "You"; Edit opens on the peko's current avatar, description, status,
-  PekoHub and model every time, not an empty form after the profile was
-  closed once. Usage, sharing, links, export and removal sit behind one
-  owner's button, and the Code row is a copy button. A peko's avatar and
-  description are its profile picture and bio on screen (`avatar` and
-  `description` stay as they are in `peko.toml`). The message box's
-  model picker lists only configured models, in a menu that opens upward:
-  it starts on the peko's preferred model, or the first one there is when
-  that is unset or gone. A host lists its peko's own model first, so your
-  other computer starts on it too.
-
-- **You have a profile too.** The account button shows your face, and its
-  menu opens on your card (picture, name, handle, bio) with Edit profile.
-  Signed out, the profile is this computer's: it starts with a garden
-  preset picked at random, and you can pick another or use a picture of
-  your own (`person_profile_set`, `person_avatar_set`; `tunnel_status`
-  reports `person_avatar`, `person_avatar_chosen` and `person_bio`).
-  Signed in, it is your PekoHub profile and edits go there, a garden
-  preset included; on signing in, a picture you chose and a bio you
-  wrote here go to PekoHub when it has none. People have faces too: your
-  messages show yours, and the people in groups, DMs and member lists show
-  their PekoHub picture or preset (initials while signed out). A face
-  opens that person's card, with their bio; yours opens your card with
-  Edit profile.
-
-- **A peko knows its bio is its description.** Its prompt shows the field
-  as `bio (`[identity] description` in peko.toml)`, and its manual says
-  the two are one field, so "update your bio" edits it. A bio may have
-  several lines and is at most 300 characters, the same as a person's on
-  PekoHub: `principal_create` and `principal_update` refuse a longer one,
-  the app's box stops there, and an empty one now clears it.
-
-- **A friendlier Windows installer, and updates without it.** The setup
-  wizard shows the Peko sprout and icon instead of NSIS's stock art, today's
-  Windows fonts (Segoe UI, Microsoft YaHei UI and the Japanese, Korean and
-  Traditional Chinese UI fonts, in place of SimSun), "© 2026 ConekoAI"
-  instead of "Nullsoft Install System", and the Windows display language
-  among the app's 11. An update from inside the app installs without
-  showing the installer: the app closes and opens again on the new version.
-  This takes effect from the update after the one that carries it.
 
 ## [0.9.3] - 2026-12-02
 
