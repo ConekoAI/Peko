@@ -42,6 +42,8 @@ struct RunState {
 #[derive(Debug)]
 pub struct AgentRunLimiter {
     state: Mutex<RunState>,
+    /// Woken when a run ends or the limit is raised ([`Self::room`]).
+    freed: tokio::sync::Notify,
 }
 
 impl Default for AgentRunLimiter {
@@ -51,6 +53,7 @@ impl Default for AgentRunLimiter {
                 active: 0,
                 max: DEFAULT_MAX_RUNNING_AGENTS,
             }),
+            freed: tokio::sync::Notify::new(),
         }
     }
 }
@@ -63,6 +66,31 @@ impl AgentRunLimiter {
             .lock()
             .expect("agent run limiter lock poisoned")
             .max = max;
+        self.freed.notify_waiters();
+    }
+
+    /// Resolves once a run could be admitted. It reserves nothing: the
+    /// caller still takes its slot with [`Self::try_acquire`] and comes
+    /// back here if another waiter took it first.
+    ///
+    /// Only for a turn that holds no slot itself (a message arriving in a
+    /// conversation). A run that waits here while holding a slot, as a
+    /// parent spawning a child would, can wait for ever.
+    pub async fn room(&self) {
+        loop {
+            let freed = self.freed.notified();
+            tokio::pin!(freed);
+            // Registered before the check, so a release between the check
+            // and the wait is not missed.
+            freed.as_mut().enable();
+            {
+                let state = self.state.lock().expect("agent run limiter lock poisoned");
+                if state.active < state.max.get() {
+                    return;
+                }
+            }
+            freed.await;
+        }
     }
 
     pub fn active(&self) -> usize {
@@ -105,6 +133,7 @@ impl Drop for AgentRunPermit {
             .lock()
             .expect("agent run limiter lock poisoned")
             .active -= 1;
+        self.0.freed.notify_waiters();
     }
 }
 
@@ -237,6 +266,38 @@ mod tests {
         assert!(pool.try_acquire().is_err());
         drop(first);
         assert!(pool.try_acquire().is_ok());
+    }
+
+    #[tokio::test]
+    async fn room_waits_for_a_release_or_a_higher_limit() {
+        let pool = Arc::new(AgentRunLimiter::default());
+        pool.set_limit(NonZeroUsize::new(1).unwrap());
+        pool.room().await;
+        let held = pool.try_acquire().unwrap();
+        let waiter = {
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                pool.room().await;
+                pool.try_acquire().map(|_| ())
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert!(!waiter.is_finished());
+        drop(held);
+        assert!(waiter.await.unwrap().is_ok());
+
+        let _held = pool.try_acquire().unwrap();
+        let waiter = {
+            let pool = pool.clone();
+            tokio::spawn(async move { pool.room().await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert!(!waiter.is_finished());
+        pool.set_limit(NonZeroUsize::new(2).unwrap());
+        tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     async fn wait_until_released(pool: &AgentRunLimiter) {

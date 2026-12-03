@@ -470,6 +470,42 @@ async fn plans_are_the_owners_alone() {
     );
 }
 
+/// ADR-133 D9: a visitor run's note to the peko's own owner is not put to
+/// the reviewer (which refused whatever the policy did not spell out);
+/// a send to anyone else still is.
+#[tokio::test]
+async fn a_visitors_note_to_the_owner_skips_the_reviewer() {
+    let h = ToolHarness::new().await;
+    let gate = FakeGate::new(Verdict::Deny("not in the policy".into()));
+    h.tooling.dispatcher().set_policy_gate(gate.clone());
+    h.write("ACCESS.toml", "[visitors]\ntools = [\"ChannelSend\"]\n");
+    let visitor = Caller::acting_for(guest(Trust::Untrusted));
+    let owner = peko_subject::ActorRef::User("local:owner".into());
+    crate::security::owners::register(&visitor.principal, &owner);
+    let to_owner = crate::security::owners::owner_of(&visitor.principal).unwrap();
+
+    let out = h
+        .call_as(
+            &visitor,
+            "ChannelSend",
+            json!({"to": to_owner, "text": "X asks for a discount"}),
+        )
+        .await;
+    assert_eq!(*gate.reviewed.lock().unwrap(), 0, "{}", out.display);
+    assert!(!out.display.contains("owner's policy"), "{}", out.display);
+
+    let out = h
+        .call_as(
+            &visitor,
+            "ChannelSend",
+            json!({"to": "user:hub:someone-else", "text": "hello"}),
+        )
+        .await;
+    assert_eq!(*gate.reviewed.lock().unwrap(), 1, "{}", out.display);
+    assert!(out.display.contains("owner's policy"), "{}", out.display);
+    crate::security::owners::forget(&visitor.principal);
+}
+
 /// ADR-082 D6: an untrusted run never changes a roster; a trusted run's
 /// `create` / `invite` goes to the owner, never to the reviewer; and the
 /// conversation-scoped actions skip review.

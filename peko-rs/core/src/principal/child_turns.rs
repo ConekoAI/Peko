@@ -1189,18 +1189,54 @@ impl PeerChildTurns {
             media,
             ..ExecutionConfig::default()
         };
-        let mut outcome = self
-            .turn_executor(binding_role.as_deref())
-            .await?
-            .resume_streaming(
-                message,
-                session_id,
-                &self.parent_session_key,
-                config,
-                on_event,
-                cancel,
-            )
-            .await?;
+        let executor = self.turn_executor(binding_role.as_deref()).await?;
+        // A message that arrives while every run slot is taken waits for
+        // one: a person who wrote to a busy peko is answered late, not
+        // refused. This turn holds no slot while it waits (its session's
+        // own permit keeps a second turn off the session), so it cannot
+        // hold up the runs it waits for. `Agent` spawns stay fail-fast.
+        let slots = executor
+            .tooling()
+            .agent_runs()
+            .for_principal(&self.principal_id);
+        let mut waited = false;
+        let mut outcome = loop {
+            match &cancel {
+                Some(stop) => tokio::select! {
+                    () = slots.room() => {}
+                    () = stop.cancelled() => anyhow::bail!("stopped while waiting for a free run"),
+                },
+                None => slots.room().await,
+            }
+            match executor
+                .resume_streaming(
+                    message,
+                    session_id,
+                    &self.parent_session_key,
+                    config.clone(),
+                    Arc::clone(&on_event),
+                    cancel.clone(),
+                )
+                .await
+            {
+                Err(e)
+                    if matches!(
+                        e.downcast_ref::<crate::agents::SpawnError>(),
+                        Some(crate::agents::SpawnError::ConcurrentLimitExceeded { .. })
+                    ) =>
+                {
+                    if !waited {
+                        waited = true;
+                        tracing::info!(
+                            principal = %self.principal_id,
+                            session = %session_id,
+                            "every run slot is taken; this turn waits for one: {e}"
+                        );
+                    }
+                }
+                other => break other?,
+            }
+        };
         if let (true, Some(gate)) = (review_reply, gate) {
             if let crate::security::judge::Verdict::Deny(reason) = gate
                 .review_reply(&reviewed_stamp, &self.principal_id.0, &outcome.final_text)

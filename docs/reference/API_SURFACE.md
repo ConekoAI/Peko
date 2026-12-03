@@ -854,6 +854,10 @@ an owned `AgentRunPermit` or `SpawnError::ConcurrentLimitExceeded`.
 `set_limit(NonZeroUsize)` changes new admission without interrupting live runs;
 `active()` includes startup, waiting parents and detached agent execution.
 Permit drop releases admission when the execution future exits.
+`room()` resolves once a run could be admitted and reserves nothing: a
+conversation turn (`PeerChildTurns`), which holds no slot itself, waits there
+at the limit and then takes its slot with `try_acquire()`. A run that holds a
+slot must not wait there.
 
 `SubagentExecutor::{new, with_registry}` no longer take a concurrency argument;
 they use the injected runtime's principal pool. Both execution-config DTOs and

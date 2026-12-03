@@ -1794,9 +1794,15 @@ async fn import_principal(
 
     match response {
         ResponsePacket::PrincipalImported {
-            name, config_path, ..
+            name,
+            config_path,
+            note,
+            ..
         } => {
             println!("Imported peko '{name}' at {config_path}");
+            if let Some(note) = note {
+                println!("  {note}");
+            }
             if rotate_keys {
                 println!("  New actor with new keys; `peko show {name}` lists its ID and DID.");
             }

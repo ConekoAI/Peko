@@ -51,7 +51,8 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ActingForPromptHan
                 }
             } else {
                 access::reach_by_keys(workspace, &stamp, &*keys).map(|reach| {
-                    let mut lines = visitor_lines(workspace, &reach);
+                    let owner = crate::security::owners::owner_of(&input.principal_id);
+                    let mut lines = visitor_lines(workspace, &reach, owner.as_deref());
                     lines.push_str(&visitor_column_lines(workspace, &reach));
                     lines
                 })
@@ -370,17 +371,38 @@ fn access_error_line(error: &str) -> String {
 
 /// What a visitor's run is told about its files, and the notes this
 /// conversation keeps (ADR-113 D4, D5).
-fn visitor_lines(workspace: &std::path::Path, reach: &access::Reach) -> String {
+fn visitor_lines(
+    workspace: &std::path::Path,
+    reach: &access::Reach,
+    owner: Option<&str>,
+) -> String {
     let mut out = format!("Files: {}\n", reach.reachable());
+    // ADR-133 D9: a visitor's run may send its owner a note. It can only
+    // do so if it is told where, and that a note is not an approval.
+    let note_to = owner.filter(|_| reach.rule.tools.iter().any(|t| t == "ChannelSend"));
     out.push_str(if reach.rule.ask_owner {
         "The owner takes requests from this conversation. When the person asks for something \
          that needs a file or tool not listed here, make the call anyway: it is not run, it is \
          sent to the owner to approve. Then say in one line that it waits for the owner. Do \
          not refuse on the owner's behalf.\n"
+    } else if note_to.is_some() {
+        "The owner approves no tool or file from this conversation: when one is not available \
+         here, say you cannot do it.\n"
     } else {
         "The owner takes no requests from this conversation. When something is not available \
          here, say you cannot do it; never offer to ask the owner.\n"
     });
+    if let Some(owner) = note_to {
+        out.push_str(&format!(
+            "Your owner is `{owner}`. When this person asks for something only your owner \
+             decides, or reports something your owner should know, send your owner a note \
+             with `ChannelSend` (`to`: `{owner}`): who asks, and what, in full, since they \
+             have not read this conversation. The note names this conversation, so their \
+             answer can be sent back here. Send one note per matter, then tell the person it \
+             was passed on, not that it was agreed. If the call is refused, say you could not \
+             pass it on.\n"
+        ));
+    }
     let Some(own) = &reach.own_dir else {
         return out;
     };
@@ -707,6 +729,38 @@ mod tests {
             assert!(!text.contains("Files:"), "{trust:?}: {text}");
             assert!(!text.contains("Alice prefers"), "{trust:?}: {text}");
         }
+    }
+
+    /// ADR-133 D9: a visitor's run may send its owner a note, so it is
+    /// told where, and only when it has the tool to do it.
+    #[test]
+    fn a_visitor_turn_that_can_send_is_told_its_owners_address() {
+        let ws = tempfile::tempdir().unwrap();
+        let mut reach = access::Reach {
+            rule: access::Access::seeded().visitors,
+            own_dir: None,
+            own_bases: Vec::new(),
+            error: None,
+        };
+        assert!(reach.rule.tools.iter().any(|t| t == "ChannelSend"));
+        let told = visitor_lines(ws.path(), &reach, Some("user:local"));
+        assert!(told.contains("Your owner is `user:local`"), "{told}");
+        assert!(told.contains("`ChannelSend`"), "{told}");
+        assert!(!told.contains("never offer to ask the owner"), "{told}");
+
+        // No owner known, or no way to send: nothing is offered.
+        let unknown = visitor_lines(ws.path(), &reach, None);
+        assert!(
+            unknown.contains("never offer to ask the owner"),
+            "{unknown}"
+        );
+        reach.rule.tools.clear();
+        let no_tool = visitor_lines(ws.path(), &reach, Some("user:local"));
+        assert!(!no_tool.contains("Your owner is"), "{no_tool}");
+        assert!(
+            no_tool.contains("never offer to ask the owner"),
+            "{no_tool}"
+        );
     }
 
     #[tokio::test]

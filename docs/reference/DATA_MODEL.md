@@ -743,7 +743,10 @@ max_running_agents = 20
 ```
 
 The positive integer defaults to 20 when omitted, including when the entire
-`governance` table is absent. Zero is rejected. Legacy `max_delegation_depth`
+`governance` table is absent. Zero is rejected. The file is read again at the
+start of each turn. At the limit an `Agent` spawn fails at once
+(`ConcurrentLimitExceeded`); a message arriving in a conversation waits for a
+free slot and is answered when one opens. Legacy `max_delegation_depth`
 is ignored on load and never written back. There is no depth restriction.
 The in-memory admission pool is keyed by stable `PrincipalId` in the shared
 runtime and is not persisted: live execution futures do not survive restart.
@@ -3729,7 +3732,17 @@ sessions/                      # JSONL pages + routing/ownership indexes
 cron/                          # authored schedule and run history
 plans/                         # plan DAGs
 tools/ skills/ mcp/ hooks/ kb/  # workspace files
+workspace/                     # the rest of the workspace
 ```
+
+`workspace/` holds every other top-level file and folder of the peko's
+workspace: `public/`, each conversation's own folder and notes
+(`contacts/<conversation>/`), received files, `seed/`, and anything the owner
+added. An import restores `workspace/<path>` to `<path>` under the workspace
+root, and refuses a path whose first part is a name a snapshot carries another
+way (the folders above, `roles`, `peko.toml`, `POLICY.md`, `ACCESS.toml`) or
+starts with a dot. Dot-files at the top of a workspace are not packed. A
+runtime older than this folder ignores it.
 
 The flat TOML manifest is packaging metadata, never behavior configuration:
 
@@ -3754,7 +3767,7 @@ excluded. Missing files, checksum mismatches, undeclared payload files, unsafe
 paths, duplicate archive entries, and non-file entries fail before restore.
 Directories in a tar are skipped. `--force` permits overwrites, never corruption.
 The optional `executable_files` list contains only declared files under
-`tools/`, `skills/`, `mcp/`, `hooks/`, or `kb/`. It is bound by the preview’s
+`tools/`, `skills/`, `mcp/`, `hooks/`, `kb/`, or `workspace/`. It is bound by the preview’s
 manifest checksum and included in the executable inventory. On Unix these
 files restore as `0755`; other workspace files restore as `0644`. Original
 ownership and special mode bits are discarded. Missing metadata means no

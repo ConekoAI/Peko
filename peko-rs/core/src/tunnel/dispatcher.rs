@@ -312,10 +312,159 @@ pub struct TunnelDispatcher {
     /// into its task) so the cap is global, not per-task. See
     /// [`MAX_CONCURRENT_DISPATCHES`].
     inbound_semaphore: Arc<Semaphore>,
+    /// Invites being applied, by conversation ([`InvitesInFlight`]).
+    invites: InvitesInFlight,
     registration_lock: Arc<tokio::sync::Mutex<()>>,
     /// ADR-110: the tunnel's sealer, for the vouches this computer
     /// publishes for the owner's other computers (D4).
     sealer: Arc<std::sync::OnceLock<Arc<super::seal::Sealer>>>,
+}
+
+/// Invites being applied, by conversation.
+///
+/// Each inbound frame is handled in a task of its own, so a conversation's
+/// first post could be handled before the invite that creates the
+/// conversation here, although it arrived after it. The post then found no
+/// conversation, was sent again, and found a conversation whose session
+/// was not there yet: it was kept, and the turn it should have started was
+/// lost. A person's first message to a peko on another computer got no
+/// answer.
+///
+/// Only invites are waited for. They apply quickly and ask the tunnel for
+/// nothing; a post can wait on the tunnel (its files), so posts are not
+/// made to wait for each other.
+#[derive(Clone, Default)]
+struct InvitesInFlight {
+    by_channel: Arc<std::sync::Mutex<std::collections::HashMap<String, InviteMark>>>,
+    next: Arc<std::sync::atomic::AtomicU64>,
+}
+
+struct InviteMark {
+    id: u64,
+    done: tokio::sync::watch::Receiver<()>,
+}
+
+/// One frame's place: the invite it must wait for, or the mark it holds
+/// while it is the invite.
+enum FrameOrder {
+    Free,
+    After(tokio::sync::watch::Receiver<()>),
+    Invite(InviteApplying),
+}
+
+/// Held while an invite is applied; dropping it lets the posts behind it
+/// go.
+struct InviteApplying {
+    invites: InvitesInFlight,
+    channel: String,
+    id: u64,
+    _done: tokio::sync::watch::Sender<()>,
+    after: Option<tokio::sync::watch::Receiver<()>>,
+}
+
+impl Drop for InviteApplying {
+    fn drop(&mut self) {
+        let mut map = self.invites.by_channel.lock().expect("invites in flight");
+        if map.get(&self.channel).is_some_and(|m| m.id == self.id) {
+            map.remove(&self.channel);
+        }
+    }
+}
+
+/// The longest a post waits for an invite ahead of it. Past it the post is
+/// handled as it always was.
+const INVITE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl InvitesInFlight {
+    /// Call in arrival order, before the frame's task is spawned.
+    fn order(&self, msg: &TunnelMessage) -> FrameOrder {
+        match msg {
+            TunnelMessage::TunnelChannelInvite { channel_id, .. } => self.invite(channel_id),
+            TunnelMessage::TunnelChannelEvent { channel_id, .. } => self.post(channel_id),
+            _ => FrameOrder::Free,
+        }
+    }
+
+    fn invite(&self, channel: &str) -> FrameOrder {
+        let mut map = self.by_channel.lock().expect("invites in flight");
+        let (tx, rx) = tokio::sync::watch::channel(());
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let after = map
+            .insert(channel.to_string(), InviteMark { id, done: rx })
+            .map(|m| m.done);
+        FrameOrder::Invite(InviteApplying {
+            invites: self.clone(),
+            channel: channel.to_string(),
+            id,
+            _done: tx,
+            after,
+        })
+    }
+
+    fn post(&self, channel: &str) -> FrameOrder {
+        let map = self.by_channel.lock().expect("invites in flight");
+        match map.get(channel) {
+            Some(mark) => FrameOrder::After(mark.done.clone()),
+            None => FrameOrder::Free,
+        }
+    }
+}
+
+#[cfg(test)]
+mod invite_order_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_post_waits_for_the_invite_ahead_of_it_and_no_other() {
+        let invites = InvitesInFlight::default();
+        // Nothing in flight: a post goes at once.
+        assert!(matches!(invites.post("dm_a"), FrameOrder::Free));
+
+        let invite = invites.invite("dm_a");
+        let post = invites.post("dm_a");
+        assert!(matches!(invites.post("dm_b"), FrameOrder::Free));
+
+        let applying = invite.wait().await.expect("the invite holds its mark");
+        let waiting = tokio::spawn(post.wait());
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the post waits while the invite applies"
+        );
+        drop(applying);
+        tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+            .await
+            .expect("the post goes once the invite is applied")
+            .unwrap();
+        // Applied: nothing is left to wait for.
+        assert!(matches!(invites.post("dm_a"), FrameOrder::Free));
+    }
+}
+
+impl FrameOrder {
+    /// Resolves when the frame may be handled. What it returns is held
+    /// until the frame is.
+    async fn wait(self) -> Option<InviteApplying> {
+        async fn gone(mut done: tokio::sync::watch::Receiver<()>) {
+            // The sender is dropped when the invite has been applied.
+            let _ =
+                tokio::time::timeout(INVITE_WAIT, async { while done.changed().await.is_ok() {} })
+                    .await;
+        }
+        match self {
+            Self::Free => None,
+            Self::After(done) => {
+                gone(done).await;
+                None
+            }
+            Self::Invite(mut applying) => {
+                if let Some(earlier) = applying.after.take() {
+                    gone(earlier).await;
+                }
+                Some(applying)
+            }
+        }
+    }
 }
 
 /// A verified inbound channel event, ready to apply.
@@ -466,6 +615,7 @@ impl TunnelDispatcher {
             // cloning it here is a no-op refcount bump.
             tunnel_handle_slot,
             inbound_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_DISPATCHES)),
+            invites: InvitesInFlight::default(),
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
             sealer: Arc::new(std::sync::OnceLock::new()),
         }
@@ -506,10 +656,14 @@ impl TunnelDispatcher {
                 return;
             }
         };
+        // Taken here, in the order the frames arrived: a post waits for
+        // the invite that came before it on the same conversation.
+        let order = self.invites.order(&msg);
         tokio::spawn(async move {
             // Hold the permit for the lifetime of the dispatch so the
             // slot is released only when this message is fully handled.
             let _permit = permit;
+            let _applying = order.wait().await;
             if let Err(e) = dispatcher.dispatch(msg, handle).await {
                 error!("Tunnel dispatch error: {}", e);
             }

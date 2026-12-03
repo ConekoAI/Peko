@@ -62,6 +62,27 @@ fn dir_lock(dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
         .clone()
 }
 
+/// A file as an index instance last saw it: when it was written and how
+/// long it is. `None` while the file does not exist.
+type FileStamp = (SystemTime, u64, u64);
+
+/// Several index instances serve one directory, each with its own cache
+/// (above). One that listed sessions a moment ago did not see a session
+/// another instance has just created: a person's first message from
+/// another computer reached a turn driver that could not find the session
+/// made for it 60 ms earlier, and got no answer. So a cache is good only
+/// while its file is unchanged; the check is one `stat`.
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    // The index is written by replacing the file, so its inode changes
+    // too: that tells two writes within one clock tick apart.
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some((meta.modified().ok()?, meta.len(), inode))
+}
+
 /// Default cache TTL (30 seconds)
 pub const DEFAULT_CACHE_TTL_MS: u64 = 30_000;
 
@@ -416,6 +437,10 @@ pub struct SessionIndex {
     cache_ttl: Duration,
     sessions_loaded_at: Option<SystemTime>,
     peers_loaded_at: Option<SystemTime>,
+    // Each file as it was when the cache was filled ([`file_stamp`]): a
+    // cache is used only while its file is still that one.
+    sessions_stamp: Option<FileStamp>,
+    peers_stamp: Option<FileStamp>,
     // Pending changes made by *this* instance since the last save. The save
     // path re-reads the on-disk index under the shared lock and applies only
     // these deltas, so a concurrent writer's entries are never clobbered.
@@ -443,6 +468,8 @@ impl SessionIndex {
             cache_ttl: Duration::from_millis(DEFAULT_CACHE_TTL_MS),
             sessions_loaded_at: None,
             peers_loaded_at: None,
+            sessions_stamp: None,
+            peers_stamp: None,
             dirty_session_ids: HashSet::new(),
             removed_session_ids: HashSet::new(),
             dirty_peer_keys: HashSet::new(),
@@ -465,7 +492,12 @@ impl SessionIndex {
     async fn load_sessions(&mut self) -> Result<&HashMap<String, SessionEntry>> {
         // Check cache validity
         if let Some(loaded_at) = self.sessions_loaded_at {
-            if loaded_at.elapsed().unwrap_or(Duration::MAX) < self.cache_ttl {
+            let pending = self.sessions_modified
+                || !self.dirty_session_ids.is_empty()
+                || !self.removed_session_ids.is_empty();
+            if loaded_at.elapsed().unwrap_or(Duration::MAX) < self.cache_ttl
+                && (pending || file_stamp(&self.sessions_path) == self.sessions_stamp)
+            {
                 if let Some(ref cache) = self.sessions_cache {
                     return Ok(cache);
                 }
@@ -473,6 +505,7 @@ impl SessionIndex {
         }
 
         // Load from disk (directory may not exist yet - that's OK)
+        let stamp = file_stamp(&self.sessions_path);
         let mut entries = if self.sessions_path.exists() {
             let content = fs::read_to_string(&self.sessions_path)
                 .await
@@ -508,6 +541,7 @@ impl SessionIndex {
         let backfilled = backfill_peer_attribution(&mut entries);
         self.sessions_cache = Some(entries);
         self.sessions_loaded_at = Some(SystemTime::now());
+        self.sessions_stamp = stamp;
         self.sessions_modified = backfilled;
 
         Ok(self.sessions_cache.as_ref().unwrap())
@@ -520,7 +554,12 @@ impl SessionIndex {
     async fn load_peers(&mut self) -> Result<&PeerIndex> {
         // Check cache validity
         if let Some(loaded_at) = self.peers_loaded_at {
-            if loaded_at.elapsed().unwrap_or(Duration::MAX) < self.cache_ttl {
+            let pending = self.peers_modified
+                || !self.dirty_peer_keys.is_empty()
+                || !self.removed_peer_keys.is_empty();
+            if loaded_at.elapsed().unwrap_or(Duration::MAX) < self.cache_ttl
+                && (pending || file_stamp(&self.peers_path) == self.peers_stamp)
+            {
                 if let Some(ref cache) = self.peers_cache {
                     return Ok(cache);
                 }
@@ -528,6 +567,7 @@ impl SessionIndex {
         }
 
         // Load from disk (directory may not exist yet - that's OK)
+        let stamp = file_stamp(&self.peers_path);
         let index = if self.peers_path.exists() {
             let content = fs::read_to_string(&self.peers_path)
                 .await
@@ -548,6 +588,7 @@ impl SessionIndex {
 
         self.peers_cache = Some(index);
         self.peers_loaded_at = Some(SystemTime::now());
+        self.peers_stamp = stamp;
         self.peers_modified = false;
 
         Ok(self.peers_cache.as_ref().unwrap())
@@ -899,6 +940,7 @@ impl SessionIndex {
         // cache so subsequent reads within the TTL stay consistent.
         self.sessions_cache = Some(on_disk);
         self.sessions_loaded_at = Some(SystemTime::now());
+        self.sessions_stamp = file_stamp(&self.sessions_path);
         self.sessions_modified = false;
         self.dirty_session_ids.clear();
         self.removed_session_ids.clear();
@@ -932,6 +974,7 @@ impl SessionIndex {
         let len = on_disk.peers.len();
         self.peers_cache = Some(on_disk);
         self.peers_loaded_at = Some(SystemTime::now());
+        self.peers_stamp = file_stamp(&self.peers_path);
         self.peers_modified = false;
         self.dirty_peer_keys.clear();
         self.removed_peer_keys.clear();
@@ -1125,6 +1168,45 @@ mod tests {
                 "peer routing user:peer-{i} was lost"
             );
         }
+    }
+
+    /// An instance that has just listed sessions still sees one another
+    /// instance creates right after: its cache is good only while the
+    /// file is unchanged.
+    #[tokio::test]
+    async fn a_warm_cache_sees_a_session_another_instance_just_created() {
+        let temp = TempDir::new().unwrap();
+        let mut reader = SessionIndex::open(temp.path());
+        let mut writer = SessionIndex::open(temp.path());
+
+        let first = Uuid::new_v4();
+        writer
+            .insert(SessionEntry::new(
+                first,
+                "testagent".to_string(),
+                format!("{first}.jsonl"),
+            ))
+            .await
+            .unwrap();
+        writer.save().await.unwrap();
+        // Warm the reader's cache.
+        assert_eq!(reader.list_all().await.unwrap().len(), 1);
+
+        let second = Uuid::new_v4();
+        writer
+            .insert(SessionEntry::new(
+                second,
+                "testagent".to_string(),
+                format!("{second}.jsonl"),
+            ))
+            .await
+            .unwrap();
+        writer.save().await.unwrap();
+
+        assert!(
+            reader.get(&second.to_string()).await.unwrap().is_some(),
+            "the reader's cache was 0 s old and still had to notice the new session"
+        );
     }
 
     #[tokio::test]

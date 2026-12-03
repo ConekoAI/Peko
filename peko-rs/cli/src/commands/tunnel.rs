@@ -280,6 +280,9 @@ mod tests {
             account_name: Some("Alice".to_string()),
             person_name: Some("Alice".to_string()),
             person_handle: Some("alice".to_string()),
+            person_avatar: None,
+            person_avatar_chosen: false,
+            person_bio: None,
             connection: None,
         };
         let bytes = resp.to_bytes().unwrap();
@@ -296,6 +299,7 @@ mod tests {
                 person_name,
                 person_handle,
                 connection,
+                ..
             } => {
                 assert_eq!(connection, None);
                 assert_eq!(person_handle.as_deref(), Some("alice"));
@@ -333,6 +337,9 @@ mod tests {
             account_name: None,
             person_name: None,
             person_handle: None,
+            person_avatar: None,
+            person_avatar_chosen: false,
+            person_bio: None,
             connection: None,
         };
         assert_eq!(resp.request_id(), 3);

@@ -1362,9 +1362,20 @@ impl ToolDispatcher {
                 .iter()
                 .any(|(resource, _)| reach.rule.unreviewed.iter().any(|r| r == resource))
         });
+        // ADR-133 D9: a note to the peko's own owner is how a visitor's
+        // request reaches the one who decides it. The owner reads it
+        // marked with whom it is from; a reviewer that sees no
+        // conversation has nothing to add, and refused every such note
+        // the policy did not spell out.
+        let note_to_owner = tool_name == "ChannelSend"
+            && params.get("react").is_none_or(serde_json::Value::is_null)
+            && params["to"].as_str().is_some_and(|to| {
+                crate::security::owners::owner_of(&principal_id.0).as_deref() == Some(to)
+            });
         if owner_decides.is_some()
             || (!listed_file_call
                 && !allowed_outright
+                && !note_to_owner
                 && crate::security::judge::needs_review(&stamp, &tool_name, &params))
         {
             use crate::security::judge::Verdict;

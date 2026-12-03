@@ -6,6 +6,56 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A visitor's request reaches the owner.** A turn acting for a visitor
+  was allowed to send its owner a note with `ChannelSend`, but was never
+  told the owner's address, and its `<acting-for>` block said "never offer
+  to ask the owner". In a 12-customer shop test, none of 12 requests only
+  the owner decides reached them. The block now gives the address and says
+  when to send a note (when the visitor's rules include `ChannelSend`),
+  and the bundled manual's standing page lists the note as a way to raise
+  something. The note carries the visitor's name beside their address, so
+  the owner's answer can be sent back to that conversation. Such a note is
+  no longer put to the policy reviewer, which refused every one the policy
+  did not spell out; a send to anyone else still is. To turn notes off,
+  take `ChannelSend` out of the visitors' tools in `ACCESS.toml`.
+- **A message to a busy peko waits its turn.** When all of a peko's run
+  slots were taken (`[governance] max_running_agents`, 20 by default), a
+  person's message was refused with "concurrent agent run limit reached"
+  and started nothing. It now waits for a free slot and is answered late.
+  `Agent` spawns still fail at once at the limit, as before.
+- **`peko log` reads long conversations.** A page of messages over the
+  packet size (60,000 bytes) was sent to no one, and the command waited
+  with no error. Pages are now sized to the packet: long messages make a
+  page of fewer rows, `peko log` reads on until it has `--limit` messages,
+  and one message too long for a page is shown cut. `channel_peek` pages
+  are sized the same way. Any other answer that does not fit now comes back
+  as a `[too_large]` error instead of silence. `peko log --all` prints its
+  pages oldest first.
+- **A moved peko keeps its whole workspace.** `peko export` packed the
+  named folders (`kb/`, `skills/`, `roles/`, …) and left out the rest:
+  `public/`, each conversation's folder and notes (`contacts/…`), received
+  files, and any folder the owner added and listed in `ACCESS.toml`. A
+  snapshot now carries them under `workspace/`, and an import restores
+  them. An older runtime importing a new snapshot ignores that folder.
+- **An imported peko comes online.** A peko that was on PekoHub stayed
+  offline after `peko import` until its owner ran `peko register`, and
+  nothing said so. The import now registers it from this computer and says
+  what happened, or what to run when the computer is not connected
+  (`principal_imported` carries `note`).
+- **A person's first message to a peko on another computer is answered.**
+  The engine created the conversation's session and, 60 ms later, a turn
+  driver whose list of sessions was up to 30 seconds old could not find
+  it: the message was kept and never answered. The session index now
+  notices when another part of the engine has written it. A conversation's
+  posts also wait for the invite that arrived before them.
+- **A message sent while a peko was moving reaches it on its new
+  computer.** When an undelivered message followed a peko to the computer
+  it moved to, that computer was never sent the person's invite, so it
+  took none of their messages, then or later. The invite now goes with
+  the move, and the sender asks where the peko is after two unanswered
+  sends instead of three (about a minute and a half, down from four and a
+  half).
+
 - **A peko is told when its owner's name changes.** When you sign in to
   PekoHub and take its name, or choose another, your pekos' notes and
   memories still call you by the old one. For 30 days after the change,

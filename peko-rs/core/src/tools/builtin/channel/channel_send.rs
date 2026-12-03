@@ -266,8 +266,21 @@ impl ChannelSendTool {
 
         let to_actor =
             peko_channel::ActorInfo::from_subject(target, None).address == acting_for.actor;
-        let attributed = (!acting_for.is_owner() && !to_actor)
-            .then(|| format!("via {} ({})", acting_for.actor, acting_for.trust.as_str()));
+        // The address is the one a reply goes back to; the name is how the
+        // person receiving the note (and their own turn) knows whom it is
+        // about without working it out.
+        let attributed = (!acting_for.is_owner() && !to_actor).then(|| {
+            let name = acting_for
+                .name
+                .as_deref()
+                .map(|n| format!(" \"{}\"", n.replace(['"', '[', ']', '\n'], " ")))
+                .unwrap_or_default();
+            format!(
+                "via {}{name} ({})",
+                acting_for.actor,
+                acting_for.trust.as_str()
+            )
+        });
         // The label the person sees: the runtime's attribution, else the
         // model's label, else a readable agent name. An agent id that is a
         // DID means nothing to a person and is not shown.

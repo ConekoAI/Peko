@@ -3606,6 +3606,10 @@ pub enum ResponsePacket {
         request_id: u64,
         name: String,
         config_path: String,
+        /// What became of the peko's place on PekoHub, when it had one:
+        /// registered from this computer, or what the owner must do.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
 
     /// Result of previewing a `.peko` package before import.

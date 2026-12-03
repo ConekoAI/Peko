@@ -2166,7 +2166,36 @@ impl RequestHandler for ChannelHandler {
                     }
                 };
                 match result {
-                    Ok((events, event_ids, has_more, resume_before)) => {
+                    Ok((mut events, mut event_ids, mut has_more, resume_before)) => {
+                        // The page must fit one packet for this client. A
+                        // tail read keeps its newest events and says there
+                        // are older ones; a forward read keeps its oldest,
+                        // and the reader carries on from the last id.
+                        if resume_before.is_none() {
+                            let budget = crate::ipc::send_response::items_budget(sink);
+                            let mut sizes: Vec<usize> = events
+                                .iter()
+                                .zip(&event_ids)
+                                .map(|(ev, id)| {
+                                    serde_json::to_vec(ev).map_or(0, |b| b.len()) + id.len() + 4
+                                })
+                                .collect();
+                            if tail.is_none() {
+                                sizes.reverse();
+                            }
+                            let keep = crate::ipc::send_response::newest_that_fit(&sizes, budget);
+                            if keep < events.len() {
+                                if tail.is_some() {
+                                    let drop = events.len() - keep;
+                                    events.drain(..drop);
+                                    event_ids.drain(..drop);
+                                } else {
+                                    events.truncate(keep);
+                                    event_ids.truncate(keep);
+                                }
+                                has_more = true;
+                            }
+                        }
                         let files_dir = self.host.channel_port().files_dir(&ch).await.ok();
                         // ADR-126: the reactions on this page's posts.
                         let reactions = if events

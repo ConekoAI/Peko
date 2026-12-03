@@ -6,7 +6,9 @@ use crate::common::authority::{RuntimeAuthority, TierPath};
 use crate::common::paths::PathResolver;
 use crate::principal::config::PrincipalConfig;
 use crate::registry::packaging::path_safety::{reject_destination_links, safe_join};
-use crate::registry::packaging::principal_manifest::{is_workspace_payload, PrincipalManifest};
+use crate::registry::packaging::principal_manifest::{
+    is_workspace_payload, workspace_destination, PrincipalManifest,
+};
 use crate::registry::packaging::validation::ValidationResult;
 use peko_auth::ActorRef;
 use peko_identity::{Identity, KeyPairExport};
@@ -93,6 +95,11 @@ pub struct PrincipalImportResult {
     /// `false` ⇒ the import is a *template/clone* — the boot state is
     /// inferred and genesis runs on next boot.
     pub carried_local_state: bool,
+    /// How the peko was registered on PekoHub where it came from, when it
+    /// was and it comes here as itself under the same owner. The import
+    /// leaves every peko local only; the engine registers this one again
+    /// from here, so a moved peko is online without a second command.
+    pub registered_as: Option<peko_auth::Exposure>,
 }
 
 /// Unpackager for importing `.peko` packages.
@@ -241,7 +248,7 @@ impl PrincipalUnpackager {
 
         // Preflight before installing keys or writing any snapshot payload.
         let workspace = crate::common::paths::pekos_root(&self.config_dir).join(&name);
-        for path in files.keys().filter(|path| is_workspace_payload(path)) {
+        for path in files.keys().filter_map(|path| workspace_destination(path)) {
             reject_destination_links(&workspace, &safe_join(&workspace, path)?)?;
         }
 
@@ -483,6 +490,10 @@ impl PrincipalUnpackager {
             keys_rotated: options.rotate_keys,
             validation,
             carried_local_state,
+            registered_as: (!options.rotate_keys
+                && !new_owner
+                && snapshot_config.exposure != peko_auth::Exposure::LocalOnly)
+                .then_some(snapshot_config.exposure),
         })
     }
 
@@ -713,13 +724,12 @@ impl PrincipalUnpackager {
             tokio::fs::write(&dest, text).await?;
         }
         for (path, content) in files {
-            let Some((prefix, rest)) =
-                split_snapshot_path(path, &super::principal_manifest::WORKSPACE_DIRS)
-            else {
+            // The named folders, and the rest of the workspace
+            // (`workspace/…`, which never reaches a protected name).
+            let Some(rel) = workspace_destination(path) else {
                 continue;
             };
-            let dest_dir = workspace_root.join(prefix);
-            let dest_path = safe_join(&dest_dir, rest)?;
+            let dest_path = safe_join(&workspace_root, rel)?;
             reject_destination_links(&workspace_root, &dest_path)?;
             if let Some(parent) = dest_path.parent() {
                 tokio::fs::create_dir_all(parent).await?;
@@ -1425,6 +1435,18 @@ mod tests {
         .unwrap();
         std::fs::create_dir_all(shared_root.join("kb")).unwrap();
         std::fs::write(shared_root.join("kb").join("MEMORY.md"), b"hot").unwrap();
+        // What the owner and the peko put in the workspace beside the
+        // named folders moves too.
+        for (rel, text) in [
+            ("handouts/menu.md", "soup"),
+            ("contacts/dm_a/notes.md", "badge 4471"),
+            ("public/faq.md", "open at nine"),
+            ("README.md", "notes to self"),
+        ] {
+            let path = shared_root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
 
         std::fs::create_dir_all(local_root.join("sessions")).unwrap();
         std::fs::write(local_root.join("sessions").join("s1.jsonl"), b"{}\n").unwrap();
@@ -1488,6 +1510,20 @@ mod tests {
                 .exists(),
             "kb restored to workspace root"
         );
+
+        for (rel, text) in [
+            ("handouts/menu.md", "soup"),
+            ("contacts/dm_a/notes.md", "badge 4471"),
+            ("public/faq.md", "open at nine"),
+            ("README.md", "notes to self"),
+        ] {
+            let path = config_dir.join("pekos").join("live").join(rel);
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap_or_default(),
+                text,
+                "{rel} moved with the peko"
+            );
+        }
 
         // Local authored state restored to the Local tier.
         assert!(
