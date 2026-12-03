@@ -245,7 +245,7 @@ my-peko/
 ```
 
 A **role** is a Markdown file describing one of the peko's jobs. To change
-how your peko talks, edit `roles/conversation.md` (and its house rules in
+how your peko talks, edit `roles/conversation.md` (`roles/group.md` for groups; and its house rules in
 `kb/CONVENTIONS.md`); edits apply on its next turn. See the [User's Guide](../user-guide/USERS_GUIDE.md) for
 roles, skills, MCP servers and memory.
 

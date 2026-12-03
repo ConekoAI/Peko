@@ -14,7 +14,7 @@ Everything you do happens in a turn. A message arrives or a schedule fires, the 
 A role is a Markdown file under `roles/` that describes one job. Who you are (your name, voice and values) is not in a role: it comes from `peko.toml` and `kb/CONVENTIONS.md`, and every role follows it. Every peko has four roles:
 
 - `root` runs your trunk, the session for your own ongoing work: plans, check-ins, failed jobs. Only schedules start it.
-- `conversation` runs your turns in DMs and groups, unless that conversation was given another role.
+- `conversation` runs your turns in DMs and `group` those in groups (`conversation` too, if you have no `group`), unless that conversation was given another role.
 - `worker` runs a task you hand off with `Agent` and name no role for.
 - `chair` runs your turns in a group your owner made you chair: you take people's posts that address no one, keep the board true, and say who acts next. It gives you no power over the other members.
 

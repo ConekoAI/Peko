@@ -301,7 +301,7 @@ This is your first self-turn as a new peko, in your main session.\n\n",
 are — name, voice, style, values, and the rules every agent you run keeps — \
 belongs there (`[identity]`, `[intent]`) and in `kb/CONVENTIONS.md`, never in \
 a role. Roles in `roles/` describe jobs: `root` is the supervision you do here, \
-`conversation` is how you talk in DMs and groups, and you or your owner may \
+`conversation` is how you talk in direct messages and `group` how you talk in groups, and you or your owner may \
 add roles for specific work (a coder, a researcher) and name one for a \
 channel with `Channel` action `role`. Scratch and removal staging sessions `/tmp` \
 and `/trash` already exist under you. Your persistent knowledge base \
@@ -750,19 +750,55 @@ pub fn seed_default_worker_role(workspace: &std::path::Path) -> Result<bool> {
     )
 }
 
+/// The role a group's turns run when neither their binding nor
+/// `routing.peer_agent` names one. `conversation` holds only what a
+/// direct message needs, so no DM turn carries the group rules.
+pub const GROUP_ROLE: &str = "group";
+
+/// Raw content of the compiled-in `group` role.
+pub(crate) fn group_role_seed_content() -> &'static str {
+    include_str!("../resources/roles/group/ROLE.md")
+}
+
+/// Stamp the compiled-in `group` role into `<workspace>/roles/group.md`
+/// when the workspace has none, and only while `roles/conversation.md`
+/// is the current seed. A peko whose owner edited `conversation` (or
+/// keeps it in the directory layout) gets no `group` role: its group
+/// turns go on running the role its owner wrote, which still carries
+/// the group rules it was seeded with.
+///
+/// Returns `true` when the file was written.
+pub fn seed_default_group_role(workspace: &std::path::Path) -> Result<bool> {
+    let conversation = workspace.join("roles").join(format!(
+        "{}.md",
+        crate::principal::child_turns::CONVERSATION_ROLE
+    ));
+    let unedited = std::fs::read(conversation).is_ok_and(|bytes| {
+        bytes == crate::principal::child_turns::conversation_role_seed_content().as_bytes()
+    });
+    if !unedited {
+        return Ok(false);
+    }
+    seed_role(
+        workspace,
+        GROUP_ROLE,
+        group_role_seed_content(),
+        PREVIOUS_GROUP_SEEDS,
+    )
+}
+
 /// The role a group's chair runs (ADR-128 D5).
 pub const CHAIR_ROLE: &str = "chair";
 
-/// The compiled-in `chair` role: the `conversation` role's text under the
+/// The compiled-in `chair` role: the `group` role's text under the
 /// chair's own header, followed by what a chair does besides. Built from
-/// both files, so a chair never falls behind the conversation role.
+/// both files, so a chair never falls behind the group role.
 pub fn chair_role_seed_content() -> &'static str {
     static CHAIR: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let chair = include_str!("../resources/roles/chair/ROLE.md");
         let (header, duties) = split_front_matter(chair);
-        let (_, conversation) =
-            split_front_matter(crate::principal::child_turns::conversation_role_seed_content());
-        format!("{header}\n{}\n\n{}\n", conversation.trim(), duties.trim())
+        let (_, group) = split_front_matter(group_role_seed_content());
+        format!("{header}\n{}\n\n{}\n", group.trim(), duties.trim())
     });
     &CHAIR
 }
@@ -817,13 +853,15 @@ pub fn default_role_files() -> Vec<(String, &'static str)> {
             ),
             include_str!("../resources/roles/worker/ROLE.md"),
         ),
+        (format!("roles/{GROUP_ROLE}.md"), group_role_seed_content()),
         (format!("roles/{CHAIR_ROLE}.md"), chair_role_seed_content()),
     ]
 }
 
 /// Seed the roles every principal starts with: `root` (the trunk),
-/// `conversation` (ADR-087), `worker` (delegated tasks), and `chair`
-/// (ADR-128). Returns the ids written.
+/// `conversation` (ADR-087), `worker` (delegated tasks), `group` (while
+/// `conversation` is unedited) and `chair` (ADR-128). Returns the ids
+/// written.
 pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static str>> {
     let mut seeded = Vec::new();
     if seed_default_root_role(workspace)? {
@@ -834,6 +872,9 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
     }
     if seed_default_worker_role(workspace)? {
         seeded.push(crate::tools::builtin::messaging::agent::DEFAULT_ROLE);
+    }
+    if seed_default_group_role(workspace)? {
+        seeded.push(GROUP_ROLE);
     }
     if seed_default_chair_role(workspace)? {
         seeded.push(CHAIR_ROLE);
@@ -856,12 +897,18 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
 const CURRENT_ROOT_SEED: &str = "bf61b28be004aaa9cacccbd3a38658cfe4558b8bb83bab60d1dc0265c9111639";
 #[cfg(test)]
 const CURRENT_CONVERSATION_SEED: &str =
-    "1e148da6459fdff7a0255bae6c520e700b7c2f0e58518343ee92e7f8cb82ebde";
+    "022996bc673f9490e2412bf250d2cda48cb3bfec1abfdad082dc7c2016a5b3d3";
 #[cfg(test)]
-const CURRENT_CHAIR_SEED: &str = "352cf399e4fe88b2972621e8dd5f36a6df3779421ea38e4395cd068aec147098";
+const CURRENT_GROUP_SEED: &str = "5bfcac2c2987d797df99e262e55857caf45f91c658ad88e7bf5270ee445f224f";
+/// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
+const PREVIOUS_GROUP_SEEDS: &[&str] = &[];
+#[cfg(test)]
+const CURRENT_CHAIR_SEED: &str = "db387079f2785db93d46eb1fc9106cf9d23629550e6e86dc1bce714b7debeeb7";
 /// Earlier `chair` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
-const PREVIOUS_CHAIR_SEEDS: &[&str] =
-    &["0b0bf18b48207a6c1357a13fe4f05fd5722568a306444f7549f99ec32cfc0721"];
+const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
+    "0b0bf18b48207a6c1357a13fe4f05fd5722568a306444f7549f99ec32cfc0721",
+    "352cf399e4fe88b2972621e8dd5f36a6df3779421ea38e4395cd068aec147098",
+];
 #[cfg(test)]
 const CURRENT_WORKER_SEED: &str =
     "9c6c79e23786155bc4496bae3bbea473cae85b5f773b2f2453f0fa7bb0389615";
@@ -895,6 +942,7 @@ const PREVIOUS_ROOT_SEEDS: &[&str] = &[
 ];
 const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
     "016b3329156cd7995ec15f7a7f18d14f94b1ae39e6f40ba1d8af19a687e01b7b",
+    "1e148da6459fdff7a0255bae6c520e700b7c2f0e58518343ee92e7f8cb82ebde",
     "01e44d1f775347182377786c595b1dbe20c7e1f6c04d0b781fb2528140859959",
     "0970aff3c47bfc7d6c283aaf8bf26071a0df46a74284278b5d74f199dedbfa68",
     "1563af2725f1d29ab820f19c5590b9b28c7b1b3a079913864e8e512a528d6374",
@@ -1774,6 +1822,12 @@ mod tests {
                 PREVIOUS_WORKER_SEEDS,
             ),
             (
+                "group",
+                group_role_seed_content(),
+                CURRENT_GROUP_SEED,
+                PREVIOUS_GROUP_SEEDS,
+            ),
+            (
                 "chair",
                 chair_role_seed_content(),
                 CURRENT_CHAIR_SEED,
@@ -1800,14 +1854,22 @@ mod tests {
         let ws = tempfile::tempdir().unwrap();
         assert_eq!(
             seed_default_roles(ws.path()).unwrap(),
-            vec!["root", "conversation", "worker", "chair"]
+            vec!["root", "conversation", "worker", "group", "chair"]
         );
-        // ADR-128 D5: the chair's role is the conversation role under its
+        // The group rules live in `group`, not in every DM turn.
+        let group = std::fs::read_to_string(ws.path().join("roles").join("group.md")).unwrap();
+        assert!(group.starts_with("---\nname: group\n"), "{group}");
+        assert!(group.contains("`Channel board`"));
+        let conversation = crate::principal::child_turns::conversation_role_seed_content();
+        assert!(!conversation.contains("board"), "{conversation}");
+        assert!(!conversation.contains("as_owner"), "{conversation}");
+        // ADR-128 D5: the chair's role is the group role under its
         // own header, plus what a chair does besides.
         let chair = std::fs::read_to_string(ws.path().join("roles").join("chair.md")).unwrap();
         assert!(chair.starts_with("---\nname: chair\n"), "{chair}");
         assert_eq!(chair.matches("\n---\n").count(), 1, "one header: {chair}");
         assert!(chair.contains("You are the peko, talking in one conversation"));
+        assert!(chair.contains("`Channel board`"));
         assert!(chair.contains("You chair this group."));
         let worker = std::fs::read_to_string(ws.path().join("roles").join("worker.md")).unwrap();
         assert!(worker.starts_with("---\nname: worker\n"));
@@ -1830,6 +1892,19 @@ mod tests {
             vec!["root", "worker", "chair"]
         );
         assert_eq!(std::fs::read_to_string(&custom).unwrap(), "custom");
+        // A peko whose owner wrote its conversation role gets no `group`
+        // role: its group turns keep running the role its owner wrote.
+        assert!(!ws2.path().join("roles").join("group.md").exists());
+
+        // The same for an edited flat file; a deleted `group` comes back
+        // only while `conversation` is the current seed.
+        let flat = ws.path().join("roles").join("conversation.md");
+        let group = ws.path().join("roles").join("group.md");
+        std::fs::remove_file(&group).unwrap();
+        std::fs::write(&flat, b"edited").unwrap();
+        assert!(seed_default_roles(ws.path()).unwrap().is_empty());
+        std::fs::write(&flat, conversation).unwrap();
+        assert_eq!(seed_default_roles(ws.path()).unwrap(), vec!["group"]);
     }
 
     /// The `Cron` tool guards the ids peko-cron lists; they must be the

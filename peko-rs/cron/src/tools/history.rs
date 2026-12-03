@@ -47,7 +47,7 @@ impl Tool for CronHistoryAction {
     }
 
     fn description(&self) -> String {
-        r"A job's runs, newest first: status, start and finish times, output, and error. Use it to see why a job failed (`list` shows only the last fire's status). One-shot jobs delete themselves after firing, so read theirs by the job_id create returned; labels resolve only live jobs.".to_string()
+        r"A job's runs, newest first: status, start and finish times, output, and error. Use it to see why a job failed. A one-shot job deletes itself after firing: read its history by the `job_id` create returned.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {

@@ -102,7 +102,8 @@ pub(crate) fn peer_child_agent_config(
     config: &PrincipalConfig,
     workspace_path: &std::path::Path,
 ) -> AgentConfig {
-    try_peer_child_agent_config(config, workspace_path, None).unwrap_or_else(|e| panic!("{e}"))
+    try_peer_child_agent_config(config, workspace_path, None, false)
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Resolve the role a conversation turn runs (ADR-087 D4) and build
@@ -110,8 +111,10 @@ pub(crate) fn peer_child_agent_config(
 ///
 /// 1. `binding_role` — the channel binding's `role`;
 /// 2. `routing.peer_agent` — the principal-wide default (ADR-052 D3);
-/// 3. [`CONVERSATION_ROLE`];
-/// 4. the root role (`routing.root_prompt` → `roles/root.md`), which
+/// 3. in a group, the seeded `group` role
+///    ([`crate::principal::genesis::GROUP_ROLE`]);
+/// 4. [`CONVERSATION_ROLE`];
+/// 5. the root role (`routing.root_prompt` → `roles/root.md`), which
 ///    errors when absent.
 ///
 /// A named role that does not resolve warns and falls through, so a bad
@@ -123,6 +126,7 @@ fn try_peer_child_agent_config(
     config: &PrincipalConfig,
     workspace_path: &std::path::Path,
     binding_role: Option<&str>,
+    in_group: bool,
 ) -> Result<AgentConfig> {
     let roles_dir = workspace_path.join("roles");
     let named = [
@@ -141,16 +145,12 @@ fn try_peer_child_agent_config(
             ),
         }
     }
-    match crate::principal::agent_prompt::resolve_agent_prompt(CONVERSATION_ROLE, &roles_dir) {
-        Ok(prompt) => {
-            return Ok(role_agent_config(
-                CONVERSATION_ROLE,
-                &prompt,
-                config,
-                workspace_path,
-            ))
+    let group = in_group.then_some(crate::principal::genesis::GROUP_ROLE);
+    for role in group.into_iter().chain([CONVERSATION_ROLE]) {
+        match crate::principal::agent_prompt::resolve_agent_prompt(role, &roles_dir) {
+            Ok(prompt) => return Ok(role_agent_config(role, &prompt, config, workspace_path)),
+            Err(e) => tracing::debug!("no {role} role, using the next default: {e:#}"),
         }
-        Err(e) => tracing::debug!("no conversation role, using the root role: {e:#}"),
     }
     let prompt =
         DefaultPrincipalRouterFactory::try_resolve_root_agent_prompt(&config.routing, &roles_dir)?;
@@ -776,6 +776,22 @@ impl PeerChildTurns {
         }
     }
 
+    /// Whether `channel` is a group: its turns default to the `group`
+    /// role. `false` without a channel or a port, and when the kind
+    /// cannot be read.
+    async fn in_group(&self, channel: Option<&str>) -> bool {
+        let Some(channel) = channel.and_then(peko_channel::ChannelId::parse) else {
+            return false;
+        };
+        let Some(port) = self.channel_port.as_ref() else {
+            return false;
+        };
+        matches!(
+            port.conversation_kind(&channel).await,
+            Ok(peko_channel::ConversationKind::Group)
+        )
+    }
+
     /// Drive one streaming turn in the peer's standing child session.
     ///
     /// Blocks until the run reaches a terminal state and returns the
@@ -1078,7 +1094,11 @@ impl PeerChildTurns {
     /// and provider the principal's files define now (see "Live
     /// definition" in the module docs). Fails only when a changed
     /// `preferred_model_id` does not resolve, as it would at build.
-    async fn turn_executor(&self, binding_role: Option<&str>) -> Result<SubagentExecutor> {
+    async fn turn_executor(
+        &self,
+        binding_role: Option<&str>,
+        in_group: bool,
+    ) -> Result<SubagentExecutor> {
         let Some(live) = &self.live else {
             return Ok(self.executor.clone());
         };
@@ -1089,7 +1109,12 @@ impl PeerChildTurns {
         let (agent_config, model, max_running_agents) = {
             let config = principal.config.read().await;
             (
-                try_peer_child_agent_config(&config, &principal.workspace_path, binding_role),
+                try_peer_child_agent_config(
+                    &config,
+                    &principal.workspace_path,
+                    binding_role,
+                    in_group,
+                ),
                 config.preferred_model_id.clone(),
                 config.governance.max_running_agents,
             )
@@ -1149,6 +1174,7 @@ impl PeerChildTurns {
             .as_deref()
             .and_then(peko_channel::ChannelId::parse);
         let binding_role = self.binding_role(conversation_channel.as_deref()).await;
+        let in_group = self.in_group(conversation_channel.as_deref()).await;
         // ADR-078 D7: when the policy reviews replies, a reply to anyone
         // but the owner is held back from live streaming until reviewed.
         let gate = self.executor.tooling().dispatcher().policy_gate();
@@ -1189,7 +1215,9 @@ impl PeerChildTurns {
             media,
             ..ExecutionConfig::default()
         };
-        let executor = self.turn_executor(binding_role.as_deref()).await?;
+        let executor = self
+            .turn_executor(binding_role.as_deref(), in_group)
+            .await?;
         // A message that arrives while every run slot is taken waits for
         // one: a person who wrote to a busy peko is answered late, not
         // refused. This turn holds no slot while it waits (its session's
@@ -1914,16 +1942,16 @@ mod tests {
                 .provider_for_cost_estimate()
                 .map(|p| p.thinking_effort())
         };
-        let before = turns.turn_executor(None).await.unwrap();
+        let before = turns.turn_executor(None, false).await.unwrap();
         assert_eq!(effort(&before), Some(ThinkingEffort::None));
 
         let mut entry = llm.catalog().get("mock").await.unwrap();
         entry.effort = Some(ThinkingEffort::High);
         llm.catalog().upsert(entry).await.unwrap();
-        let after = turns.turn_executor(None).await.unwrap();
+        let after = turns.turn_executor(None, false).await.unwrap();
         assert_eq!(effort(&after), Some(ThinkingEffort::High));
         // Unchanged, the provider is kept.
-        let again = turns.turn_executor(None).await.unwrap();
+        let again = turns.turn_executor(None, false).await.unwrap();
         assert!(Arc::ptr_eq(
             again.provider_for_cost_estimate().unwrap(),
             after.provider_for_cost_estimate().unwrap()
@@ -2351,7 +2379,7 @@ mod tests {
     }
 
     fn resolved(config: &PrincipalConfig, ws: &std::path::Path, role: Option<&str>) -> AgentConfig {
-        try_peer_child_agent_config(config, ws, role).unwrap()
+        try_peer_child_agent_config(config, ws, role, false).unwrap()
     }
 
     /// D3: with nothing named, conversations run the seeded
@@ -2393,6 +2421,37 @@ mod tests {
         assert_eq!(pick(&plain, Some("  ")), CONVERSATION_ROLE);
         let support = resolved(&plain, tmp.path(), Some("support"));
         assert!(support.prompt.unwrap().contains("SUPPORT_ROLE_MARKER"));
+    }
+
+    /// In a group the default is the seeded `group` role; a named role
+    /// still wins, and without the file the conversation role runs.
+    #[test]
+    fn group_turns_default_to_the_group_role() {
+        let tmp = roles_fixture();
+        let plain = test_config("role-test", PrincipalRoutingConfig::default());
+        let pick = |config: &PrincipalConfig, role| {
+            try_peer_child_agent_config(config, tmp.path(), role, true)
+                .unwrap()
+                .role
+                .expect("a named role resolved")
+        };
+        assert_eq!(pick(&plain, None), crate::principal::genesis::GROUP_ROLE);
+        assert_eq!(pick(&plain, Some("support")), "support");
+        let with_peer_agent = test_config(
+            "role-test",
+            PrincipalRoutingConfig {
+                peer_agent: Some("comms".to_string()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(pick(&with_peer_agent, None), "comms");
+        // A direct message never takes it.
+        assert_eq!(
+            resolved(&plain, tmp.path(), None).role.as_deref(),
+            Some(CONVERSATION_ROLE)
+        );
+        std::fs::remove_file(tmp.path().join("roles").join("group.md")).unwrap();
+        assert_eq!(pick(&plain, None), CONVERSATION_ROLE);
     }
 
     /// The bundle reads the role from the session's channel binding.

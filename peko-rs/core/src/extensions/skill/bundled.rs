@@ -70,10 +70,14 @@ pub const BUNDLED_SKILLS: &[BundledSkill] = &[
         text: include_str!("../../resources/skills/peko/SKILL.md"),
         owner_only: false,
         pages: &[
+            page!("peko", "access"),
+            page!("peko", "browser"),
             page!("peko", "changing-yourself"),
+            page!("peko", "groups"),
             page!("peko", "how-you-work"),
             page!("peko", "improving-peko"),
             page!("peko", "operating-peko"),
+            page!("peko", "schedules"),
             page!("peko", "seeds"),
             page!("peko", "standing"),
         ],
@@ -192,17 +196,21 @@ mod tests {
     /// ADR-127 D3: the manual is for every run, and the pages its map
     /// names exist.
     #[test]
-    fn the_peko_skill_is_for_every_run_and_has_the_six_pages() {
+    fn the_peko_skill_is_for_every_run_and_has_its_pages() {
         let peko = bundled_skill("peko").unwrap();
         assert!(!peko.owner_only);
         let names: Vec<&str> = peko.pages.iter().map(|p| p.name).collect();
         assert_eq!(
             names,
             [
+                "access",
+                "browser",
                 "changing-yourself",
+                "groups",
                 "how-you-work",
                 "improving-peko",
                 "operating-peko",
+                "schedules",
                 "seeds",
                 "standing"
             ]

@@ -134,7 +134,7 @@ impl Tool for CronUpdateAction {
     }
 
     fn description(&self) -> String {
-        r"Change a job in place, keeping its id: retune rather than delete and re-create (the runtime's own `keepalive` and `memory` jobs keep what the runtime does for them only under their ids). Takes any of `enabled` (pause or resume; re-enabling resets the failure budget), `wake_on_completion` (tool jobs), `model` ('' returns to your pinned model), `when`, `message`, `interval_ms`, `cron` with `timezone?`, `idle_ms`, or `timezone` alone.".to_string()
+        r"Change a job in place, keeping its id: retune rather than delete and re-create. Takes any of `enabled` (pause or resume; re-enabling resets the failure budget), `wake_on_completion` (tool jobs), `model` ('' returns to your pinned model), `when`, `message`, `interval_ms`, `cron` with `timezone?`, `idle_ms`, or `timezone` alone.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {

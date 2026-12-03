@@ -44,7 +44,7 @@ impl Tool for CronTriggerAction {
     }
 
     fn description(&self) -> String {
-        r"Fire a job now, even when it is disabled, e.g. to check a new job's wiring. It runs in the background (joining a run already in flight); read the outcome with `history`.".to_string()
+        r"Fire a job now, even when it is disabled. It runs in the background; read the outcome with `history`.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {

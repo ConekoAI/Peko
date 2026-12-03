@@ -480,32 +480,30 @@ impl Tool for ChannelTool {
     }
 
     fn description(&self) -> String {
-        "Manage your group channels. create starts a group (you are its creator and first \
-         member; made for your owner, it has them in it too) and can invite members at once; invite adds your owner or a principal from \
-         Contacts; leave removes you from a group; wake sets what starts a turn for you in a \
-         group (mention, the default: a post that addresses you, by a person or another \
-         peko: a mention of you, a reply to your post, a board item for you; human: also a \
-         person's post that addresses no one, which is how a group's chair is set and is the \
-         owner's decision; off: nothing; the only peko in a group also gets people's posts \
-         that address no one); role chooses the role (from \
-         RoleCatalog) your turns run in a DM or group, or returns it to your default \
-         conversation role when omitted; admin lets a member add members, or stops it (the \
-         group's owner only); remove takes a member out of a group (its owner or an admin; \
-         from another computer the group's home is asked; only the owner removes an admin; it does not stop them, see Access); board changes a group's shared board of work (add an item, \
-         claim it before you start, update it instead of posting status, release it, drop \
-         one you added; check_at brings an item you hold back to you once); register gives a group an ID on PekoHub (invite_only, the default: people join only \
-         with an invite link; public: anyone with the ID may); link makes an invite link to a \
-         registered group (default 7 days, at most 30), or with revoke stops all of them; join \
-         makes you (not your owner) a member of a group by its invite link or a public \
-         group's ID; info \
-         shows a channel's kind, creator, participants, a group's home runtime, owner, admins, \
-         PekoHub ID and board, and your wake policy, role, and how many of the wakes other \
-         pekos may cause you there are spent (past the limit their posts wait and reach you \
-         together later; only your owner changes it). A group's members and settings change \
-         at its home runtime, by its owner or an admin. DMs are opened by ChannelSend and keep \
-         their members and wake policy and have no board. Only the owner decides create, \
-         invite, admin, remove, register, link, join, role, and wake human: a run acting for anyone else waits for the \
-         owner's approval, and a visitor's run never removes anyone."
+        "Manage your group channels. DMs are opened by `ChannelSend`, keep their two members and \
+         have no board. The `peko` skill's `groups` page says how wake policies, the board, \
+         PekoHub IDs and invite links work.\n\
+         - `create`: starts a group with you in it (and your owner, when made for them); can \
+         invite members at once. `invite`: adds your owner or a principal from Contacts. \
+         `leave`: takes you out. `remove`: takes a member out (the group's owner or an admin; \
+         it does not stop them, see `Access`). `admin`: lets a member add members, or stops it.\n\
+         - `wake`: what starts a turn for you in a group. `mention` (the default): a post that \
+         addresses you. `human`: also a person's post that addresses no one, which is how a \
+         chair is set. `off`: nothing.\n\
+         - `role`: the role (a RoleCatalog id) your turns run in a DM or group; omitted, your \
+         default role.\n\
+         - `board`: changes a group's board of work: add an item, claim it before you start, \
+         update it instead of posting status, release it, drop one you added; `check_at` \
+         brings an item you hold back to you once.\n\
+         - `register`: gives a group an ID on PekoHub (`invite_only`, the default, or \
+         `public`). `link`: makes an invite link to a registered group, or with `revoke` stops \
+         them all. `join`: makes you (not your owner) a member by an invite link or a public \
+         group's ID.\n\
+         - `info`: a channel's kind, members, owner, admins and board, and your wake policy, \
+         role and how many wakes by other pekos are spent.\n\
+         Only the owner decides create, invite, admin, remove, register, link, join, role, and \
+         wake human: a run acting for anyone else waits for the owner's approval, and a \
+         visitor's run never removes anyone."
             .into()
     }
 
