@@ -1,0 +1,322 @@
+# Peko design guide
+
+> **Status:** draft, 2026-12-03. Covers Peko Desktop (`desktop/`), PekoHub's
+> site (`pekohub/frontend`) and the phone app (`peko-mobile`).
+> The picture of this guide is `desktop/docs/design-sheet.html`.
+
+Read this before adding or restyling anything a person looks at. The tokens
+and component classes live in `desktop/src/styles/index.css`; this file says
+what they are for. Where the code and this guide disagree, section 11 lists
+the difference and which side is right.
+
+---
+
+## 1. Principles
+
+1. **Grey surfaces; colour means something.** Pages are neutral grey with
+   hairline borders. A colour on screen is a statement: teal is something you
+   can act on, lime is something alive, red is something destructive or
+   broken. Decoration gets no colour.
+2. **Teal acts, lime lives.** The logo's two leaves are the whole palette.
+   Teal is the main colour: primary buttons, links, selected items, focus.
+   Lime is the secondary: the online dot, unread counts, search matches.
+   Lime is never a button, a link or a selected state.
+3. **Hairlines before shadows.** Surfaces are told apart by a 1px border and
+   a small step in grey. Only things that float (menus, modals) cast a shadow.
+4. **Dense and calm.** The apps are tools people keep open all day: 12–14px
+   text, 8px gaps, no hero type, no gradients, short motion.
+5. **One class, both themes.** Components use semantic tokens (`bg-surface`,
+   `text-fg-muted`, `border-line`), never a raw grey or a `dark:` pair.
+6. **Faces are the picture.** The garden avatars are the only illustration
+   in the product. The chrome stays out of their way.
+
+---
+
+## 2. Colour
+
+### 2.1 Semantic tokens
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `surface` | `#fafafa` | `#17181b` | Page and conversation background |
+| `surface-rail` | `#efefef` | `#121316` | The far-left app rail |
+| `surface-raised` | `#f4f4f4` | `#1a1b1e` | Sidebars, composer, quiet fills |
+| `surface-card` | `#ffffff` | `#1d1e22` | Cards, popovers, modals, inputs |
+| `surface-sunken` | `#e9e9e9` | `#28292e` | Hover and pressed fills, code headers, incoming bubbles |
+| `line` | `#e4e4e4` | `#2e2f35` | Hairlines, card borders, dividers |
+| `line-strong` | `#d0d0d0` | `#37383f` | Control borders (inputs, secondary buttons) |
+| `fg` | `#0a0a0a` | `#f5f5f5` | Headings, primary text |
+| `fg-soft` | `#2b2b2b` | `#d4d4d4` | Body text, labels |
+| `fg-muted` | `#5f5f5f` | `#a3a3a3` | Secondary text, resting nav, icons |
+| `fg-subtle` | `#8a8a8a` | `#868686` | Hints, placeholders, timestamps |
+| `brand` | `#008880` | `#4eb8af` | Primary button fill |
+| `brand-hover` | `#006f67` | `#7ed3ca` | Its hover |
+| `brand-fg` | `#ffffff` | `#17181b` | Text on a `brand` fill |
+| `brand-text` | `#006f67` | `#7ed3ca` | Links, active icons, emphasised text |
+| `brand-soft` | `#e2f3f1` | teal 14% | Selected and active rows, accent badges |
+| `accent` / `accent-soft` | `#008880` / 20% | `#4eb8af` / 25% | Focus outline and input focus ring |
+| `lime` | `#b7dd6b` | `#b7dd6b` | Online dot, unread count fill |
+| `lime-fg` | `#1d2a0b` | `#17181b` | Text on a `lime` fill |
+| `lime-text` | `#5b8a17` | `#c9e68c` | Lime as text |
+| `lime-soft` | `#eef7d6` | lime 14% | Search-match highlight |
+| `danger` / `-soft` | `#c8344f` / `#fdeef1` | `#fb7185` / 10% | Destructive actions, errors |
+| `warn` / `-soft` | `#a35c06` / `#fdf5e6` | `#fbbf24` / 10% | Needs attention, limits near |
+| `ok` / `-soft` | `#17845e` / `#e7f6ef` | `#34d399` / 10% | Done, healthy |
+
+Dark surfaces are grey, never black. The dark page is `#17181b`.
+
+### 2.2 Scales
+
+- **Peko teal** `peko-50…950`: `#e5fdfa #dbf3f0 #b7e6e0 #7ed3ca #4eb8af
+  #309f97 #008880 #006f67 #00554f #003f3b #002a27`. 600 is the logo's front
+  leaf; 400 is the dark logo's back leaf.
+- **Peko lime** `#eef7d6 #dcefae #c9e68c #b7dd6b #9cc64a #7fa834` (100–600).
+- **Grey ramp (dark)** `#17181b #1d1e22 #222327 #28292e #2e2f35 #37383f
+  #474850 #5f6069`.
+
+Use the scales only to define a token. Components use tokens.
+
+### 2.3 Faces: the garden
+
+Every peko and every person has a face, and by default it is a **garden
+preset** (`garden:<id>`, 35 of them in `public/avatars/garden/`, the same
+set on PekoHub): a plant or small animal drawn in the brand's own colours —
+teal, lime and a dark olive outline on a pale mint ground — cropped close,
+with two dots for eyes. The runtime picks one at random for a new peko. A
+face can also be the owner's uploaded picture.
+
+- A face is always a circle (`rounded-full`), in one of the `PekoAvatar`
+  sizes: 24, 32, 44 or 48px.
+- New presets keep to that palette and style, at 512×512. No other
+  illustration style appears anywhere in the product.
+- Don't tint, ring or badge a face with colour to tell pekos apart. The
+  face and the name do that. The online dot is the one mark that may sit
+  on it.
+
+The eight `--peko-<hue>-soft` / `-fg` pairs (emerald, sky, violet, amber,
+rose, teal, indigo, orange) are a **fallback only**: the ground behind
+initials or an old emoji avatar when there is no picture. Nothing else
+uses them: not reply accents, not status, not categories, not charts.
+
+### 2.4 Budget
+
+On any screen, roughly: neutrals 90%, teal 7%, lime 1%, status 2%. One
+primary (teal-filled) button per view. If a screen has three teal things
+competing, two of them are secondary buttons.
+
+### 2.5 Don't
+
+- No gradients. The one exception is PekoHub's faint teal glow at the top
+  of the page.
+- No raw Tailwind hues (`rose-500`, `amber-400`, `violet-…`) in components.
+  Use `danger`, `warn` or `ok`; if none fits, the thing is neutral.
+- No pure black surface, no pure white text on dark (`fg` is `#f5f5f5`).
+- No lime on anything clickable.
+
+---
+
+## 3. Type
+
+**Inter** for everything (variable, with `cv11` and `ss01` on).
+**JetBrains Mono** for code, ids, keys, paths and keyboard keys.
+**Figtree 700** only for the word "Peko" in the logo.
+
+Three weights: 400 body, 500 controls and labels, 600 headings. No 700 in
+the interface, no italics for emphasis, no all-caps except the eyebrow.
+
+| Step | Size / line | Weight | Class | Use |
+|---|---|---|---|---|
+| Display | 44–52 / 1.1 | 600, tight | — | PekoHub landing headline only |
+| Page | 20 / 28 (app), 24–28 (web) | 600, tight | `h-page` | One per page |
+| Section | 15 (app), 16 (web) | 600, tight | `h-section`, `modal-title` | Section and modal titles |
+| Body | 14 / 20 | 400 | `text-sm` | Messages, prose, buttons, inputs |
+| Label | 13 | 500 | `field-label` | Field labels, dense web rows |
+| Small | 12 / 16 | 400–500 | `text-xs` | App chrome, hints, small buttons |
+| Micro | 11 / 16 | 500–600 | `text-2xs` | Badges, timestamps, `eyebrow` |
+
+11px is the floor. The only 10px text is the number inside a count badge.
+Eyebrow: micro, 600, uppercase, 0.08em tracking, `fg-subtle`.
+
+---
+
+## 4. Shape and spacing
+
+**Radius** follows size:
+
+| Radius | Class | For |
+|---|---|---|
+| 4 | `rounded` | Inline code, keyboard keys |
+| 6 | `rounded-md` | Badges, small buttons, segments |
+| 8 | `rounded-lg` | Buttons, inputs, menu and nav rows, tiles |
+| 12 | `rounded-xl` | Cards, row lists, popovers, message bubbles |
+| 16 | `rounded-2xl` | Modals |
+| full | `rounded-full` | Faces (people and pekos), dots, count badges |
+
+Nesting: an inner radius is one step smaller than its container's.
+
+**Spacing** is a 4px grid: 4, 6, 8, 10, 12, 16, 20, 24, 32. The default gap
+between sibling things is 8; inside a control 6–8; card padding 16–20;
+between sections 24–32. A button is `px-3.5 py-2` (36px tall), a small one
+`px-2.5 py-1.5` (28px).
+
+**Borders** are 1px. Cards and dividers use `line`; controls use
+`line-strong`. No 2px borders except the active-tab underline and the focus
+outline.
+
+---
+
+## 5. Elevation
+
+Three levels, and nothing in between:
+
+| Level | Token | For |
+|---|---|---|
+| Flat | border only | Everything on the page |
+| Pop | `shadow-pop` | Popovers, menus, toasts |
+| Lifted | `shadow-lifted` | Modals, over a `black/60` backdrop with 2px blur |
+
+`shadow-sm` is allowed on a primary button and on the active segment of a
+segmented control. No `shadow-md`, `shadow-lg`, `shadow-xl`.
+
+---
+
+## 6. Motion
+
+Motion says where something came from. It is short and never loops, except
+a spinner or a skeleton while waiting.
+
+| Token | Timing | For |
+|---|---|---|
+| colours | 150ms | Hover, focus, selection (`transition-colors`) |
+| `animate-scale-in` | 160ms, from 0.97 | Popovers, menus, modals |
+| `animate-fade-in` | 200ms | Backdrops, things replacing other things |
+| `animate-fade-up` | 350ms, 6px | A page's content arriving |
+| `animate-shimmer` | 1.8s loop | Skeletons |
+
+Easing is `cubic-bezier(0.22, 1, 0.36, 1)`. Nothing bounces, nothing slides
+further than 6px. Under `prefers-reduced-motion`, entrances are instant.
+
+---
+
+## 7. Mark and icons
+
+**The mark** is the sprout: a small leaf in front of a large one, with a
+clear gap between them. Light: lime behind teal. Dark: teal (`#4eb8af`)
+behind white. It sits on the page with no tile behind it (`PekoMark`). At
+32px and under use the small drawing (`<PekoMark small />`): fatter tips and
+a wider gap, so both survive a few pixels. The favicon and tray icons are
+the tile (both leaves white on a teal rounded square); the app icon is the
+mark on mint. Clear space is half the mark's height. Don't recolour,
+outline, rotate or animate it. Every form, with its rules, is on the icon
+sheet (`pekohub/docs/brand/icon-sheet.html`).
+
+**Icons** are `lucide-react` at its default 2px stroke, in `currentColor`:
+
+| Size | Class | Where |
+|---|---|---|
+| 12 | `h-3 w-3` | Inside badges |
+| 14 | `h-3.5 w-3.5` | App chrome: beside 12px text, small buttons |
+| 16 | `h-4 w-4` | Default: buttons, menu rows, web |
+| 20 | `h-5 w-5` | App rail, page-level actions |
+| 24 | `h-6 w-6` | Empty states |
+
+An icon-only button has an `aria-label` and a tooltip. Icons rest at
+`fg-muted`; a decorative icon that needs colour is teal, not lime.
+
+---
+
+## 8. Components
+
+These classes exist under the same names in the desktop and Hub stylesheets.
+Compose them; don't re-derive their colours inline.
+
+- **Buttons** `btn-primary` (one per view), `btn-secondary` (default),
+  `btn-ghost` (toolbars, cancel), `btn-danger` (text) and `btn-danger-solid`
+  (the confirm in a destructive modal). Sizes `btn-sm`, `btn-xs`; `btn-icon`.
+  Labels are verbs in sentence case: "Create peko", "Sign in".
+- **Fields** `input`, `textarea`, `select`, with `field-label` above and
+  `field-hint` below. Focus is a teal border plus a soft teal ring; an error
+  is a `danger` border and a `danger` hint.
+- **Surfaces** `card` (+ `card-hover` when clickable), `rows` (a bordered
+  list), `tile` (a square for an emoji or initials), `popover`, `menu-item`,
+  `modal-backdrop` / `modal-panel` / `modal-header` / `modal-footer`.
+- **Navigation** `nav-item` + `nav-item-active` (teal-soft fill, `fg` text),
+  `tab` + `tab-active` (teal underline), `segmented` / `segment` /
+  `segment-active`.
+- **Status** `badge-neutral | -accent | -ok | -warn | -danger`,
+  `count-badge` (lime, unread only), `note-info | -warn | -danger`.
+- **Code** `code-inline`, `kbd`; code blocks are mono 12.5px on the sunken
+  surface with a hairline.
+- **Loading** `skeleton` for content with a known shape; a 14–16px spinner
+  inside the button that started the work. No full-page spinners.
+- **Conversation** an incoming message is a bubble: `surface-sunken`,
+  `rounded-xl` with a small top-left corner, 85% max width, 14px text. Cards
+  a peko sends (questions, approvals, secrets) are `card`s with their
+  buttons at the bottom right, primary last.
+
+A new component earns a class here when it appears a third time.
+
+---
+
+## 9. Layout
+
+- **Desktop** is three columns: a 72px rail (`surface-rail`), a 256px
+  sidebar (`surface-raised`), and the conversation (`surface`). Modals are
+  `max-w-md` by default, `max-w-lg` for forms with two columns.
+- **PekoHub** pages are a centred column: `max-w-5xl` for lists and the
+  console, `max-w-2xl` for reading and forms. Phone width first, 16px
+  gutters, no horizontal scroll.
+- **Phone** uses `space` 4/8/12/16/24 and `radius` 8/12/18 from
+  `peko-mobile/src/ui/theme.ts`, with the same palette.
+- Empty states: a 24px muted icon, one sentence, one button. No
+  illustrations.
+
+---
+
+## 10. Words
+
+- Plain words, short sentences, sentence case everywhere. Full stops in
+  sentences, none in labels and buttons. No exclamation marks.
+- A **peko** (lower case) is the thing you make; **Peko** is the product;
+  **PekoHub** and **Peko Desktop** are one word and two.
+- Say what a person sees, not how it is built: "engine", never "daemon";
+  no session ids, packet names or ADR numbers in the interface.
+- Decisions are buttons, never typed keywords. Name the button for what it
+  does ("Approve", "Remove peko"), not "OK" / "Yes".
+- An error says what happened and what to do next, in that order.
+- The slogan is "Where minds meet." It appears on the landing page and
+  nowhere inside the apps.
+
+---
+
+## 11. Where the code differs today
+
+Each line is a known gap, with the side this guide takes. Fix them as the
+files are touched; none needs its own project.
+
+| # | Today | Guide |
+|---|---|---|
+| 1 | PekoHub is dark only and styles with raw `ink-*` / `slate-*` classes | Semantic tokens; Hub adopts the token names (a light theme can follow) |
+| 2 | Active tab underline is `fg` on desktop, teal on Hub | Teal on both |
+| 3 | Active nav is teal-soft + `fg` text on desktop, teal tint + teal text on Hub | Desktop's |
+| 4 | Hub's primary button has a teal glow | Glow only on the landing page's main button; flat `shadow-sm` elsewhere |
+| 5 | `btn-icon` padding 6 vs 8; scale-in from 0.97 vs 0.98; fade-in 200 vs 250ms | Desktop's values |
+| 6 | Desktop has 84 `text-[11px]` (identical to `text-2xs`) and 18 `text-[10px]` | `text-2xs`; 10px only in `count-badge` |
+| 7 | Raw hues in components: desktop rose/violet/cyan/amber (~23 uses), Hub rose/amber (~32); `btn-danger-solid` is `rose-600` | `danger` / `warn` tokens, or neutral |
+| 8 | Phone: primary buttons are black/white, dark accent is `#30a097` | Teal `brand` (`#008880` / `#4eb8af` with dark text) |
+| 9 | Lime is `lime-*` on desktop, `leaf-*` on Hub | `lime` |
+| 10 | Hub loads Inter 700 and 800, used nowhere | Load 400, 500, 600 |
+| 11 | No `prefers-reduced-motion` handling in any of the three | Add one global rule per app |
+| 12 | Desktop uses `shadow-md` / `shadow-lg` once each; Hub `shadow-xl` once | `shadow-pop` or `shadow-lifted` |
+
+---
+
+## 12. Before you ship a screen
+
+- Every colour is a token, and it works in light and dark.
+- One teal-filled button at most. Nothing lime is clickable.
+- Text is 11px or larger; weights are 400, 500 or 600.
+- Radii and gaps are from section 4. Shadows are from section 5.
+- Icons are lucide, sized from section 7, with a label if they stand alone.
+- Keyboard focus is visible on everything clickable.
+- The words follow section 10.
