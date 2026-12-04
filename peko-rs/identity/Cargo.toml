@@ -19,7 +19,7 @@ secrecy = { version = "0.10", features = ["serde"] }
 
 # Encrypted-file key storage fallback
 aes-gcm = "0.10"
-argon2 = "0.5"
+argon2 = "0.6"
 
 # OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service)
 keyring = "2.3"
