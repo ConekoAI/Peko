@@ -83,7 +83,12 @@ pub enum Origin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActingFor {
     /// The canonical actor address (`user:hub:<id>`, `principal:local:<id>`,
-    /// …) or, for a group conversation, its channel id.
+    /// …) of whom the run acts for. In a conversation that is the driver
+    /// when they are a member of it: in a group, the member whose post
+    /// started the turn. Only when no member drives the run (a completion
+    /// wake, or a run started from outside the conversation) is it the
+    /// conversation's counterpart, which for a group is its channel id
+    /// (`security::stamps::Stamps::enter` / `natural`).
     pub actor: String,
     /// Display name, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
