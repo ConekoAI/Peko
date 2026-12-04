@@ -60,6 +60,9 @@ pub struct QuotaMeter {
     /// Where this meter hands each charged call (ADR-141 D1); only a
     /// peko's own meter has one.
     usage_sink: std::sync::OnceLock<Arc<dyn UsageSink>>,
+    /// The peko was removed: its state is no longer saved, so a call
+    /// still in flight can't write the folder back.
+    retired: std::sync::atomic::AtomicBool,
 }
 
 impl QuotaMeter {
@@ -76,6 +79,7 @@ impl QuotaMeter {
             state: Mutex::new(QuotaState::fresh(QuotaCycle::Daily, Utc::now())),
             persistence: tokio::sync::Mutex::new(()),
             usage_sink: std::sync::OnceLock::new(),
+            retired: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -97,6 +101,7 @@ impl QuotaMeter {
             state: Mutex::new(state),
             persistence: tokio::sync::Mutex::new(()),
             usage_sink: std::sync::OnceLock::new(),
+            retired: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -122,6 +127,7 @@ impl QuotaMeter {
             state: Mutex::new(state),
             persistence: tokio::sync::Mutex::new(()),
             usage_sink: std::sync::OnceLock::new(),
+            retired: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -266,6 +272,12 @@ impl QuotaMeter {
         self.snapshot()
     }
 
+    /// The peko this meter belongs to was removed: stop saving its state.
+    pub fn retire(&self) {
+        self.retired
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     /// Give this meter the sink its charged calls go to. Set once, when
     /// the peko's meter is built; a second call is ignored.
     pub fn set_usage_sink(&self, sink: Arc<dyn UsageSink>) {
@@ -405,6 +417,9 @@ impl QuotaMeter {
     /// Persist the current `QuotaState` to disk, if a state path
     /// was configured. State locks are released before file I/O.
     async fn persist_state(&self) {
+        if self.retired.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         if let Some(path) = self.state_path.clone() {
             let _write_guard = self.persistence.lock().await;
             let snapshot = self

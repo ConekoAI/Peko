@@ -1612,17 +1612,39 @@ async fn show_principal(name: &str, paths: &GlobalPaths, json: bool) -> Result<(
 }
 
 async fn remove_principal(name: &str, yes: bool, paths: &GlobalPaths, json: bool) -> Result<()> {
-    let manager = build_manager(paths);
-    // Load first so the principal is registered in the in-memory manager,
-    // and so a missing principal fails with a clear error before prompting.
-    let _principal = load_principal(name, &manager, paths).await?;
-
-    if !yes && !confirm_prompt(&format!("Remove peko '{name}' and all its data?"))? {
-        println!("Remove cancelled.");
-        return Ok(());
+    // A running engine holds the peko: its turns, its schedules, its place
+    // on PekoHub. Removing the files behind its back left it there (a
+    // `create` of the same name said it existed) and let its running turns
+    // write the folder back. So the engine removes it when it runs; only
+    // without one are the files removed here.
+    if let Ok(client) = DaemonClient::connect().await {
+        let on_disk = paths
+            .resolver()
+            .principal_layout(name)
+            .shared
+            .config_file
+            .exists();
+        if on_disk && !yes && !confirm_prompt(&format!("Remove peko '{name}' and all its data?"))? {
+            println!("Remove cancelled.");
+            return Ok(());
+        }
+        match client.principal_remove(name).await? {
+            peko_core::ipc::ResponsePacket::PrincipalRemoved { .. } => {}
+            peko_core::ipc::ResponsePacket::Error { message, .. } => anyhow::bail!("{message}"),
+            other => return Err(peko_core::ipc::unexpected_response(&other)),
+        }
+    } else {
+        let manager = build_manager(paths);
+        // Load first so the principal is registered in the in-memory
+        // manager, and so a missing principal fails with a clear error
+        // before prompting.
+        let _principal = load_principal(name, &manager, paths).await?;
+        if !yes && !confirm_prompt(&format!("Remove peko '{name}' and all its data?"))? {
+            println!("Remove cancelled.");
+            return Ok(());
+        }
+        manager.remove(name).await?;
     }
-
-    manager.remove(name).await?;
     if json {
         // Symmetric with `show --json`: a single envelope so callers
         // can chain remove+show and parse the result with `jq`. The

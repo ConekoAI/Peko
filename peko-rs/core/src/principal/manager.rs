@@ -551,6 +551,17 @@ impl PrincipalManager {
 
         let id = PrincipalId::generate();
         let layout = self.path_resolver.principal_layout(&name);
+        // A peko removed under this name may have left local state behind
+        // (a turn that was still running wrote it after the removal): a
+        // folder with no definition beside it. The new peko starts clean.
+        if !layout.shared.config_file.exists() && layout.local.root.exists() {
+            tracing::info!(
+                "principal '{name}': clearing local state a removed peko of this name left"
+            );
+            tokio::fs::remove_dir_all(&layout.local.root)
+                .await
+                .map_err(PrincipalManagerError::Io)?;
+        }
         self.path_resolver.ensure_principal_dirs(&name)?;
 
         // ADR-064 follow-up: the root role prompt has no render-time
@@ -1033,6 +1044,9 @@ impl PrincipalManager {
         let layout = self.path_resolver.principal_layout(name);
         if let Some(principal) = self.get(id.clone()).await {
             principal.mcp.shutdown().await;
+            // A turn still in flight charges its meter after this; it must
+            // not write the peko's folder back.
+            principal.quota_meter.retire();
         }
         self.tooling.unbind_mcp(&id).await;
 
@@ -1071,6 +1085,10 @@ impl PrincipalManager {
                     );
                     PrincipalManagerError::Io(e)
                 })?;
+        }
+        // The data folder that held `local/`, when nothing else is in it.
+        if let Some(data_root) = layout.local.root.parent() {
+            let _ = tokio::fs::remove_dir(data_root).await;
         }
 
         if let Some(port) = self.channel_port() {
@@ -3164,6 +3182,58 @@ mod tests {
             .resolve_actor(&format!("principal:local:{}", id.0))
             .await
             .is_err());
+    }
+
+    /// A turn still running when its peko is removed charges its meter
+    /// afterwards: nothing is written back, and a new peko of the same name
+    /// starts with none of the old one's state.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_removed_peko_leaves_nothing_for_the_next_of_its_name() {
+        let (_temp, manager, _adapter, id) = setup().await;
+        let principal = manager.get(id.clone()).await.unwrap();
+        let layout = manager.path_resolver.principal_layout("stressy");
+        let config = principal.config.read().await.clone();
+        manager.remove("stressy").await.unwrap();
+        // The straggling turn's charge.
+        principal
+            .quota_meter
+            .charge(&peko_message::TokenUsage {
+                input: 500,
+                output: 5,
+                total: 505,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(
+            !layout.local.root.exists(),
+            "the meter wrote the folder back"
+        );
+        assert!(
+            !layout.local.root.parent().unwrap().exists(),
+            "an empty data folder stays behind"
+        );
+        // Something else did write there after the removal.
+        std::fs::create_dir_all(&layout.local.cron_dir).unwrap();
+        let mut stale = principal.quota_meter.snapshot();
+        stale.input_tokens = 999;
+        std::fs::write(
+            layout.local.cron_dir.join("quota_state.json"),
+            serde_json::to_string(&stale).unwrap(),
+        )
+        .unwrap();
+        let mut fresh = config;
+        fresh.id = None;
+        fresh.did = None;
+        fresh.actor_key = None;
+        let again = manager.create(fresh).await.expect("the name is free again");
+        assert_ne!(again.id, id);
+        assert_eq!(
+            again.quota_meter.snapshot().input_tokens,
+            0,
+            "the old state was not inherited"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
