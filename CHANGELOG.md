@@ -4,6 +4,16 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The title bar's update button shows a new version without a visit to
+  Settings.** Peko Desktop asked for a newer version when it started and
+  then once a day, and the day counted only time the Mac was awake, so a
+  release made while the app stayed open showed only after Settings →
+  About asked again. It now asks every hour while the window is in front
+  and when you come back to it after an hour or more, and a check that
+  failed (offline at start) is asked again the same way.
+
 ## [0.9.5] - 2026-12-04
 
 ### Added
