@@ -2373,6 +2373,17 @@ async fn rename_principal(
     validate_agent_name(new_name)
         .map_err(|e| format!("[bad_request] `{new_name}` can't be a name: {e}"))?;
     let before = owner_principal(host, name, caller).await?;
+    // A turn started through this engine (`peko send`, Peko Desktop, a
+    // conversation's responder) is in the streaming-run registry.
+    let running = host
+        .streaming_runs()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .any(|run| run.principal_name == name);
+    if running {
+        return Err(format!("[busy] {name} is working; rename it once it has finished"));
+    }
     let id = before.id.clone();
     let manager = host.principal_manager();
     let registered = manager.hub_id_of(&before).await.is_some();
