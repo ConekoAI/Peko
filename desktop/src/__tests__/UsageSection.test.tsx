@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const api = vi.hoisted(() => ({
+  accessSet: vi.fn(),
   usageReport: vi.fn(),
   modelList: vi.fn(),
   principalList: vi.fn(),
@@ -138,6 +139,28 @@ describe("Settings → Usage", () => {
     expect(await screen.findAllByTestId("usage-bar")).toHaveLength(7);
     const asked = api.usageReport.mock.calls.map((c) => c[0] as UsageQuery);
     expect(asked.some((q) => q.from === "2026-11-28" && q.by.join() === "day,who")).toBe(true);
+  });
+
+  it("sets a budget for someone from the who table", async () => {
+    api.usageReport.mockImplementation(async (q: UsageQuery) => answer(q));
+    api.modelList.mockResolvedValue([]);
+    api.principalList.mockResolvedValue([{ name: "bea", localId: "prin_1", runtimeId: "local" }]);
+    api.accessSet.mockResolvedValue({ applied: "chg_1", summary: "every visitor: each may spend $2.00 a week", risks: [] });
+    wrap(<UsageSection today={new Date(2026, 11, 4)} />);
+    const who = await screen.findByTestId("usage-by-who");
+    // Only people, pekos and groups get one; never you or upkeep.
+    const buttons = within(who).getAllByTestId("usage-set-budget");
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    const dialog = await screen.findByTestId("budget-dialog");
+    fireEvent.change(within(dialog).getByTestId("budget-amount"), { target: { value: "2" } });
+    fireEvent.change(within(dialog).getByTestId("budget-period"), { target: { value: "week" } });
+    fireEvent.click(within(dialog).getByTestId("budget-for-visitors"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save budget" }));
+    expect(await screen.findByTestId("budget-done")).toHaveTextContent("each may spend $2.00 a week");
+    expect(api.accessSet).toHaveBeenCalledWith("bea", [
+      { column: "visitors", setting: "budget", value: "2.00/week" },
+    ]);
   });
 
   it("says so when there is nothing in the range, or the engine refuses", async () => {

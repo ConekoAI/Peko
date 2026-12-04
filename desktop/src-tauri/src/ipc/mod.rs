@@ -2366,6 +2366,27 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Mirror of `RequestPacket::AccessSet` (ADR-134 D10): change a peko's
+    /// access matrix with `changes` as the `Access` tool's `set` takes
+    /// them; a risky change needs `confirm`.
+    pub async fn access_set(
+        &self,
+        principal_name: &str,
+        changes: serde_json::Value,
+        confirm: bool,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "access_set",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "principal_name": principal_name,
+            "changes": changes,
+            "confirm": confirm,
+        });
+        self.request_response(req).await
+    }
+
     /// Mirror of `RequestPacket::UsageReport` (ADR-141): this computer's
     /// usage record summed from `from` to `to` (days, in `tz`), grouped
     /// by up to two of `by`.

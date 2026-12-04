@@ -56,6 +56,8 @@ import type {
   UsageLimits,
   UsageQuery,
   UsageReport,
+  AccessChange,
+  AccessSetResult,
 } from "../types";
 
 // ─── Runtimes ───────────────────────────────────────────────────
@@ -690,6 +692,19 @@ export async function channelReact(
 }
 
 /** A local peko's usage this cycle (tokens, requests, spend) and limits. */
+/**
+ * Change a local peko's access matrix (runtime ADR-134): `changes` as the
+ * `Access` tool takes them. A change that carries a risk is applied only
+ * with `confirm`; otherwise the answer says it needs confirming.
+ */
+export async function accessSet(
+  name: string,
+  changes: AccessChange[],
+  confirm = false,
+): Promise<AccessSetResult> {
+  return invoke<AccessSetResult>("peko_access_set", { name, changes, confirm });
+}
+
 /** This computer's usage record summed for `query` (runtime ADR-141). */
 export async function usageReport(query: UsageQuery): Promise<UsageReport> {
   return invoke<UsageReport>("usage_report", {

@@ -75,7 +75,9 @@
     "accessChange": "{{peko}} a une modification de qui peut faire quoi. Elle attend ton accord.",
     "accessRequest": "{{name}} demande plus d'accès à {{peko}}.",
     "accessConfirm": "Confirmer",
-    "accessAllow": "Autoriser"
+    "accessAllow": "Autoriser",
+    "visitorBudget": "Quelqu’un a atteint ce qu’il peut dépenser via {{peko}}. Sa conversation attend.",
+    "visitorBudgetAllow": "Permettre autant encore"
   },
   "secret": {
     "request": "{{peko}} demande <name/>",

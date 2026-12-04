@@ -216,7 +216,7 @@
     "cached": "其中快取 {{n}}",
     "estimate": "花費是根據 設定 → 模型 中每個模型的價格估算的，可能與服務商的帳單不同。",
     "unpriced_other": "{{count}} 次對無價格模型的呼叫未計入花費。",
-    "started": "紀錄始於 {{date}}，之前的用量未計入。",
+    "started": "{{date}} 之前的資料來自對話紀錄：不含策略檢查和記憶維護，費用按目前價格計算。",
     "tables": {
       "model": "按模型",
       "peko": "按 Peko",
@@ -236,6 +236,25 @@
       "peko": "其他 Peko",
       "group": "群組"
     },
-    "upkeep": "Peko 維護"
+    "upkeep": "Peko 維護",
+    "budget": {
+      "set": "設定預算",
+      "title": "{{name}} 的預算",
+      "intro": "對方透過你的某個 Peko 在模型上可以花費的金額。用完後，對方的對話會等到下一個週期，並詢問你是否允許更多。你自己的使用不受限制。",
+      "peko": "Peko",
+      "for": "適用於",
+      "forActor": "僅 {{name}}",
+      "forVisitors": "這個 Peko 的每位訪客（各自計算）",
+      "amount": "金額",
+      "period": "週期",
+      "per": {
+        "day": "每天",
+        "week": "每週",
+        "month": "每月"
+      },
+      "invalid": "請輸入至少 0.01 美元。",
+      "save": "儲存預算",
+      "needsConfirm": "這項變更需要在 Peko 的聊天中確認。"
+    }
   }
 }

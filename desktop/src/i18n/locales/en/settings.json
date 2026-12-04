@@ -217,7 +217,7 @@
     "estimate": "Spend is an estimate from each model's price in Settings → Models; your provider's bill can differ.",
     "unpriced_one": "{{count}} call on a model without a price isn't counted in spend.",
     "unpriced_other": "{{count}} calls on models without a price aren't counted in spend.",
-    "started": "Recording began {{date}}; use before then isn't counted.",
+    "started": "Before {{date}}, figures were read from conversation logs: policy checks and memory upkeep are missing, and cost uses today's prices.",
     "tables": {
       "model": "By model",
       "peko": "By peko",
@@ -237,6 +237,25 @@
       "peko": "Other pekos",
       "group": "Groups"
     },
-    "upkeep": "Peko upkeep"
+    "upkeep": "Peko upkeep",
+    "budget": {
+      "set": "Set a budget",
+      "title": "A budget for {{name}}",
+      "intro": "What they may spend on models through one of your pekos. When it runs out, their conversation waits until the period starts again, and you're asked whether to allow more. Your own use is never limited by it.",
+      "peko": "Peko",
+      "for": "Applies to",
+      "forActor": "{{name}} only",
+      "forVisitors": "Every visitor of this peko, each on their own",
+      "amount": "Amount",
+      "period": "Period",
+      "per": {
+        "day": "a day",
+        "week": "a week",
+        "month": "a month"
+      },
+      "invalid": "Enter at least $0.01.",
+      "save": "Save budget",
+      "needsConfirm": "This change needs confirming in the peko's chat."
+    }
   }
 }

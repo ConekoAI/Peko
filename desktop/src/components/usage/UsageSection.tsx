@@ -22,6 +22,7 @@ import { useModels } from "../../hooks/useModels";
 import { usePrincipals } from "../../hooks/usePrincipals";
 import type { UsageGrouping, UsageQuery, UsageReport, UsageRow } from "../../types";
 import { formatTokens, formatUsd } from "../peko/UsagePanel";
+import BudgetDialog from "./BudgetDialog";
 import UsageChart from "./UsageChart";
 
 const RANGES: UsageRange[] = ["7d", "30d", "month", "lastMonth"];
@@ -61,6 +62,7 @@ export default function UsageSection({ today = new Date() }: { today?: Date }) {
   const [range, setRange] = useState<UsageRange>("30d");
   const [breakdown, setBreakdown] = useState<Breakdown>("model");
   const [metricChoice, setMetricChoice] = useState<UsageMetric | null>(null);
+  const [budgetFor, setBudgetFor] = useState<{ actor: string; name: string } | null>(null);
   const tz = useMemo(timezone, []);
   const { from, to } = rangeDays(range, today);
   const base = { from, to, tz };
@@ -220,11 +222,36 @@ export default function UsageSection({ today = new Date() }: { today?: Date }) {
                     row.keys?.actor === "none" ? (
                       <span className="text-fg-muted">{t("settings.usage.upkeep")}</span>
                     ) : (
-                      <Named row={row} grouping="actor" />
+                      <span className="flex flex-wrap items-center gap-x-2">
+                        <Named row={row} grouping="actor" />
+                        {/* People and pekos; a group's turns count against its members. */}
+                        {(row.keys?.who === "person" || row.keys?.who === "peko") && row.keys?.actor && (
+                          <button
+                            type="button"
+                            className="link text-2xs"
+                            onClick={() =>
+                              setBudgetFor({
+                                actor: row.keys!.actor!,
+                                name: row.labels?.actor ?? row.keys!.actor!,
+                              })
+                            }
+                            data-testid="usage-set-budget"
+                          >
+                            {t("settings.usage.budget.set")}
+                          </button>
+                        )}
+                      </span>
                     ),
                 }}
                 testId="usage-by-who"
               />
+              {budgetFor && (
+                <BudgetDialog
+                  actor={budgetFor.actor}
+                  name={budgetFor.name}
+                  onClose={() => setBudgetFor(null)}
+                />
+              )}
             </>
           )}
         </>

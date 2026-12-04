@@ -75,7 +75,9 @@
     "accessChange": "У {{peko}} есть изменение того, кто что может делать. Оно ждёт вашего решения.",
     "accessRequest": "{{name}} просит у {{peko}} больше доступа.",
     "accessConfirm": "Подтвердить",
-    "accessAllow": "Разрешить"
+    "accessAllow": "Разрешить",
+    "visitorBudget": "Кто-то потратил всё, что может, через {{peko}}. Его разговор ждёт.",
+    "visitorBudgetAllow": "Разрешить ещё столько же"
   },
   "secret": {
     "request": "{{peko}} просит <name/>",
