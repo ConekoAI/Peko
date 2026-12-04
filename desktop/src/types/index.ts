@@ -865,6 +865,54 @@ export interface PekoUsage {
   config: UsageLimits;
 }
 
+/** What a usage report can group by (runtime ADR-141 D3). */
+export type UsageGrouping =
+  | "day"
+  | "model"
+  | "provider"
+  | "peko"
+  | "who"
+  | "actor"
+  | "conversation"
+  | "origin";
+
+/** One group's sums in a usage report, or the total (no keys). */
+export interface UsageRow {
+  /** The group's key for each grouping asked for. */
+  keys?: Partial<Record<UsageGrouping, string>>;
+  /** A name to show for a key, where the engine has one. */
+  labels?: Partial<Record<UsageGrouping, string>>;
+  calls: number;
+  /** Every input token, cache reads included. */
+  input: number;
+  cached: number;
+  output: number;
+  /** Estimated US dollars, from calls on models with a price. */
+  cost_usd: number;
+  /** Calls on models without a price. */
+  unpriced_calls: number;
+}
+
+/** This computer's usage record, summed (`usage_report`). */
+export interface UsageReport {
+  rows: UsageRow[];
+  total: UsageRow;
+  /** When recording began, if the range starts before it. */
+  estimated_before?: string | null;
+}
+
+/** The question a usage report answers. */
+export interface UsageQuery {
+  /** First day, `YYYY-MM-DD`, in `tz`. */
+  from: string;
+  /** Last day, `YYYY-MM-DD`, in `tz`. */
+  to: string;
+  tz?: string;
+  by: UsageGrouping[];
+  peko?: string;
+  model?: string;
+}
+
 /**
  * Runtime ADR-113: what one group of visitors reaches through a peko.
  * Paths are relative to the peko's folder.

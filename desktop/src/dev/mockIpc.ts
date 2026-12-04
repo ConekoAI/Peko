@@ -30,6 +30,96 @@ let mockLimits: { cycle: "hourly" | "daily" | "weekly" | "monthly"; budget_per_c
   cycle: "daily",
   budget_per_cycle: 1.5,
 };
+/**
+ * Runtime ADR-141: a month of model calls, summed the way the engine's
+ * `usage_report` does. One made-up call mix per day, so the Usage page's
+ * bars, legend and tables have something to show.
+ */
+type MockCall = {
+  day: string;
+  model: string;
+  peko: string;
+  who: string;
+  actor: string;
+  calls: number;
+  input: number;
+  output: number;
+  cost: number | null;
+};
+const MOCK_CALLS: MockCall[] = (() => {
+  const out: MockCall[] = [];
+  const today = new Date();
+  const mix = [
+    { model: "claude-sonnet", peko: "prin_aria", who: "owner", actor: "user:local:local", rate: 1 },
+    { model: "claude-sonnet", peko: "prin_bolt", who: "owner", actor: "user:local:local", rate: 0.6 },
+    { model: "claude-haiku", peko: "prin_sage", who: "person", actor: "visitor:local:+15550100", rate: 0.35 },
+    { model: "claude-haiku", peko: "prin_aria", who: "peko", actor: "principal:hub:7f70", rate: 0.2 },
+    { model: "gpt-local", peko: "prin_nova", who: "owner", actor: "none", rate: 0.5 },
+  ];
+  for (let back = 44; back >= 0; back--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - back);
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const weekday = d.getDay() !== 0 && d.getDay() !== 6;
+    mix.forEach((m, i) => {
+      const wave = 0.5 + 0.5 * Math.sin((back + i * 3) / 4);
+      const calls = Math.round((weekday ? 14 : 4) * m.rate * (0.4 + wave));
+      if (calls === 0) return;
+      const input = calls * 31_000;
+      const output = calls * 420;
+      const cost = m.model === "gpt-local" ? null : m.model === "claude-haiku" ? calls * 0.006 : calls * 0.021;
+      out.push({ day, ...m, calls, input, output, cost });
+    });
+  }
+  return out;
+})();
+
+const MOCK_LABELS: Record<string, Record<string, string>> = {
+  model: { "claude-sonnet": "Claude Sonnet", "claude-haiku": "Claude Haiku", "gpt-local": "Local model" },
+  peko: { prin_aria: "aria", prin_bolt: "bolt", prin_sage: "sage", prin_nova: "nova" },
+  actor: { "user:local:local": "You", "principal:hub:7f70": "otto" },
+  provider: {},
+};
+const MOCK_PROVIDER: Record<string, string> = {
+  "claude-sonnet": "Anthropic",
+  "claude-haiku": "Anthropic",
+  "gpt-local": "unknown",
+};
+
+function mockUsageReport(args: { from: string; to: string; by: string[]; peko?: string | null }) {
+  const sum = () => ({ calls: 0, input: 0, cached: 0, output: 0, cost_usd: 0, unpriced_calls: 0 });
+  const add = (row: ReturnType<typeof sum>, c: MockCall) => {
+    row.calls += c.calls;
+    row.input += c.input;
+    row.cached += Math.round(c.input * 0.8);
+    row.output += c.output;
+    if (c.cost == null) row.unpriced_calls += c.calls;
+    else row.cost_usd += c.cost;
+  };
+  const total = sum();
+  const groups = new Map<string, { keys: Record<string, string>; row: ReturnType<typeof sum> }>();
+  for (const c of MOCK_CALLS) {
+    if (c.day < args.from || c.day > args.to || (args.peko && args.peko !== c.peko)) continue;
+    add(total, c);
+    const keys: Record<string, string> = {};
+    for (const g of args.by) {
+      keys[g] =
+        g === "provider" ? MOCK_PROVIDER[c.model] : String((c as unknown as Record<string, unknown>)[g] ?? "none");
+    }
+    const id = JSON.stringify(keys);
+    const group = groups.get(id) ?? { keys, row: sum() };
+    add(group.row, c);
+    groups.set(id, group);
+  }
+  const rows = [...groups.values()]
+    .map(({ keys, row }) => {
+      const labels: Record<string, string> = {};
+      for (const [g, k] of Object.entries(keys)) if (MOCK_LABELS[g]?.[k]) labels[g] = MOCK_LABELS[g][k];
+      return { keys, labels, ...row };
+    })
+    .sort((a, b) => b.cost_usd - a.cost_usd || b.input + b.output - (a.input + a.output));
+  return { rows, total, estimated_before: null };
+}
+
 function mockUsage() {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
@@ -572,6 +662,8 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return 1;
     case "principal_usage":
       return mockUsage();
+    case "usage_report":
+      return mockUsageReport(args as Parameters<typeof mockUsageReport>[0]);
     case "principal_set_limits":
       mockLimits = (args as { config: typeof mockLimits }).config;
       return mockUsage();

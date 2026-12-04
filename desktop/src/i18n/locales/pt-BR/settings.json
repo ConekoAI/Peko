@@ -4,6 +4,7 @@
   "sections": {
     "general": "Geral",
     "models": "Modelos",
+    "usage": "Uso",
     "advanced": "Avançado",
     "about": "Sobre"
   },
@@ -178,5 +179,65 @@
       "try": "Endereços para tentar",
       "tryHint": "Um por linha, host:porta: computadores para conectar sem que digam onde estão."
     }
+  },
+  "usage": {
+    "intro": "O que seus pekos neste computador gastaram com modelos, pelo registro dele de cada chamada a um modelo. Nada do que foi dito é guardado.",
+    "rangeLabel": "Período",
+    "range": {
+      "7d": "7 dias",
+      "30d": "30 dias",
+      "month": "Este mês",
+      "lastMonth": "Mês passado"
+    },
+    "dates": "{{from}} – {{to}}",
+    "loading": "Carregando o uso…",
+    "error": "Não foi possível ler o uso: {{message}}",
+    "empty": "Nenhuma chamada a modelos neste período.",
+    "chartTitle": "Por dia",
+    "breakdownLabel": "Dividir por",
+    "by": {
+      "model": "Modelo",
+      "peko": "Peko",
+      "who": "Para quem"
+    },
+    "metricLabel": "Medida",
+    "metric": {
+      "spend": "Gasto",
+      "tokens": "Tokens"
+    },
+    "legend": "Séries",
+    "other": "Outros",
+    "barLabel": "{{day}}: {{value}}",
+    "noCalls": "Nenhuma chamada",
+    "spend": "Gasto",
+    "calls": "Chamadas",
+    "tokensIn": "Tokens de entrada",
+    "tokensOut": "Tokens de saída",
+    "cached": "{{n}} em cache",
+    "estimate": "O gasto é uma estimativa pelo preço de cada modelo em Configurações → Modelos; a fatura do seu provedor pode ser diferente.",
+    "unpriced_one": "{{count}} chamada a um modelo sem preço não entra no gasto.",
+    "unpriced_many": "{{count}} chamadas a modelos sem preço não entram no gasto.",
+    "unpriced_other": "{{count}} chamadas a modelos sem preço não entram no gasto.",
+    "started": "O registro começou em {{date}}; o uso anterior não é contado.",
+    "tables": {
+      "model": "Por modelo",
+      "peko": "Por peko",
+      "who": "Para quem foi"
+    },
+    "whoNote": "Seu próprio uso inclui a manutenção que seus pekos fazem para si mesmos, como organizar a memória. O uso de um visitante inclui as verificações do que ele pediu.",
+    "columns": {
+      "model": "Modelo",
+      "provider": "Provedor",
+      "peko": "Peko",
+      "who": "Quem",
+      "actor": "Quem exatamente"
+    },
+    "who": {
+      "owner": "Você",
+      "person": "Pessoas",
+      "peko": "Outros pekos",
+      "group": "Grupos"
+    },
+    "upkeep": "Manutenção do peko"
   }
 }

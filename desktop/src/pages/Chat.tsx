@@ -813,7 +813,13 @@ function PrincipalToolbar({
         </div>
       </button>
       <div className="flex shrink-0 items-center gap-2">
-        {local && <UsageMeter name={peko.name} onOpen={() => setProfileOpen("usage")} />}
+        {local && (
+          <UsageMeter
+            name={peko.name}
+            onOpen={() => setProfileOpen("usage")}
+            onSeeAll={() => void navigate({ to: "/settings", hash: "usage" })}
+          />
+        )}
         {actions && <div className="flex items-center gap-1">{actions}</div>}
       </div>
       <PrincipalProfileModal

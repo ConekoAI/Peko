@@ -17,6 +17,12 @@ All notable changes to Peko.
   are counted apart instead of as free. A policy check of a visitor's action
   and a visitor's compaction count as that visitor's; the memory tidy-up and
   MCP sampling count as yours.
+- **Settings → Usage in Peko Desktop (ADR-141).** One page for what every
+  peko on this computer spent on models: a range (7 or 30 days, this or last
+  month), the total, a bar a day stacked by model, peko or who it was for,
+  and tables by model, by peko and by who (you, people, other pekos, groups,
+  and your pekos' own upkeep). "All usage" in a chat's usage meter and in a
+  peko's usage panel opens it.
 
 ### Fixed
 

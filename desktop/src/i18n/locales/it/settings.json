@@ -4,6 +4,7 @@
   "sections": {
     "general": "Generali",
     "models": "Modelli",
+    "usage": "Utilizzo",
     "advanced": "Avanzate",
     "about": "Informazioni"
   },
@@ -178,5 +179,65 @@
       "try": "Indirizzi da provare",
       "tryHint": "Uno per riga, host:porta: computer a cui connettersi senza che dicano dove sono."
     }
+  },
+  "usage": {
+    "intro": "Quanto i tuoi peko su questo computer hanno speso in modelli, dal suo registro di ogni chiamata a un modello. Niente di quanto detto viene conservato.",
+    "rangeLabel": "Periodo",
+    "range": {
+      "7d": "7 giorni",
+      "30d": "30 giorni",
+      "month": "Questo mese",
+      "lastMonth": "Mese scorso"
+    },
+    "dates": "{{from}} – {{to}}",
+    "loading": "Caricamento dell’utilizzo…",
+    "error": "Impossibile leggere l’utilizzo: {{message}}",
+    "empty": "Nessuna chiamata a modelli in questo periodo.",
+    "chartTitle": "Per giorno",
+    "breakdownLabel": "Suddividi per",
+    "by": {
+      "model": "Modello",
+      "peko": "Peko",
+      "who": "Per chi"
+    },
+    "metricLabel": "Misura",
+    "metric": {
+      "spend": "Spesa",
+      "tokens": "Token"
+    },
+    "legend": "Serie",
+    "other": "Altro",
+    "barLabel": "{{day}}: {{value}}",
+    "noCalls": "Nessuna chiamata",
+    "spend": "Spesa",
+    "calls": "Chiamate",
+    "tokensIn": "Token in entrata",
+    "tokensOut": "Token in uscita",
+    "cached": "{{n}} in cache",
+    "estimate": "La spesa è una stima dal prezzo di ogni modello in Impostazioni → Modelli; la fattura del tuo fornitore può essere diversa.",
+    "unpriced_one": "{{count}} chiamata a un modello senza prezzo non è conteggiata nella spesa.",
+    "unpriced_many": "{{count}} chiamate a modelli senza prezzo non sono conteggiate nella spesa.",
+    "unpriced_other": "{{count}} chiamate a modelli senza prezzo non sono conteggiate nella spesa.",
+    "started": "La registrazione è iniziata il {{date}}; l’utilizzo precedente non è conteggiato.",
+    "tables": {
+      "model": "Per modello",
+      "peko": "Per peko",
+      "who": "Per chi"
+    },
+    "whoNote": "Il tuo utilizzo include la manutenzione che i tuoi peko fanno per sé, come riordinare la memoria. Quello di un visitatore include i controlli di ciò che ha chiesto.",
+    "columns": {
+      "model": "Modello",
+      "provider": "Fornitore",
+      "peko": "Peko",
+      "who": "Chi",
+      "actor": "Chi esattamente"
+    },
+    "who": {
+      "owner": "Tu",
+      "person": "Persone",
+      "peko": "Altri peko",
+      "group": "Gruppi"
+    },
+    "upkeep": "Manutenzione del peko"
   }
 }

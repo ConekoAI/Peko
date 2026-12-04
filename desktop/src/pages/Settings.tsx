@@ -35,6 +35,7 @@ import ComputerSetting from "../components/ComputerSetting";
 import PrivacySettings from "../components/PrivacySettings";
 import AccountDevices from "../components/AccountDevices";
 import NetworkSetting from "../components/NetworkSetting";
+import UsageSection from "../components/usage/UsageSection";
 import {
   Save,
   Key,
@@ -52,10 +53,11 @@ import {
   SlidersHorizontal,
   Wrench,
   ExternalLink,
+  ChartColumn,
 } from "lucide-react";
 import type { CredentialDetail, CredentialKind } from "../types";
 
-type Section = "general" | "models" | "advanced" | "about";
+type Section = "general" | "models" | "usage" | "advanced" | "about";
 
 const CARD = "card p-5";
 
@@ -575,13 +577,17 @@ function AboutSection() {
 const SECTIONS: { id: Section; icon: React.ElementType }[] = [
   { id: "general", icon: SlidersHorizontal },
   { id: "models", icon: Cpu },
+  { id: "usage", icon: ChartColumn },
   { id: "advanced", icon: Wrench },
   { id: "about", icon: Info },
 ];
 
 export default function Settings() {
   const { t } = useTranslation();
-  const [active, setActive] = useState<Section>("general");
+  // `/settings#usage` opens Usage (the peko profile's "See all usage").
+  const [active, setActive] = useState<Section>(() =>
+    typeof window !== "undefined" && window.location.hash === "#usage" ? "usage" : "general",
+  );
 
   return (
     <div className="flex h-full">
@@ -612,6 +618,7 @@ export default function Settings() {
           <h1 className="h-page mb-6">{t(`settings.sections.${active}`)}</h1>
           {active === "general" && <GeneralSection />}
           {active === "models" && <ModelsSection />}
+          {active === "usage" && <UsageSection />}
           {active === "advanced" && <AdvancedSection />}
           {active === "about" && <AboutSection />}
         </div>
