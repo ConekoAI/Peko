@@ -16,7 +16,10 @@ All notable changes to Peko.
   answer is the stable IPC request `usage_report`. Models without a price
   are counted apart instead of as free. A policy check of a visitor's action
   and a visitor's compaction count as that visitor's; the memory tidy-up and
-  MCP sampling count as yours.
+  MCP sampling count as yours. Use from before the record began is read once
+  from your pekos' conversation logs, so the history isn't empty on the first
+  day; those figures leave out policy checks and memory upkeep and are priced
+  at today's prices.
 
 ### Fixed
 

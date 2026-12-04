@@ -84,7 +84,7 @@ pub async fn handle_usage(args: UsageArgs, _paths: &GlobalPaths, json: bool) -> 
             print!("{}", render(&args.by, &rows, &total, from, to));
             if let Some(started) = estimated_before {
                 println!(
-                    "Recording began {}; nothing earlier is counted, or it was read from conversations.",
+                    "Before {}, figures were read from conversation logs: policy checks and memory upkeep are missing, and cost uses today's prices.",
                     started.format("%Y-%m-%d %H:%M UTC")
                 );
             }
