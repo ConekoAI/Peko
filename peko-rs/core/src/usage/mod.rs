@@ -12,6 +12,7 @@
 //! [`report`] reads the month files back and sums them for
 //! `usage_report` and `peko usage`.
 
+pub mod backfill;
 pub mod report;
 
 use std::io::Write as _;
@@ -79,6 +80,33 @@ impl UsageLog {
             log: Arc::clone(self),
             peko: peko.to_string(),
         })
+    }
+
+    /// When recording began on this computer, writing now if it hadn't:
+    /// the engine marks it at start, so steps in session logs before then
+    /// are the ones read from them (D6) and none is counted twice.
+    pub fn started_or_now(&self) -> std::io::Result<DateTime<Utc>> {
+        if let Some(started) = self.started() {
+            return Ok(started);
+        }
+        let _guard = self
+            .write
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::fs::create_dir_all(&self.dir)?;
+        let now = Utc::now();
+        std::fs::write(self.dir.join(STARTED_FILE), now.to_rfc3339())?;
+        Ok(now)
+    }
+
+    /// Read the session logs of `pekos` into the record once (D6).
+    pub fn backfill(
+        &self,
+        pekos: &[backfill::PekoLogs],
+        catalog: &[peko_providers::catalog::ModelConfig],
+    ) -> std::io::Result<Option<usize>> {
+        let before = self.started_or_now()?;
+        backfill::backfill(&self.dir, pekos, catalog, before)
     }
 
     /// When recording began on this computer, if it has.
