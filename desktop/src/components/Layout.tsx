@@ -154,8 +154,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     location.pathname === "/channels" ||
     location.pathname.startsWith("/channels/");
 
+  // The app is UI, not a document: text stays unselectable (no accidental
+  // highlights on labels, lists, or buttons). Conversations and settings
+  // are the exception, so their text can be copied. Inputs and textareas
+  // are re-enabled globally in styles/index.css.
+  const isTextRoute =
+    isChatRoute || isChannelsRoute || location.pathname.startsWith("/settings");
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-surface">
+    <div className="flex h-screen w-screen select-none flex-col overflow-hidden bg-surface">
       {/* Custom title bar */}
       <TitleBar />
 
@@ -195,6 +202,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             className={[
               "flex-1",
               isChatRoute || isChannelsRoute ? "overflow-hidden" : "overflow-auto",
+              isTextRoute ? "select-text" : "",
             ].join(" ")}
           >
             {/* Engine failure card. Only renders on Failed. On every

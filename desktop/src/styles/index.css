@@ -244,6 +244,11 @@ body {
   background: rgb(0 136 128 / 0.25);
 }
 
+/* Form fields stay editable and selectable wherever they sit. */
+input, textarea, [contenteditable="true"] {
+  user-select: text;
+}
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
