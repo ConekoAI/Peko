@@ -247,6 +247,17 @@ impl QuotaMeter {
             .clone()
     }
 
+    /// The counters of the window `now` falls in: rolls the window
+    /// forward first, so a meter with no call since its window ended
+    /// reads as the new, empty window rather than the old totals.
+    /// What status readers (`quota_status`, Peko Desktop's usage
+    /// panel) should call; [`snapshot`](Self::snapshot) is the raw state.
+    #[must_use]
+    pub fn current(&self, now: DateTime<Utc>) -> QuotaState {
+        self.advance_if_needed(now);
+        self.snapshot()
+    }
+
     /// View of the configured limits (the `[quota]` TOML block).
     #[must_use]
     pub fn config(&self) -> QuotaConfig {
@@ -390,8 +401,8 @@ impl QuotaMeter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use chrono::Timelike;
+    use chrono::{Duration, TimeZone};
     use tempfile::TempDir;
 
     #[tokio::test]
@@ -696,6 +707,34 @@ mod tests {
         assert_eq!(snap.input_tokens, 0);
         assert_eq!(snap.window_start, ts(2026, 7, 12, 14, 0, 0));
         assert_eq!(snap.window_end, ts(2026, 7, 12, 15, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn current_reads_an_ended_window_as_empty() {
+        // `charge` reads the real clock, so the times here are relative to it.
+        let start = Utc::now();
+        let meter = QuotaMeter::load_or_init(cfg(Some(1000), Some(1000), Some(1000)), None, start)
+            .await
+            .unwrap();
+        meter.charge(&usage(80, 20)).await.unwrap();
+        let window_end = meter.snapshot().window_end;
+        // Inside the window it changes nothing.
+        assert_eq!(
+            meter
+                .current(window_end - Duration::seconds(1))
+                .input_tokens,
+            80
+        );
+        // No call since the hour ended: the raw state still holds the
+        // old totals, `current` shows the new window.
+        let later = window_end + Duration::minutes(10);
+        assert_eq!(meter.snapshot().input_tokens, 80);
+        let now = meter.current(later);
+        assert_eq!(now.input_tokens, 0);
+        assert_eq!(now.output_tokens, 0);
+        assert_eq!(now.request_count, 0);
+        assert_eq!(now.window_start, window_end);
+        assert_eq!(now.window_end, window_end + Duration::hours(1));
     }
 
     #[tokio::test]
