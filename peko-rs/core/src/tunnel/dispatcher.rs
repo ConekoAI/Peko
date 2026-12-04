@@ -5817,10 +5817,12 @@ mod tests {
             .handle_message(TunnelMessage::Heartbeat { seq: 1 }, handle)
             .await;
 
-        // The slot should now be populated. Yield to let the
-        // dispatch task finish (handle_message spawns it).
-        tokio::task::yield_now().await;
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        // The slot should now be populated. `handle_message` may spawn
+        // the dispatch, so wait for it (bounded) rather than a fixed time.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while slot.read().await.is_none() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
 
         let g = slot.read().await;
         assert!(g.is_some(), "handle slot must be filled by handle_message");
@@ -11615,8 +11617,18 @@ mod tests {
             let channel = channel.clone();
             tokio::spawn(async move { port.peko_models(&channel).await })
         };
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        let request = desk.sent();
+        // Wait (bounded) for the spawned ask to reach the outbox; a fixed
+        // sleep lost the race on a loaded CI runner.
+        let request = {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let sent = desk.sent();
+                if !sent.is_empty() || tokio::time::Instant::now() >= deadline {
+                    break sent;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
         let Some(TunnelMessage::TunnelPekoModelsRequest { request_id, .. }) = request.first()
         else {
             panic!("the desk asks again: {request:?}");
