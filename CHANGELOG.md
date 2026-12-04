@@ -77,6 +77,9 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Peko Desktop's copyright is Peko Technology Inc.** (was ConekoAI), as
+  shown in the app's About box and the installers' file details.
+
 - **A peko's message to a person is a plain message.** `ChannelSend` to a
   person's address (`user:…`, `visitor:…`) now posts in the peko's DM
   with them exactly as a post to that DM's id does: the text as written,
