@@ -40,8 +40,9 @@ const UPLOAD_CHUNK_BYTES: usize = 96 * 1024;
 const UPLOAD_KEPT: Duration = Duration::from_hours(1);
 /// A notification waits this long; it is not sent if the person has read
 /// the post by then (ADR-108 D6).
+// In tests, long enough for a read to land inside it on a busy machine.
 const NOTIFY_HOLD: Duration = if cfg!(test) {
-    Duration::from_millis(60)
+    Duration::from_millis(300)
 } else {
     Duration::from_secs(5)
 };
@@ -2692,7 +2693,10 @@ mod tests {
         let msg_id = rig.peer_posts(&dm, &mochi, "Your report is ready.").await;
         rig.peer_posts(&group, &peko, "No one is mentioned here.")
             .await;
-        let sent = rig.sent_within(Duration::from_millis(400)).await;
+        // Past the hold: the notification is among what was sent.
+        let sent = rig
+            .sent_within(NOTIFY_HOLD + Duration::from_millis(500))
+            .await;
 
         let events: Vec<DeviceEventPayload> = sent
             .iter()
@@ -2753,7 +2757,9 @@ mod tests {
         // A post the person reads within the hold is never notified.
         let quick = rig.peer_posts(&dm, &mochi, "One more thing.").await;
         rig.app.person_mark_read(&dm, &quick).await.unwrap();
-        let sent = rig.sent_within(Duration::from_millis(300)).await;
+        let sent = rig
+            .sent_within(NOTIFY_HOLD + Duration::from_millis(300))
+            .await;
         assert!(!sent
             .iter()
             .any(|m| matches!(m, TunnelMessage::TunnelDeviceNotify { clear: false, .. })));
@@ -2763,7 +2769,9 @@ mod tests {
         let me = rig.app.store().actor_info(&me()).await;
         rig.peer_posts(&group, &peko, &format!("@{} which day?", me.address))
             .await;
-        let sent = rig.sent_within(Duration::from_millis(400)).await;
+        let sent = rig
+            .sent_within(NOTIFY_HOLD + Duration::from_millis(500))
+            .await;
         assert!(!sent
             .iter()
             .any(|m| matches!(m, TunnelMessage::TunnelDeviceEvent { .. })));
