@@ -1570,13 +1570,15 @@ export default function Chat() {
     setExporting(true);
     setExportNote(null);
     try {
+      const content = buildExport(pickedMessages, pekoFace.name, {
+        title: t("chat.select.exportTitle", { name: pekoFace.name }),
+        files: t("chat.select.files"),
+        notHere: t("chat.select.notHere"),
+      });
+      // No files to carry: the messages are saved as one JSON file.
       const saved = await messagesExport(
-        exportFileName(pekoFace.name),
-        buildExport(pickedMessages, pekoFace.name, {
-          title: t("chat.select.exportTitle", { name: pekoFace.name }),
-          files: t("chat.select.files"),
-          notHere: t("chat.select.notHere"),
-        }),
+        exportFileName(pekoFace.name, content.files.length > 0),
+        content,
       );
       // Cancelled in the save dialog: the messages stay picked.
       if (saved) {

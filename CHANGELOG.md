@@ -39,9 +39,10 @@ All notable changes to Peko.
   not, and the composer gives way to Export and Forward. Both take only
   what you picked, in the chat's order, each message with who sent it
   (and their handle), when, its whole text and its files; a message that
-  is only files counts too. Export asks where to save and writes one zip:
-  the transcript (`messages.md`), the same messages as `messages.json`,
-  and the files under `files/`. Forward shows what you picked and asks
+  is only files counts too. Export asks where to save and writes one file:
+  the messages as JSON when none of them has a file, and otherwise a zip
+  with the transcript (`messages.md`), the same `messages.json`, and the
+  files under `files/`. Forward shows what you picked and asks
   which peko's chat it goes to; nothing is sent until you confirm, and
   the files arrive there with the messages. A message carries up to 8
   files, so a larger selection is forwarded as several. A file that never

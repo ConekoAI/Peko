@@ -1,6 +1,7 @@
-//! Export messages picked in a chat as one file (issue #817): a zip
-//! holding the transcript, the same messages as JSON, and each attached
-//! file.
+//! Export messages picked in a chat as one file (issue #817). With no
+//! attached files that file is the messages as JSON, nothing to unpack;
+//! with files it is a zip holding the transcript, the same JSON, and each
+//! attached file.
 //!
 //! The person picks where it goes in the system's save dialog, opened
 //! here: the webview never names the path written to. Attached files are
@@ -106,8 +107,34 @@ fn write_export(
     result
 }
 
-/// Ask where to save, then write the export there. Resolves to the path
-/// written, or `None` when the person cancelled.
+/// The messages alone, as the JSON file they are. Nothing is left at
+/// `dest` when it fails.
+fn write_json(dest: &Path, data: &str) -> Result<(), String> {
+    let result = std::fs::write(dest, data).map_err(|e| e.to_string());
+    if result.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    result
+}
+
+/// The file name offered in the save dialog: `suggested` with the
+/// extension of what will be written.
+fn offered_name(suggested: &str, extension: &str) -> String {
+    let name = entry_name(suggested);
+    let stem = [".zip", ".json"]
+        .iter()
+        .find_map(|known| {
+            name.to_lowercase()
+                .ends_with(known)
+                .then(|| name[..name.len() - known.len()].to_string())
+        })
+        .unwrap_or(name);
+    format!("{stem}.{extension}")
+}
+
+/// Ask where to save, then write the export there: one JSON file when
+/// there are no attached files, else a zip. Resolves to the path written,
+/// or `None` when the person cancelled.
 #[tauri::command]
 pub async fn messages_export(
     app: tauri::AppHandle,
@@ -118,22 +145,28 @@ pub async fn messages_export(
 ) -> Result<Option<String>, String> {
     let root = crate::commands::system::peko_home()
         .ok_or_else(|| "could not determine the peko folder".to_string())?;
-    let mut name = entry_name(&suggested_name);
-    if !name.to_lowercase().ends_with(".zip") {
-        name.push_str(".zip");
-    }
+    let (label, extension) = if files.is_empty() {
+        ("JSON", "json")
+    } else {
+        ("Zip", "zip")
+    };
+    let name = offered_name(&suggested_name, extension);
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
             .dialog()
             .file()
             .set_file_name(name)
-            .add_filter("Zip", &["zip"])
+            .add_filter(label, &[extension])
             .blocking_save_file()
         else {
             return Ok(None);
         };
         let dest = picked.into_path().map_err(|e| e.to_string())?;
-        write_export(&dest, &transcript, &data, &files, &root)?;
+        if files.is_empty() {
+            write_json(&dest, &data)?;
+        } else {
+            write_export(&dest, &transcript, &data, &files, &root)?;
+        }
         Ok(Some(dest.display().to_string()))
     })
     .await
@@ -185,6 +218,29 @@ mod tests {
         assert_eq!(read_entry(&mut zip, "messages.json"), b"{\"messages\":[]}");
         assert_eq!(read_entry(&mut zip, "files/photo.png"), b"\x89PNG");
         assert_eq!(read_entry(&mut zip, "files/notes.txt"), b"hello");
+    }
+
+    #[test]
+    fn messages_with_no_files_are_one_json_file() {
+        let out = tempfile::tempdir().unwrap();
+        let dest = out.path().join("momo.json");
+        write_json(&dest, "{\"messages\":[]}").unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "{\"messages\":[]}");
+
+        // The offered name carries the extension of what is written.
+        assert_eq!(
+            offered_name("momo-2026-12-04", "json"),
+            "momo-2026-12-04.json"
+        );
+        assert_eq!(
+            offered_name("momo-2026-12-04.zip", "json"),
+            "momo-2026-12-04.json"
+        );
+        assert_eq!(
+            offered_name("momo-2026-12-04.JSON", "zip"),
+            "momo-2026-12-04.zip"
+        );
+        assert_eq!(offered_name("../x", "json"), "_x.json");
     }
 
     #[test]

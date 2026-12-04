@@ -85,11 +85,14 @@ export interface ExportFile {
   path: string;
 }
 
-/** What the export file holds. */
+/**
+ * What an export holds. With no `files` it is saved as `data` alone, one
+ * JSON file; with files, as a zip of all three.
+ */
 export interface MessageExport {
   /** The transcript, as Markdown (`messages.md`). */
   transcript: string;
-  /** The same messages as JSON (`messages.json`). */
+  /** The messages as JSON (the file itself, or `messages.json`). */
   data: string;
   /** The attached files (`files/<name>`). */
   files: ExportFile[];
@@ -159,10 +162,14 @@ export function buildExport(messages: PickedMessage[], chat: string, words: Expo
   };
 }
 
-/** A file name for the export: the chat's name and today's date. */
-export function exportFileName(chat: string, now = new Date()): string {
+/**
+ * A file name for the export: the chat's name and today's date. Messages
+ * with no files are saved as the JSON alone; files make it a zip.
+ */
+export function exportFileName(chat: string, hasFiles: boolean, now = new Date()): string {
   const safe = chat.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "") || "chat";
-  return `${safe}-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}.zip`;
+  const day = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+  return `${safe}-${day}.${hasFiles ? "zip" : "json"}`;
 }
 
 // ── Forward ─────────────────────────────────────────────────────────

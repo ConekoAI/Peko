@@ -1520,6 +1520,24 @@ describe("Picking messages to export or forward", () => {
     expect(screen.queryByTestId("selection-bar")).toBeNull();
   });
 
+  it("exports messages with no files as a single JSON file", async () => {
+    exportMock.mockResolvedValue("C:\\Users\\maya\\Downloads\\alice.json");
+    render(<Chat />);
+    startPicking("m1");
+    fireEvent.click(checkbox("m4"));
+    fireEvent.click(screen.getByTestId("selection-export"));
+
+    await waitFor(() => expect(exportMock).toHaveBeenCalledTimes(1));
+    const [name, content] = exportMock.mock.calls[0] as [string, { data: string; files: unknown[] }];
+    expect(name).toMatch(/^alice-\d{4}-\d{2}-\d{2}\.json$/);
+    expect(content.files).toEqual([]);
+    expect(JSON.parse(content.data).messages.map((m: { id: string }) => m.id)).toEqual([
+      "chat_1",
+      "chat_4",
+    ]);
+    expect(await screen.findByTestId("export-note")).toHaveTextContent("alice.json");
+  });
+
   it("keeps the messages picked when the save dialog is cancelled, and says why a save failed", async () => {
     render(<Chat />);
     startPicking("m1");

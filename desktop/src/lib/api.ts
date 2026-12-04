@@ -900,9 +900,10 @@ export async function attachmentPendingPreview(path: string): Promise<string> {
 
 /**
  * Save messages picked in a chat as one file (issue #817): the system's
- * save dialog asks where, and a zip is written there with the
- * transcript, the same messages as JSON, and their files. Resolves to
- * the path written, or `null` when the dialog was cancelled.
+ * save dialog asks where. With no `files` the messages are written there
+ * as one JSON file; with files, a zip of the transcript, the same JSON
+ * and the files. Resolves to the path written, or `null` when the dialog
+ * was cancelled.
  */
 export async function messagesExport(
   suggestedName: string,

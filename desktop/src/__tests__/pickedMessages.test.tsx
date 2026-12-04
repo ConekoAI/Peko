@@ -136,9 +136,33 @@ describe("buildExport", () => {
     expect(out.transcript).toContain("- far.pdf (not on this computer)");
   });
 
-  it("names the file after the chat and the day", () => {
-    expect(exportFileName("Momo the 2nd/", new Date(2026, 11, 4))).toBe("Momo-the-2nd-2026-12-04.zip");
-    expect(exportFileName("///", new Date(2026, 0, 9))).toBe("chat-2026-01-09.zip");
+  it("names the file after the chat and the day: a zip with files, JSON without", () => {
+    expect(exportFileName("Momo the 2nd/", true, new Date(2026, 11, 4))).toBe(
+      "Momo-the-2nd-2026-12-04.zip",
+    );
+    expect(exportFileName("Momo the 2nd/", false, new Date(2026, 11, 4))).toBe(
+      "Momo-the-2nd-2026-12-04.json",
+    );
+    expect(exportFileName("///", false, new Date(2026, 0, 9))).toBe("chat-2026-01-09.json");
+  });
+
+  it("holds everything in the JSON alone when no message has a file", () => {
+    const out = buildExport(
+      [picked[0], message({ id: "9", sender: "principal:momo", name: "Momo", handle: null, text: "Got it." })],
+      "Momo",
+      exportWords,
+    );
+    expect(out.files).toEqual([]);
+    const data = JSON.parse(out.data);
+    expect(data.messages).toHaveLength(2);
+    expect(data.messages[0]).toMatchObject({
+      sender: "user:local",
+      name: "Maya",
+      handle: "maya",
+      timestamp: "2026-12-01T09:05:07Z",
+      text: "Here is the plan.\n\nTwo paragraphs of it.",
+      attachments: [],
+    });
   });
 });
 
