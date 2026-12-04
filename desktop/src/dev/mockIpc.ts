@@ -662,6 +662,13 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return 1;
     case "principal_usage":
       return mockUsage();
+    case "principal_rename": {
+      const { name, newName } = args as { name: string; newName: string };
+      const peko = (setupPekos ?? pekos).find((p) => p.name === name);
+      if (!peko) throw `[not_found] Peko '${name}' not found`;
+      peko.name = newName;
+      return peko;
+    }
     case "peko_access_set": {
       const change = (args as { changes: { column: string; value?: string }[] }).changes[0];
       return {

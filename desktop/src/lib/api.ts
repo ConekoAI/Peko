@@ -693,6 +693,14 @@ export async function channelReact(
 
 /** A local peko's usage this cycle (tokens, requests, spend) and limits. */
 /**
+ * Rename a local peko (runtime ADR-142). Rejects with the runtime's reason:
+ * `[busy] …` while it works, `[conflict] …` when the name is taken.
+ */
+export async function principalRename(name: string, newName: string): Promise<unknown> {
+  return invoke("principal_rename", { name, newName });
+}
+
+/**
  * Change a local peko's access matrix (runtime ADR-134): `changes` as the
  * `Access` tool takes them. A change that carries a risk is applied only
  * with `confirm`; otherwise the answer says it needs confirming.

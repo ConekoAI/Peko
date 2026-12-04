@@ -168,7 +168,10 @@
     "quickStatus": "Schnellstatus",
     "noModels": "Keine Modelle eingerichtet. Füge zuerst eines unter Einstellungen → Modelle hinzu.",
     "noneOption": "— Keines —",
-    "exposureConflict": "Dieser Peko ist bereits von einem anderen Computer aus registriert – ein Peko kann nur an einem Ort online sein."
+    "exposureConflict": "Dieser Peko ist bereits von einem anderen Computer aus registriert – ein Peko kann nur an einem Ort online sein.",
+    "name": "Name",
+    "nameHint": "Buchstaben, Ziffern, - und _. Beim Umbenennen bleiben Gespräche, Erinnerungen und die PekoHub-Seite (unter dem neuen Namen) erhalten; der Peko erfährt seinen alten Namen.",
+    "nameInvalid": "Ein Name hat 1 bis 64 Buchstaben, Ziffern, - oder _."
   },
   "setup": {
     "title": "{{name}} richtet sich ein",

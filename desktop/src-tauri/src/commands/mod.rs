@@ -59,6 +59,7 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         principal::principal_usage,
         principal::usage_report,
         principal::peko_access_set,
+        principal::principal_rename,
         principal::principal_set_limits,
         principal::principal_access,
         principal::principal_set_access,

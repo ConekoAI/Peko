@@ -2418,6 +2418,29 @@ pub async fn usage_report(
     usage_report_envelope(value)
 }
 
+/// Rename a local peko (ADR-142). Answers the peko as it is now, or the
+/// runtime's reason (`[busy] …` while it works, `[conflict] …` when the
+/// name is taken).
+#[tauri::command]
+pub async fn principal_rename(name: String, new_name: String) -> Result<serde_json::Value, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .principal_rename(&name, &new_name)
+        .await
+        .map_err(|e| format!("principal_rename failed: {e}"))?;
+    match value.get("type").and_then(|t| t.as_str()) {
+        Some("principal_renamed") => Ok(value.get("principal").cloned().unwrap_or_default()),
+        Some("error") => Err(value
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("runtime error")
+            .to_string()),
+        _ => Err(format!("unexpected rename response: {value}")),
+    }
+}
+
 /// Change a local peko's access matrix (ADR-134): `changes` as the
 /// `Access` tool takes them. Answers `{ applied, summary, risks,
 /// needs_confirm }`, or the runtime's refusal.

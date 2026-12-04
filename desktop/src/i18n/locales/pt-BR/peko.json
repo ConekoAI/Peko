@@ -169,7 +169,10 @@
     "quickStatus": "Status rápido",
     "noModels": "Nenhum modelo configurado. Adicione um primeiro em Configurações → Modelos.",
     "noneOption": "— Nenhum —",
-    "exposureConflict": "Este peko já está registrado a partir de outro computador: um peko só pode ficar online em um lugar."
+    "exposureConflict": "Este peko já está registrado a partir de outro computador: um peko só pode ficar online em um lugar.",
+    "name": "Nome",
+    "nameHint": "Letras, dígitos, - e _. Renomear mantém as conversas, as memórias e a página no PekoHub (com o novo nome); o peko fica sabendo do nome antigo.",
+    "nameInvalid": "Um nome tem de 1 a 64 letras, dígitos, - ou _."
   },
   "setup": {
     "title": "{{name}} está se preparando",

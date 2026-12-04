@@ -167,7 +167,10 @@
     "quickStatus": "快速状态",
     "noModels": "没有已配置的模型。请先在“设置 → 模型”中添加一个。",
     "noneOption": "— 无 —",
-    "exposureConflict": "这个 peko 已经从另一台电脑登记——一个 peko 只能在一个地方在线。"
+    "exposureConflict": "这个 peko 已经从另一台电脑登记——一个 peko 只能在一个地方在线。",
+    "name": "名称",
+    "nameHint": "可用字母、数字、- 和 _。改名后对话、记忆和 PekoHub 页面（使用新名称）都会保留，并告诉这个 Peko 它以前的名字。",
+    "nameInvalid": "名称为 1 到 64 个字母、数字、- 或 _。"
   },
   "setup": {
     "title": "{{name}} 正在自行准备",

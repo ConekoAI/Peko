@@ -24,10 +24,12 @@ import {
   principalSetStatus,
   principalMintInvite,
   principalRegister,
+  principalRename,
   principalRevokeInvite,
   type LocalUserAccount,
   type MintedInvite,
 } from "../../lib/api";
+import { carryRenamedPeko, validPekoName } from "../../lib/renamePeko";
 import type { ModelSummary, PekoRegistration } from "../../types";
 import {
   X,
@@ -201,6 +203,8 @@ function LocalPekoProfile({
     if (confirmingRemove) dangerRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [confirmingRemove]);
   const [description, setDescription] = useState("");
+  // Runtime ADR-142: a new name, for a peko of yours on this computer.
+  const [newName, setNewName] = useState("");
   const [avatar, setAvatar] = useState("");
   // A picture of the owner's own, cropped here, set on Save (runtime ADR-137).
   const [upload, setUpload] = useState<CroppedPicture | null>(null);
@@ -340,6 +344,7 @@ function LocalPekoProfile({
   function fillForm() {
     if (!principal) return;
     setDescription(principal.description ?? "");
+    setNewName(principal.name);
     setAvatar(principal.avatar ?? "");
     setUpload(null);
     const quick = principal.status || liveStatus?.status || "";
@@ -360,11 +365,34 @@ function LocalPekoProfile({
   const isOwner = !!principal && !isRemote && isLocalUser(principal.owner, linkedAccount?.id);
   const showManage = managing && isOwner;
 
-  function handleSave() {
+  async function handleSave() {
     if (!principal) return;
     setRegisterError(null);
+    // Runtime ADR-142: a rename goes first; the rest is saved under the
+    // new name, and the chat opens there.
+    let name = principalName;
+    const wanted = newName.trim();
+    const renaming = !isRemote && isOwner && wanted !== "" && wanted !== principal.name;
+    if (renaming) {
+      if (!validPekoName(wanted)) {
+        setRegisterError(t("peko.profile.nameInvalid"));
+        return;
+      }
+      setRegistering(true);
+      try {
+        await principalRename(principal.name, wanted);
+        carryRenamedPeko(principal.name, wanted);
+        name = wanted;
+        void qc.invalidateQueries({ queryKey: ["principals"] });
+      } catch (err) {
+        setRegisterError(String(err).replace(/^\[[a-z_]+\]\s*/, ""));
+        return;
+      } finally {
+        setRegistering(false);
+      }
+    }
     const payload = {
-      name: principalName,
+      name,
       // Sent only when changed; "" clears it.
       description:
         description.trim() !== (principal.description ?? "").trim()
@@ -384,7 +412,7 @@ function LocalPekoProfile({
       onSuccess: async () => {
         if (upload) {
           try {
-            await pictureMut.mutateAsync({ name: principalName, image: upload.image });
+            await pictureMut.mutateAsync({ name, image: upload.image });
             setUpload(null);
           } catch {
             // Shown with the other errors.
@@ -395,7 +423,7 @@ function LocalPekoProfile({
           setRegistering(true);
           try {
             await principalRegister({
-              name: principalName,
+              name,
               registration: exposure as PekoRegistration,
               runtimeId: principal.runtimeId,
             });
@@ -408,6 +436,10 @@ function LocalPekoProfile({
           }
         }
         setIsEditing(false);
+        if (renaming) {
+          onClose();
+          void navigate({ to: "/chat/$pekoName", params: { pekoName: name } });
+        }
       },
     });
   }
@@ -959,6 +991,23 @@ function LocalPekoProfile({
                   />
                 </div>
               )}
+              {!isRemote && isOwner && (
+                <div>
+                  <label htmlFor="principal-name" className="field-label mb-1.5 block">
+                    {t("peko.profile.name")}
+                  </label>
+                  <input
+                    id="principal-name"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    className="input"
+                    spellCheck={false}
+                    autoComplete="off"
+                    data-testid="principal-name-input"
+                  />
+                  <p className="field-hint mt-1">{t("peko.profile.nameHint")}</p>
+                </div>
+              )}
               <div>
                 <label
                   htmlFor="principal-description"
@@ -1120,7 +1169,7 @@ function LocalPekoProfile({
                 {t("common.cancel")}
               </button>
               <button
-                onClick={handleSave}
+                onClick={() => void handleSave()}
                 disabled={updateMut.isPending || pictureMut.isPending || registering}
                 className="btn-primary"
               >

@@ -71,7 +71,9 @@ vi.mock("../hooks/useSettings", () => ({
 }));
 
 const principalRegisterMock = vi.fn();
+const principalRenameMock = vi.fn();
 vi.mock("../lib/api", () => ({
+  principalRename: (...args: unknown[]) => principalRenameMock(...args),
   principalSetStatus: vi.fn(),
   principalMintInvite: vi.fn(),
   principalRevokeInvite: vi.fn(),
@@ -130,6 +132,7 @@ describe("PrincipalProfileModal", () => {
   beforeEach(() => {
     navigateMock.mockReset();
     principalRegisterMock.mockReset();
+    principalRenameMock.mockReset();
     principalState.data = undefined;
     principalState.isLoading = false;
     linkedAccountState.data = null;
@@ -153,6 +156,38 @@ describe("PrincipalProfileModal", () => {
     renderManage();
     expect(screen.queryByText(/\/peko\//)).toBeNull();
     shareLinkState.data = "https://pekohub.ai/peko/alice/helper";
+  });
+
+  // Runtime ADR-142: a rename goes first, the rest is saved under the new
+  // name, and the chat opens there.
+  it("renames a peko, then saves and opens its chat under the new name", async () => {
+    principalRenameMock.mockResolvedValue({});
+    updateState.mutate.mockImplementation(
+      (_payload: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.(),
+    );
+    renderModal();
+    fireEvent.click(screen.getByTitle("Edit"));
+    fireEvent.change(screen.getByTestId("principal-name-input"), { target: { value: "ada" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/chat/$pekoName", params: { pekoName: "ada" } }));
+    expect(principalRenameMock).toHaveBeenCalledWith("helper", "ada");
+    expect((updateState.mutate.mock.calls[0][0] as { name: string }).name).toBe("ada");
+  });
+
+  it("says why a rename can't happen, and saves nothing", async () => {
+    renderModal();
+    fireEvent.click(screen.getByTitle("Edit"));
+    fireEvent.change(screen.getByTestId("principal-name-input"), { target: { value: "not a name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("A name is 1 to 64 letters, digits, - or _.")).toBeInTheDocument();
+    expect(principalRenameMock).not.toHaveBeenCalled();
+
+    principalRenameMock.mockRejectedValue("[busy] helper is working; rename it once it has finished");
+    fireEvent.change(screen.getByTestId("principal-name-input"), { target: { value: "ada" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("helper is working; rename it once it has finished")).toBeInTheDocument();
+    expect(updateState.mutate).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it("saves a registration change through principalRegister, not the config update", async () => {

@@ -168,7 +168,10 @@
     "quickStatus": "Quick status",
     "noModels": "No configured models. Add one in Settings → Models first.",
     "noneOption": "— None —",
-    "exposureConflict": "This peko is already registered from another computer — a peko can be online in only one place."
+    "exposureConflict": "This peko is already registered from another computer — a peko can be online in only one place.",
+    "name": "Name",
+    "nameHint": "Letters, digits, - and _. Renaming keeps its conversations, memories and PekoHub page (at the new name); it tells the peko its old name.",
+    "nameInvalid": "A name is 1 to 64 letters, digits, - or _."
   },
   "setup": {
     "title": "{{name}} is setting itself up",

@@ -2366,6 +2366,19 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Mirror of `RequestPacket::PrincipalRename` (ADR-142).
+    pub async fn principal_rename(&self, name: &str, new_name: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "principal_rename",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "name": name,
+            "new_name": new_name,
+        });
+        self.request_response(req).await
+    }
+
     /// Mirror of `RequestPacket::AccessSet` (ADR-134 D10): change a peko's
     /// access matrix with `changes` as the `Access` tool's `set` takes
     /// them; a risky change needs `confirm`.
