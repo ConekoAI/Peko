@@ -46,7 +46,7 @@
   {"type": "channel_group_link", "protocol_version": 1, "request_id": 1, "channel": "chan_abcdefgh", "days": 7, "revoke": false},
   {"type": "channel_remove", "protocol_version": 1, "request_id": 1, "channel": "chan_abcdefgh", "member": "user:hub:bob"},
   {"type": "channel_person_groups", "protocol_version": 1, "request_id": 1},
-  {"type": "principal_update", "protocol_version": 1, "request_id": 1, "name": "alice", "description": "helper", "status": null, "exposure": null, "preferred_model_id": null, "avatar": "🦊"},
+  {"type": "principal_update", "protocol_version": 1, "request_id": 1, "name": "alice", "description": "helper", "status": null, "exposure": null, "preferred_model_id": null, "avatar": "🦊", "display_name": "Alice"},
   {"type": "principal_avatar_set", "protocol_version": 1, "request_id": 1, "name": "alice", "image": "iVBORw0KGgo="},
   {"type": "avatar_prepare", "protocol_version": 1, "request_id": 1, "image": "iVBORw0KGgo="},
   {"type": "avatar_get", "protocol_version": 1, "request_id": 1, "hash": "mzxw6ytboimzxw6ytboimzxw6y", "name": null, "principal_did": "peko:hub:00000000-0000-0000-0000-000000000002", "runtime_id": "rt-1", "hub_id": null, "public": false},

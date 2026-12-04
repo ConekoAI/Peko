@@ -52,7 +52,7 @@ import { PersonFaceButton } from "../components/PersonFace";
 import SetupPanel from "../components/peko/SetupPanel";
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
 import UsageMeter from "../components/peko/UsageMeter";
-import { pekoIdentity, type PekoIdentity } from "../lib/pekoIdentity";
+import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
 import { shownAddress, timeAgo } from "../lib/format";
 import {
   Loader2,
@@ -774,6 +774,7 @@ export function chatLogMessagesToChatItems(
 
 function PrincipalToolbar({
   peko,
+  title,
   runtimeId,
   description,
   status,
@@ -781,6 +782,8 @@ function PrincipalToolbar({
   actions,
 }: {
   peko: PekoIdentity;
+  /** What it is called on screen, when not its handle (runtime ADR-142 D7). */
+  title?: string;
   runtimeId: string;
   description?: string | null;
   /** What it is doing right now; shown in place of the description. */
@@ -804,7 +807,7 @@ function PrincipalToolbar({
       >
         <PekoAvatar peko={peko} size="md" />
         <div className="min-w-0">
-          <h3 className="h-section truncate leading-tight">{peko.name}</h3>
+          <h3 className="h-section truncate leading-tight">{title ?? peko.name}</h3>
           {status ? (
             <p
               data-testid="peko-status"
@@ -902,6 +905,8 @@ export default function Chat() {
     [principals, selectedPrincipal],
   );
   const pekoFace = remotePeko ? remote.identity : localFace;
+  const localPeko = principals?.find((p) => p.name === selectedPrincipal);
+  const pekoShownAs = !remotePeko && localPeko ? pekoTitle(localPeko) : undefined;
 
   const sendMut = usePrincipalSend();
   const callerSubject = useCallerSubject();
@@ -1689,6 +1694,7 @@ export default function Chat() {
       )}
       <PrincipalToolbar
         peko={pekoFace}
+        title={pekoShownAs}
         runtimeId={remotePeko ? runtimeId : "local"}
         description={
           remotePeko

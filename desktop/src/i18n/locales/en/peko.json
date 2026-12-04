@@ -170,8 +170,15 @@
     "noneOption": "— None —",
     "exposureConflict": "This peko is already registered from another computer — a peko can be online in only one place.",
     "name": "Name",
-    "nameHint": "Letters, digits, - and _. Renaming keeps its conversations, memories and PekoHub page (at the new name); it tells the peko its old name.",
-    "nameInvalid": "A name is 1 to 64 letters, digits, - or _."
+    "nameHint": "What people see. Its handle stays @{{handle}}; {{handle}} is told when its name changes.",
+    "changeHandle": "Change handle",
+    "changeHandleEllipsis": "Change handle…",
+    "changeHandleHint": "Its handle, @{{handle}}, is its PekoHub address and how people and pekos mention it.",
+    "newHandle": "New handle",
+    "handleWarning": "Its PekoHub page moves to the new handle and the old address stops working. Mentions of @{{handle}} stop reaching it, and other computers see the new handle within an hour. Its conversations, memories and settings stay, and it is told.",
+    "handleConfirm": "Type <strong>{{handle}}</strong> to confirm",
+    "handleInvalid": "A handle is 1 to 64 letters, digits, - or _.",
+    "handleBusy": "It is working. Try again when it is done."
   },
   "setup": {
     "title": "{{name}} is setting itself up",

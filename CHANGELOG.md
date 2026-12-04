@@ -6,15 +6,21 @@ All notable changes to Peko.
 
 ### Added
 
-- **Rename a peko (ADR-142).** `peko rename <name> <new-name>`, or Rename
-  in the peko's profile in Peko Desktop. Its folder, `peko.toml` and the
-  name people and other pekos see change (its display name too, if it was
-  the old name); its conversations, memories, schedules, access rules and
-  records stay, and on PekoHub it keeps its place: its page moves to the
-  new name. It's done only while the peko isn't working. The peko's
-  journal notes the rename, and for 30 days its prompt tells it its old
-  name, which older notes and conversations still use. Other computers
-  pick up the new name within an hour.
+- **A peko's name and its handle (ADR-142).** A peko has a display name,
+  the name people see, and a handle, its unique name on this computer and
+  in its PekoHub address. The display name is edited with the rest of the
+  profile in Peko Desktop (IPC `principal_update` `display_name`, or
+  `[identity] display_name` in `peko.toml`); the app shows it in the chat
+  list, the chat header and the profile, with `@handle` beside it.
+  Changing the handle is in the profile's Danger zone, where you type the
+  current handle to confirm, or `peko rename <handle> <new-handle>`: its
+  folder and `peko.toml` change; its conversations, memories, schedules,
+  access rules and records stay, and on PekoHub it keeps its place while
+  its page moves to the new handle (the old address stops working). It's
+  done only while the peko isn't working, and other computers pick up the
+  new handle within an hour. Either way the peko is told: its journal
+  notes the change, and for 30 days its prompt says what it was called
+  before, which older notes and conversations still use.
 
 - **A record of every model call, and `peko usage` to read it (ADR-141).**
   The engine now writes one line per model call your pekos make to

@@ -171,8 +171,15 @@
     "noneOption": "— Nenhum —",
     "exposureConflict": "Este peko já está registrado a partir de outro computador: um peko só pode ficar online em um lugar.",
     "name": "Nome",
-    "nameHint": "Letras, dígitos, - e _. Renomear mantém as conversas, as memórias e a página no PekoHub (com o novo nome); o peko fica sabendo do nome antigo.",
-    "nameInvalid": "Um nome tem de 1 a 64 letras, dígitos, - ou _."
+    "nameHint": "É o que as pessoas veem. O identificador continua @{{handle}}; {{handle}} fica sabendo quando o nome muda.",
+    "changeHandle": "Mudar identificador",
+    "changeHandleEllipsis": "Mudar identificador…",
+    "changeHandleHint": "O identificador, @{{handle}}, é o endereço dele no PekoHub e como pessoas e pekos o mencionam.",
+    "newHandle": "Novo identificador",
+    "handleWarning": "A página no PekoHub passa para o novo identificador e o endereço antigo deixa de funcionar. Menções a @{{handle}} deixam de chegar, e outros computadores veem o novo identificador em até uma hora. Conversas, memórias e configurações continuam, e ele fica sabendo.",
+    "handleConfirm": "Digite <strong>{{handle}}</strong> para confirmar",
+    "handleInvalid": "Um identificador tem de 1 a 64 letras, dígitos, - ou _.",
+    "handleBusy": "Ele está trabalhando. Tente de novo quando terminar."
   },
   "setup": {
     "title": "{{name}} está se preparando",

@@ -20,7 +20,10 @@ use crate::state::AppState;
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PrincipalSummary {
+    /// Its handle: unique on this computer, in its PekoHub address.
     pub name: String,
+    /// The name people see (runtime ADR-142 D7); `None` shows the handle.
+    pub display_name: Option<String>,
     /// The runtime's stable local id (`prin_…`), which channel members
     /// and authors refer to. Empty for pekos from older runtimes.
     pub local_id: String,
@@ -92,6 +95,7 @@ fn summary_from_wire(
     let text = |key: &str| p.get(key).and_then(|v| v.as_str()).map(String::from);
     PrincipalSummary {
         name: text("name").unwrap_or_else(|| fallback_name.to_string()),
+        display_name: text("display_name").filter(|name| !name.trim().is_empty()),
         local_id: text("local_id").unwrap_or_default(),
         hub_id: text("hub_id").filter(|id| !id.is_empty()),
         avatar: text("avatar"),
@@ -687,6 +691,8 @@ pub struct PrincipalUpdateRequest {
     pub preferred_model_id: Option<String>,
     /// An emoji or short monogram; `""` clears it.
     pub avatar: Option<String>,
+    /// The name people see; `""` goes back to the handle (runtime ADR-142 D7).
+    pub display_name: Option<String>,
     /// PR #3: defaults to `"local"`. Forwarded through the
     /// `RuntimeConnection` registry; only "local" is accepted in
     /// PR #3, PR #5 will add remote support.
@@ -711,14 +717,7 @@ pub async fn principal_update(req: PrincipalUpdateRequest) -> Result<PrincipalSu
         .await
         .map_err(|e| format!("IpcClient::new failed: {e}"))?;
     let value = client
-        .principal_update(
-            &req.name,
-            req.description.as_deref(),
-            req.status.as_deref(),
-            req.exposure.as_deref(),
-            req.preferred_model_id.as_deref(),
-            req.avatar.as_deref(),
-        )
+        .principal_update(&req)
         .await
         .map_err(|e| format!("Couldn't update the peko: {e}"))?;
     project_principal_update_envelope(&value, &runtime_id)
@@ -1583,7 +1582,7 @@ mod tests {
     #[test]
     fn summary_from_wire_reads_current_and_older_shapes() {
         let current = serde_json::json!({
-            "local_id": "prin_a", "name": "alice", "avatar": "🦊",
+            "local_id": "prin_a", "name": "alice", "avatar": "🦊", "display_name": "Alice",
             "owner": {"kind": "user", "id": "local"}, "exposure": "private",
             "hub_id": "7f700f07-e081-4dd8-b0db-ae41c7efbaeb",
         });
@@ -1594,6 +1593,7 @@ mod tests {
             Some("7f700f07-e081-4dd8-b0db-ae41c7efbaeb")
         );
         assert_eq!(p.avatar.as_deref(), Some("🦊"));
+        assert_eq!(p.display_name.as_deref(), Some("Alice"));
         assert_eq!(p.owner, "user:local");
         assert_eq!(p.exposure, "private");
 

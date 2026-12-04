@@ -41,7 +41,7 @@ import {
 } from "lucide-react";
 import { configuredHubUrl, type RemotePrincipalSummary } from "../lib/api";
 import PekoAvatar from "./peko/PekoAvatar";
-import { pekoIdentity } from "../lib/pekoIdentity";
+import { pekoIdentity, pekoTitle } from "../lib/pekoIdentity";
 import { channelOf, unreadKey, useUnreadCounts } from "../lib/unread";
 import { useAnsweringIn } from "../hooks/useAnswering";
 import {
@@ -521,7 +521,7 @@ export default function PrincipalSidebar({
                       unread[p.name] ? "font-semibold text-fg" : "font-medium",
                     ].join(" ")}
                   >
-                    {p.name}
+                    {pekoTitle(p)}
                   </span>
                   {!!unread[p.name] && (
                     <UnreadBadge count={unread[p.name]} testId={`unread-${p.name}`} />

@@ -522,9 +522,14 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     }
     case "principal_update": {
       const peko = (setupPekos ?? pekos).find((p) => p.name === args.name);
-      const req = args.req as { name?: string; avatar?: string | null } | undefined;
+      const req = args.req as
+        | { name?: string; avatar?: string | null; displayName?: string | null }
+        | undefined;
       const target = peko ?? (setupPekos ?? pekos).find((p) => p.name === req?.name);
       if (target && typeof req?.avatar === "string") target.avatar = req.avatar || (undefined as never);
+      if (target && typeof req?.displayName === "string") {
+        (target as { displayName?: string | null }).displayName = req.displayName.trim() || null;
+      }
       return target ?? null;
     }
     // Runtime ADR-137: an uploaded picture is kept by "hash" for avatar_get.

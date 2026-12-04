@@ -386,6 +386,28 @@ pub fn validate_description(raw: &str) -> Result<Option<String>, String> {
     Ok(Some(text.to_string()))
 }
 
+/// The longest display name, in characters.
+pub const DISPLAY_NAME_MAX_CHARS: usize = 64;
+
+/// A display name (ADR-142 D7): one line, trimmed, at most
+/// [`DISPLAY_NAME_MAX_CHARS`]. Empty means none (the handle is shown).
+pub fn validate_display_name(raw: &str) -> Result<Option<String>, String> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let count = text.chars().count();
+    if count > DISPLAY_NAME_MAX_CHARS {
+        return Err(format!(
+            "a name is at most {DISPLAY_NAME_MAX_CHARS} characters; this one is {count}"
+        ));
+    }
+    if text.chars().any(char::is_control) {
+        return Err("a name is one line, without control characters".into());
+    }
+    Ok(Some(text.to_string()))
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PrincipalIntentConfig {
     // `#[serde(default)]` on every field: the definition surface is

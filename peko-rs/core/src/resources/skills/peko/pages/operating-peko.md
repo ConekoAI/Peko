@@ -29,7 +29,7 @@ Reading commands (`list`, `show`, `status`, `log`, `audit`) need no question. As
 - Like you ("make another peko like you"): write your own seed with `peko seed <you> -o <file>` (a file in your workspace), read it, then create from it as above. The new peko gets your definition, persona, roles, skills and workflows, and none of your memory or contacts. Show your owner both commands in one question.
 - Seeds on PekoHub are downloaded from the seed's page as a file, then created the same way.
 
-**Rename a peko.** `peko rename <name> <new-name>` (ask first). Its folder, definition and the name others see change; its conversations, memories, schedules and PekoHub page stay (the page moves to the new name). Only while it isn't working. If it is you, you'll be told your old name for 30 days.
+**Name and handle.** A peko's name (`[identity] display_name`) is what people see; the owner changes it in the profile. Its handle (`name`) is unique on this computer and in its PekoHub address; `peko rename <handle> <new-handle>` changes it (ask first): its folder and definition move, the old PekoHub address and `@old` mentions stop working, and its conversations, memories, schedules and records stay. Only while it isn't working. If it is you, either change is told to you for 30 days.
 
 **See pekos.** `peko list`, `peko show <name>` (its configuration and roles), `peko log <name>` (your owner's conversation with it; `--peer <address>` another one).
 

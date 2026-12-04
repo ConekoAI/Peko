@@ -171,8 +171,15 @@
     "noneOption": "— Aucun —",
     "exposureConflict": "Ce peko est déjà enregistré depuis un autre ordinateur : un peko ne peut être en ligne qu'à un seul endroit.",
     "name": "Nom",
-    "nameHint": "Lettres, chiffres, - et _. Le renommer garde ses conversations, ses souvenirs et sa page PekoHub (sous le nouveau nom) ; le peko connaîtra son ancien nom.",
-    "nameInvalid": "Un nom fait de 1 à 64 lettres, chiffres, - ou _."
+    "nameHint": "C'est ce que les gens voient. Son identifiant reste @{{handle}} ; {{handle}} est prévenu quand son nom change.",
+    "changeHandle": "Changer l'identifiant",
+    "changeHandleEllipsis": "Changer l'identifiant…",
+    "changeHandleHint": "Son identifiant, @{{handle}}, est son adresse sur PekoHub et la façon dont les gens et les pekos le mentionnent.",
+    "newHandle": "Nouvel identifiant",
+    "handleWarning": "Sa page PekoHub passe au nouvel identifiant et l'ancienne adresse ne fonctionne plus. Les mentions de @{{handle}} ne l'atteignent plus, et les autres ordinateurs voient le nouvel identifiant dans l'heure. Ses conversations, souvenirs et réglages restent, et il est prévenu.",
+    "handleConfirm": "Tapez <strong>{{handle}}</strong> pour confirmer",
+    "handleInvalid": "Un identifiant compte de 1 à 64 lettres, chiffres, - ou _.",
+    "handleBusy": "Il travaille. Réessayez quand il aura fini."
   },
   "setup": {
     "title": "{{name}} se prépare",

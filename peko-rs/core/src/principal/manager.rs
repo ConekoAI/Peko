@@ -1282,7 +1282,7 @@ impl PrincipalManager {
         if let Err(e) = crate::principal::kb::append_journal_entry(
             &new_layout.shared.root,
             now,
-            &format!("Renamed: from `{old}` to `{new}` by your owner."),
+            &format!("Handle changed: from `{old}` to `{new}` by your owner."),
         ) {
             tracing::warn!("renamed '{old}' to '{new}', but its journal entry wasn't written: {e}");
         }
@@ -1312,14 +1312,20 @@ impl PrincipalManager {
         // Apply the update under the write lock, then snapshot and release
         // the lock before touching disk so config readers are not blocked
         // for the duration of the (async) file write.
-        let snapshot = {
+        let (before, snapshot) = {
             let mut config = principal.config.write().await;
+            let before = config.identity.display_name.clone();
             update(&mut config);
-            config.clone()
+            (before, config.clone())
         };
         principal.mcp.set_model(snapshot.preferred_model_id.clone());
         self.persist_config(&principal.workspace_path, &snapshot)
             .await?;
+        principal.tell_display_name_change(
+            &snapshot.name,
+            before.as_deref(),
+            snapshot.identity.display_name.as_deref(),
+        );
         // ADR-134: `[mine]` and `@everyone` follow the owner.
         crate::security::owners::register(&principal.id.0, &snapshot.owner);
         if let Some(port) = self.channel_port() {
@@ -3424,6 +3430,7 @@ mod tests {
         let note = crate::principal::former_names::note(
             &new.local.root,
             "calm",
+            Some("calm"),
             chrono::Utc::now().date_naive(),
         )
         .unwrap();
@@ -3434,7 +3441,7 @@ mod tests {
             .map(|e| std::fs::read_to_string(e.path()).unwrap())
             .collect::<String>();
         assert!(
-            journal.contains("Renamed: from `stressy` to `calm`"),
+            journal.contains("Handle changed: from `stressy` to `calm`"),
             "{journal}"
         );
 
@@ -3446,6 +3453,62 @@ mod tests {
             manager.rename("serene", "serene").await,
             Err(PrincipalManagerError::Config(_))
         ));
+    }
+
+    /// A new display name changes nothing else, and the peko is told
+    /// (ADR-142 D7), whether its owner set it or edited `peko.toml`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_new_display_name_is_told_to_the_peko() {
+        let (_temp, manager, _adapter, id) = setup().await;
+        let layout = manager.path_resolver.principal_layout("stressy");
+        let today = chrono::Utc::now().date_naive();
+        let principal = manager
+            .update_config("stressy", |config| {
+                config.identity.display_name = Some("Stressy Bot".into());
+            })
+            .await
+            .unwrap();
+        assert_eq!(principal.id, id);
+        assert_eq!(
+            principal.summary().await.display_name.as_deref(),
+            Some("Stressy Bot")
+        );
+        let note = crate::principal::former_names::note(
+            &layout.local.root,
+            "stressy",
+            Some("Stressy Bot"),
+            today,
+        )
+        .unwrap();
+        assert!(note.starts_with("Your name is `Stressy Bot`."), "{note}");
+        assert!(note.contains("it was `stressy`"), "{note}");
+        // Saving it again tells nothing new.
+        manager
+            .update_config("stressy", |config| config.status = None)
+            .await
+            .unwrap();
+        let names = crate::principal::former_names::FormerNames::load(&layout.local.root);
+        assert_eq!(names.display.len(), 1);
+
+        // By hand.
+        let text = std::fs::read_to_string(&layout.shared.config_file).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(
+            &layout.shared.config_file,
+            text.replace("Stressy Bot", "Calm Bot"),
+        )
+        .unwrap();
+        principal.reload_config_if_changed().await;
+        let names = crate::principal::former_names::FormerNames::load(&layout.local.root);
+        assert_eq!(names.display[0].name, "Stressy Bot");
+        let journal = std::fs::read_dir(layout.shared.root.join("kb").join("journal"))
+            .unwrap()
+            .flatten()
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect::<String>();
+        assert!(journal.contains("Name changed: from `stressy` to `Stressy Bot`."));
+        assert!(journal.contains("Name changed: from `Stressy Bot` to `Calm Bot`."));
     }
 
     /// A turn still running when its peko is removed charges its meter

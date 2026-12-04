@@ -169,8 +169,15 @@
     "noneOption": "— 無 —",
     "exposureConflict": "這個 peko 已經從另一台電腦登記——一個 peko 只能在一個地方上線。",
     "name": "名稱",
-    "nameHint": "可用字母、數字、- 和 _。改名後對話、記憶和 PekoHub 頁面（使用新名稱）都會保留，並告訴這個 Peko 它以前的名字。",
-    "nameInvalid": "名稱為 1 到 64 個字母、數字、- 或 _。"
+    "nameHint": "這是別人看到的名字。它的帳號名仍是 @{{handle}}；名字變更時會告訴 {{handle}}。",
+    "changeHandle": "變更帳號名",
+    "changeHandleEllipsis": "變更帳號名…",
+    "changeHandleHint": "帳號名 @{{handle}} 是它在 PekoHub 上的位址，也是人和 Peko 提及它時用的名字。",
+    "newHandle": "新帳號名",
+    "handleWarning": "它的 PekoHub 頁面會移到新帳號名下，舊位址將無法使用。對 @{{handle}} 的提及將不再送達，其他電腦會在一小時內看到新帳號名。它的對話、記憶和設定都會保留，也會告訴它。",
+    "handleConfirm": "輸入 <strong>{{handle}}</strong> 以確認",
+    "handleInvalid": "帳號名為 1 到 64 個字母、數字、- 或 _。",
+    "handleBusy": "它正在工作，請等它完成後再試。"
   },
   "setup": {
     "title": "{{name}} 正在自行準備",

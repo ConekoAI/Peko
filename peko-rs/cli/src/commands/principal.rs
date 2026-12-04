@@ -126,16 +126,22 @@ pub enum PrincipalCommands {
         name: String,
     },
 
-    /// Rename a peko: its folder, its definition and the name others see
+    /// Change a peko's handle: its folder, its definition and its PekoHub address
     ///
+    /// Its old PekoHub address and mentions of the old handle stop working.
     /// Its conversations, memories, schedules and records stay; so do its
-    /// ids, so on PekoHub its page moves to the new name. Only while it is
-    /// idle. The peko is told its old name for 30 days.
+    /// ids, so on PekoHub its page moves to the new handle. Only while it is
+    /// idle. The peko is told its old handle for 30 days. Its display name,
+    /// what people see, is changed in its profile instead.
     Rename {
-        /// The peko's name now
+        /// The peko's handle now
         name: String,
-        /// Its new name (letters, digits, `-` and `_`)
+        /// Its new handle (letters, digits, `-` and `_`)
         new_name: String,
+
+        /// Skip the confirmation prompt
+        #[arg(long)]
+        yes: bool,
     },
 
     /// Remove a peko and all its data
@@ -522,7 +528,20 @@ pub async fn handle_principal(
         PrincipalCommands::List => list_principals(paths, json).await,
         PrincipalCommands::Show { name } => show_principal(&name, paths, json).await,
         PrincipalCommands::Remove { name, yes } => remove_principal(&name, yes, paths, json).await,
-        PrincipalCommands::Rename { name, new_name } => {
+        PrincipalCommands::Rename {
+            name,
+            new_name,
+            yes,
+        } => {
+            if !yes
+                && !confirm_prompt(&format!(
+                    "Change the handle of '{name}' to '{new_name}'? Its old PekoHub address and \
+                     mentions of @{name} stop working; its conversations and memories stay."
+                ))?
+            {
+                println!("Not changed.");
+                return Ok(());
+            }
             rename_principal(&name, &new_name, paths, json).await
         }
         PrincipalCommands::Export { name, output } => export_principal(&name, output).await,

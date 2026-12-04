@@ -145,7 +145,13 @@ export async function engineRestart(): Promise<number> {
  * runtime's full `PrincipalSummary` down to this lightweight shape).
  */
 export interface PrincipalSummary {
+  /** Its handle: unique on its computer, in its PekoHub address. */
   name: string;
+  /**
+   * The name people see (runtime ADR-142 D7); absent shows the handle.
+   * Use `pekoTitle` to show it.
+   */
+  displayName?: string | null;
   /** The runtime's stable local id (`prin_…`); empty from older runtimes. */
   localId?: string;
   /** An emoji or short monogram, if set. */
@@ -385,6 +391,8 @@ export interface PrincipalUpdateRequest {
   preferredModelId?: string;
   /** A preset (`garden:aloe`), an emoji or short monogram; `""` clears it. */
   avatar?: string;
+  /** The name people see; `""` goes back to the handle (runtime ADR-142 D7). */
+  displayName?: string;
   runtimeId?: RuntimeId;
 }
 
@@ -436,6 +444,7 @@ export async function principalUpdate(
       exposure: req.exposure ?? null,
       preferredModelId: req.preferredModelId ?? null,
       avatar: req.avatar ?? null,
+      displayName: req.displayName ?? null,
       runtimeId: req.runtimeId ?? null,
     },
   });

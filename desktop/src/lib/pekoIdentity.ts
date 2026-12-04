@@ -77,3 +77,11 @@ export function accentStyle(accent: PekoAccent): { backgroundColor: string; colo
     color: `var(--peko-${accent}-fg)`,
   };
 }
+
+/**
+ * What a peko is called on screen: its display name when it has one
+ * (runtime ADR-142 D7), else its handle.
+ */
+export function pekoTitle(peko: { name: string; displayName?: string | null }): string {
+  return peko.displayName?.trim() || peko.name;
+}

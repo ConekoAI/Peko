@@ -158,35 +158,75 @@ describe("PrincipalProfileModal", () => {
     shareLinkState.data = "https://pekohub.ai/peko/alice/helper";
   });
 
-  // Runtime ADR-142: a rename goes first, the rest is saved under the new
-  // name, and the chat opens there.
-  it("renames a peko, then saves and opens its chat under the new name", async () => {
-    principalRenameMock.mockResolvedValue({});
+  // Runtime ADR-142 D7: the name people see is edited with the profile;
+  // the handle stays.
+  it("saves a display name with the profile, and shows the handle beside it", () => {
     updateState.mutate.mockImplementation(
       (_payload: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.(),
     );
     renderModal();
+    expect(screen.queryByTestId("peko-handle")).toBeNull();
     fireEvent.click(screen.getByTitle("Edit"));
-    fireEvent.change(screen.getByTestId("principal-name-input"), { target: { value: "ada" } });
+    const field = screen.getByTestId("principal-name-input");
+    expect(field).toHaveValue("");
+    expect(field).toHaveAttribute("placeholder", "helper");
+    fireEvent.change(field, { target: { value: "  Helper Bot " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/chat/$pekoName", params: { pekoName: "ada" } }));
-    expect(principalRenameMock).toHaveBeenCalledWith("helper", "ada");
-    expect((updateState.mutate.mock.calls[0][0] as { name: string }).name).toBe("ada");
+    const payload = updateState.mutate.mock.calls[0][0] as { name: string; displayName?: string };
+    expect(payload).toMatchObject({ name: "helper", displayName: "Helper Bot" });
+    expect(principalRenameMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it("says why a rename can't happen, and saves nothing", async () => {
-    renderModal();
+  it("titles a peko by its display name, and sends none when it is unchanged", () => {
+    updateState.mutate.mockImplementation(
+      (_payload: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.(),
+    );
+    renderModal({ ...LOCAL_PUBLIC, displayName: "Helper Bot" });
+    expect(screen.getByRole("heading", { name: "Helper Bot" })).toBeInTheDocument();
+    expect(screen.getByTestId("peko-handle")).toHaveTextContent("@helper");
     fireEvent.click(screen.getByTitle("Edit"));
-    fireEvent.change(screen.getByTestId("principal-name-input"), { target: { value: "not a name" } });
+    expect(screen.getByTestId("principal-name-input")).toHaveValue("Helper Bot");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("A name is 1 to 64 letters, digits, - or _.")).toBeInTheDocument();
+    expect(
+      (updateState.mutate.mock.calls[0][0] as { displayName?: string }).displayName,
+    ).toBeUndefined();
+  });
+
+  // Runtime ADR-142: a new handle is in the danger zone, typed and confirmed.
+  it("changes the handle only from the danger zone, once the old one is typed", async () => {
+    principalRenameMock.mockResolvedValue({});
+    renderManage();
+    fireEvent.click(screen.getByTestId("change-handle"));
+    expect(screen.getByText(/the old address stops working/)).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("principal-handle-input"), { target: { value: "ada" } });
+    const confirm = screen.getByTestId("confirm-change-handle");
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByTestId("principal-handle-confirm"), { target: { value: "helpe" } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByTestId("principal-handle-confirm"), { target: { value: "helper" } });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith({ to: "/chat/$pekoName", params: { pekoName: "ada" } }),
+    );
+    expect(principalRenameMock).toHaveBeenCalledWith("helper", "ada");
+    expect(updateState.mutate).not.toHaveBeenCalled();
+  });
+
+  it("says why a handle can't change, and changes nothing", async () => {
+    renderManage();
+    fireEvent.click(screen.getByTestId("change-handle"));
+    fireEvent.change(screen.getByTestId("principal-handle-confirm"), { target: { value: "helper" } });
+    fireEvent.change(screen.getByTestId("principal-handle-input"), { target: { value: "not a handle" } });
+    fireEvent.click(screen.getByTestId("confirm-change-handle"));
+    expect(await screen.findByText("A handle is 1 to 64 letters, digits, - or _.")).toBeInTheDocument();
     expect(principalRenameMock).not.toHaveBeenCalled();
 
     principalRenameMock.mockRejectedValue("[busy] helper is working; rename it once it has finished");
-    fireEvent.change(screen.getByTestId("principal-name-input"), { target: { value: "ada" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("helper is working; rename it once it has finished")).toBeInTheDocument();
-    expect(updateState.mutate).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId("principal-handle-input"), { target: { value: "ada" } });
+    fireEvent.click(screen.getByTestId("confirm-change-handle"));
+    expect(await screen.findByText("It is working. Try again when it is done.")).toBeInTheDocument();
     expect(navigateMock).not.toHaveBeenCalled();
   });
 

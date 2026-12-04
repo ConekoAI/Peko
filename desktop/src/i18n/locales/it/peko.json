@@ -171,8 +171,15 @@
     "noneOption": "— Nessuno —",
     "exposureConflict": "Questo peko è già registrato da un altro computer: un peko può essere online in un solo posto.",
     "name": "Nome",
-    "nameHint": "Lettere, cifre, - e _. Rinominarlo mantiene conversazioni, ricordi e la pagina su PekoHub (col nuovo nome); il peko saprà il suo vecchio nome.",
-    "nameInvalid": "Un nome ha da 1 a 64 lettere, cifre, - o _."
+    "nameHint": "È ciò che vedono le persone. Il suo handle resta @{{handle}}; {{handle}} viene avvisato quando il nome cambia.",
+    "changeHandle": "Cambia handle",
+    "changeHandleEllipsis": "Cambia handle…",
+    "changeHandleHint": "Il suo handle, @{{handle}}, è il suo indirizzo su PekoHub e il modo in cui persone e peko lo menzionano.",
+    "newHandle": "Nuovo handle",
+    "handleWarning": "La sua pagina su PekoHub passa al nuovo handle e il vecchio indirizzo smette di funzionare. Le menzioni di @{{handle}} non lo raggiungono più e gli altri computer vedono il nuovo handle entro un'ora. Conversazioni, ricordi e impostazioni restano, e viene avvisato.",
+    "handleConfirm": "Scrivi <strong>{{handle}}</strong> per confermare",
+    "handleInvalid": "Un handle ha da 1 a 64 lettere, cifre, - o _.",
+    "handleBusy": "Sta lavorando. Riprova quando ha finito."
   },
   "setup": {
     "title": "{{name}} si sta preparando",

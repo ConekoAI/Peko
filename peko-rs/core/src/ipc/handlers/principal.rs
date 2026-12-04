@@ -1876,6 +1876,7 @@ impl RequestHandler for PrincipalHandler {
                 exposure,
                 preferred_model_id,
                 avatar,
+                display_name,
             } => {
                 // Validate name at the IPC boundary so a hostile caller can't
                 // reach `load_principal(host, &name)` / `update_config(&name, …)`
@@ -2013,6 +2014,23 @@ impl RequestHandler for PrincipalHandler {
                     }
                 };
 
+                // ADR-142 D7: `Some(None)` goes back to the handle.
+                let display_name = match display_name
+                    .as_deref()
+                    .map(crate::principal::config::validate_display_name)
+                {
+                    None => None,
+                    Some(Ok(display_name)) => Some(display_name),
+                    Some(Err(e)) => {
+                        let response = ResponsePacket::Error {
+                            request_id,
+                            message: format!("[bad_request] {e}"),
+                        };
+                        send_response(sink, response).await?;
+                        return Ok(());
+                    }
+                };
+
                 // ADR-137 D3: a picture is set with `principal_avatar_set`;
                 // naming one here only goes back to the one it keeps.
                 if let Some(Some(value)) = &avatar {
@@ -2044,6 +2062,9 @@ impl RequestHandler for PrincipalHandler {
                     .update_config(&name, |config| {
                         if let Some(description) = description {
                             config.identity.description = description;
+                        }
+                        if let Some(display_name) = display_name {
+                            config.identity.display_name = display_name;
                         }
                         if let Some(avatar) = avatar {
                             config.identity.avatar = avatar;

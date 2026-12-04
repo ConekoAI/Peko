@@ -578,7 +578,12 @@ registered to, while the computer is on their device list; the answer is
 
 ---
 
-## Renaming a peko (ADR-142)
+## A peko's name and handle (ADR-142)
+
+A peko's handle is `name` in `peko.toml` (its folders, its PekoHub
+address); its display name is `[identity] display_name`, which
+`PrincipalUpdate.display_name` sets (`""` clears it, and the handle is
+shown) and `PrincipalSummary.display_name` carries when set.
 
 IPC `PrincipalRename { name, new_name }` (local owner; `stable`) answers
 `principal_renamed { old_name, principal }` or an error: `[busy]` while the
@@ -591,11 +596,14 @@ old name. In its Local tier:
 - `instance_key`: the name its PekoHub instance id is made from
   (`uuid_v5(runtime_did + ":" + key)`), written on the first rename so the
   instance keeps its id;
-- `former_names.json`: `{ "former": [{ "name", "until": "YYYY-MM-DD" }] }`,
-  newest first, at most 3. For 30 days after `until` the identity section
-  says the peko's old name.
+- `former_names.json`: `{ "former": [{ "name", "until": "YYYY-MM-DD" }],
+  "display": [...] }`: former handles and former display names, newest
+  first, at most 3 of each. For 30 days after `until` the identity section
+  says what the peko was called. A display name change is recorded
+  whether it came through `PrincipalUpdate` or a hand edit of `peko.toml`.
 
-The journal (`kb/journal/<date>.md`) gets a "Renamed: from … to …" line.
+The journal (`kb/journal/<date>.md`) gets a "Handle changed: from … to …"
+or "Name changed: from … to …" line.
 
 ## Usage record (ADR-141)
 

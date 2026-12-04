@@ -181,6 +181,46 @@ impl Principal {
             .filter(|key| !key.is_empty())
     }
 
+    /// Its display name went from `before` to `after` (ADR-142 D7): the
+    /// peko is told for a while, and its journal keeps a line. A name
+    /// that is empty or absent is its handle.
+    pub(crate) fn tell_display_name_change(
+        &self,
+        handle: &str,
+        before: Option<&str>,
+        after: Option<&str>,
+    ) {
+        let shown = |name: Option<&str>| {
+            name.map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(handle)
+                .to_string()
+        };
+        let (before, after) = (shown(before), shown(after));
+        if before == after {
+            return;
+        }
+        let Some(local) = self
+            .memory
+            .sessions_dir()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+        else {
+            return;
+        };
+        let now = chrono::Utc::now();
+        if let Err(e) = former_names::record_display(&local, &before, &after, now.date_naive()) {
+            tracing::warn!(principal = %self.id, "name change not kept for its note: {e}");
+        }
+        if let Err(e) = kb::append_journal_entry(
+            &self.workspace_path,
+            now,
+            &format!("Name changed: from `{before}` to `{after}`."),
+        ) {
+            tracing::warn!(principal = %self.id, "name change not written to the journal: {e}");
+        }
+    }
+
     /// The stamp of `<workspace>/peko.toml` right now, for the
     /// constructor: the config being installed is the one on disk.
     fn current_config_file_stamp(
@@ -232,6 +272,11 @@ impl Principal {
         };
         let model = {
             let mut config = self.config.write().await;
+            self.tell_display_name_change(
+                &config.name,
+                config.identity.display_name.as_deref(),
+                edited.identity.display_name.as_deref(),
+            );
             edited.name = config.name.clone();
             edited.id = config.id.clone();
             edited.did = config.did.clone();
@@ -285,6 +330,13 @@ impl Principal {
             // Filled from the actor registry by callers that have it.
             hub_id: None,
             name: config.name.clone(),
+            display_name: config
+                .identity
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string),
             did: self.did().await,
             owner: config.owner.clone(),
             description: config.identity.description.clone(),
@@ -312,6 +364,10 @@ pub struct PrincipalSummary {
     pub local_id: String,
     pub hub_id: Option<String>,
     pub name: String,
+    /// The name people see (`[identity] display_name`, ADR-142 D7);
+    /// absent when it has none, and then its handle `name` is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub did: PrincipalDID,
     pub owner: peko_auth::ActorRef,
     pub description: Option<String>,

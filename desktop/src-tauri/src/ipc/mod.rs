@@ -1479,24 +1479,20 @@ impl IpcClient {
     /// `Permission::ManageSettings` before mutating `principal.toml`.
     pub async fn principal_update(
         &self,
-        name: &str,
-        description: Option<&str>,
-        status: Option<&str>,
-        exposure: Option<&str>,
-        preferred_model_id: Option<&str>,
-        avatar: Option<&str>,
+        update: &crate::commands::principal::PrincipalUpdateRequest,
     ) -> Result<serde_json::Value> {
         ensure_daemon().await?;
         let req = serde_json::json!({
             "type": "principal_update",
             "protocol_version": PROTOCOL_VERSION,
             "request_id": 1u64,
-            "name": name,
-            "description": description,
-            "status": status,
-            "exposure": exposure,
-            "preferred_model_id": preferred_model_id,
-            "avatar": avatar,
+            "name": update.name,
+            "description": update.description,
+            "status": update.status,
+            "exposure": update.exposure,
+            "preferred_model_id": update.preferred_model_id,
+            "avatar": update.avatar,
+            "display_name": update.display_name,
         });
         self.request_response(req).await
     }

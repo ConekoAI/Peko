@@ -1075,6 +1075,7 @@ impl DaemonClient {
             exposure,
             preferred_model_id,
             avatar: None,
+            display_name: None,
         };
         self.request_response(packet).await
     }
@@ -1095,6 +1096,7 @@ impl DaemonClient {
             exposure: None,
             preferred_model_id: None,
             avatar: Some(avatar.into()),
+            display_name: None,
         };
         self.request_response(packet).await
     }
