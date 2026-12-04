@@ -5768,16 +5768,17 @@ mod tests {
         let runs = scheduler.get_run_history(KEEPALIVE_JOB_ID, 10).unwrap();
         assert_eq!(runs[0].status, "success", "{runs:?}");
     }
-    /// A conversation turn that posts its answer to its own conversation
-    /// with `ChannelSend` has spoken there: its closing text is not posted
-    /// on top (2026-11-08 field test: a wake turn posted its results, then
-    /// "I posted the results in the group." went to the group too).
+    /// A conversation turn that posts in its own conversation with
+    /// `ChannelSend` while it works still has its final text posted: a
+    /// turn that says what it is about to do and then writes the result
+    /// as its final text must not lose the result (2026-12-03 live run).
+    /// A turn with nothing left to say answers `NO_REPLY`.
     ///
     /// `ChannelSend` finds the session store by `PEKO_HOME`, so this test
     /// points it at its tempdir (for the post's `via`) and runs serially.
     #[tokio::test(flavor = "multi_thread")]
     #[serial_test::serial]
-    async fn a_turn_that_posted_its_answer_itself_posts_no_second_reply() {
+    async fn a_turn_that_posted_while_it_worked_still_posts_its_final_text() {
         use peko_channel::{ChannelPort, PostMsg};
 
         let tmp = TempDir::new().unwrap();
@@ -5834,9 +5835,9 @@ mod tests {
         adapter.queue_tool_call(
             "call_send",
             "ChannelSend",
-            serde_json::json!({ "to": dm.as_str(), "text": "2 passed, 1 failed: test_median_even." }),
+            serde_json::json!({ "to": dm.as_str(), "text": "I'll check the test run." }),
         );
-        adapter.queue_text("I posted the results in the conversation.");
+        adapter.queue_text("2 passed, 1 failed: test_median_even.");
 
         let scheduler = CronScheduler::new(path_resolver.cron_schedule("ada")).unwrap();
         let config = principal.config.read().await.clone();
@@ -5870,8 +5871,11 @@ mod tests {
             .collect();
         assert_eq!(
             mine,
-            vec!["2 passed, 1 failed: test_median_even.".to_string()],
-            "the closing remark is not posted on top"
+            vec![
+                "I'll check the test run.".to_string(),
+                "2 passed, 1 failed: test_median_even.".to_string()
+            ],
+            "the early line, then the final text"
         );
         assert_eq!(
             adapter.recorded_requests().len(),

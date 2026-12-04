@@ -24,8 +24,8 @@
 //! No branch waits for an answer: posting never wakes another principal
 //! (ADR-072). An answer is a later post the caller reads with
 //! `ChannelRead` (optionally `watch: true`).
-//! - `crate::principal::messenger::global_messenger()` for the User
-//!   branch (fire-and-forget note, gated to the originating user).
+//! - A `user:` / `visitor:` address is the peko's DM with that person:
+//!   the same plain post as a `dm_` id, found from the pair.
 //!
 //! ## Principal-scoped registration
 //!
@@ -40,7 +40,6 @@ use async_trait::async_trait;
 use peko_auth::ActorRef;
 use peko_channel::{ChannelError, ChannelEvent, ChannelPort, Checkpoint, PostMsg};
 use peko_protocol::channel::{ChannelId as ProtoChannelId, ChannelKind as ProtoChannelKind};
-use peko_session::events::MessageSource;
 use peko_subject::{PrincipalDID, PrincipalId};
 use peko_tools_core::Tool;
 use serde::{Deserialize, Serialize};
@@ -63,10 +62,6 @@ pub const CHANNEL_SEND_TOOL_NAME: &str = "ChannelSend";
 /// `channel` is a [`ChannelId`] wire form that selects the dispatch
 /// branch (see module docs). `text` is the message body. `parent`
 /// is the TaskId of the message being replied to (`None` for root).
-///
-/// The user branch carries an optional `label` for the delivered
-/// note (`📨 [<label>] <text>`); defaults to the calling agent's
-/// name. Ignored on bare / principal / group branches.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChannelSendArgs {
     /// Actor reference (`principal:<ref>`, `user:<id>`, `visitor:<id>`) or
@@ -74,11 +69,8 @@ pub struct ChannelSendArgs {
     #[serde(rename = "to")]
     pub channel: String,
     /// Message body. Bare / Group: posted as-is. Principal: posted
-    /// to the pair's DM channel. User: becomes the note text.
+    /// to the pair's DM channel. User: posted to the DM with that person.
     pub text: String,
-    /// Human-note branch only: short label for the delivered note.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
     /// Bare / Group branch only: TaskId of the message being replied
     /// to; omit to post a root message. Actor references reject this field.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -227,49 +219,16 @@ impl ChannelSendTool {
         serde_json::to_value(result).expect("ChannelSendResult must serialize to JSON")
     }
 
-    /// User branch: append a labeled note to a user's conversational
-    /// session via the peer-messenger port. Fire-and-forget — users do
-    /// not reply synchronously; the note appears in their next turn.
-    ///
-    /// ADR-078: attribution comes from the run's stamp. A note an owner
-    /// run sends, or one a run sends back to the actor it serves, keeps
-    /// the agent's label. A note a non-owner run sends to anyone else
-    /// carries a runtime-written `via <actor> (<trust>)` label the model
-    /// cannot override, so the recipient knows on whose behalf it came.
-    #[allow(clippy::too_many_arguments)]
-    async fn execute_user_target(
-        messenger: &dyn crate::principal::messenger::PeerMessenger,
-        principal_id: &str,
-        session_id: &str,
-        agent_label: Option<&str>,
-        label: Option<&str>,
-        target: &ActorRef,
-        message: &str,
-        acting_for: &peko_tools_core::ActingFor,
-    ) -> serde_json::Value {
-        let user_error = |err: String| {
-            serde_json::to_value(ChannelSendResult {
-                success: false,
-                target: Some(target.to_string()),
-                response: String::new(),
-                task_id: String::new(),
-                session_id: String::new(),
-                kind: Some(target.kind().to_string()),
-                channel: String::new(),
-                dm_channel: None,
-                delivery: None,
-                note: None,
-                error: Some(err),
-            })
-            .expect("ChannelSendResult must serialize to JSON")
-        };
-
+    /// ADR-078: what a post to a person says about whom it was written
+    /// for, when the run that wrote it serves someone else. An owner run,
+    /// and a run writing back to the actor it serves, add nothing. Any
+    /// other run's post to a person opens with a runtime-written
+    /// `📨 [via <actor> (<trust>)]` the model cannot leave out or change, so
+    /// the reader knows on whose behalf it came.
+    fn attribution(target: &ActorRef, acting_for: &peko_tools_core::ActingFor) -> Option<String> {
         let to_actor =
             peko_channel::ActorInfo::from_subject(target, None).address == acting_for.actor;
-        // The address is the one a reply goes back to; the name is how the
-        // person receiving the note (and their own turn) knows whom it is
-        // about without working it out.
-        let attributed = (!acting_for.is_owner() && !to_actor).then(|| {
+        (!acting_for.is_owner() && !to_actor).then(|| {
             let name = acting_for
                 .name
                 .as_deref()
@@ -280,55 +239,7 @@ impl ChannelSendTool {
                 acting_for.actor,
                 acting_for.trust.as_str()
             )
-        });
-        // The label the person sees: the runtime's attribution, else the
-        // model's label, else a readable agent name. An agent id that is a
-        // DID means nothing to a person and is not shown.
-        let shown = match &attributed {
-            Some(attributed) => Some(attributed.as_str()),
-            None => label
-                .filter(|l| !l.is_empty())
-                .or(agent_label.filter(|l| !l.is_empty() && !l.starts_with("did:"))),
-        };
-        // The session copy always carries a label: the agent in that
-        // conversation reads the note as a user-role message and needs to
-        // know it came from an agent, not from the person.
-        let note = format!("📨 [{}] {message}", shown.unwrap_or("agent"));
-        let display = shown.is_none().then_some(message);
-        let caller_label = format!("agent {session_id}");
-        match messenger
-            .deliver_note(
-                principal_id,
-                target,
-                &note,
-                display,
-                MessageSource::Agent,
-                Some(&caller_label),
-            )
-            .await
-        {
-            Ok(true) => serde_json::to_value(ChannelSendResult {
-                success: true,
-            target: Some(target.to_string()),
-                response: format!(
-                    "Delivered as a note to {target}'s conversational session. Users do not \
-                     reply synchronously — it appears in their next turn."
-                ),
-                task_id: String::new(),
-                session_id: String::new(),
-                kind: Some(target.kind().to_string()),
-                channel: String::new(),
-                dm_channel: None,
-                delivery: None,
-                note: None,
-                error: None,
-            })
-            .expect("ChannelSendResult must serialize to JSON"),
-            Ok(false) => user_error(format!(
-                "ChannelSend: {target} has no conversational session yet; the note was not delivered"
-            )),
-            Err(e) => user_error(format!("ChannelSend: note delivery failed: {e}")),
-        }
+        })
     }
 
     /// Local principal branch: both principals share one pair DM with
@@ -676,9 +587,9 @@ impl Tool for ChannelSendTool {
     }
 
     fn description(&self) -> String {
-        r#"Post a message; every send returns at once. Outside a group, posting never starts a run in another principal: it sees your message the next time it reads the channel. `to` picks where it goes (Contacts lists and resolves actors and channels):
+        r#"Post a message; every send returns at once. Outside a group, posting never starts a run in another principal: it sees your message the next time it reads the channel. `to` picks where it goes (Contacts lists and resolves actors and channels); without `to` it goes to the conversation your turn is in, at once, while you keep working:
 - `principal:local:<id>` / `principal:hub:<id>`: on your DM channel with that principal (`dm_channel` in the result). Its answer, if any, is a post there: read it later with ChannelRead, or wait for it with ChannelRead `watch: true`.
-- `user:…` / `visitor:…` (local or hub): a note to that user's conversation. It shows in their next turn, and their answer arrives in their conversation with you.
+- `user:…` / `visitor:…` (local or hub): a message, as you, in your DM with that person (`dm_channel` in the result); it starts no turn of yours, and their answer arrives in that conversation. You must already have a conversation with them.
 - `dm_<hash>` / `chan_<id>` / `group:<slug>`: a post to a channel you are a member of; `parent` threads it. In a group, a post that mentions a peko (`@<name>`) or replies to one of its posts reaches it: it starts its turn, or reaches the turn it is in. Its answer reaches you the same way, so don't watch for it. A post that addresses no one starts no turn. When another peko's post started your turn in a group, this is the only way anything you write reaches the group (your turn says so): post what the group needs to read, once.
 - React instead of posting: `react` (one emoji) with `parent` (the message: the `msg_…` id your turn names a post by, `(id msg_…)`, or one ChannelRead reports) and no `text`; `remove: true` takes your reaction off. A reaction wakes no one and is not a message: use it to acknowledge when nothing needs saying, never in place of an answer someone waits for.
 - Settling something with another peko for your owner: its answers reach a turn that acts for that peko and cannot read what your owner told you. So your first message there from your owner's conversation must carry `brief` (it is refused without one; `brief: "none"` when nothing is to be settled): what your owner wants settled, what is already approved (every option they gave, in full) and what must not be said; and `report`, the sentences of their message that say how they want to be told the result, copied word for word. That turn works from the brief, agrees what it approves without asking again, and sends your owner the result: so do not wait or watch for the answer yourself; tell your owner it is under way and end your turn. Leave out anything your owner asked you to keep to yourself. The result's `brief_file` is the file: rewrite it there when your owner changes their mind. A brief for a peko that will write first: send it a short message with the brief.
@@ -692,7 +603,7 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
         json!({
             "type": "object",
             "properties": {
-                "to": { "type": "string", "description": "Actor address (principal:local:<id>, principal:hub:<id>, user:local:<id>, user:hub:<id>, visitor:local:<id>, visitor:hub:<id>) or conversation ID (dm_<hash>, chan_<id>, group:<slug>). Resolve unfamiliar principals with Contacts (it takes names such as ada or @frank/ada)." },
+                "to": { "type": "string", "description": "Leave out to post in the conversation your turn is in. Otherwise: actor address (principal:local:<id>, principal:hub:<id>, user:local:<id>, user:hub:<id>, visitor:local:<id>, visitor:hub:<id>) or conversation ID (dm_<hash>, chan_<id>, group:<slug>). Resolve unfamiliar principals with Contacts (it takes names such as ada or @frank/ada)." },
                 "text": {
                     "type": "string",
                     "description": "Message body. Omit with `react`."
@@ -709,10 +620,6 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
                     "type": "string",
                     "description": "Channel posts only: the message being replied to, by its `id` or `msg_id` from ChannelRead or the `id` of a previous send; omit to post a new message."
                 },
-                "label": {
-                    "type": "string",
-                    "description": "Notes to users only: short label for the note (shown as 📨 [<label>]); defaults to your agent name."
-                },
                 "brief": {
                     "type": "string",
                     "description": "To another peko (its address or your DM with it), from a turn acting for your owner: what your turns in that conversation may settle for your owner, and within what limits (up to 4,000 characters). Written to that conversation's own folder before anything is answered there."
@@ -726,10 +633,10 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
                     "items": { "type": "string" },
                     "minItems": 2,
                     "maxItems": 4,
-                    "description": "Not for notes to users: 2–4 short suggested replies (one line, up to 60 characters each) the reader can send with a tap instead of typing, e.g. [\"Ship it\", \"Hold off\"]. Only when the answer is likely one of a few short choices; never to ask for permission."
+                    "description": "2–4 short suggested replies (one line, up to 60 characters each) the reader can send with a tap instead of typing, e.g. [\"Ship it\", \"Hold off\"]. Only when the answer is likely one of a few short choices; never to ask for permission."
                 }
             },
-            "required": ["to"]
+            "required": []
         })
     }
 
@@ -786,6 +693,40 @@ fn acted_for_now() -> Option<String> {
 }
 
 impl ChannelSendTool {
+    /// Where a send without `to` goes: the conversation the calling turn
+    /// is in. Only that conversation's own session may leave `to` out; a
+    /// run it delegated to (an `Agent` worker) shares its compartment but
+    /// reports back instead of posting.
+    async fn own_conversation(&self, ctx: &peko_tools_core::ToolContext) -> anyhow::Result<String> {
+        let here = ctx
+            .acting_for()
+            .compartment
+            .channel()
+            .map(str::to_string)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "ChannelSend: this run is not in a conversation, so it needs 'to' (string)"
+                )
+            })?;
+        let channel = peko_channel::ChannelId::parse(&here)
+            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires 'to' (string)"))?;
+        let principal = ctx
+            .principal_id
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .map(|p| peko_subject::PrincipalId(p.to_string()))
+            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires a principal"))?;
+        anyhow::ensure!(
+            super::suggest::is_conversation_session(self.port.as_ref(), &channel, &principal, ctx)
+                .await?,
+            "ChannelSend: only the conversation's own turn posts there without 'to'; this \
+             run reports back to the one that started it — put what you found in your result"
+        );
+        Ok(here)
+    }
+}
+
+impl ChannelSendTool {
     async fn execute_scoped(
         &self,
         params: serde_json::Value,
@@ -806,10 +747,11 @@ impl ChannelSendTool {
             params.get("channel").is_none(),
             "ChannelSend: the retired 'channel' alias is unsupported; use 'to'"
         );
-        let channel_str = params
-            .get("to")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires 'to' (string)"))?;
+        let channel_str = match params.get("to").and_then(|v| v.as_str()) {
+            Some(to) => to.to_string(),
+            None => self.own_conversation(ctx).await?,
+        };
+        let channel_str = channel_str.as_str();
         let channel_id = ProtoChannelId::parse(channel_str).ok_or_else(|| {
             anyhow::anyhow!(
                 "ChannelSend: '{channel_str}' is not a valid channel id \
@@ -936,10 +878,6 @@ impl ChannelSendTool {
             .get("parent")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
-        let label = params
-            .get("label")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
 
         anyhow::ensure!(
             parent.is_none()
@@ -949,17 +887,7 @@ impl ChannelSendTool {
                 ),
             "Thread replies using the conversation channel ID, not an actor address"
         );
-        // A label titles a note to a person; elsewhere it has no place to
-        // go, so it is dropped rather than failing the send (seen live: a
-        // peko's labelled note to another peko failed, and its reply then
-        // misdescribed what happened).
-        let label = label.filter(|_| channel_id.kind() == ProtoChannelKind::User);
         let options = parse_options(&params)?;
-        anyhow::ensure!(
-            options.is_empty() || channel_id.kind() != ProtoChannelKind::User,
-            "Options are only supported on channel posts and messages to principals, \
-             not on notes to users"
-        );
 
         // Pull the principal id out of the ToolContext. The F37 funnel
         // supplies this; bare `execute` callers (none in production)
@@ -987,7 +915,7 @@ impl ChannelSendTool {
                     .await
             }
             ProtoChannelKind::User => {
-                self.execute_user_branch(&channel_id, text, label, ctx)
+                self.execute_user_branch(&channel_id, text, &principal_str, ctx, via, options)
                     .await
             }
         }?;
@@ -1648,38 +1576,57 @@ impl ChannelSendTool {
         }
     }
 
-    /// User branch: fire-and-forget note via the peer-messenger port.
-    /// Cross-user sends are permitted (2026-09-08); attribution is
-    /// derived from the originating peer inside `execute_user_target`.
+    /// User branch: a plain post, as the peko, on its DM with that
+    /// person. The address only names the conversation (the pair's DM);
+    /// what is posted is what a `dm_` id would post. Nothing is written
+    /// into a session: the conversation's own session reads the post from
+    /// its channel like any other. A person the peko has no DM with yet
+    /// gets nothing, and the result says so.
     async fn execute_user_branch(
         &self,
         channel_id: &ProtoChannelId,
         text: &str,
-        label: Option<String>,
+        principal_str: &str,
         ctx: &peko_tools_core::exec::ToolContext,
+        via: Option<String>,
+        options: Vec<String>,
     ) -> anyhow::Result<serde_json::Value> {
-        let principal_str = ctx.principal_id.clone().ok_or_else(|| {
-            anyhow::anyhow!("ChannelSend: user targets require a principal context")
-        })?;
-        let Some(messenger) = crate::principal::messenger::global_messenger() else {
-            return Ok(self.error_value(
-                "user",
-                "ChannelSend: peer messenger is not installed (daemon not running?)",
-            ));
+        let target = self
+            .port
+            .resolve_actor(channel_id.as_str())
+            .await?
+            .subject();
+        let me = ActorRef::from(&PrincipalId(principal_str.to_string()));
+        let dm = peko_channel::dm_channel_id(
+            &self.port.actor_info(&me).await.dm_key(),
+            &self.port.actor_info(&target).await.dm_key(),
+        );
+        let dm = ProtoChannelId::parse(dm.as_str())
+            .ok_or_else(|| anyhow::anyhow!("ChannelSend: no DM id for {target}"))?;
+        let text = match Self::attribution(&target, &ctx.acting_for()) {
+            Some(attributed) => format!("📨 [{attributed}] {text}"),
+            None => text.to_string(),
         };
-        let actor = self.port.resolve_actor(channel_id.as_str()).await?;
-        let target = actor.subject();
-        Ok(Self::execute_user_target(
-            messenger.as_ref(),
-            &principal_str,
-            ctx.session_id.as_deref().unwrap_or(""),
-            ctx.agent_id.as_deref(),
-            label.as_deref(),
-            &target,
-            text,
-            &ctx.acting_for(),
-        )
-        .await)
+        let mut out = self
+            .execute_bare(&dm, &text, None, principal_str, via, options)
+            .await?;
+        if let Some(out) = out.as_object_mut() {
+            out.insert("kind".into(), json!("user"));
+            out.insert("to".into(), json!(channel_id.as_str()));
+            if out.get("success") == Some(&json!(true)) {
+                out.insert("dm_channel".into(), json!(dm.as_str()));
+            } else {
+                out.insert(
+                    "error".into(),
+                    json!(format!(
+                        "ChannelSend: you have no conversation with {} yet; nothing was \
+                         posted",
+                        channel_id.as_str()
+                    )),
+                );
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -1692,7 +1639,6 @@ mod tests {
     use peko_subject::{ActorRef, PrincipalId};
     use peko_tools_core::ToolContext;
     use serde_json::json;
-    use std::sync::Mutex;
 
     /// A real file-backed channel store and one caller bound to the tool.
     struct Fixture {
@@ -2056,8 +2002,10 @@ mod tests {
     async fn malformed_calls_are_rejected() {
         let fx = Fixture::new();
         for (params, expected) in [
-            (json!({ "text": "hi" }), "requires 'to'"),
-            (json!({ "to": 7, "text": "hi" }), "requires 'to'"),
+            // Without `to` the send goes to the turn's own conversation,
+            // and this run is in none.
+            (json!({ "text": "hi" }), "needs 'to'"),
+            (json!({ "to": 7, "text": "hi" }), "needs 'to'"),
             (json!({ "to": "chan_a1b2c3d4" }), "requires 'text'"),
             (
                 json!({ "to": "chan_a1b2c3d4", "text": "" }),
@@ -2151,13 +2099,6 @@ mod tests {
             1,
             "refused sends post nothing"
         );
-
-        let error = fx
-            .send(json!({ "to": "user:local:bob", "text": "?", "options": ["a", "b"] }))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("not on notes to users"), "{error}");
     }
 
     /// Without the cross-runtime context (no tunnel on this daemon), the
@@ -2173,17 +2114,39 @@ mod tests {
         assert!(got.contains("cross-runtime context"), "{got}");
     }
 
-    /// The user branch requires the global peer messenger. Without it
-    /// the tool returns a structured error, not a panic.
-    #[tokio::test]
-    async fn user_branch_without_messenger_is_an_error() {
-        let fx = Fixture::new();
-        let got = fx
-            .send(json!({ "to": "user:local:alice", "text": "hi" }))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(got.contains("peer messenger"), "{got}");
+    /// ADR-078: a post to a person says whom it was written for only
+    /// when the run serves someone else. The model cannot change it.
+    #[test]
+    fn a_post_to_a_person_is_attributed_only_when_the_run_serves_someone_else() {
+        use peko_tools_core::{ActingFor, Compartment, Origin, Trust};
+        let stamp = |actor: &str, trust| ActingFor {
+            origin_actor: None,
+            actor: actor.into(),
+            name: Some("Maya [x]".into()),
+            trust,
+            compartment: Compartment::Conversation {
+                channel: "dm_x".into(),
+            },
+            origin: Origin::Ingress { channel: None },
+            owner_request: false,
+        };
+        let owner: ActorRef = "user:local:owner".parse().unwrap();
+        let maya: ActorRef = "visitor:local:maya".parse().unwrap();
+        assert_eq!(
+            ChannelSendTool::attribution(&maya, &stamp("user:local:owner", Trust::Owner)),
+            None,
+            "an owner run"
+        );
+        assert_eq!(
+            ChannelSendTool::attribution(&maya, &stamp("visitor:local:maya", Trust::Untrusted)),
+            None,
+            "back to the actor the run serves"
+        );
+        assert_eq!(
+            ChannelSendTool::attribution(&owner, &stamp("visitor:local:maya", Trust::Untrusted))
+                .as_deref(),
+            Some("via visitor:local:maya \"Maya  x \" (untrusted)")
+        );
     }
 
     /// `kind()` dispatch matches the wire form.
@@ -2201,243 +2164,6 @@ mod tests {
         let group = ProtoChannelId::parse("group:eng-standup").unwrap();
         assert_eq!(group.kind(), ProtoChannelKind::Group);
     }
-    // ---- user branch: cross-user sends + attribution (2026-09-08) ----
-
-    #[derive(Default)]
-    struct StubMessenger {
-        notes: Mutex<Vec<(String, String)>>,
-        /// What the peer would see on the DM channel, per note.
-        displays: Mutex<Vec<String>>,
-        /// `Some(false)`: the target has no session; `None`: delivery errors.
-        delivered: Option<bool>,
-    }
-
-    impl StubMessenger {
-        fn delivering() -> Self {
-            Self {
-                delivered: Some(true),
-                ..Default::default()
-            }
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl crate::principal::messenger::PeerMessenger for StubMessenger {
-        async fn deliver_note(
-            &self,
-            _principal_id: &str,
-            target: &ActorRef,
-            note: &str,
-            display: Option<&str>,
-            _source: MessageSource,
-            _caller_label: Option<&str>,
-        ) -> anyhow::Result<bool> {
-            self.notes
-                .lock()
-                .unwrap()
-                .push((target.to_string(), note.to_string()));
-            self.displays
-                .lock()
-                .unwrap()
-                .push(display.unwrap_or(note).to_string());
-            self.delivered
-                .ok_or_else(|| anyhow::anyhow!("messenger offline"))
-        }
-    }
-
-    fn stamp_for(actor: &str, trust: peko_tools_core::Trust) -> peko_tools_core::ActingFor {
-        peko_tools_core::ActingFor {
-            origin_actor: None,
-            actor: actor.into(),
-            name: None,
-            trust,
-            compartment: peko_tools_core::Compartment::Conversation {
-                channel: "dm_x".into(),
-            },
-            origin: peko_tools_core::Origin::Ingress { channel: None },
-            owner_request: false,
-        }
-    }
-
-    /// ADR-078: a non-owner run's note to someone else carries the
-    /// runtime's attribution, which the model's label cannot replace.
-    #[tokio::test]
-    async fn notes_for_someone_else_carry_the_runtime_attribution() {
-        let messenger = StubMessenger::delivering();
-        let target = ActorRef::User("hub:bob".into());
-        let out = ChannelSendTool::execute_user_target(
-            &messenger,
-            "prin_x",
-            "sess-1",
-            None,
-            Some("from the owner"),
-            &target,
-            "hello bob",
-            &stamp_for("user:hub:alice", peko_tools_core::Trust::Untrusted),
-        )
-        .await;
-        assert_eq!(out["success"], true, "{out}");
-        let notes = messenger.notes.lock().unwrap();
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].0, "user:hub:bob");
-        assert!(
-            notes[0].1.contains("[via user:hub:alice (untrusted)]"),
-            "note must carry the runtime attribution: {}",
-            notes[0].1
-        );
-    }
-
-    /// A note back to the actor the run serves keeps the agent's label.
-    #[tokio::test]
-    async fn notes_to_the_served_actor_keep_the_agent_label() {
-        let messenger = StubMessenger::delivering();
-        let target = ActorRef::User("hub:bob".into());
-        let out = ChannelSendTool::execute_user_target(
-            &messenger,
-            "prin_x",
-            "sess-1",
-            None,
-            None,
-            &target,
-            "hi",
-            &stamp_for("user:hub:bob", peko_tools_core::Trust::Untrusted),
-        )
-        .await;
-        assert_eq!(out["success"], true, "{out}");
-        let notes = messenger.notes.lock().unwrap();
-        assert!(notes[0].1.contains("[agent]"), "note: {}", notes[0].1);
-    }
-
-    /// A person sees a note without a label when the only label there is
-    /// would be the agent's id (a DID) or the default. The session copy,
-    /// which the agent reads as a user-role message, keeps the cue. An
-    /// explicit label and the runtime's attribution stay visible.
-    #[tokio::test]
-    async fn notes_show_people_only_meaningful_labels() {
-        let target = ActorRef::User("local".into());
-        let did = "did:key:z6MknExampleExampleExample";
-        for (agent_label, label, stamp, session, shown) in [
-            (
-                Some(did),
-                None,
-                peko_tools_core::ActingFor::runtime(),
-                "📨 [agent] hi",
-                "hi",
-            ),
-            (
-                None,
-                None,
-                peko_tools_core::ActingFor::runtime(),
-                "📨 [agent] hi",
-                "hi",
-            ),
-            (
-                Some(did),
-                Some("deploy"),
-                peko_tools_core::ActingFor::runtime(),
-                "📨 [deploy] hi",
-                "📨 [deploy] hi",
-            ),
-            (
-                Some("worker"),
-                None,
-                peko_tools_core::ActingFor::runtime(),
-                "📨 [worker] hi",
-                "📨 [worker] hi",
-            ),
-        ] {
-            let messenger = StubMessenger::delivering();
-            ChannelSendTool::execute_user_target(
-                &messenger,
-                "prin_x",
-                "sess-1",
-                agent_label,
-                label,
-                &target,
-                "hi",
-                &stamp,
-            )
-            .await;
-            assert_eq!(messenger.notes.lock().unwrap()[0].1, session);
-            assert_eq!(messenger.displays.lock().unwrap()[0], shown);
-        }
-
-        // A non-owner run's note to someone else always shows its attribution.
-        let messenger = StubMessenger::delivering();
-        ChannelSendTool::execute_user_target(
-            &messenger,
-            "prin_x",
-            "sess-1",
-            Some(did),
-            None,
-            &target,
-            "hi",
-            &stamp_for("user:hub:bob", peko_tools_core::Trust::Untrusted),
-        )
-        .await;
-        let shown = messenger.displays.lock().unwrap()[0].clone();
-        assert!(shown.starts_with("📨 [via user:hub:bob"), "{shown}");
-        assert!(!shown.contains("did:"), "{shown}");
-    }
-
-    /// Empty labels are skipped: an explicit label wins, then the agent's
-    /// label, then the default.
-    #[tokio::test]
-    async fn empty_labels_fall_through_to_the_next_choice() {
-        let target = ActorRef::User("bob".into());
-        for (agent_label, label, shown) in [
-            (Some("worker"), Some(""), "[worker]"),
-            (Some(""), Some(""), "[agent]"),
-            (Some("worker"), Some("deploy"), "[deploy]"),
-        ] {
-            let messenger = StubMessenger::delivering();
-            ChannelSendTool::execute_user_target(
-                &messenger,
-                "prin_x",
-                "sess-1",
-                agent_label,
-                label,
-                &target,
-                "hi",
-                &peko_tools_core::ActingFor::runtime(),
-            )
-            .await;
-            let notes = messenger.notes.lock().unwrap();
-            assert!(notes[0].1.contains(shown), "{shown}: {}", notes[0].1);
-        }
-    }
-
-    /// A note that cannot be delivered is a structured failure naming
-    /// the reason; nothing claims success.
-    #[tokio::test]
-    async fn undelivered_notes_are_structured_failures() {
-        let target = ActorRef::User("bob".into());
-        for (delivered, expected) in [
-            (Some(false), "no conversational session yet"),
-            (None, "note delivery failed: messenger offline"),
-        ] {
-            let messenger = StubMessenger {
-                delivered,
-                ..Default::default()
-            };
-            let out = ChannelSendTool::execute_user_target(
-                &messenger,
-                "prin_x",
-                "sess-1",
-                None,
-                None,
-                &target,
-                "hi",
-                &peko_tools_core::ActingFor::runtime(),
-            )
-            .await;
-            assert_eq!(out["success"], false, "{out}");
-            assert_eq!(out["kind"], "user");
-            assert_eq!(out["to"], "user:bob");
-            assert!(out["error"].as_str().unwrap().contains(expected), "{out}");
-        }
-    }
-
     /// ADR-126 D5: `react` with `parent` puts the caller's emoji on the
     /// message, `remove` takes it off; text, actor addresses and a
     /// missing parent are refused.
@@ -2500,5 +2226,134 @@ mod tests {
             .await
             .unwrap();
         assert!(folded.on(&msg_id).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod no_to_tests {
+    use crate::tools::builtin::test_harness::{Caller, ToolHarness, PRINCIPAL};
+    use peko_subject::PrincipalId;
+    use peko_tools_core::{ActingFor, Compartment, Origin, Trust};
+    use serde_json::json;
+
+    const SESSION: &str = "0b6f2b5e-6b8a-4b7a-9c1e-2f4a5d6e7f80";
+
+    fn in_conversation(channel: &str, session: &str) -> Caller {
+        let mut caller = Caller::acting_for(ActingFor {
+            origin_actor: None,
+            actor: "user:local:local".into(),
+            name: None,
+            trust: Trust::Owner,
+            compartment: Compartment::Conversation {
+                channel: channel.into(),
+            },
+            origin: Origin::Ingress { channel: None },
+            owner_request: false,
+        });
+        caller.session = session.into();
+        caller
+    }
+
+    /// A send without `to` posts in the conversation the turn is in;
+    /// a worker that conversation delegated to, and a run in no
+    /// conversation, must name where it goes.
+    #[tokio::test]
+    async fn a_send_without_to_posts_in_the_turns_own_conversation() {
+        let h = ToolHarness::new().await;
+        let channel = h.channel(PRINCIPAL, "chat").await;
+        h.channels
+            .bind(&channel, &PrincipalId(PRINCIPAL.into()), SESSION)
+            .await
+            .unwrap();
+
+        let sent = h
+            .call_as(
+                &in_conversation(channel.as_str(), SESSION),
+                "ChannelSend",
+                json!({ "text": "I'll check the logs for that." }),
+            )
+            .await
+            .ok();
+        assert_eq!(sent["success"], true, "{sent}");
+        let posts = h
+            .channels
+            .peek_with_ids(&channel, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap();
+        assert!(
+            format!("{posts:?}").contains("I'll check the logs for that."),
+            "{posts:?}"
+        );
+
+        h.call_as(
+            &in_conversation(channel.as_str(), "9a1c2b3d-0000-4000-8000-000000000001"),
+            "ChannelSend",
+            json!({ "text": "found it" }),
+        )
+        .await
+        .err("only the conversation's own turn");
+
+        h.call_as(&Caller::default(), "ChannelSend", json!({ "text": "hi" }))
+            .await
+            .err("needs 'to'");
+    }
+
+    /// A `user:` address is the peko's DM with that person: the send is
+    /// a plain post there, as the peko, with nothing added. With no DM
+    /// yet, nothing is posted and the result says so.
+    #[tokio::test]
+    async fn a_send_to_a_person_is_a_plain_post_on_their_dm() {
+        let h = ToolHarness::new().await;
+        let me = PrincipalId(PRINCIPAL.into());
+        let person = peko_subject::ActorRef::User("sam".into());
+        h.channels
+            .register_actor(
+                &person,
+                None,
+                None,
+                Some("key-sam"),
+                Some("Sam"),
+                peko_channel::Registration::Private,
+            )
+            .await
+            .unwrap();
+        let owner = in_conversation("chan_elsewhere", SESSION);
+
+        h.call_as(
+            &owner,
+            "ChannelSend",
+            json!({ "to": "user:local:sam", "text": "The build is green." }),
+        )
+        .await
+        .err("no conversation with user:local:sam");
+
+        let dm = h
+            .channels
+            .ensure_dm(&me, &person, "/local-user")
+            .await
+            .unwrap();
+        let sent = h
+            .call_as(
+                &owner,
+                "ChannelSend",
+                json!({ "to": "user:local:sam", "text": "The build is green.", "label": "ci" }),
+            )
+            .await
+            .ok();
+        assert_eq!(sent["success"], true, "{sent}");
+        assert_eq!(sent["kind"], "user");
+        assert_eq!(sent["dm_channel"], dm.as_str());
+        let texts: Vec<String> = h
+            .channels
+            .peek_with_ids(&dm, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|(_, ev)| match ev {
+                peko_channel::ChannelEvent::Posted { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["The build is green."], "no prefix, no label");
     }
 }

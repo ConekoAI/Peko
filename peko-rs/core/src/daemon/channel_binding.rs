@@ -2330,9 +2330,9 @@ impl ChannelBindingSupervisor {
 
         let principal_name = principal.config.read().await.name.clone();
         // The port the turns' channel checks read: without it a group
-        // turn that already posted in its group with `ChannelSend` posted
-        // its final text on top, and one that overlapped another session's
-        // posts was never asked again (`drive_conversation_turn`).
+        // turn that posted its whole answer with `ChannelSend` posted it
+        // again as its final text, and one that overlapped another
+        // session's posts was never asked again (`drive_conversation_turn`).
         let turns = Arc::new(turns.with_channel_port(Some(Arc::clone(&self.port))));
         let turn_driver = Arc::new(PeerTurnDriver::new(
             Arc::clone(&turns),

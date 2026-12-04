@@ -6,6 +6,19 @@ All notable changes to Peko.
 
 ### Added
 
+- **A peko says what it is about to do, then does it.** In a direct
+  message, and in a group when a person asked, a peko that has to check or do something first now posts a
+  short line at once ("I'll check the logs for that."), keeps working,
+  and posts the result when it has it, instead of one message at the end.
+  A question it can answer straight away still gets one reply. `ChannelSend`
+  without `to` posts in the conversation the turn is in, and the
+  `conversation`, `group` and `chair` roles tell the peko to use it; pekos
+  whose roles were never edited take the new ones at the next start. A turn's
+  final text is now posted even when the turn already posted in its
+  conversation (it used to be dropped), unless it is `NO_REPLY` or repeats
+  one of those posts word for word. On Haiku the early line came on 6 of 9
+  requests that needed work in a direct message with a fresh peko, and on
+  every one in a group.
 - **Schedule a message.** The composer's new "+" has "Schedule message":
   pick tomorrow morning, tomorrow after lunch, next Monday, or any time,
   and what you wrote (with its files) is sent then, to a peko or a group,
@@ -24,6 +37,16 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A peko's message to a person is a plain message.** `ChannelSend` to a
+  person's address (`user:…`, `visitor:…`) now posts in the peko's DM
+  with them exactly as a post to that DM's id does: the text as written,
+  from the peko. It used to arrive as a note with a `📨 [label]` in front,
+  and was also written into the peko's session with that person and its
+  main session. The `label` input is retired and ignored; suggested
+  replies (`options`) now work on these messages too. A turn acting for a
+  visitor that writes to the owner still has the runtime's
+  `📨 [via <who> (<standing>)]` in front, so the owner knows on whose behalf
+  it came. Reminders and scheduled messages are unchanged.
 - **What a peko is doing shows beside its picture, wherever it runs
   (ADR-140).** While a peko answers, the line under its name at the top of
   the chat says Thinking, Working (a tool is running) or Writing, with the

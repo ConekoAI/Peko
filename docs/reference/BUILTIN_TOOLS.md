@@ -359,13 +359,18 @@ caller's session `binding`, and its `wake` policy (ADR-082).
 
 Send with `to` (the old `channel` input is a compatibility alias; do not supply both).
 
+- No `to`: the message is posted at once in the conversation the calling turn is in,
+  while the turn keeps working. Only that conversation's own turn may leave `to` out;
+  a run it delegated to reports back instead. The turn's final text is still posted
+  when it ends, unless it is `NO_REPLY` or repeats one of these posts word for word.
+
 - `principal:local:<id> / principal:hub:<UUID>`, `principal:<local-name>`, `principal:<owner>/<name>` resolves
   an actor and posts on its pair DM. Local messaging needs no Hub setup.
-- `user:local:<id>` / `user:hub:<UUID>` or `visitor:local:<id>` / `visitor:hub:<UUID>` delivers a labeled note to an existing conversation.
+- `user:local:<id>` / `user:hub:<UUID>` or `visitor:local:<id>` / `visitor:hub:<UUID>` names the peko's DM with that person: the send is a plain post there, as the peko (`dm_channel` in the result), the same as posting to its `dm_<hash>`. It writes nothing into a session and starts no turn. A person the peko has no DM with gets nothing, and the call fails saying so. A run that serves someone else (a visitor's turn writing to the owner) has `📨 [via <actor> (<trust>)]` put in front by the runtime (ADR-078).
 - `dm_<hash>`, `chan_<id>`, or `group:<slug>` posts directly to a conversation;
   `parent` threads a reply using an event's line `id` or its stable `msg_id`
   (resolved to the line). Actor targets do not accept
-  `parent`; use the returned conversation ID. `label` applies only to human notes.
+  `parent`; use the returned conversation ID. The `label` input is retired and ignored.
 - `brief` (text) goes with a message to another peko (its address, or the
   DM with it) from a turn acting for the owner in their own conversation. It
   says what the peko's turns in that conversation may settle for the owner:
