@@ -13,6 +13,10 @@ All notable changes to Peko.
   About asked again. It now asks every hour while the window is in front
   and when you come back to it after an hour or more, and a check that
   failed (offline at start) is asked again the same way.
+- **A conversation's header doesn't highlight when you drag across it.**
+  The bar with a peko's name and description, and a group's or person's
+  name, is now unselectable like the rest of the app's chrome; a group's
+  id and invite link in its share panel can still be selected.
 
 ## [0.9.5] - 2026-12-04
 
