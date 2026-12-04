@@ -149,6 +149,16 @@ impl Change {
                     "{}: each turn gets the standing of whoever started it (uncapped)",
                     name(column)
                 ),
+                ("budget", Some(value)) => match crate::security::matrix::Budget::parse(value) {
+                    Ok(b) => format!(
+                        "{}: each may spend ${:.2} a {} on models through this peko",
+                        name(column),
+                        b.usd(),
+                        b.per.as_str()
+                    ),
+                    Err(_) => format!("{}: `budget` = `{value}`", name(column)),
+                },
+                ("budget", None) => format!("{}: no budget", name(column)),
                 (key, Some(value)) => format!("{}: `{key}` = `{value}`", name(column)),
                 (key, None) => format!("{}: `{key}` removed", name(column)),
             },
@@ -358,6 +368,8 @@ pub fn assess(before: &Matrix, changes: &[Change], name: &dyn Fn(&Target) -> Str
                         risk(format!("{who}'s requests for more now reach you as cards."));
                     }
                 }
+                // ADR-141 D8: no budget lets them spend without a stop.
+                ("budget", None) => widening = true,
                 _ => {}
             },
         }
@@ -408,6 +420,18 @@ pub fn validate(changes: &[Change]) -> Result<(), String> {
                     ("unlisted" | "unclear", _) => {
                         value.as_deref().is_none_or(|v| matches!(v, "ask" | "deny"))
                     }
+                    ("budget", Target::Owner) => {
+                        return Err(
+                            "the owner has no budget here; the peko's own is `peko quota`".into(),
+                        )
+                    }
+                    ("budget", _) => match value.as_deref() {
+                        None => true,
+                        Some(v) => {
+                            crate::security::matrix::Budget::parse(v)?;
+                            true
+                        }
+                    },
                     (other, _) => return Err(format!("`{other}` is not a setting")),
                 };
                 if !ok {

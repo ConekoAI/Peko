@@ -941,6 +941,162 @@ const KEY_CHANGE_REQUEST: &str = "peko.key_change";
 const WAKE_LIMIT_REQUEST: &str = "peko.wake_limit";
 /// The pseudo-tool of a stop the peko made, for its owner's review (ADR-133 D5).
 const VISITOR_BLOCK_REQUEST: &str = "peko.visitor_block";
+/// The pseudo-tool of a visitor whose budget is spent (ADR-141 D8).
+const VISITOR_BUDGET_REQUEST: &str = "peko.visitor_budget";
+/// Ids of visitor-budget requests start with this.
+pub const BUDGET_REQUEST_ID_PREFIX: &str = "apr_budget_";
+
+/// The id of the owner's request about `actor`'s spent budget.
+fn budget_request_id(actor: &str) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(actor.as_bytes());
+    let hex = digest[..8].iter().fold(String::new(), |mut out, b| {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{b:02x}");
+        out
+    });
+    format!("{BUDGET_REQUEST_ID_PREFIX}{hex}")
+}
+
+/// The visitors whose budget stopped a conversation and whom the owner
+/// has not answered (ADR-141 D8), one request per visitor: approving lets
+/// them spend as much again this period, and their conversations go on.
+fn budget_records(manager: &PrincipalManager, principal: &Principal) -> Vec<ApprovalRecord> {
+    use crate::common::disruption::VISITOR_BUDGET;
+    let now = Utc::now();
+    let mut by_actor: std::collections::BTreeMap<
+        String,
+        Vec<crate::principal::parking::ParkedRun>,
+    > = std::collections::BTreeMap::new();
+    for run in principal.parking.all() {
+        if run.kind != VISITOR_BUDGET || run.declined || run.next_attempt_at <= now {
+            continue;
+        }
+        if let Some(actor) = run.actor.clone() {
+            by_actor.entry(actor).or_default().push(run);
+        }
+    }
+    by_actor
+        .into_iter()
+        .map(|(actor, runs)| {
+            let first = &runs[0];
+            let budget = budget_of(manager, principal, &actor, first.conversation.as_deref());
+            let amount = budget.map_or_else(
+                || "its budget".to_string(),
+                |b| format!("${:.2} a {}", b.usd(), b.per.as_str()),
+            );
+            let until = first.next_attempt_at;
+            let reason = format!(
+                "{actor} reached what they may spend through your peko ({amount}). Their \
+                 conversation waits until {}. Approve to let them spend as much again now; deny \
+                 and it waits. Change the budget with `peko access` or by telling your peko.",
+                until.format("%Y-%m-%d %H:%M UTC")
+            );
+            let call = GatedCall {
+                principal_id: principal.id.0.clone(),
+                principal_name: None,
+                session_id: None,
+                agent_id: None,
+                workspace: None,
+                stamp: ActingFor {
+                    origin_actor: None,
+                    actor: "runtime".into(),
+                    name: Some("Peko".into()),
+                    trust: peko_tools_core::Trust::Owner,
+                    compartment: peko_tools_core::Compartment::Internal,
+                    origin: Origin::Runtime,
+                    owner_request: false,
+                },
+                tool_name: VISITOR_BUDGET_REQUEST.to_string(),
+                params: serde_json::json!({
+                    "actor": actor,
+                    "budget": budget.map(|b| b.to_string()),
+                    "amount": amount,
+                    "until": until.to_rfc3339(),
+                    "conversations": runs.iter().filter_map(|r| r.conversation.clone()).collect::<Vec<_>>(),
+                }),
+                call_id: None,
+            };
+            ApprovalRecord {
+                id: budget_request_id(&actor),
+                digest: call.digest(),
+                call,
+                reason,
+                created_at: runs.iter().map(|r| r.since).min().unwrap_or(now),
+                expires_at: until,
+                status: ApprovalStatus::Pending,
+                grant: None,
+            }
+        })
+        .collect()
+}
+
+/// The budget `principal`'s access matrix gives `actor` there.
+fn budget_of(
+    manager: &PrincipalManager,
+    principal: &Principal,
+    actor: &str,
+    conversation: Option<&str>,
+) -> Option<crate::security::matrix::Budget> {
+    crate::usage::budget::VisitorBudgetGate {
+        log: Arc::clone(manager.usage_log()),
+        workspace: principal.workspace_path.clone(),
+        peko: principal.id.0.clone(),
+        actor: actor.to_string(),
+        conversation: conversation.map(str::to_string),
+        port: manager.channel_port(),
+    }
+    .budget()
+}
+
+/// The owner's decision on a visitor's spent budget (ADR-141 D8).
+fn decide_budget(
+    manager: &PrincipalManager,
+    principal: &Principal,
+    id: &str,
+    decision: Decision,
+) -> Result<String> {
+    let now = Utc::now();
+    let runs: Vec<_> = principal
+        .parking
+        .all()
+        .into_iter()
+        .filter(|run| {
+            run.kind == crate::common::disruption::VISITOR_BUDGET
+                && run
+                    .actor
+                    .as_deref()
+                    .is_some_and(|a| budget_request_id(a) == id)
+        })
+        .collect();
+    let actor = runs
+        .first()
+        .and_then(|r| r.actor.clone())
+        .with_context(|| format!("no request {id}"))?;
+    let sessions: Vec<String> = runs.iter().map(|r| r.session_id.clone()).collect();
+    Ok(match decision {
+        Decision::Approve { .. } => {
+            let budget = budget_of(manager, principal, &actor, runs[0].conversation.as_deref())
+                .context("they have no budget now; their conversation continues as it is")?;
+            manager
+                .usage_log()
+                .allow_more(&principal.id.0, &actor, budget.per, budget.usd(), now);
+            principal.parking.budget_allowed(&sessions, now);
+            format!(
+                "{actor} may spend ${:.2} more this {}; their conversation continues.",
+                budget.usd(),
+                budget.per.as_str()
+            )
+        }
+        Decision::Deny => {
+            principal.parking.budget_declined(&sessions);
+            format!(
+                "{actor}'s conversation waits until {}.",
+                runs[0].next_attempt_at.format("%Y-%m-%d %H:%M UTC")
+            )
+        }
+    })
+}
 
 /// The stops `principal` made that its owner has not answered (ADR-133
 /// D5), as requests: approve keeps one, *always* makes it a block, deny
@@ -1241,6 +1397,7 @@ pub async fn pending_requests_for_owner(
     let mut out = pending_requests(principal);
     out.extend(wake_limit_records(principal));
     out.extend(stop_records(principal));
+    out.extend(budget_records(manager, principal));
     out.extend(access_records(principal));
     out.sort_by_key(|r| r.created_at);
     let Some(account) = manager.local_account().await else {
@@ -1684,6 +1841,15 @@ pub fn request_summary(record: &ApprovalRecord) -> String {
                 params["held"].as_u64().unwrap_or_default(),
             );
         }
+        VISITOR_BUDGET_REQUEST => {
+            let params = &record.call.params;
+            return format!(
+                "{} reached what they may spend through this peko ({}). Let them spend as much \
+                 again now?",
+                params["actor"].as_str().unwrap_or("A visitor"),
+                params["amount"].as_str().unwrap_or("its budget"),
+            );
+        }
         ACCESS_REQUEST => {
             return record.call.params["summary"]
                 .as_str()
@@ -1737,6 +1903,7 @@ pub fn request_kind(record: &ApprovalRecord) -> Option<String> {
         KEY_CHANGE_REQUEST => return Some("key_change".into()),
         WAKE_LIMIT_REQUEST => return Some("wake_limit".into()),
         VISITOR_BLOCK_REQUEST => return Some("visitor_block".into()),
+        VISITOR_BUDGET_REQUEST => return Some("visitor_budget".into()),
         ACCESS_REQUEST => {
             return Some(
                 if record.call.params["kind"] == "request" {
@@ -1782,6 +1949,9 @@ pub async fn decide_request_via(
     }
     if id.starts_with(crate::principal::stops::REQUEST_ID_PREFIX) {
         return decide_stop(principal, id, decision);
+    }
+    if id.starts_with(BUDGET_REQUEST_ID_PREFIX) {
+        return decide_budget(manager, principal, id, decision);
     }
     if id.starts_with(crate::security::access_edit::REQUEST_ID_PREFIX) {
         return decide_access(principal, id, decision);

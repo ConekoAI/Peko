@@ -1314,7 +1314,8 @@ impl PrincipalManager {
             .with_channel_port(self.channel_port.clone())
             .with_dm_subscriber_hook(dm_hook)
             .with_dm_lock(Some(self.session_creation_lock(principal.id.clone()).await))
-            .with_idle_detector(self.idle_detector.clone());
+            .with_idle_detector(self.idle_detector.clone())
+            .with_usage_log(Some(Arc::clone(&self.usage_log)));
         let turns = Arc::new(turns);
         cache.insert(principal.id.clone(), Arc::clone(&turns));
         Ok(turns)

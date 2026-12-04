@@ -277,6 +277,9 @@ pub(crate) struct PeerChildTurns {
     /// Where each turn re-reads the persona and model from. `None` only
     /// for test bundles built from parts, which run `executor` as is.
     live: Option<LiveDefinition>,
+    /// ADR-141 D8: the runtime's usage record, which a visitor's budget is
+    /// checked against. `None` outside the daemon (no budgets).
+    usage_log: Option<Arc<crate::usage::UsageLog>>,
 }
 
 /// The principal a bundle was built for and the persona and model its
@@ -457,6 +460,7 @@ impl PeerChildTurns {
             idle_detector: None,
             trust: Some(trust),
             live: Some(live),
+            usage_log: None,
         })
     }
 
@@ -489,6 +493,7 @@ impl PeerChildTurns {
             idle_detector: None,
             trust: Some(trust),
             live: None,
+            usage_log: None,
         }
     }
 
@@ -601,6 +606,69 @@ impl PeerChildTurns {
     ) -> Self {
         self.idle_detector = detector;
         self
+    }
+
+    /// ADR-141 D8: a turn its visitor's budget stopped. The park learns
+    /// whom it is for (the owner's request names them), and the first
+    /// time it parks the visitor is told, once, in the conversation, when
+    /// the peko answers again. Their posts meanwhile wait with the run.
+    async fn note_budget_park(&self, session_id: &str, stamp: &peko_tools_core::ActingFor) {
+        let Some(principal) = self.live.as_ref().and_then(|l| l.principal.upgrade()) else {
+            return;
+        };
+        let Some(run) = principal
+            .parking
+            .get(session_id)
+            .filter(|run| run.kind == crate::common::disruption::VISITOR_BUDGET)
+        else {
+            return;
+        };
+        principal.parking.note_actor(session_id, &stamp.actor);
+        if run.attempts != 1 {
+            return;
+        }
+        let (Some(port), Some(channel)) = (
+            &self.channel_port,
+            run.conversation
+                .as_deref()
+                .and_then(peko_channel::ChannelId::parse),
+        ) else {
+            return;
+        };
+        let text = crate::usage::budget::visitor_notice(run.next_attempt_at, chrono::Utc::now());
+        if let Err(e) = port
+            .post(
+                &channel,
+                &peko_subject::ActorRef::from(&self.principal_id),
+                peko_channel::PostMsg::root(text),
+            )
+            .await
+        {
+            tracing::warn!(session = %session_id, "visitor budget notice not posted: {e:#}");
+        }
+    }
+
+    /// ADR-141 D8: check visitors' budgets against `log`.
+    pub(crate) fn with_usage_log(mut self, log: Option<Arc<crate::usage::UsageLog>>) -> Self {
+        self.usage_log = log;
+        self
+    }
+
+    /// The gate a turn acting for `stamp` asks before each model call: a
+    /// visitor's budget (ADR-141 D8). `None` for the owner's own turns.
+    fn budget_gate(
+        &self,
+        stamp: &peko_tools_core::ActingFor,
+    ) -> Option<Arc<dyn peko_quota::UsageGate>> {
+        let log = self.usage_log.clone()?;
+        let principal = self.live.as_ref()?.principal.upgrade()?;
+        crate::usage::budget::VisitorBudgetGate::for_stamp(
+            log,
+            principal.workspace_path.clone(),
+            &self.principal_id.0,
+            stamp,
+            self.channel_port.clone(),
+        )
     }
 
     /// Mark the principal active when a turn was started by a person
@@ -861,8 +929,10 @@ impl PeerChildTurns {
         let stamp = acting_for.clone();
         let lane = self.lane(override_model.as_deref()).await;
         let stopped = cancel.clone();
-        let outcome = self
-            .drive_turn(
+        let gate = self.budget_gate(&stamp);
+        let outcome = peko_quota::usage::with_gate(
+            gate,
+            self.drive_turn(
                 session_id,
                 message,
                 media,
@@ -870,10 +940,12 @@ impl PeerChildTurns {
                 cancel,
                 override_model,
                 acting_for,
-            )
-            .await;
+            ),
+        )
+        .await;
         self.settle(session_id, &lane, &outcome, stopped.as_ref())
             .await;
+        self.note_budget_park(session_id, &stamp).await;
         self.note_activity(&stamp).await;
         // An invite link the model retyped goes out as the one this
         // session made (`invite_links`).
@@ -1905,6 +1977,152 @@ mod tests {
         assert_eq!(queued, 0, "the trunk's inbox got the conversation reply");
     }
 
+    /// ADR-141 D8: a visitor whose budget is spent gets no model call.
+    /// Their conversation parks until the period starts again, they are
+    /// told so once in it, the owner is asked, and the owner's yes lets
+    /// the conversation go on.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_visitor_with_a_spent_budget_waits_and_the_owner_is_asked() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("PEKO_HOME", tmp.path());
+        let (llm, adapter) = peko_providers::resolver::LlmResolver::mock(
+            peko_providers::mock::MockAdapter::new(),
+            tmp.path().join("models.toml"),
+        )
+        .await;
+        let manager = Arc::new(
+            crate::principal::PrincipalManager::with_path_resolver(
+                crate::common::paths::PathResolver::with_dirs(
+                    tmp.path().join("config"),
+                    tmp.path().join("data"),
+                    tmp.path().join("cache"),
+                ),
+                Arc::new(crate::principal::DefaultPrincipalMemoryFactory),
+                Arc::new(crate::principal::DefaultPrincipalRouterFactory),
+                crate::async_exec::executor::standalone_inbox_registry(),
+            )
+            .with_resolver(llm.clone()),
+        );
+        let principal = manager
+            .create(test_config("shop", PrincipalRoutingConfig::default()))
+            .await
+            .unwrap();
+        std::fs::write(
+            principal.workspace_path.join("ACCESS.toml"),
+            "version = 2\n[visitors]\nbudget = \"0.50/day\"\n",
+        )
+        .unwrap();
+        let port: Arc<dyn ChannelPort> = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: tmp.path().join("channels"),
+                shared_dir: None,
+            },
+        ));
+        let tooling = crate::tools::runtime::ToolingRuntime::standalone();
+        tooling.services().set_channel_port(Arc::clone(&port));
+        let turns = PeerChildTurns::build(
+            &principal,
+            &llm,
+            Arc::new(Observability::new("test")),
+            Some(manager.shared_inbox_registry()),
+            tooling,
+        )
+        .await
+        .unwrap()
+        .with_channel_port(Some(Arc::clone(&port)))
+        .with_usage_log(Some(Arc::clone(manager.usage_log())));
+
+        let ingress = turns
+            .ensure_child_ingress(&ActorRef::Visitor("+15550100".into()))
+            .await
+            .unwrap();
+        let child = ingress.child_id;
+        let stamp = turns
+            .root_stamp(
+                None,
+                &child,
+                peko_tools_core::Origin::Ingress { channel: None },
+            )
+            .await;
+        assert!(stamp.is_untrusted(), "{stamp:?}");
+        // They already spent more than the budget today.
+        manager.usage_log().append(&crate::usage::UsageLine {
+            v: crate::usage::LINE_VERSION,
+            at: chrono::Utc::now(),
+            peko: principal.id.0.clone(),
+            model: "mock".into(),
+            usage: peko_message::TokenUsage::default(),
+            cost: Some(0.75),
+            acting_for: Some(serde_json::json!({"actor": stamp.actor, "trust": "untrusted"})),
+        });
+        adapter.queue_text("this answer must not be asked for");
+
+        let outcome = turns
+            .drive_turn_streaming(
+                &child,
+                "what are your hours?",
+                Arc::new(|_| {}),
+                None,
+                None,
+                stamp.clone(),
+            )
+            .await;
+        let Err(err) = outcome else {
+            panic!("the turn is refused before its model call");
+        };
+        assert!(err.to_string().contains("visitor budget spent"), "{err:#}");
+        let run = principal
+            .parking
+            .get(&child)
+            .expect("the conversation waits");
+        assert_eq!(run.kind, crate::common::disruption::VISITOR_BUDGET);
+        assert_eq!(run.actor.as_deref(), Some(stamp.actor.as_str()));
+        assert!(run.next_attempt_at > chrono::Utc::now());
+
+        // The visitor is told once, in their conversation.
+        let channel = ingress.dm_channel.expect("a DM");
+        let posts = serde_json::to_string(
+            &port
+                .peek(&channel, &peko_channel::Checkpoint::zero())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            posts
+                .matches("I've used what I can spend on our conversation")
+                .count(),
+            1
+        );
+
+        // The owner is asked; approving lets the conversation go on now.
+        let requests =
+            crate::principal::policy_gate::pending_requests_for_owner(&manager, &principal, None)
+                .await;
+        let request = requests
+            .iter()
+            .find(|r| {
+                crate::principal::policy_gate::request_kind(r).as_deref() == Some("visitor_budget")
+            })
+            .expect("a visitor_budget request");
+        assert!(crate::principal::policy_gate::request_summary(request).contains("$0.50 a day"));
+        let reply = crate::principal::policy_gate::decide_request(
+            &manager,
+            &principal,
+            &request.id,
+            crate::principal::policy_gate::Decision::Approve { always: false },
+        )
+        .await
+        .unwrap();
+        assert!(reply.contains("may spend $0.50 more this day"), "{reply}");
+        assert!(principal.parking.get(&child).unwrap().next_attempt_at <= chrono::Utc::now());
+        let gate = turns
+            .budget_gate(&stamp)
+            .expect("a visitor's turn has a gate");
+        assert!(gate.admit().is_ok(), "the owner's yes leaves room");
+    }
+
     /// ADR-088 D4: attached media reach a model whose spec takes that
     /// kind as media blocks; for any other kind the turn says the model
     /// cannot take it.
@@ -2559,6 +2777,7 @@ mod tests {
             trust: None,
             idle_detector: None,
             live: None,
+            usage_log: None,
         }
     }
 

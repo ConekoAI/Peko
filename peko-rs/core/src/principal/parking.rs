@@ -23,7 +23,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 pub use crate::common::disruption::Disrupted;
-use crate::common::disruption::{next_attempt, PEKO_LIMIT, PROVIDER_QUOTA};
+use crate::common::disruption::{next_attempt, PEKO_LIMIT, PROVIDER_QUOTA, VISITOR_BUDGET};
 
 /// When a lane comes back, its waiting sessions continue this far apart.
 const STAGGER: Duration = Duration::from_secs(3);
@@ -59,11 +59,20 @@ pub struct ParkedRun {
     /// only): the run waits for it, and a message cannot bring it forward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<DateTime<Utc>>,
+    /// Whom the run acts for, when a visitor's budget parked it
+    /// (`visitor_budget`): the owner's request names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    /// The owner said no to allowing more this time: the request is not
+    /// shown again, and the run waits for the period to start again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declined: bool,
 }
 
 impl ParkedRun {
     fn waits_on(&self, lane: &str) -> bool {
-        self.kind == PEKO_LIMIT || self.lane == lane
+        // A visitor's budget holds that conversation only.
+        self.kind == PEKO_LIMIT || (self.kind != VISITOR_BUDGET && self.lane == lane)
     }
 }
 
@@ -185,12 +194,14 @@ impl Parking {
                 since: prior.as_ref().map_or(now, |p| p.since),
                 attempts,
                 next_attempt_at: next,
-                brought_forward_at: prior.and_then(|p| p.brought_forward_at),
+                brought_forward_at: prior.as_ref().and_then(|p| p.brought_forward_at),
                 parked_at: Some(now),
                 message: disrupted.message.clone(),
                 resets_at,
+                actor: prior.as_ref().and_then(|p| p.actor.clone()),
+                declined: prior.as_ref().is_some_and(|p| p.declined),
             };
-            if disrupted.kind != PEKO_LIMIT {
+            if disrupted.kind != PEKO_LIMIT && disrupted.kind != VISITOR_BUDGET {
                 for other in runs.values_mut() {
                     if other.session_id != session_id
                         && other.kind == disrupted.kind
@@ -247,7 +258,7 @@ impl Parking {
             let mut changed = false;
             let mut i = 0u32;
             for run in runs.values_mut() {
-                if run.lane == lane && run.kind != PEKO_LIMIT {
+                if run.lane == lane && run.kind != PEKO_LIMIT && run.kind != VISITOR_BUDGET {
                     run.next_attempt_at =
                         now + chrono::Duration::from_std(STAGGER * i).unwrap_or_default();
                     i += 1;
@@ -300,6 +311,7 @@ impl Parking {
             // A limit with a known end does not move for a message: the
             // peko's own, or a provider quota that said when it comes back.
             if run.kind == PEKO_LIMIT
+                || run.kind == VISITOR_BUDGET
                 || (run.kind == PROVIDER_QUOTA && run.resets_at.is_some_and(|at| at > now))
             {
                 return (false, false);
@@ -313,6 +325,48 @@ impl Parking {
             }
             run.brought_forward_at = Some(now);
             (true, true)
+        })
+    }
+
+    /// Whom a visitor-budget park acts for (ADR-141 D8).
+    pub fn note_actor(&self, session_id: &str, actor: &str) {
+        self.with(|runs| match runs.get_mut(session_id) {
+            Some(run) if run.actor.as_deref() != Some(actor) => {
+                run.actor = Some(actor.to_string());
+                ((), true)
+            }
+            _ => ((), false),
+        });
+    }
+
+    /// The owner allowed more (ADR-141 D8): the visitor-budget parks of
+    /// `actor` in `sessions` continue now.
+    pub fn budget_allowed(&self, session_ids: &[String], now: DateTime<Utc>) {
+        self.with(|runs| {
+            let mut changed = false;
+            for id in session_ids {
+                if let Some(run) = runs.get_mut(id).filter(|r| r.kind == VISITOR_BUDGET) {
+                    run.next_attempt_at = now;
+                    run.declined = false;
+                    changed = true;
+                }
+            }
+            ((), changed)
+        })
+    }
+
+    /// The owner declined to allow more: the parks keep waiting, and the
+    /// request is not shown again.
+    pub fn budget_declined(&self, session_ids: &[String]) {
+        self.with(|runs| {
+            let mut changed = false;
+            for id in session_ids {
+                if let Some(run) = runs.get_mut(id).filter(|r| r.kind == VISITOR_BUDGET) {
+                    run.declined = true;
+                    changed = true;
+                }
+            }
+            ((), changed)
         })
     }
 
@@ -343,6 +397,7 @@ impl Parking {
 pub fn waiting_notice(peko: &str, run: &ParkedRun) -> String {
     let why = match (run.kind.as_str(), run.resets_at) {
         (PEKO_LIMIT, _) => "its spending limit is reached".to_string(),
+        (VISITOR_BUDGET, _) => "what it may spend on this conversation is used up".to_string(),
         (PROVIDER_QUOTA, Some(at)) => format!(
             "its model's quota is used up until {}, as its provider says",
             at.format("%Y-%m-%d %H:%M UTC")
@@ -372,6 +427,40 @@ mod tests {
 
     fn secs(from: DateTime<Utc>, to: DateTime<Utc>) -> i64 {
         (to - from).num_seconds()
+    }
+
+    /// ADR-141 D8: a visitor's budget holds their conversation only; a
+    /// message doesn't bring it forward; the owner's yes does.
+    #[test]
+    fn a_visitor_budget_holds_one_conversation() {
+        use crate::common::disruption::VISITOR_BUDGET;
+        let parking = Parking::in_memory();
+        let now = Utc::now();
+        let resets = now + chrono::Duration::hours(5);
+        let spent = Disrupted {
+            kind: VISITOR_BUDGET,
+            message: "visitor budget spent".into(),
+            resets_at: Some(resets),
+        };
+        let run = parking.park("v", Some("dm_v".into()), "haiku", spent, now);
+        assert_eq!((run.attempts, run.next_attempt_at), (1, resets));
+        parking.note_actor("v", "visitor:local:a");
+        // Other conversations on the same model go on.
+        assert!(parking.waiting_on("haiku", now).is_none());
+        // A provider outage on the lane doesn't move it, nor a recovery.
+        parking.park("w", None, "haiku", unreachable(), now);
+        parking.lane_recovered("haiku", now);
+        assert_eq!(parking.get("v").unwrap().next_attempt_at, resets);
+        assert!(!parking.bring_forward("v", now));
+        // The owner declines: it keeps waiting; then allows more.
+        parking.budget_declined(&["v".into()]);
+        assert!(parking.get("v").unwrap().declined);
+        parking.budget_allowed(&["v".into()], now);
+        let v = parking.get("v").unwrap();
+        assert_eq!(
+            (v.next_attempt_at, v.declined, v.actor.as_deref()),
+            (now, false, Some("visitor:local:a"))
+        );
     }
 
     #[test]

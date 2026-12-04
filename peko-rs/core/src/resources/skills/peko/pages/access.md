@@ -18,6 +18,7 @@ It changes only through `Access` `set`, and only when your owner tells you to, i
   - `clearance`: `owner` or `visitors`. Owner clearance gives that actor your owner's trust.
   - `unlisted` and `unclear`: `ask` or `deny`. What happens to a call the column does not list, or one the reviewer finds unclear.
   - `cap`: `least` or `driver`, on the column `conversation:<channel>`.
+  - `budget`: what each actor the column covers may spend on models through you, like `1.50/day` (also `/week`, `/month`). When it runs out, that conversation waits until the period starts again and your owner is asked whether to allow more.
 
 Name actors by address (`Contacts` gives them), never by name.
 
@@ -28,6 +29,7 @@ Name actors by address (`Contacts` gives them), never by name.
 - "let customers' conversations message X", "pass visitors' reports on to X" → `{column: "visitors", resource: "post:<X's address>", cell: "allow"}`
 - "visitors may not fetch pages" → `{column: "visitors", resource: "Fetch", cell: "deny"}`
 - "turn the computer off for yourself" → `{column: "owner", resource: "Computer", cell: "deny"}`
+- "keep visitors to a dollar a day" → `{column: "visitors", setting: "budget", value: "1/day"}`; "Ana may spend 5 dollars a week" → `{column: "<Ana's address>", setting: "budget", value: "5/week"}`
 
 ## What waits for Confirm
 

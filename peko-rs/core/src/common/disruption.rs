@@ -15,6 +15,10 @@ pub const PROVIDER_QUOTA: &str = "provider_quota";
 pub const PROVIDER_UNREACHABLE: &str = "provider_unreachable";
 /// A failure waiting will not fix.
 pub const FAILED: &str = "failed";
+/// What a visitor may spend through the peko is spent (ADR-141 D8): only
+/// that conversation waits, until the budget's period starts again or the
+/// owner allows more.
+pub const VISITOR_BUDGET: &str = "visitor_budget";
 
 /// First wait after the provider's quota ran out; it doubles per failed
 /// attempt up to [`QUOTA_CAP`].
@@ -46,6 +50,13 @@ pub struct Disrupted {
 pub fn failure_kind(error: &anyhow::Error) -> &'static str {
     if error
         .chain()
+        .any(|cause| cause.is::<peko_quota::BudgetSpent>())
+        || error.to_string().contains(VISITOR_BUDGET_TEXT)
+    {
+        return VISITOR_BUDGET;
+    }
+    if error
+        .chain()
         .any(|cause| cause.is::<peko_quota::QuotaError>())
         || matches!(
             error.downcast_ref::<peko_engine::AgenticError>(),
@@ -70,12 +81,15 @@ pub fn disrupted(error: &anyhow::Error) -> Option<Disrupted> {
         kind,
         message: error.to_string(),
         resets_at: match kind {
-            PEKO_LIMIT => resets_at(error),
+            PEKO_LIMIT | VISITOR_BUDGET => resets_at(error),
             PROVIDER_QUOTA => peko_provider_api::quota_reset(&error.to_string(), Utc::now()),
             _ => None,
         },
     })
 }
+
+/// How a [`peko_quota::BudgetSpent`] reads (its text survives a stream).
+const VISITOR_BUDGET_TEXT: &str = "visitor budget spent: ";
 
 /// The peko's own limit, when only its text survived (the stream carries
 /// the error as text): every `QuotaError` reads "… quota exceeded: … /
@@ -89,6 +103,14 @@ fn is_peko_limit_text(message: &str) -> bool {
 /// the text survived, its "(resets at …)".
 fn resets_at(error: &anyhow::Error) -> Option<DateTime<Utc>> {
     use peko_quota::QuotaError as Q;
+    let budget = error.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<peko_quota::BudgetSpent>()
+            .map(|b| b.resets_at)
+    });
+    if budget.is_some() {
+        return budget;
+    }
     let typed = error.chain().find_map(|cause| {
         cause.downcast_ref::<Q>().map(|q| match q {
             Q::InputTokensExceeded { window_end, .. }
@@ -112,7 +134,7 @@ fn resets_at(error: &anyhow::Error) -> Option<DateTime<Utc>> {
 #[must_use]
 pub fn next_attempt(disrupted: &Disrupted, attempts: u32, now: DateTime<Utc>) -> DateTime<Utc> {
     let wait = match disrupted.kind {
-        PEKO_LIMIT => {
+        PEKO_LIMIT | VISITOR_BUDGET => {
             return disrupted
                 .resets_at
                 .filter(|at| *at > now)
@@ -167,6 +189,29 @@ fn jitter(wait: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-141 D8: a visitor's spent budget waits for its period, whether
+    /// the typed error or only its text came back.
+    #[test]
+    fn a_spent_visitor_budget_waits_for_its_period() {
+        let resets = chrono::DateTime::parse_from_rfc3339("2026-12-05T15:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let spent = peko_quota::BudgetSpent {
+            actor: "visitor:local:a".into(),
+            usd: 1.0,
+            per: "a day".into(),
+            resets_at: resets,
+        };
+        let typed = anyhow::Error::new(spent.clone()).context("model call refused");
+        let d = disrupted(&typed).unwrap();
+        assert_eq!((d.kind, d.resets_at), (VISITOR_BUDGET, Some(resets)));
+        let text = anyhow::anyhow!("stream failed: {spent}");
+        let d = disrupted(&text).unwrap();
+        assert_eq!((d.kind, d.resets_at), (VISITOR_BUDGET, Some(resets)));
+        let now = resets - chrono::Duration::hours(3);
+        assert_eq!(next_attempt(&d, 1, now), resets);
+    }
 
     #[test]
     fn failures_are_sorted_by_what_fixes_them() {

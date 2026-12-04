@@ -448,8 +448,8 @@ Arguments:
   [CELL]      allow, review, ask, propose, deny, or default
 
 Options:
-      --setting <SETTING>        A setting instead: clearance, unlisted, unclear, cap
-      --value <VALUE>            The setting's value: owner/visitors, ask/deny, least/driver, or default
+      --setting <SETTING>        A setting instead: clearance, unlisted, unclear, cap, budget
+      --value <VALUE>            The setting's value: owner/visitors, ask/deny, least/driver, a budget like 1.50/day (or /week, /month), or default
       --yes                      Apply a change that carries a risk without asking
 ```
 

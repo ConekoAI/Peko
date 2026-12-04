@@ -92,6 +92,9 @@ pub struct StackedMeteredProvider {
     /// in, captured from [`UsageAttribution`] with the meter stack; the
     /// usage record writes it with every call (ADR-141 D1).
     acting_for: Option<Arc<serde_json::Value>>,
+    /// Asked before each call (ADR-141 D8: a visitor's budget), captured
+    /// from the scope the provider was built in.
+    gate: Option<Arc<dyn peko_quota::UsageGate>>,
 }
 
 impl StackedMeteredProvider {
@@ -105,6 +108,7 @@ impl StackedMeteredProvider {
             inner,
             meters: QuotaScope::collect_stack(),
             acting_for: UsageAttribution::current(),
+            gate: peko_quota::usage::current_gate(),
         }
     }
 
@@ -318,6 +322,9 @@ impl StackedMeteredProvider {
     /// an exhausted principal spends nothing more. Charging happens after
     /// a call, so without this every new turn made one more paid call.
     fn refuse_if_exhausted(&self) -> Result<()> {
+        if let Some(gate) = &self.gate {
+            gate.admit().map_err(anyhow::Error::new)?;
+        }
         let now = chrono::Utc::now();
         for meter in self.meters.iter().rev() {
             meter.advance_if_needed(now);
@@ -539,6 +546,7 @@ mod tests {
             inner: Arc::new(UsageProvider),
             meters,
             acting_for: None,
+            gate: None,
         };
         let mut stream = provider
             .stream_with_tools("usage-test", &[], &[], &ChatOptions::default())
@@ -588,6 +596,7 @@ mod tests {
             inner: Arc::new(UsageProvider),
             meters: vec![Arc::clone(&meter)],
             acting_for: None,
+            gate: None,
         };
         let mut stream = provider
             .stream_with_tools("usage-test", &[], &[], &ChatOptions::default())
@@ -626,6 +635,7 @@ mod tests {
             inner: Arc::new(UsageProvider),
             meters: vec![meter],
             acting_for: None,
+            gate: None,
         };
         let mut stream = provider
             .stream_with_tools("usage-test", &[], &[], &ChatOptions::default())
