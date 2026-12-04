@@ -897,15 +897,17 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
 const CURRENT_ROOT_SEED: &str = "bf61b28be004aaa9cacccbd3a38658cfe4558b8bb83bab60d1dc0265c9111639";
 #[cfg(test)]
 const CURRENT_CONVERSATION_SEED: &str =
-    "022996bc673f9490e2412bf250d2cda48cb3bfec1abfdad082dc7c2016a5b3d3";
+    "bf340f87eb3e1b8fafd62c7197d7df60aa5a35ec5fbb01de85453b77f3be8f33";
 #[cfg(test)]
-const CURRENT_GROUP_SEED: &str = "5bfcac2c2987d797df99e262e55857caf45f91c658ad88e7bf5270ee445f224f";
+const CURRENT_GROUP_SEED: &str = "90d5b5a0f56104b818099f03878cb2181dfc58c2c1d4834652432561f8d90073";
 /// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
-const PREVIOUS_GROUP_SEEDS: &[&str] = &[];
+const PREVIOUS_GROUP_SEEDS: &[&str] =
+    &["5bfcac2c2987d797df99e262e55857caf45f91c658ad88e7bf5270ee445f224f"];
 #[cfg(test)]
-const CURRENT_CHAIR_SEED: &str = "db387079f2785db93d46eb1fc9106cf9d23629550e6e86dc1bce714b7debeeb7";
+const CURRENT_CHAIR_SEED: &str = "6b104f54d6e12c148cb7f767d50eec132fe2bc9e844c5b232ef75ca3c431d184";
 /// Earlier `chair` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
+    "db387079f2785db93d46eb1fc9106cf9d23629550e6e86dc1bce714b7debeeb7",
     "0b0bf18b48207a6c1357a13fe4f05fd5722568a306444f7549f99ec32cfc0721",
     "352cf399e4fe88b2972621e8dd5f36a6df3779421ea38e4395cd068aec147098",
 ];
@@ -942,6 +944,7 @@ const PREVIOUS_ROOT_SEEDS: &[&str] = &[
 ];
 const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
     "016b3329156cd7995ec15f7a7f18d14f94b1ae39e6f40ba1d8af19a687e01b7b",
+    "022996bc673f9490e2412bf250d2cda48cb3bfec1abfdad082dc7c2016a5b3d3",
     "1e148da6459fdff7a0255bae6c520e700b7c2f0e58518343ee92e7f8cb82ebde",
     "01e44d1f775347182377786c595b1dbe20c7e1f6c04d0b781fb2528140859959",
     "0970aff3c47bfc7d6c283aaf8bf26071a0df46a74284278b5d74f199dedbfa68",

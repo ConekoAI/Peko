@@ -676,7 +676,7 @@ impl Tool for ChannelSendTool {
     }
 
     fn description(&self) -> String {
-        r#"Post a message; every send returns at once. Outside a group, posting never starts a run in another principal: it sees your message the next time it reads the channel. `to` picks where it goes (Contacts lists and resolves actors and channels):
+        r#"Post a message; every send returns at once. Outside a group, posting never starts a run in another principal: it sees your message the next time it reads the channel. `to` picks where it goes (Contacts lists and resolves actors and channels); without `to` it goes to the conversation your turn is in, at once, while you keep working:
 - `principal:local:<id>` / `principal:hub:<id>`: on your DM channel with that principal (`dm_channel` in the result). Its answer, if any, is a post there: read it later with ChannelRead, or wait for it with ChannelRead `watch: true`.
 - `user:…` / `visitor:…` (local or hub): a note to that user's conversation. It shows in their next turn, and their answer arrives in their conversation with you.
 - `dm_<hash>` / `chan_<id>` / `group:<slug>`: a post to a channel you are a member of; `parent` threads it. In a group, a post that mentions a peko (`@<name>`) or replies to one of its posts reaches it: it starts its turn, or reaches the turn it is in. Its answer reaches you the same way, so don't watch for it. A post that addresses no one starts no turn. When another peko's post started your turn in a group, this is the only way anything you write reaches the group (your turn says so): post what the group needs to read, once.
@@ -692,7 +692,7 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
         json!({
             "type": "object",
             "properties": {
-                "to": { "type": "string", "description": "Actor address (principal:local:<id>, principal:hub:<id>, user:local:<id>, user:hub:<id>, visitor:local:<id>, visitor:hub:<id>) or conversation ID (dm_<hash>, chan_<id>, group:<slug>). Resolve unfamiliar principals with Contacts (it takes names such as ada or @frank/ada)." },
+                "to": { "type": "string", "description": "Leave out to post in the conversation your turn is in. Otherwise: actor address (principal:local:<id>, principal:hub:<id>, user:local:<id>, user:hub:<id>, visitor:local:<id>, visitor:hub:<id>) or conversation ID (dm_<hash>, chan_<id>, group:<slug>). Resolve unfamiliar principals with Contacts (it takes names such as ada or @frank/ada)." },
                 "text": {
                     "type": "string",
                     "description": "Message body. Omit with `react`."
@@ -729,7 +729,7 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
                     "description": "Not for notes to users: 2–4 short suggested replies (one line, up to 60 characters each) the reader can send with a tap instead of typing, e.g. [\"Ship it\", \"Hold off\"]. Only when the answer is likely one of a few short choices; never to ask for permission."
                 }
             },
-            "required": ["to"]
+            "required": []
         })
     }
 
@@ -786,6 +786,40 @@ fn acted_for_now() -> Option<String> {
 }
 
 impl ChannelSendTool {
+    /// Where a send without `to` goes: the conversation the calling turn
+    /// is in. Only that conversation's own session may leave `to` out; a
+    /// run it delegated to (an `Agent` worker) shares its compartment but
+    /// reports back instead of posting.
+    async fn own_conversation(&self, ctx: &peko_tools_core::ToolContext) -> anyhow::Result<String> {
+        let here = ctx
+            .acting_for()
+            .compartment
+            .channel()
+            .map(str::to_string)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "ChannelSend: this run is not in a conversation, so it needs 'to' (string)"
+                )
+            })?;
+        let channel = peko_channel::ChannelId::parse(&here)
+            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires 'to' (string)"))?;
+        let principal = ctx
+            .principal_id
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .map(|p| peko_subject::PrincipalId(p.to_string()))
+            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires a principal"))?;
+        anyhow::ensure!(
+            super::suggest::is_conversation_session(self.port.as_ref(), &channel, &principal, ctx)
+                .await?,
+            "ChannelSend: only the conversation's own turn posts there without 'to'; this \
+             run reports back to the one that started it — put what you found in your result"
+        );
+        Ok(here)
+    }
+}
+
+impl ChannelSendTool {
     async fn execute_scoped(
         &self,
         params: serde_json::Value,
@@ -806,10 +840,11 @@ impl ChannelSendTool {
             params.get("channel").is_none(),
             "ChannelSend: the retired 'channel' alias is unsupported; use 'to'"
         );
-        let channel_str = params
-            .get("to")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires 'to' (string)"))?;
+        let channel_str = match params.get("to").and_then(|v| v.as_str()) {
+            Some(to) => to.to_string(),
+            None => self.own_conversation(ctx).await?,
+        };
+        let channel_str = channel_str.as_str();
         let channel_id = ProtoChannelId::parse(channel_str).ok_or_else(|| {
             anyhow::anyhow!(
                 "ChannelSend: '{channel_str}' is not a valid channel id \
@@ -2056,8 +2091,10 @@ mod tests {
     async fn malformed_calls_are_rejected() {
         let fx = Fixture::new();
         for (params, expected) in [
-            (json!({ "text": "hi" }), "requires 'to'"),
-            (json!({ "to": 7, "text": "hi" }), "requires 'to'"),
+            // Without `to` the send goes to the turn's own conversation,
+            // and this run is in none.
+            (json!({ "text": "hi" }), "needs 'to'"),
+            (json!({ "to": 7, "text": "hi" }), "needs 'to'"),
             (json!({ "to": "chan_a1b2c3d4" }), "requires 'text'"),
             (
                 json!({ "to": "chan_a1b2c3d4", "text": "" }),
@@ -2500,5 +2537,75 @@ mod tests {
             .await
             .unwrap();
         assert!(folded.on(&msg_id).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod no_to_tests {
+    use crate::tools::builtin::test_harness::{Caller, ToolHarness, PRINCIPAL};
+    use peko_subject::PrincipalId;
+    use peko_tools_core::{ActingFor, Compartment, Origin, Trust};
+    use serde_json::json;
+
+    const SESSION: &str = "0b6f2b5e-6b8a-4b7a-9c1e-2f4a5d6e7f80";
+
+    fn in_conversation(channel: &str, session: &str) -> Caller {
+        let mut caller = Caller::acting_for(ActingFor {
+            origin_actor: None,
+            actor: "user:local:local".into(),
+            name: None,
+            trust: Trust::Owner,
+            compartment: Compartment::Conversation {
+                channel: channel.into(),
+            },
+            origin: Origin::Ingress { channel: None },
+            owner_request: false,
+        });
+        caller.session = session.into();
+        caller
+    }
+
+    /// A send without `to` posts in the conversation the turn is in;
+    /// a worker that conversation delegated to, and a run in no
+    /// conversation, must name where it goes.
+    #[tokio::test]
+    async fn a_send_without_to_posts_in_the_turns_own_conversation() {
+        let h = ToolHarness::new().await;
+        let channel = h.channel(PRINCIPAL, "chat").await;
+        h.channels
+            .bind(&channel, &PrincipalId(PRINCIPAL.into()), SESSION)
+            .await
+            .unwrap();
+
+        let sent = h
+            .call_as(
+                &in_conversation(channel.as_str(), SESSION),
+                "ChannelSend",
+                json!({ "text": "I'll check the logs for that." }),
+            )
+            .await
+            .ok();
+        assert_eq!(sent["success"], true, "{sent}");
+        let posts = h
+            .channels
+            .peek_with_ids(&channel, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap();
+        assert!(
+            format!("{posts:?}").contains("I'll check the logs for that."),
+            "{posts:?}"
+        );
+
+        h.call_as(
+            &in_conversation(channel.as_str(), "9a1c2b3d-0000-4000-8000-000000000001"),
+            "ChannelSend",
+            json!({ "text": "found it" }),
+        )
+        .await
+        .err("only the conversation's own turn");
+
+        h.call_as(&Caller::default(), "ChannelSend", json!({ "text": "hi" }))
+            .await
+            .err("needs 'to'");
     }
 }

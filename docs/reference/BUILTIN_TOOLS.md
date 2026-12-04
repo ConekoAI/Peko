@@ -359,6 +359,11 @@ caller's session `binding`, and its `wake` policy (ADR-082).
 
 Send with `to` (the old `channel` input is a compatibility alias; do not supply both).
 
+- No `to`: the message is posted at once in the conversation the calling turn is in,
+  while the turn keeps working. Only that conversation's own turn may leave `to` out;
+  a run it delegated to reports back instead. The turn's final text is still posted
+  when it ends, unless it is `NO_REPLY` or repeats one of these posts word for word.
+
 - `principal:local:<id> / principal:hub:<UUID>`, `principal:<local-name>`, `principal:<owner>/<name>` resolves
   an actor and posts on its pair DM. Local messaging needs no Hub setup.
 - `user:local:<id>` / `user:hub:<UUID>` or `visitor:local:<id>` / `visitor:hub:<UUID>` delivers a labeled note to an existing conversation.

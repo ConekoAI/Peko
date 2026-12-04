@@ -892,6 +892,8 @@ impl PeerChildTurns {
     /// `channel` from another session while this turn ran, its reply is
     /// held back and the turn is asked once more, shown those posts; the
     /// outcome's text is that answer (empty when the second ask fails).
+    /// What the turn posted in `channel` itself does not hold its final
+    /// text back, unless the final text only repeats one of those posts.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn drive_conversation_turn(
         &self,
@@ -926,7 +928,15 @@ impl PeerChildTurns {
             return Ok(outcome);
         };
         let own_path = self.session_path(session_id).await;
-        if crate::principal::channel_digest::posted_from_here(
+        // A turn may post here while it works (an early line, a finding).
+        // Its final text is posted all the same: a turn that said what it
+        // was about to do and then wrote the result as its final text
+        // must not lose the result (2026-12-03 live run: four of four
+        // group answers lost). Only a final text that repeats one of
+        // those posts word for word is dropped; a turn with nothing left
+        // to say answers `NO_REPLY`.
+        let said = outcome.final_text.trim();
+        if crate::principal::channel_digest::posts_from_here(
             port,
             &self.principal_id,
             id,
@@ -934,11 +944,13 @@ impl PeerChildTurns {
             own_path.as_deref(),
         )
         .await
+        .iter()
+        .any(|post| post.trim() == said)
         {
             tracing::info!(
                 session_id,
                 %id,
-                "conversation turn already posted here itself; its final text is not posted again"
+                "conversation turn already posted its final text here itself; not posted twice"
             );
             outcome.final_text = String::new();
             return Ok(outcome);
