@@ -24,7 +24,15 @@
     "setupWarning": "Es führt auf diesem Computer in deinem Namen Befehle aus und lädt Code herunter. Lies jeden Schritt, bevor du zustimmst.",
     "setupAccept": "{{name}} das tun lassen",
     "filesTitle": "Dieser Seed schreibt diese Dateien in den Ordner von {{name}}",
-    "fileRuns": "Diese Datei benennt etwas, das dein Computer ausführen wird:"
+    "fileRuns": "Diese Datei benennt etwas, das dein Computer ausführen wird:",
+    "commandsTitle": "Dieser Seed führt diese Befehle auf diesem Computer in deinem Namen aus, bevor {{name}} startet",
+    "commandsWarning": "Sie laufen genau wie geschrieben, bevor ein Modell beteiligt ist. Lies jeden, bevor du zustimmst.",
+    "commandHere": "Läuft auf diesem Computer ({{shell}}):",
+    "commandNotHere": "Für diesen Schritt läuft auf diesem Computer nichts",
+    "commandElsewhere": "Auf anderen Systemen ({{shell}}), läuft hier nicht:",
+    "commandSecrets": "Erhält diese Geheimnisse: {{names}}",
+    "commandsFinish": "Danach ist {{name}} bereit; es wird kein Modell verwendet.",
+    "commandsContinue": "Danach richtet sich {{name}} mit seinem Modell ein."
   },
   "status": {
     "online": "Online",
@@ -184,7 +192,14 @@
     "pickModel": "Modell",
     "useModel": "Dieses Modell verwenden",
     "stuckTitle": "{{name}} konnte sich nicht fertig einrichten",
-    "failed": "Sein erster Durchgang ist fehlgeschlagen: {{error}}"
+    "failed": "Sein erster Durchgang ist fehlgeschlagen: {{error}}",
+    "commandsTitle": "Befehle aus dem Seed",
+    "commandOk": "Erledigt",
+    "commandSkipped": "Auf diesem Computer nichts auszuführen",
+    "commandFailed": "Fehlgeschlagen",
+    "commandPending": "Noch nicht ausgeführt",
+    "commandsFailedTitle": "Ein Befehl aus dem Seed von {{name}} ist fehlgeschlagen",
+    "commandsFailedHint": "Danach lief nichts mehr, und es wurde kein Modell verwendet. Behebe, was der Befehl braucht, und versuche es erneut."
   },
   "code": {
     "label": "Code",

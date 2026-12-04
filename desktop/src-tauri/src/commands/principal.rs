@@ -235,17 +235,100 @@ pub struct SeedFile {
     pub content: Option<String>,
 }
 
-/// What a seed brings beyond a definition: the setup steps the new peko
-/// will carry out, and the files written into its folder.
+/// One shell command a seed runs before the new peko's first turn
+/// (`[bootstrap]`, issue #818), for the person to read before they
+/// accept the seed. Every shell's text is shown, not only this
+/// computer's: the seed is the same file on every computer.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SeedCommand {
+    pub name: String,
+    /// What runs on this computer; `None` when the step has nothing for it.
+    pub here: Option<String>,
+    /// The shell `here` runs in: `Bash` or `PowerShell`.
+    pub shell: String,
+    /// What the step runs on other systems, in `other_shell`.
+    pub elsewhere: Option<String>,
+    pub other_shell: String,
+    /// The peko secrets the command is given, by name.
+    pub secrets: Vec<String>,
+}
+
+/// What a seed brings beyond a definition: the commands it runs first,
+/// the setup steps the new peko will carry out, and the files written
+/// into its folder.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SeedContents {
     pub steps: Vec<String>,
     pub files: Vec<SeedFile>,
+    /// Shell commands run before anything else, in order.
+    #[serde(default)]
+    pub commands: Vec<SeedCommand>,
+    /// The commands end setup: no model is used (`then = "finish"`).
+    #[serde(default)]
+    pub commands_finish: bool,
+}
+
+/// The seed's `[bootstrap]` commands, with which text runs on a computer
+/// whose shell is PowerShell (`windows`) or Bash.
+fn seed_commands(doc: &toml::Table, windows: bool) -> (Vec<SeedCommand>, bool) {
+    let Some(bootstrap) = doc.get("bootstrap").and_then(toml::Value::as_table) else {
+        return (Vec::new(), false);
+    };
+    let text = |step: &toml::Value, key: &str| {
+        step.get(key)
+            .and_then(toml::Value::as_str)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let commands: Vec<SeedCommand> = bootstrap
+        .get("steps")
+        .and_then(toml::Value::as_array)
+        .map(|steps| {
+            steps
+                .iter()
+                .map(|step| {
+                    let (bash, powershell) = (text(step, "bash"), text(step, "powershell"));
+                    let (here, elsewhere) = if windows {
+                        (powershell, bash)
+                    } else {
+                        (bash, powershell)
+                    };
+                    let (shell, other_shell) = if windows {
+                        ("PowerShell", "Bash")
+                    } else {
+                        ("Bash", "PowerShell")
+                    };
+                    SeedCommand {
+                        name: text(step, "name").unwrap_or_default(),
+                        here,
+                        shell: shell.to_string(),
+                        elsewhere,
+                        other_shell: other_shell.to_string(),
+                        secrets: step
+                            .get("secrets")
+                            .and_then(toml::Value::as_array)
+                            .map(|names| {
+                                names
+                                    .iter()
+                                    .filter_map(toml::Value::as_str)
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let finish = !commands.is_empty()
+        && bootstrap.get("then").and_then(toml::Value::as_str) == Some("finish");
+    (commands, finish)
 }
 
 /// What a seed will do to this computer when a peko is created from it
-/// (`[intent] setup` and `[files]`), so the form can show it and the
+/// (`[bootstrap]`, `[intent] setup` and `[files]`), so the form can show it and the
 /// person can accept it first. The engine checks the seed again and is
 /// the one that enforces what a seed may carry; this only reads it.
 #[tauri::command]
@@ -287,7 +370,13 @@ pub fn seed_contents(seed: String) -> Result<SeedContents, String> {
         })
         .unwrap_or_default();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(SeedContents { steps, files })
+    let (commands, commands_finish) = seed_commands(&doc, cfg!(windows));
+    Ok(SeedContents {
+        steps,
+        files,
+        commands,
+        commands_finish,
+    })
 }
 
 /// One thing a peko did on its first turn, as a short line.
@@ -313,6 +402,20 @@ pub struct SetupResult {
     pub note: Option<String>,
 }
 
+/// One of the seed's shell commands and how it stands (issue #818).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BootstrapStep {
+    pub name: String,
+    /// `ok` | `skipped` | `failed` | `pending`.
+    pub status: String,
+    pub exit_code: Option<i64>,
+    /// Why it failed, in a line.
+    pub note: Option<String>,
+    /// The end of what it printed, secret values taken out.
+    pub output: Option<String>,
+}
+
 /// How a peko's first turn and its setup steps are going.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -336,6 +439,10 @@ pub struct SetupStatus {
     pub results: Vec<SetupResult>,
     /// Why its first turn last failed, while nothing will run it again.
     pub first_turn_error: Option<String>,
+    /// The shell commands its seed runs before its first turn, in order,
+    /// with how each stands. Empty for a peko with none, and from an
+    /// engine that does not say.
+    pub bootstrap: Vec<BootstrapStep>,
     /// The model its turns need and this computer doesn't have: the id it
     /// is set to, or `""` when it is set to none. `None` when its model is
     /// here, and from an engine that does not say.
@@ -389,6 +496,18 @@ fn project_setup_status(value: &serde_json::Value) -> Option<SetupStatus> {
             })
             .collect(),
         first_turn_error: text(value, "first_turn_error").filter(|e| !e.trim().is_empty()),
+        bootstrap: list("bootstrap")
+            .iter()
+            .filter_map(|step| {
+                Some(BootstrapStep {
+                    name: text(step, "name")?,
+                    status: text(step, "status")?,
+                    exit_code: step.get("exit_code").and_then(serde_json::Value::as_i64),
+                    note: text(step, "note").filter(|n| !n.trim().is_empty()),
+                    output: text(step, "output").filter(|o| !o.trim().is_empty()),
+                })
+            })
+            .collect(),
         missing_model: text(value, "missing_model"),
     })
 }
@@ -1774,6 +1893,37 @@ mod tests {
             SeedContents::default()
         );
         assert!(seed_contents("not toml [".to_string()).is_err());
+
+        // Issue #818: the commands a seed runs first, every shell's text,
+        // with the one this computer runs told apart.
+        let seed = "name = \"ada\"\n[bootstrap]\nthen = \"finish\"\n\
+                    [[bootstrap.steps]]\nname = \"Check Python\"\n\
+                    bash = \"python3 --version\"\npowershell = \"python --version\"\n\
+                    [[bootstrap.steps]]\nname = \"Pull the model\"\n\
+                    bash = \"ollama pull llama3.2\"\nsecrets = [\"HF_TOKEN\"]\n";
+        let doc: toml::Table = toml::from_str(seed).unwrap();
+        let (on_windows, finish) = seed_commands(&doc, true);
+        assert!(finish);
+        assert_eq!(on_windows[0].name, "Check Python");
+        assert_eq!(on_windows[0].here.as_deref(), Some("python --version"));
+        assert_eq!(on_windows[0].shell, "PowerShell");
+        assert_eq!(
+            on_windows[0].elsewhere.as_deref(),
+            Some("python3 --version")
+        );
+        // Bash only: nothing runs on Windows, and the text is still shown.
+        assert_eq!(on_windows[1].here, None);
+        assert_eq!(
+            on_windows[1].elsewhere.as_deref(),
+            Some("ollama pull llama3.2")
+        );
+        assert_eq!(on_windows[1].secrets, ["HF_TOKEN"]);
+        let (on_unix, _) = seed_commands(&doc, false);
+        assert_eq!(on_unix[1].here.as_deref(), Some("ollama pull llama3.2"));
+        assert_eq!(on_unix[1].shell, "Bash");
+        let contents = seed_contents(seed.to_string()).unwrap();
+        assert_eq!(contents.commands.len(), 2);
+        assert!(contents.commands_finish);
         assert!(seed_contents("x".repeat(65 * 1024))
             .unwrap_err()
             .contains("64 KB"));
@@ -1854,6 +2004,44 @@ mod tests {
             Some("no model configured for this call")
         );
         assert_eq!(stuck.missing_model.as_deref(), Some("mimo-v2.6-flash"));
+        assert!(stuck.bootstrap.is_empty(), "an engine that says nothing");
+
+        // Issue #818: the seed's commands, with the one that failed.
+        let commands = project_setup_status(&serde_json::json!({
+            "type": "principal_setup_status",
+            "boot_state": "genesis_pending",
+            "running": false,
+            "setup": [],
+            "steps": [],
+            "first_turn_error": "bootstrap step 2 (\"Check Python\") failed: its command exited with 127",
+            "bootstrap": [
+                { "name": "Make a folder", "status": "ok", "exit_code": 0 },
+                {
+                    "name": "Check Python",
+                    "status": "failed",
+                    "exit_code": 127,
+                    "note": "its command exited with 127",
+                    "output": "python3: not found"
+                },
+                { "name": "Pull the model", "status": "pending" }
+            ],
+            "bootstrap_then": "continue"
+        }))
+        .unwrap();
+        assert_eq!(
+            commands
+                .bootstrap
+                .iter()
+                .map(|s| s.status.as_str())
+                .collect::<Vec<_>>(),
+            ["ok", "failed", "pending"]
+        );
+        assert_eq!(commands.bootstrap[1].exit_code, Some(127));
+        assert_eq!(
+            commands.bootstrap[1].output.as_deref(),
+            Some("python3: not found")
+        );
+        assert_eq!(commands.missing_model, None);
         let unset = project_setup_status(&serde_json::json!({
             "type": "principal_setup_status",
             "boot_state": "genesis_pending",

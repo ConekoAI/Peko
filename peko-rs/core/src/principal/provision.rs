@@ -26,7 +26,9 @@ pub struct NewPeko {
     pub name: String,
     /// Who owns it: whoever asked for it.
     pub owner: ActorRef,
-    /// The configured model it runs on. Overrides the seed's.
+    /// The configured model it runs on. Overrides the seed's. Blank
+    /// leaves the seed's own (possibly none): a seed whose bootstrap
+    /// commands set up the first model, or that needs none (issue #818).
     pub model_id: String,
     /// Overrides the seed's description; blank is ignored.
     pub description: Option<String>,
@@ -69,6 +71,7 @@ pub fn default_config(
         preferred_model_id: Some(model_id),
         quota: None,
         children: Default::default(),
+        bootstrap: None,
     }
 }
 
@@ -79,7 +82,9 @@ fn config_for(new: &NewPeko) -> (PrincipalConfig, Option<String>) {
             // A fresh identity, always, and no authority: whoever creates
             // it owns what grows from the seed (ADR-060, ADR-081 D4).
             let mut config = seed.grown(&new.name, new.owner.clone());
-            config.preferred_model_id = Some(new.model_id.clone());
+            if !new.model_id.trim().is_empty() {
+                config.preferred_model_id = Some(new.model_id.clone());
+            }
             if let Some(description) = new.description.clone().filter(|d| !d.trim().is_empty()) {
                 config.identity.description = Some(description);
             }
@@ -175,7 +180,18 @@ pub async fn provision(
     )
     .map_err(|e| failed("keep the seed it grew from", &e))?;
 
+    let bootstrap = config.bootstrap.clone().filter(|b| !b.is_empty());
     let principal = manager.create(config).await?;
+
+    // Issue #818: the seed's bootstrap commands were shown and accepted
+    // (ADR-104 D3's gate, which every create passes before this). Record
+    // exactly which commands, before the first turn is scheduled: genesis
+    // runs only a list whose digest is on record.
+    if let (Some(bootstrap), Some(_)) = (&bootstrap, &new.seed) {
+        let local = crate::principal::setup_status::local_root(&principal.memory.sessions_dir());
+        crate::principal::bootstrap::accept(&local, bootstrap)
+            .map_err(|e| failed("record the accepted bootstrap commands", &e))?;
+    }
 
     // The first turn is scheduled here. A failure leaves a peko that the
     // next daemon start seeds, so it is logged and the create stands.
@@ -234,6 +250,48 @@ mod tests {
             seed_text: seed.map(str::to_string),
             seed_source: crate::principal::seed::OriginSource::named(Some("/tmp/x.seed.toml")),
         }
+    }
+
+    /// Issue #818: creating a peko from a seed with bootstrap commands
+    /// puts on record exactly which commands were accepted, and it may be
+    /// created with no model of its own.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_seed_with_bootstrap_commands_has_them_recorded_as_accepted() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (manager, paths) = manager(&temp).await;
+        let seed = "name = \"s\"
+[bootstrap]
+then = \"finish\"
+                    [[bootstrap.steps]]
+name = \"Check Python\"
+                    bash = \"python3 --version\"
+powershell = \"python --version\"
+";
+        let mut new = new_peko("pyd", Some(seed));
+        new.model_id = String::new();
+        let principal = provision(&manager, &paths, new).await.expect("created");
+
+        let config = principal.config.read().await.clone();
+        let bootstrap = config.bootstrap.clone().expect("kept in the definition");
+        assert_eq!(config.preferred_model_id, None, "no model was forced on it");
+        let local = crate::principal::setup_status::local_root(&principal.memory.sessions_dir());
+        let state = crate::principal::bootstrap::load(&local);
+        assert_eq!(state.accepted, Some(bootstrap.digest()));
+        assert!(state.steps.is_empty(), "nothing runs at create");
+        assert!(crate::principal::bootstrap::pending(
+            Some(&bootstrap),
+            &local
+        ));
+        let scheduler = peko_cron::CronScheduler::new(paths.cron_schedule("pyd")).unwrap();
+        assert!(scheduler.get_job(GENESIS_JOB_ID).unwrap().is_some());
+
+        // Without a seed there is nothing to accept and nothing recorded.
+        let plain = provision(&manager, &paths, new_peko("plain", None))
+            .await
+            .expect("created");
+        let local = crate::principal::setup_status::local_root(&plain.memory.sessions_dir());
+        assert!(!crate::principal::bootstrap::state_path(&local).exists());
     }
 
     /// A new peko has its whole folder and a scheduled first turn,

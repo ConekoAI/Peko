@@ -24,7 +24,15 @@
     "setupWarning": "Ele vai executar comandos e baixar código neste computador, em seu nome. Leia cada passo antes de concordar.",
     "setupAccept": "Deixar {{name}} fazer isso",
     "filesTitle": "Esta semente grava estes arquivos na pasta de {{name}}",
-    "fileRuns": "Este arquivo indica algo que seu computador vai executar:"
+    "fileRuns": "Este arquivo indica algo que seu computador vai executar:",
+    "commandsTitle": "Esta semente executa estes comandos neste computador, em seu nome, antes de {{name}} começar",
+    "commandsWarning": "Eles são executados exatamente como estão escritos, antes de qualquer modelo entrar em cena. Leia cada um antes de aceitar.",
+    "commandHere": "Executa neste computador ({{shell}}):",
+    "commandNotHere": "Nada é executado neste computador nesta etapa",
+    "commandElsewhere": "Em outros sistemas ({{shell}}), não executado aqui:",
+    "commandSecrets": "Recebe estes segredos: {{names}}",
+    "commandsFinish": "Depois, {{name}} está pronto; nenhum modelo é usado.",
+    "commandsContinue": "Depois, {{name}} se prepara com o seu modelo."
   },
   "status": {
     "online": "Online",
@@ -185,7 +193,14 @@
     "pickModel": "Modelo",
     "useModel": "Usar este modelo",
     "stuckTitle": "{{name}} não conseguiu terminar de se configurar",
-    "failed": "O primeiro turno falhou: {{error}}"
+    "failed": "O primeiro turno falhou: {{error}}",
+    "commandsTitle": "Comandos da semente",
+    "commandOk": "Concluído",
+    "commandSkipped": "Nada a executar neste computador",
+    "commandFailed": "Falhou",
+    "commandPending": "Ainda não executado",
+    "commandsFailedTitle": "Um comando da semente de {{name}} falhou",
+    "commandsFailedHint": "Nada foi executado depois dele e nenhum modelo foi usado. Corrija o que o comando precisa e tente de novo."
   },
   "code": {
     "label": "Código",

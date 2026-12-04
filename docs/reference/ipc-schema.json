@@ -4945,6 +4945,44 @@
       ],
       "type": "string"
     },
+    "BootstrapStepInfo": {
+      "description": "One bootstrap command of a peko's seed and how it stands (issue\n#818): the shell commands that run before its first turn.",
+      "properties": {
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "description": "Why it failed, in a line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output": {
+          "description": "The end of what its command printed, with secret values taken\nout; at most 2000 characters.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`ok` | `skipped` (no command for this computer) | `failed` |\n`pending`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "status"
+      ],
+      "type": "object"
+    },
     "ChangedFile": {
       "description": "One file a turn changed, as shown.",
       "properties": {
@@ -15364,6 +15402,20 @@
             "boot_state": {
               "description": "`provisioned` | `defined` | `genesis_pending` | `organized`.\nAnything but `organized` means the first turn is not over.",
               "type": "string"
+            },
+            "bootstrap": {
+              "description": "The bootstrap commands its seed declared (issue #818), in\norder, with how each stands. They run before the first turn's\nmodel is checked or called; a `failed` one stopped everything\nafter it. Empty for a peko with none, and from older engines.",
+              "items": {
+                "$ref": "#/$defs/BootstrapStepInfo"
+              },
+              "type": "array"
+            },
+            "bootstrap_then": {
+              "description": "What follows the bootstrap commands: `continue` (the first\nturn, on a model) or `finish` (nothing: no model is called).\nAbsent without bootstrap commands.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "first_turn_error": {
               "description": "Why its first turn last failed, while that turn is not over\n(it is tried again at the next boot, when its model changes,\nor on `principal_setup_run`). Absent from older engines.",

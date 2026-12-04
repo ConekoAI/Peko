@@ -56,6 +56,24 @@ All notable changes to Peko.
   a post can be files alone. Posts now show their files — yours, other
   people's and pekos' — where before a file posted to a group was sent
   but not shown.
+- **A seed can run commands before its peko's first turn.** A seed's new
+  `[bootstrap]` table lists shell commands, each with a `bash` version
+  (Linux and macOS), a `powershell` version (Windows) or both. They run
+  when the peko is created, before its model is checked and before
+  anything is sent to one. With `then = "finish"` that is the whole setup
+  and the peko never needs a model to get ready; otherwise its first turn
+  follows, on a model the commands may have just set up (pull one with
+  Ollama, add a hosted provider). `peko create` and the app show every
+  command in full and ask before any runs, and only the exact list you
+  accepted ever runs. A command that fails stops everything after it,
+  with no model call; you are shown the step and what it printed, and
+  `peko setup <name>` (or "Try again") picks up there. A command gets a
+  provider key as a named peko secret, asked of you the usual way and
+  taken out of the output Peko keeps; it is never written in the seed.
+  `peko create -s` no longer needs a model when the seed brings one.
+  Seeds without `[bootstrap]` behave as before. See
+  [the user's guide](docs/user-guide/USERS_GUIDE.md#commands-that-run-before-the-first-turn)
+  and `examples/seeds/local-model.seed.toml`.
 
 ### Changed
 

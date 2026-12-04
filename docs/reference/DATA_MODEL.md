@@ -240,6 +240,63 @@ an empty list.
 The same `ScheduledMessage` is the wire type of `scheduled_saved` and
 `scheduled_list_result`.
 
+## Bootstrap commands (`[bootstrap]`)
+
+A seed, and the `peko.toml` of a peko grown from it, may carry shell
+commands that run as the first stage of genesis, before the model is
+checked or called (`principal/bootstrap.rs`). The table is optional; a
+definition without it behaves as before, and an older runtime ignores it.
+
+```toml
+[bootstrap]
+then = "continue"            # continue (default, not written) | finish
+
+[[bootstrap.steps]]
+name = "Check Python"        # one line, at most 120 characters
+bash = "python3 --version"   # Linux and macOS
+powershell = "python --version"   # Windows
+secrets = ["HELPER_TOKEN"]   # peko secrets set as env vars; optional
+timeout_secs = 600           # 1..=3600; default 600; optional
+```
+
+At least one of `bash` and `powershell` per step, at most 32 steps, at most
+16 KB per command. `then = "finish"` is refused together with
+`[intent] setup`.
+
+The record of a peko's bootstrap is `bootstrap.json` in its Local tier
+(`{data_dir}/principals/{name}/local/`):
+
+```json
+{
+  "accepted": "sha256:<64 hex>",
+  "steps": [
+    { "name": "Check Python", "state": "ok", "exit_code": 0,
+      "output": "Python 3.12.1", "finished_at": "2026-12-04T10:00:00Z" },
+    { "name": "Pull the model", "state": "failed", "exit_code": 1,
+      "note": "its command exited with 1", "output": "…" }
+  ]
+}
+```
+
+- `accepted`: the digest of the step list (its canonical JSON) the person
+  accepted at create. Written once, by `principal::provision`. Commands run
+  only while the definition's list has this digest.
+- `steps`: one entry per step that has run, in order; `state` is `ok`,
+  `skipped` (no command for this computer) or `failed`. `output` is the last
+  2000 characters of stdout and stderr, with the values of the step's
+  secrets replaced by `[secret NAME]`. A later run keeps the leading entries
+  that passed and runs the rest again.
+
+A failed step ends the genesis run as `failed` with the error
+`bootstrap step <n> ("<name>") failed: …`, which `principal_setup_status`
+reports as `first_turn_error`. The same response lists every step in
+`bootstrap` (`name`, `status`, `exit_code`, `note`, `output`; `status` may
+also be `pending`) and says what follows in `bootstrap_then`. Both are
+absent for a peko with no bootstrap commands. While commands have yet to
+run, `missing_model` is absent: no model is needed yet. Each run is audited
+as `principal.bootstrap` with the digest, the step count and whether it
+passed; output is never logged.
+
 ## The seed a peko grew from, and a seed's ancestry (ADR-127)
 
 At creation (`principal::provision`) the runtime writes, once, into the new

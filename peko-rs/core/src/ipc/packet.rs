@@ -2058,6 +2058,26 @@ pub struct ToolErrorEntry {
 /// Schema version carried on every `PrincipalLogMessage` row.
 pub const PRINCIPAL_LOG_SCHEMA_VERSION: u8 = 1;
 
+/// One bootstrap command of a peko's seed and how it stands (issue
+/// #818): the shell commands that run before its first turn.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct BootstrapStepInfo {
+    pub name: String,
+    /// `ok` | `skipped` (no command for this computer) | `failed` |
+    /// `pending`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Why it failed, in a line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The end of what its command printed, with secret values taken
+    /// out; at most 2000 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
 /// One setup step and how it stands (ADR-106).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -3598,6 +3618,17 @@ pub enum ResponsePacket {
         /// or on `principal_setup_run`). Absent from older engines.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         first_turn_error: Option<String>,
+        /// The bootstrap commands its seed declared (issue #818), in
+        /// order, with how each stands. They run before the first turn's
+        /// model is checked or called; a `failed` one stopped everything
+        /// after it. Empty for a peko with none, and from older engines.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bootstrap: Vec<BootstrapStepInfo>,
+        /// What follows the bootstrap commands: `continue` (the first
+        /// turn, on a model) or `finish` (nothing: no model is called).
+        /// Absent without bootstrap commands.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bootstrap_then: Option<String>,
         /// The model its turns need and this computer doesn't have: the
         /// id it is set to that isn't in the model list (or is turned
         /// off), or `""` when it is set to none. Absent when its model is
@@ -5093,6 +5124,14 @@ mod tests {
                 note: None,
             }],
             first_turn_error: Some("no model configured for this call".to_string()),
+            bootstrap: vec![BootstrapStepInfo {
+                name: "Check Python".to_string(),
+                status: "failed".to_string(),
+                exit_code: Some(127),
+                note: Some("its command exited with 127".to_string()),
+                output: Some("python3: not found".to_string()),
+            }],
+            bootstrap_then: Some("continue".to_string()),
             missing_model: Some("mimo-v2.6-flash".to_string()),
         };
         let run = RequestPacket::PrincipalSetupRun {
@@ -5108,6 +5147,11 @@ mod tests {
         assert_eq!(value["type"], "principal_setup_status");
         assert_eq!(value["boot_state"], "genesis_pending");
         assert_eq!(value["running"], true);
+        // Issue #818: each bootstrap command with how it stands.
+        assert_eq!(value["bootstrap"][0]["name"], "Check Python");
+        assert_eq!(value["bootstrap"][0]["status"], "failed");
+        assert_eq!(value["bootstrap"][0]["exit_code"], 127);
+        assert_eq!(value["bootstrap_then"], "continue");
         assert_eq!(value["steps"][0]["line"], "Bash: brew install ripgrep");
         assert!(
             value["steps"][0].get("outcome").is_none(),

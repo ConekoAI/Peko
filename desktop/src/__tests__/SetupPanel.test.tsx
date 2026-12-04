@@ -256,6 +256,62 @@ describe("SetupPanel", () => {
     expect(screen.queryByTestId("setup-result")).toBeNull();
   });
 
+  it("shows the seed's commands while they run, before any turn", () => {
+    statusSignal.value = {
+      ...none,
+      settingUp: true,
+      running: false,
+      bootstrap: [
+        { name: "Check Python", status: "ok", exitCode: 0, note: null, output: "Python 3.12.1" },
+        { name: "Unix only", status: "skipped", exitCode: null, note: null, output: null },
+        { name: "Pull the model", status: "pending", exitCode: null, note: null, output: null },
+      ],
+    };
+    render(<SetupPanel name="ada" />);
+    expect(screen.getByTestId("setup-panel")).toHaveTextContent("Commands from its seed");
+    const commands = screen.getAllByTestId("setup-command");
+    expect(commands.map((c) => c.getAttribute("data-status"))).toEqual(["ok", "skipped", "pending"]);
+    expect(commands[0]).toHaveTextContent("Check Python");
+    // What a command printed is shown only when it failed.
+    expect(commands[0]).not.toHaveTextContent("Python 3.12.1");
+    expect(commands[1]).toHaveTextContent("Nothing to run on this computer");
+    // No model is asked for while they have yet to run.
+    expect(screen.queryByTestId("setup-stuck")).toBeNull();
+  });
+
+  it("names the seed command that failed, with what it printed, and tries again", () => {
+    statusSignal.value = {
+      ...none,
+      settingUp: true,
+      running: false,
+      firstTurnError:
+        'bootstrap step 2 ("Check Python") failed: its command exited with 127\npython3: not found',
+      bootstrap: [
+        { name: "Make a folder", status: "ok", exitCode: 0, note: null, output: null },
+        {
+          name: "Check Python",
+          status: "failed",
+          exitCode: 127,
+          note: "its command exited with 127",
+          output: "python3: not found",
+        },
+        { name: "Pull the model", status: "pending", exitCode: null, note: null, output: null },
+      ],
+    };
+    renderPanel("ada");
+    const stuck = screen.getByTestId("setup-stuck");
+    expect(stuck).toHaveTextContent("A command from ada's seed failed");
+    expect(stuck).toHaveTextContent("no model was used");
+    const commands = screen.getAllByTestId("setup-command");
+    expect(commands.map((c) => c.getAttribute("data-status"))).toEqual(["ok", "failed", "pending"]);
+    expect(commands[1]).toHaveTextContent("Check Python");
+    expect(commands[1]).toHaveTextContent("its command exited with 127");
+    expect(commands[1]).toHaveTextContent("python3: not found");
+
+    fireEvent.click(screen.getByTestId("setup-first-turn-retry"));
+    expect(runMock).toHaveBeenCalledWith({ name: "ada", runtimeId: undefined });
+  });
+
   it("says so when stopping or starting again fails", () => {
     statusSignal.value = firstTurn;
     stopState.error = new Error("Couldn't stop the peko");

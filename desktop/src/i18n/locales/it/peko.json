@@ -24,7 +24,15 @@
     "setupWarning": "Eseguirà comandi e scaricherà codice su questo computer, a tuo nome. Leggi ogni passaggio prima di accettare.",
     "setupAccept": "Lascia che {{name}} lo faccia",
     "filesTitle": "Questo seme scrive questi file nella cartella di {{name}}",
-    "fileRuns": "Questo file indica qualcosa che il tuo computer eseguirà:"
+    "fileRuns": "Questo file indica qualcosa che il tuo computer eseguirà:",
+    "commandsTitle": "Questo seme esegue questi comandi su questo computer, a tuo nome, prima che {{name}} inizi",
+    "commandsWarning": "Vengono eseguiti esattamente come sono scritti, prima che intervenga un modello. Leggi ciascuno prima di accettare.",
+    "commandHere": "Viene eseguito su questo computer ({{shell}}):",
+    "commandNotHere": "Per questo passaggio non viene eseguito nulla su questo computer",
+    "commandElsewhere": "Su altri sistemi ({{shell}}), non eseguito qui:",
+    "commandSecrets": "Riceve questi segreti: {{names}}",
+    "commandsFinish": "Dopo, {{name}} è pronto; non viene usato alcun modello.",
+    "commandsContinue": "Dopo, {{name}} si prepara con il suo modello."
   },
   "status": {
     "online": "Online",
@@ -185,7 +193,14 @@
     "pickModel": "Modello",
     "useModel": "Usa questo modello",
     "stuckTitle": "{{name}} non è riuscito a finire di configurarsi",
-    "failed": "Il suo primo turno non è riuscito: {{error}}"
+    "failed": "Il suo primo turno non è riuscito: {{error}}",
+    "commandsTitle": "Comandi del suo seme",
+    "commandOk": "Fatto",
+    "commandSkipped": "Niente da eseguire su questo computer",
+    "commandFailed": "Non riuscito",
+    "commandPending": "Non ancora eseguito",
+    "commandsFailedTitle": "Un comando del seme di {{name}} non è riuscito",
+    "commandsFailedHint": "Dopo non è stato eseguito nulla e non è stato usato alcun modello. Sistema ciò che serve al comando, poi riprova."
   },
   "code": {
     "label": "Codice",

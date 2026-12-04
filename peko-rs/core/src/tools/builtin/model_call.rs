@@ -604,6 +604,7 @@ mod tests {
             preferred_model_id: preferred_model.map(str::to_string),
             quota,
             children: Default::default(),
+            bootstrap: None,
         }
     }
 

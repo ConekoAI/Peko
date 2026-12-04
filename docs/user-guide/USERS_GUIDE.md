@@ -230,6 +230,9 @@ The fields you are most likely to change:
 - **`[intent]`**: its goals, values and preferences, in plain language.
   In a seed it may also carry `setup`: what the peko should get ready on
   its first turn (see below).
+- **`[bootstrap]`**: in a seed, shell commands that run before the peko's
+  first turn and before any model is involved (see
+  [Commands that run before the first turn](#commands-that-run-before-the-first-turn)).
 - **`[governance]`**: how long its tool ledger is kept, and how many agents
   it may run at once.
 - **`permissions`**: who may do what. Change them with `peko permit` and
@@ -320,6 +323,90 @@ peko stop my-peko --main
 ```
 
 It stops after the step it is on and keeps what it has done.
+
+### Commands that run before the first turn
+
+Setup steps are instructions a model carries out. A seed can also declare
+shell commands that run before any model is involved: before the peko's
+model is checked, and before anything is sent to one. Two things this is
+for:
+
+- **A peko that needs no model to get ready.** Its commands check or
+  install what it needs, and that is all of its setup.
+- **A peko that brings its first model.** Its commands pull a local model
+  or add a hosted provider, and its first turn then runs on that model.
+
+```toml
+[bootstrap]
+then = "continue"        # or "finish"
+
+[[bootstrap.steps]]
+name = "Check Python"
+bash = "python3 --version"
+powershell = "python --version"
+
+[[bootstrap.steps]]
+name = "Pull the model"
+bash = "ollama pull llama3.2"
+powershell = "ollama pull llama3.2; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+timeout_secs = 3600
+```
+
+Each step has a `name` and a command per shell: `bash` runs on Linux and
+macOS, `powershell` on Windows. Give both for a step that belongs on every
+computer; a step with no command for the computer it is on is skipped. The
+commands run in order, in the new peko's folder, as you, with `PEKO_NAME`
+and `PEKO_WORKSPACE` set. A step may run for 10 minutes unless
+`timeout_secs` says otherwise (up to an hour). A seed holds at most 32
+steps.
+
+`then` says what follows:
+
+- `"continue"` (the default): the peko's first turn, on its model. If the
+  peko was created with no model and the commands left exactly one set up,
+  it uses that one.
+- `"finish"`: nothing. The peko is ready, and no model was called or even
+  needed. A seed cannot combine this with `[intent] setup`, which a model
+  carries out, and it fails on a computer it has no command for, instead
+  of leaving a peko that looks ready.
+
+With a seed like this you do not need a model first:
+`peko create scout -s local-model.seed.toml` works on a fresh install. (The
+desktop app still asks you to add a model before it shows the form.)
+[`examples/seeds/local-model.seed.toml`](../../examples/seeds/local-model.seed.toml)
+is a complete one.
+
+**You approve them first.** `peko create` and the app show every command,
+in full, for every system, and say which one runs on this computer. Nothing
+is created until you accept; in a script, `--yes` accepts. What you
+accepted is recorded, and only that exact list ever runs: commands added to
+a peko's `peko.toml` afterwards, or changed there, are refused.
+
+**A command that fails stops everything after it.** No later command runs
+and no model is called. `peko create` names the step and shows the end of
+what it printed; the app shows the same above the peko's conversation.
+Fix what it needs, then run `peko setup my-peko` (or press "Try again"):
+it picks up at the step that failed. The engine does not run a failed
+command again on its own, not even after a restart.
+
+**Secrets are named, not written.** Never put a key in a seed. A step lists
+the peko secrets it needs, and each is set as an environment variable of
+that name for that command only:
+
+```toml
+[[bootstrap.steps]]
+name = "Add the provider"
+bash = 'peko model add --provider openrouter --model openai/gpt-4o-mini --key "$OPENROUTER_API_KEY"'
+powershell = 'peko model add --provider openrouter --model openai/gpt-4o-mini --key $env:OPENROUTER_API_KEY; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'
+secrets = ["OPENROUTER_API_KEY"]
+```
+
+A new peko has no secrets yet, so the first time the step stops and asks
+you for the key, the way a peko asks for any secret: enter it in the app,
+or run `peko secret set my-peko OPENROUTER_API_KEY`, then `peko setup
+my-peko`. The value is taken out of what Peko keeps of the command's
+output, and the engine's log records each step's name and exit code,
+never what it printed.
 
 To run the steps again, after fixing what a step needed, editing the `setup`
 list in `peko.toml`, or moving the peko to another computer:

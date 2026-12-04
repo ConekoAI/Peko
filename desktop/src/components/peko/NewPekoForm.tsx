@@ -8,7 +8,7 @@ import {
   usePrincipalUpdate,
 } from "../../hooks/usePrincipals";
 import { useModels } from "../../hooks/useModels";
-import { seedContents, type SeedFile } from "../../lib/api";
+import { seedContents, type SeedCommand, type SeedFile } from "../../lib/api";
 import { listStarterSeeds, starterSeedText, type StarterSeed } from "../../lib/starterSeeds";
 import { isValidPrincipalName } from "../../lib/validatePrincipalName";
 import { randomAvatarPreset } from "../../lib/avatarPresets";
@@ -62,6 +62,10 @@ export default function NewPekoForm({
   // commands on this computer, so the person agrees to the steps first.
   const [setupSteps, setSetupSteps] = useState<string[]>([]);
   const [seedFiles, setSeedFiles] = useState<SeedFile[]>([]);
+  // Shell commands the seed runs before the peko's first turn, and
+  // whether they are all there is to its setup (no model used).
+  const [seedCommands, setSeedCommands] = useState<SeedCommand[]>([]);
+  const [commandsFinish, setCommandsFinish] = useState(false);
   const [setupAccepted, setSetupAccepted] = useState(false);
   // PekoHub's starter seeds. None when the hub can't be reached: the form
   // then offers a blank peko and a seed file, as it does offline.
@@ -114,8 +118,13 @@ export default function NewPekoForm({
     }
     let steps: string[];
     let files: SeedFile[];
+    let commands: SeedCommand[];
+    let finish: boolean;
     try {
-      ({ steps, files } = await seedContents(text));
+      const contents = await seedContents(text);
+      ({ steps, files } = contents);
+      commands = contents.commands ?? [];
+      finish = contents.commandsFinish ?? false;
     } catch (e) {
       setSeedError(e instanceof Error ? e.message : String(e));
       return null;
@@ -123,8 +132,10 @@ export default function NewPekoForm({
     setSeed({ fileName, text });
     setSetupSteps(steps);
     setSeedFiles(files);
+    setSeedCommands(commands);
+    setCommandsFinish(finish);
     setSetupAccepted(false);
-    return { brings: steps.length > 0 || files.length > 0 };
+    return { brings: steps.length > 0 || files.length > 0 || commands.length > 0 };
   }
 
   /** Start from one of PekoHub's starter seeds: fetch its text and use it like a chosen file. */
@@ -156,10 +167,13 @@ export default function NewPekoForm({
     setSeed(null);
     setSetupSteps([]);
     setSeedFiles([]);
+    setSeedCommands([]);
+    setCommandsFinish(false);
     setSetupAccepted(false);
   }
 
-  const bringsSomething = setupSteps.length > 0 || seedFiles.length > 0;
+  const bringsSomething =
+    setupSteps.length > 0 || seedFiles.length > 0 || seedCommands.length > 0;
   const needsAccept = bringsSomething && !setupAccepted;
 
   async function create() {
@@ -314,6 +328,51 @@ export default function NewPekoForm({
               className="mt-2 space-y-2 rounded-lg border border-warn/25 bg-warn-soft p-3 text-xs text-warn"
               data-testid="new-peko-setup"
             >
+              {seedCommands.length > 0 && (
+                <>
+                  <p className="font-medium">
+                    {t("peko.new.commandsTitle", { name: trimmed || t("peko.new.fallbackName") })}
+                  </p>
+                  <ol className="list-decimal space-y-2 pl-5">
+                    {seedCommands.map((command, index) => (
+                      <li key={index} data-testid="new-peko-seed-command">
+                        <span className="break-words font-medium">{command.name}</span>
+                        <span className="block">
+                          {command.here !== null
+                            ? t("peko.new.commandHere", { shell: command.shell })
+                            : t("peko.new.commandNotHere")}
+                        </span>
+                        {command.here !== null && (
+                          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-sunken p-2 font-mono text-2xs text-fg-soft">
+                            {command.here}
+                          </pre>
+                        )}
+                        {command.elsewhere !== null && (
+                          <>
+                            <span className="mt-1 block">
+                              {t("peko.new.commandElsewhere", { shell: command.otherShell })}
+                            </span>
+                            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-sunken p-2 font-mono text-2xs text-fg-soft">
+                              {command.elsewhere}
+                            </pre>
+                          </>
+                        )}
+                        {command.secrets.length > 0 && (
+                          <span className="mt-1 block">
+                            {t("peko.new.commandSecrets", { names: command.secrets.join(", ") })}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                  <p>
+                    {t("peko.new.commandsWarning")}{" "}
+                    {commandsFinish
+                      ? t("peko.new.commandsFinish", { name: trimmed || t("peko.new.fallbackName") })
+                      : t("peko.new.commandsContinue", { name: trimmed || t("peko.new.fallbackName") })}
+                  </p>
+                </>
+              )}
               {setupSteps.length > 0 && (
                 <>
                   <p className="font-medium">

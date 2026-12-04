@@ -31,6 +31,8 @@ vi.mock("../components/peko/AvatarCropper", () => ({
 type Contents = {
   steps: string[];
   files: { path: string; size: number; content: string | null }[];
+  commands?: import("../lib/api").SeedCommand[];
+  commandsFinish?: boolean;
 };
 const nothing: Contents = { steps: [], files: [] };
 const setupStepsMock = vi.fn(async (_seed: string): Promise<Contents> => nothing);
@@ -181,6 +183,65 @@ describe("CreatePrincipalModal", () => {
 
     const create = screen.getByRole("button", { name: /create pip/i });
     expect(create).toBeDisabled();
+    fireEvent.click(screen.getByTestId("new-peko-setup-accept"));
+    fireEvent.click(create);
+    await waitFor(() =>
+      expect(createMock).toHaveBeenCalledWith({
+        name: "pip",
+        modelId: "fast",
+        seed: text,
+        acceptSetup: true,
+      }),
+    );
+  });
+
+  it("shows the commands a seed runs first, every shell's, and needs them accepted", async () => {
+    setupStepsMock.mockResolvedValue({
+      steps: [],
+      files: [],
+      commands: [
+        {
+          name: "Check Python",
+          here: "python --version",
+          shell: "PowerShell",
+          elsewhere: "python3 --version",
+          otherShell: "Bash",
+          secrets: [],
+        },
+        {
+          name: "Pull the model",
+          here: null,
+          shell: "PowerShell",
+          elsewhere: "ollama pull llama3.2",
+          otherShell: "Bash",
+          secrets: ["HF_TOKEN"],
+        },
+      ],
+      commandsFinish: true,
+    });
+    render(<CreatePrincipalModal open onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    const text = 'name = "ada"\n[bootstrap]\nthen = "finish"\n';
+    const file = new File([text], "ada.seed.toml", { type: "application/toml" });
+    fireEvent.change(screen.getByLabelText("Seed file"), { target: { files: [file] } });
+
+    const commands = await screen.findAllByTestId("new-peko-seed-command");
+    expect(commands).toHaveLength(2);
+    expect(commands[0]).toHaveTextContent("Check Python");
+    expect(commands[0]).toHaveTextContent("Runs on this computer (PowerShell):");
+    expect(commands[0]).toHaveTextContent("python --version");
+    // The other shell's text is there to read too.
+    expect(commands[0]).toHaveTextContent("On other systems (Bash), not run here:");
+    expect(commands[0]).toHaveTextContent("python3 --version");
+    expect(commands[1]).toHaveTextContent("Nothing runs on this computer for this step");
+    expect(commands[1]).toHaveTextContent("ollama pull llama3.2");
+    expect(commands[1]).toHaveTextContent("It is given these secrets: HF_TOKEN");
+    expect(screen.getByTestId("new-peko-setup")).toHaveTextContent("no model is used");
+
+    const create = screen.getByRole("button", { name: /create pip/i });
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(createMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("new-peko-setup-accept"));
     fireEvent.click(create);
     await waitFor(() =>

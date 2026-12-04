@@ -464,6 +464,20 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
               { path: "roles/researcher.md", size: 127, content: null },
               { path: "skills/release-notes/SKILL.md", size: 840, content: null },
             ],
+            // A seed that also runs commands first (its `[bootstrap]`).
+            commands: String(args.seed ?? "").includes("bootstrap")
+              ? [
+                  {
+                    name: "Check Python",
+                    here: "python --version",
+                    shell: "PowerShell",
+                    elsewhere: "python3 --version",
+                    otherShell: "Bash",
+                    secrets: [],
+                  },
+                ]
+              : [],
+            commandsFinish: false,
           }
         : { steps: [], files: [] };
     case "principal_setup_status":

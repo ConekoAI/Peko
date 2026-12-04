@@ -489,6 +489,7 @@ mod tests {
             preferred_model_id: Some("mock".to_string()),
             quota: None,
             children: Default::default(),
+            bootstrap: None,
         }
     }
 

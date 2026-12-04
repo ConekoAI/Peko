@@ -179,6 +179,14 @@ pub struct PrincipalConfig {
     /// `BTreeMap` keeps the serialized form stable (sorted by name).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub children: BTreeMap<String, ChildDeclaration>,
+
+    /// Shell commands that run as the first stage of genesis, before any
+    /// model is checked or called (issue #818). A seed declares them and
+    /// whoever grows a peko from it accepts them first; see
+    /// [`crate::principal::bootstrap`]. Kept in the definition so a seed
+    /// exported from the peko carries them again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bootstrap: Option<crate::principal::bootstrap::BootstrapConfig>,
 }
 
 impl PrincipalConfig {
@@ -696,6 +704,7 @@ mod tests {
             preferred_model_id: Some("ollama-llama3.1".into()),
             quota: None,
             children: Default::default(),
+            bootstrap: None,
         };
         let serialized = toml::to_string(&cfg).expect("serialize");
         assert!(
@@ -728,6 +737,7 @@ mod tests {
             preferred_model_id: None,
             quota: None,
             children: Default::default(),
+            bootstrap: None,
         };
         let serialized = toml::to_string(&cfg).expect("serialize");
         assert!(
@@ -757,6 +767,7 @@ mod tests {
             preferred_model_id: None,
             quota: None,
             children: Default::default(),
+            bootstrap: None,
         };
         let serialized = toml::to_string(&cfg).expect("serialize");
         assert!(
@@ -829,6 +840,7 @@ mod tests {
             preferred_model_id: None,
             quota: None,
             children: Default::default(),
+            bootstrap: None,
         };
         let view: &dyn peko_auth::host::PrincipalResourceView = &cfg;
         assert_eq!(view.permissions().len(), 0);
@@ -884,6 +896,7 @@ mod tests {
             preferred_model_id: None,
             quota: None,
             children: Default::default(),
+            bootstrap: None,
         }
     }
 

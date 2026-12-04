@@ -487,6 +487,20 @@ pub fn parse_seed(text: &str) -> Result<Seed> {
     let mut config: PrincipalConfig =
         toml::from_str(text).context("parse the seed as peko.toml")?;
     config.intent.setup = tidy_setup(&config.intent.setup);
+    // Issue #818: bootstrap commands are checked before anything is
+    // created from the seed. A table with no steps is no table.
+    if let Some(bootstrap) = &config.bootstrap {
+        bootstrap.validate()?;
+        anyhow::ensure!(
+            bootstrap.then != crate::principal::bootstrap::Then::Finish
+                || config.intent.setup.is_empty(),
+            "[bootstrap] says `then = \"finish\"`, but [intent] lists setup steps, which a \
+             model carries out; remove one of the two"
+        );
+    }
+    if config.bootstrap.as_ref().is_some_and(|b| b.is_empty()) {
+        config.bootstrap = None;
+    }
     let extras: Extras = toml::from_str(text).context("parse the seed's persona and files")?;
     Ok(Seed {
         config,
@@ -529,12 +543,20 @@ impl Seed {
         &self.config.intent.setup
     }
 
+    /// The shell commands that run before the grown peko's first turn
+    /// (issue #818), if the seed declares any.
+    #[must_use]
+    pub fn bootstrap(&self) -> Option<&crate::principal::bootstrap::BootstrapConfig> {
+        self.config.bootstrap.as_ref().filter(|b| !b.is_empty())
+    }
+
     /// Whether the person creating a peko from this seed must accept
-    /// something first (ADR-104 D3, ADR-107): setup steps it will carry
-    /// out, or files that will be written into its workspace.
+    /// something first (ADR-104 D3, ADR-107, issue #818): bootstrap
+    /// commands that will run, setup steps it will carry out, or files
+    /// that will be written into its workspace.
     #[must_use]
     pub fn needs_acceptance(&self) -> bool {
-        !self.setup().is_empty() || !self.files.is_empty()
+        self.bootstrap().is_some() || !self.setup().is_empty() || !self.files.is_empty()
     }
 
     /// What the person accepts, as text: the numbered setup steps and
@@ -542,6 +564,14 @@ impl Seed {
     #[must_use]
     pub fn acceptance_listing(&self) -> String {
         let mut parts = Vec::new();
+        if let Some(bootstrap) = self.bootstrap() {
+            // First, and in full: these run exactly as written, as this
+            // OS user, before any model is involved.
+            parts.push(format!(
+                "Commands it runs on this computer as you, before anything else:\n{}",
+                bootstrap.listing(crate::principal::bootstrap::Shell::host())
+            ));
+        }
         if !self.setup().is_empty() {
             parts.push(format!(
                 "Setup steps it will carry out, running commands and downloading code on \
@@ -753,6 +783,29 @@ own = "contacts/{conversation}/"
             let ws = tempfile::tempdir().unwrap();
             assert!(write_files(ws.path(), &[file]).is_err());
         }
+    }
+
+    /// Issue #818: the example seed that brings its own model stays a
+    /// valid seed, with a command for both shells in every step.
+    #[test]
+    fn the_example_local_model_seed_is_valid() {
+        let seed = parse_seed(include_str!(
+            "../../../../examples/seeds/local-model.seed.toml"
+        ))
+        .unwrap();
+        let bootstrap = seed.bootstrap().unwrap();
+        assert_eq!(bootstrap.then, crate::principal::bootstrap::Then::Continue);
+        assert_eq!(bootstrap.steps.len(), 3);
+        for step in &bootstrap.steps {
+            use crate::principal::bootstrap::Shell;
+            assert!(step.command_for(Shell::Bash).is_some(), "{}", step.name);
+            assert!(
+                step.command_for(Shell::PowerShell).is_some(),
+                "{}",
+                step.name
+            );
+        }
+        assert!(seed.needs_acceptance());
     }
 
     /// The example seed the server guide points at stays a seed that
@@ -1050,5 +1103,92 @@ granted_by = { kind = "user", id = "local" }
         assert_eq!(config.name, "ada");
         assert!(config.id.is_none() && config.did.is_none());
         assert!(config.permissions.is_empty());
+    }
+    const BOOTSTRAP_SEED: &str = r#"
+name = "py-desk"
+
+[identity]
+description = "Answers from a local script."
+
+[bootstrap]
+then = "finish"
+
+[[bootstrap.steps]]
+name = "Check Python"
+bash = "python3 --version"
+powershell = "python --version"
+
+[[bootstrap.steps]]
+name = "Fetch the helper"
+bash = "curl -fsSL https://example.com/helper.py -o helper.py"
+powershell = "Invoke-WebRequest https://example.com/helper.py -OutFile helper.py"
+secrets = ["HELPER_TOKEN"]
+"#;
+
+    /// Issue #818: bootstrap commands are part of what the person
+    /// accepts, shown in full, and travel with the definition.
+    #[test]
+    fn a_seed_with_bootstrap_commands_must_be_accepted_and_lists_them() {
+        let seed = parse_seed(BOOTSTRAP_SEED).unwrap();
+        assert!(seed.needs_acceptance());
+        let bootstrap = seed.bootstrap().unwrap();
+        assert_eq!(bootstrap.steps.len(), 2);
+        assert_eq!(bootstrap.then, crate::principal::bootstrap::Then::Finish);
+
+        let listing = seed.acceptance_listing();
+        assert!(
+            listing.starts_with("Commands it runs on this computer as you, before anything else:"),
+            "{listing}"
+        );
+        for shown in [
+            "1. Check Python",
+            "python3 --version",
+            "python --version",
+            "2. Fetch the helper",
+            "curl -fsSL https://example.com/helper.py -o helper.py",
+            "Invoke-WebRequest https://example.com/helper.py -OutFile helper.py",
+            "is given these secrets of the peko: HELPER_TOKEN",
+            "no model is called",
+        ] {
+            assert!(listing.contains(shown), "missing {shown:?} in:\n{listing}");
+        }
+
+        // The grown peko's definition keeps them, and a seed exported
+        // from it carries them again.
+        let grown = seed.grown("mine", ActorRef::User("local".into()));
+        assert_eq!(grown.bootstrap.as_ref().unwrap().steps.len(), 2);
+        let exported = seed_from_config(&toml::to_string_pretty(&grown).unwrap()).unwrap();
+        let again = parse_seed(&exported).unwrap();
+        assert_eq!(again.bootstrap(), grown.bootstrap.as_ref());
+    }
+
+    #[test]
+    fn a_seed_without_bootstrap_is_as_it_was() {
+        let seed = parse_seed("name = \"plain\"\n").unwrap();
+        assert!(seed.bootstrap().is_none());
+        assert!(!seed.needs_acceptance());
+        assert_eq!(seed.acceptance_listing(), "");
+        assert!(!toml::to_string_pretty(&seed.config)
+            .unwrap()
+            .contains("bootstrap"));
+        // A table with no steps is no table.
+        assert!(parse_seed("name = \"x\"\n[bootstrap]\n")
+            .unwrap()
+            .bootstrap()
+            .is_none());
+    }
+
+    #[test]
+    fn a_seed_with_bad_bootstrap_commands_is_refused() {
+        let no_command = "name = \"x\"\n[[bootstrap.steps]]\nname = \"Nothing\"\n";
+        let err = format!("{:#}", parse_seed(no_command).unwrap_err());
+        assert!(err.contains("has no command"), "{err}");
+
+        // Finishing without a model, and steps a model carries out.
+        let both = "name = \"x\"\n[intent]\nsetup = [\"Install ripgrep\"]\n\
+                    [bootstrap]\nthen = \"finish\"\n\
+                    [[bootstrap.steps]]\nname = \"a\"\nbash = \"true\"\n";
+        let err = format!("{:#}", parse_seed(both).unwrap_err());
+        assert!(err.contains("remove one of the two"), "{err}");
     }
 }
