@@ -17,6 +17,10 @@ All notable changes to Peko.
   The bar with a peko's name and description, and a group's or person's
   name, is now unselectable like the rest of the app's chrome; a group's
   id and invite link in its share panel can still be selected.
+- **A peko's usage shows the current period after it resets.** The usage
+  panel (and `peko quota status`) showed the last period's spend, tokens
+  and requests, with a reset time already past, until the peko next
+  called its model; the period now rolls over when it is read.
 
 ## [0.9.5] - 2026-12-04
 

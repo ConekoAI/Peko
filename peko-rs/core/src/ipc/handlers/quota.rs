@@ -75,7 +75,7 @@ impl QuotaHandler {
                 message: format!("peko not found: {principal_name}"),
             };
         };
-        let state: QuotaState = principal.quota_meter.snapshot();
+        let state: QuotaState = principal.quota_meter.current(chrono::Utc::now());
         let config: QuotaConfig = principal.quota_meter.config().clone();
         ResponsePacket::QuotaStatus {
             request_id,
@@ -106,7 +106,7 @@ impl QuotaHandler {
                 };
             }
         };
-        let state: QuotaState = peer.quota_meter.snapshot();
+        let state: QuotaState = peer.quota_meter.current(chrono::Utc::now());
         let config: QuotaConfig = peer.quota_meter.config().clone();
         ResponsePacket::QuotaStatus {
             request_id,

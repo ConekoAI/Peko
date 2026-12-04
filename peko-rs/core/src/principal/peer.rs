@@ -305,7 +305,9 @@ impl PeerRegistry {
     /// Snapshot the current `QuotaState` for `peer_id`. Returns
     /// `None` if the peer isn't loaded.
     pub async fn snapshot(&self, peer_id: &str) -> Option<QuotaState> {
-        self.get(peer_id).await.map(|p| p.quota_meter.snapshot())
+        self.get(peer_id)
+            .await
+            .map(|p| p.quota_meter.current(chrono::Utc::now()))
     }
 }
 
