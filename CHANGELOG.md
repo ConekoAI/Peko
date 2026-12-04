@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-04
+
 ### Added
 
 - **A peko says what it is about to do, then does it.** In a direct
@@ -79,7 +81,6 @@ All notable changes to Peko.
 
 - **Peko Desktop's copyright is Peko Technology Inc.** (was ConekoAI), as
   shown in the app's About box and the installers' file details.
-
 - **A peko's message to a person is a plain message.** `ChannelSend` to a
   person's address (`user:…`, `visitor:…`) now posts in the peko's DM
   with them exactly as a post to that DM's id does: the text as written,
@@ -104,11 +105,9 @@ All notable changes to Peko.
   `channel_activity`. Both computers need this version, and PekoHub must
   relay the new frame; otherwise the conversation works as before, without
   the status.
-
 - **Attach files moved into the composer's "+".** The paperclip is the
   first entry of the new menu; dropping files on the window and pasting
   them work as before.
-
 - **The Peko logo is one shape at every size.** Since 0.9.4 the title bar,
   the tray icon, the favicon and the small app icon sizes used a second
   drawing with fatter tips and a wider gap, which read as a different logo
