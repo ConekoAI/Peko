@@ -248,7 +248,7 @@ chrono-tz = "0.10"
 iana-time-zone = "0.1"
 
 # Binary discovery
-which = "6.0"
+which = "8.0"
 
 # Portable agent dependencies
 tar = "0.4"
