@@ -1558,6 +1558,26 @@ fn error_envelope_to_err(value: &serde_json::Value, op: &str) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_usage_report_reaches_the_page_and_a_refusal_is_its_message() {
+        let answer = serde_json::json!({
+            "type": "usage_report_result", "request_id": 1,
+            "rows": [{"keys": {"model": "haiku"}, "calls": 2, "input": 10, "cached": 0,
+                      "output": 1, "cost_usd": 0.01, "unpriced_calls": 0}],
+            "total": {"calls": 2, "input": 10, "cached": 0, "output": 1,
+                      "cost_usd": 0.01, "unpriced_calls": 0},
+        });
+        let page = super::usage_report_envelope(answer).unwrap();
+        assert_eq!(page["rows"][0]["keys"]["model"], "haiku");
+        assert_eq!(page["total"]["calls"], 2);
+        assert!(page["estimated_before"].is_null());
+        let refused = serde_json::json!({"type": "error", "message": "[permission_denied] local callers only"});
+        assert_eq!(
+            super::usage_report_envelope(refused).unwrap_err(),
+            "[permission_denied] local callers only"
+        );
+    }
+
     /// Current runtimes send `owner` as an `ActorRef` object and carry
     /// `local_id` and `avatar`; older ones sent `owner` as text.
     #[test]
@@ -2368,6 +2388,51 @@ pub async fn principal_usage(name: String) -> Result<serde_json::Value, String> 
         .await
         .map_err(|e| format!("quota_get failed: {e}"))?;
     quota_envelope(value)
+}
+
+/// This computer's usage record (ADR-141), summed for the Usage page:
+/// `{ rows, total, estimated_before }`, or the engine's refusal.
+#[tauri::command]
+pub async fn usage_report(
+    from: String,
+    to: String,
+    tz: Option<String>,
+    by: Vec<String>,
+    peko: Option<String>,
+    model: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .usage_report(
+            &from,
+            &to,
+            tz.as_deref(),
+            &by,
+            peko.as_deref(),
+            model.as_deref(),
+        )
+        .await
+        .map_err(|e| format!("usage_report failed: {e}"))?;
+    usage_report_envelope(value)
+}
+
+/// The Usage page's view of a `usage_report_result`, or the refusal.
+fn usage_report_envelope(value: serde_json::Value) -> Result<serde_json::Value, String> {
+    match value.get("type").and_then(|t| t.as_str()) {
+        Some("usage_report_result") => Ok(serde_json::json!({
+            "rows": value.get("rows").cloned().unwrap_or_else(|| serde_json::json!([])),
+            "total": value.get("total").cloned().unwrap_or_default(),
+            "estimated_before": value.get("estimated_before").cloned().unwrap_or_default(),
+        })),
+        Some("error") => Err(value
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("runtime error")
+            .to_string()),
+        _ => Err(format!("unexpected usage response: {value}")),
+    }
 }
 
 /// Replace a local peko's limits (budget per cycle, the cycle, token

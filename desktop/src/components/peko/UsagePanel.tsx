@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Wallet } from "lucide-react";
+import { ChartColumn, Loader2, Wallet } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { currentLocale } from "../../i18n";
@@ -48,12 +48,15 @@ export default function UsagePanel({
   name,
   priced,
   focused = false,
+  onSeeAll,
 }: {
   name: string;
   /** Whether the peko's model has a price, so spend is counted. */
   priced: boolean;
   /** Scroll to the panel and put the budget slider in focus (opened from the chat meter). */
   focused?: boolean;
+  /** Open Settings → Usage, every peko's use over time ("See all usage"). */
+  onSeeAll?: () => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -242,6 +245,17 @@ export default function UsagePanel({
         <p className="mt-1 text-2xs text-danger">
           {save.error instanceof Error ? save.error.message : String(save.error)}
         </p>
+      )}
+      {onSeeAll && (
+        <button
+          type="button"
+          onClick={onSeeAll}
+          data-testid="usage-see-all"
+          className="link mt-3 inline-flex items-center gap-1 text-2xs"
+        >
+          <ChartColumn className="h-3 w-3" />
+          {t("peko.meter.seeAll")}
+        </button>
       )}
     </section>
   );

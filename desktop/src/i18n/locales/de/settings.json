@@ -4,6 +4,7 @@
   "sections": {
     "general": "Allgemein",
     "models": "Modelle",
+    "usage": "Nutzung",
     "advanced": "Erweitert",
     "about": "Info"
   },
@@ -178,5 +179,64 @@
       "try": "Adressen zum Ausprobieren",
       "tryHint": "Eine pro Zeile, host:port: Computer, mit denen sich dieser verbindet, ohne dass sie ihm ihre Adresse nennen."
     }
+  },
+  "usage": {
+    "intro": "Was deine Pekos auf diesem Computer für Modelle ausgegeben haben, aus seinem Protokoll aller Modellaufrufe. Nichts vom Gesagten wird gespeichert.",
+    "rangeLabel": "Zeitraum",
+    "range": {
+      "7d": "7 Tage",
+      "30d": "30 Tage",
+      "month": "Dieser Monat",
+      "lastMonth": "Letzter Monat"
+    },
+    "dates": "{{from}} – {{to}}",
+    "loading": "Nutzung wird geladen…",
+    "error": "Nutzung konnte nicht gelesen werden: {{message}}",
+    "empty": "Keine Modellaufrufe in diesem Zeitraum.",
+    "chartTitle": "Nach Tag",
+    "breakdownLabel": "Aufteilen nach",
+    "by": {
+      "model": "Modell",
+      "peko": "Peko",
+      "who": "Für wen"
+    },
+    "metricLabel": "Maß",
+    "metric": {
+      "spend": "Ausgaben",
+      "tokens": "Tokens"
+    },
+    "legend": "Reihen",
+    "other": "Andere",
+    "barLabel": "{{day}}: {{value}}",
+    "noCalls": "Keine Aufrufe",
+    "spend": "Ausgaben",
+    "calls": "Aufrufe",
+    "tokensIn": "Tokens rein",
+    "tokensOut": "Tokens raus",
+    "cached": "{{n}} aus dem Cache",
+    "estimate": "Die Ausgaben sind geschätzt nach dem Preis jedes Modells unter Einstellungen → Modelle; die Rechnung deines Anbieters kann abweichen.",
+    "unpriced_one": "{{count}} Aufruf an ein Modell ohne Preis ist in den Ausgaben nicht enthalten.",
+    "unpriced_other": "{{count}} Aufrufe an Modelle ohne Preis sind in den Ausgaben nicht enthalten.",
+    "started": "Die Aufzeichnung begann am {{date}}; Nutzung davor wird nicht gezählt.",
+    "tables": {
+      "model": "Nach Modell",
+      "peko": "Nach Peko",
+      "who": "Für wen"
+    },
+    "whoNote": "Deine eigene Nutzung umfasst die Pflege, die deine Pekos für sich selbst erledigen, etwa das Aufräumen ihres Gedächtnisses. Die Nutzung eines Besuchers umfasst die Prüfungen dessen, worum er gebeten hat.",
+    "columns": {
+      "model": "Modell",
+      "provider": "Anbieter",
+      "peko": "Peko",
+      "who": "Wer",
+      "actor": "Wer genau"
+    },
+    "who": {
+      "owner": "Du",
+      "person": "Personen",
+      "peko": "Andere Pekos",
+      "group": "Gruppen"
+    },
+    "upkeep": "Peko-Pflege"
   }
 }

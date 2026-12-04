@@ -263,6 +263,7 @@
     "spent": "{{spent}} ({{period}})",
     "tokens": "{{n}} token ({{period}})",
     "hint": "Fai clic per vedere l’uso e impostare un budget.",
-    "overHint": "Budget esaurito: nessuna chiamata al modello finché non si rinnova o lo aumenti. Fai clic per cambiarlo."
+    "overHint": "Budget esaurito: nessuna chiamata al modello finché non si rinnova o lo aumenti. Fai clic per cambiarlo.",
+    "seeAll": "Tutto l’utilizzo"
   }
 }

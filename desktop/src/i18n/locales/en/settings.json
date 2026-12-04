@@ -4,6 +4,7 @@
   "sections": {
     "general": "General",
     "models": "Models",
+    "usage": "Usage",
     "advanced": "Advanced",
     "about": "About"
   },
@@ -178,5 +179,64 @@
       "try": "Addresses to try",
       "tryHint": "One per line, host:port: computers to connect to without being told where they are."
     }
+  },
+  "usage": {
+    "intro": "What your pekos on this computer spent on models, from its record of every model call. Nothing of what was said is kept.",
+    "rangeLabel": "Range",
+    "range": {
+      "7d": "7 days",
+      "30d": "30 days",
+      "month": "This month",
+      "lastMonth": "Last month"
+    },
+    "dates": "{{from}} – {{to}}",
+    "loading": "Loading usage…",
+    "error": "Couldn't read usage: {{message}}",
+    "empty": "No model calls in this range.",
+    "chartTitle": "By day",
+    "breakdownLabel": "Break down by",
+    "by": {
+      "model": "Model",
+      "peko": "Peko",
+      "who": "Who for"
+    },
+    "metricLabel": "Measure",
+    "metric": {
+      "spend": "Spend",
+      "tokens": "Tokens"
+    },
+    "legend": "Series",
+    "other": "Other",
+    "barLabel": "{{day}}: {{value}}",
+    "noCalls": "No calls",
+    "spend": "Spend",
+    "calls": "Calls",
+    "tokensIn": "Tokens in",
+    "tokensOut": "Tokens out",
+    "cached": "{{n}} cached",
+    "estimate": "Spend is an estimate from each model's price in Settings → Models; your provider's bill can differ.",
+    "unpriced_one": "{{count}} call on a model without a price isn't counted in spend.",
+    "unpriced_other": "{{count}} calls on models without a price aren't counted in spend.",
+    "started": "Recording began {{date}}; use before then isn't counted.",
+    "tables": {
+      "model": "By model",
+      "peko": "By peko",
+      "who": "Who it was for"
+    },
+    "whoNote": "Your own use includes upkeep your pekos do for themselves, like tidying their memory. A visitor's use includes the checks of what they asked for.",
+    "columns": {
+      "model": "Model",
+      "provider": "Provider",
+      "peko": "Peko",
+      "who": "Who",
+      "actor": "Who exactly"
+    },
+    "who": {
+      "owner": "You",
+      "person": "People",
+      "peko": "Other pekos",
+      "group": "Groups"
+    },
+    "upkeep": "Peko upkeep"
   }
 }
