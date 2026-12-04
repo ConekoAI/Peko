@@ -224,7 +224,8 @@ export default function UsageSection({ today = new Date() }: { today?: Date }) {
                     ) : (
                       <span className="flex flex-wrap items-center gap-x-2">
                         <Named row={row} grouping="actor" />
-                        {row.keys?.who !== "owner" && row.keys?.actor && (
+                        {/* People and pekos; a group's turns count against its members. */}
+                        {(row.keys?.who === "person" || row.keys?.who === "peko") && row.keys?.actor && (
                           <button
                             type="button"
                             className="link text-2xs"
