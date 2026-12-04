@@ -1621,6 +1621,57 @@
           "type": "object"
         },
         {
+          "description": "Sum this computer's usage record (ADR-141 D3): every model call\nits pekos made from `from` to `to` (days, `YYYY-MM-DD`, both\nincluded, cut in `tz`, an IANA name; UTC when absent), grouped by\nup to two of `day`, `model`, `provider`, `peko`, `who`, `actor`,\n`conversation`, `origin`. `peko` (a name or id) and `model` (a\nconfigured model id) narrow it. Local callers only.",
+          "properties": {
+            "by": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "from": {
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "peko": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "type": "string"
+            },
+            "type": {
+              "const": "usage_report",
+              "type": "string"
+            },
+            "tz": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "request_id": {
               "format": "uint64",
@@ -8777,6 +8828,58 @@
           "x-stability": "stable"
         },
         {
+          "description": "Sum this computer's usage record (ADR-141 D3): every model call\nits pekos made from `from` to `to` (days, `YYYY-MM-DD`, both\nincluded, cut in `tz`, an IANA name; UTC when absent), grouped by\nup to two of `day`, `model`, `provider`, `peko`, `who`, `actor`,\n`conversation`, `origin`. `peko` (a name or id) and `model` (a\nconfigured model id) narrow it. Local callers only.",
+          "properties": {
+            "by": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "from": {
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "peko": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "type": "string"
+            },
+            "type": {
+              "const": "usage_report",
+              "type": "string"
+            },
+            "tz": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "from",
+            "to"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
           "properties": {
             "request_id": {
               "format": "uint64",
@@ -13703,6 +13806,44 @@
           "x-stability": "stable"
         },
         {
+          "description": "The answer to `UsageReport` (ADR-141 D3): one row per group,\nsorted by estimated cost then tokens, and the range's total.\n`estimated_before` is set when the range starts before this\ncomputer began recording: earlier figures were read from\nconversation logs, or there are none.",
+          "properties": {
+            "estimated_before": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rows": {
+              "items": {
+                "$ref": "#/$defs/UsageRow"
+              },
+              "type": "array"
+            },
+            "total": {
+              "$ref": "#/$defs/UsageRow"
+            },
+            "type": {
+              "const": "usage_report_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "rows",
+            "total"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
           "description": "Cron job run started response\nAudit log query response (ADR-046). Returns up to `limit`\naudit events (newest first) that match the optional filters\npassed to the corresponding `AuditQuery` request. Events\ncome from the in-memory ring buffer; the CLI's `peko audit\ntail` reads the JSONL file directly for cross-session\nhistory.",
           "properties": {
             "entries": {
@@ -16802,6 +16943,67 @@
       "required": [
         "path",
         "why"
+      ],
+      "type": "object"
+    },
+    "UsageRow": {
+      "description": "One group's sums, or the total (no keys).",
+      "properties": {
+        "cached": {
+          "description": "The input tokens read from the provider's cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "calls": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cost_usd": {
+          "description": "Estimated US dollars, from the calls that had a price.",
+          "format": "double",
+          "type": "number"
+        },
+        "input": {
+          "description": "Every input token, cache reads included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "keys": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The group's key for each grouping asked for, by grouping name.",
+          "type": "object"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "A name to show for a key, where there is one (a peko's or a\nmodel's name, a person's display name).",
+          "type": "object"
+        },
+        "output": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unpriced_calls": {
+          "description": "Calls on models without a price: their tokens count, their cost\ncan't.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "calls",
+        "input",
+        "cached",
+        "output",
+        "cost_usd",
+        "unpriced_calls"
       ],
       "type": "object"
     },

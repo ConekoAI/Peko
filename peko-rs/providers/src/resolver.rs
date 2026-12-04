@@ -318,6 +318,7 @@ impl LlmResolver {
 
         let options = ProviderRuntimeOptions {
             default_model_id: config.model_id.clone(),
+            catalog_id: Some(config.id.clone()),
             context_window: config.context_window,
             timeout_seconds: 300,
             max_retries: 3,

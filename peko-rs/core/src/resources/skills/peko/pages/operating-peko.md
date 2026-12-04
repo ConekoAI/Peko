@@ -41,7 +41,7 @@ Reading commands (`list`, `show`, `status`, `log`, `audit`) need no question. As
 
 **Models and keys.** `peko model list`, `peko model show <id>`, `peko model test <id>`, `peko model providers` (the providers Peko knows the address of), `peko model add` (ask first: it stores a key), `peko credential list` (names only). Never print a key, and never read the vault or the keychain. A key your owner should give you: `Secret`.
 
-**Quota and spending.** `peko quota status <name>`; `peko quota set <name>` with `--budget`, `--cycle` and token limits.
+**Quota and spending.** `peko quota status <name>`; `peko quota set <name>` with `--budget`, `--cycle` and token limits. What every peko on this computer spent on models, by day, model, peko or whom for: `peko usage` (`--by day --by model`, `--since 7d`, `--month 2026-11`); spend is an estimate from each model's price.
 
 **Phones and computers.** `peko device list`. A phone or another computer joins with `peko device add` here and the code on the other device.
 

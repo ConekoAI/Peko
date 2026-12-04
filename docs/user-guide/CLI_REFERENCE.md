@@ -52,6 +52,7 @@ Commands:
   undo           Undo what a peko's turn changed in your files
   code           An identity's code, to read to its owner
   quota          How many tokens and requests a peko may use
+  usage          What your pekos spent on models, by day, model, peko or whom for
   update         Update Peko to the latest version
   completions    Generate shell completions
   audit          What your pekos did: the audit log and each peko's tool ledger
@@ -1983,6 +1984,43 @@ Arguments:
 Options:
       --peer
           Reset a peer's usage (a person or peko that talks to your pekos) instead of a peko's
+```
+
+## `peko usage`
+
+```text
+What your pekos spent on models, by day, model, peko or whom for
+
+Reads this computer's record of every model call. Spend is an estimate from each model's price.
+
+Examples: peko usage peko usage --by day --by model --since 7d peko usage --by who --month 2026-11
+
+Usage: peko usage [OPTIONS]
+
+Options:
+      --by <GROUPING>
+          Group by: day, model, provider, peko, who, actor, conversation or origin (up to two, e.g. `--by day --by model`)
+
+      --since <SINCE>
+          The last N days, today included (e.g. 7d, 30d)
+
+      --month <MONTH>
+          One calendar month (YYYY-MM)
+
+      --from <FROM>
+          First day (YYYY-MM-DD)
+
+      --to <TO>
+          Last day (YYYY-MM-DD)
+
+      --peko <PEKO>
+          Only this peko (name or id)
+
+      --model <MODEL>
+          Only this model (its id in Settings → Models)
+
+      --tz <TZ>
+          Cut days in this timezone (IANA name; default: this machine's)
 ```
 
 ## `peko update`

@@ -213,11 +213,14 @@ impl PrincipalPolicyGate {
     /// Models may think before answering even when not asked to, and
     /// thinking counts against the cap: an answer cut off at the cap
     /// is asked once more with more room.
+    /// `acting_for` is the record of the run whose call or reply is
+    /// reviewed: the review is work done for it (ADR-141 D1).
     async fn ask_reviewer(
         manager: &PrincipalManager,
         principal: &Principal,
         policy: &policy::Policy,
         prompt: &str,
+        acting_for: Option<&ActingFor>,
     ) -> Result<String> {
         let mut max_tokens = judge::REVIEWER_MAX_TOKENS;
         let mut retried = false;
@@ -229,6 +232,7 @@ impl PrincipalPolicyGate {
                 judge::REVIEWER_SYSTEM,
                 prompt,
                 max_tokens,
+                acting_for,
             )
             .await?;
             if !truncated || retried {
@@ -249,6 +253,7 @@ impl PrincipalPolicyGate {
         system: &str,
         prompt: &str,
         max_tokens: u32,
+        acting_for: Option<&ActingFor>,
     ) -> Result<(String, bool)> {
         complete_once(
             manager,
@@ -257,6 +262,7 @@ impl PrincipalPolicyGate {
             system,
             prompt,
             max_tokens,
+            acting_for,
         )
         .await
     }
@@ -458,10 +464,13 @@ impl PolicyGate for PrincipalPolicyGate {
         let keys = crate::security::shared_actor_keys(manager.channel_port());
         let rules = policy.for_actor(&call.stamp.actor, &*keys);
         let prompt = judge::reviewer_prompt(call, &rules);
-        let verdict = match Self::ask_reviewer(&manager, &principal, &policy, &prompt).await {
-            Ok(text) => judge::parse_verdict(&text),
-            Err(e) => Verdict::AskOwner(format!("the reviewer could not run: {e:#}")),
-        };
+        let verdict =
+            match Self::ask_reviewer(&manager, &principal, &policy, &prompt, Some(&call.stamp))
+                .await
+            {
+                Ok(text) => judge::parse_verdict(&text),
+                Err(e) => Verdict::AskOwner(format!("the reviewer could not run: {e:#}")),
+            };
         if let Some(obs) = manager.observability() {
             let decision = match &verdict {
                 Verdict::Allow => "allow".to_string(),
@@ -523,7 +532,7 @@ impl PolicyGate for PrincipalPolicyGate {
         let keys = crate::security::shared_actor_keys(manager.channel_port());
         let rules = policy.for_actor(&stamp.actor, &*keys);
         let prompt = judge::reply_prompt(stamp, &rules, reply);
-        match Self::ask_reviewer(&manager, &principal, &policy, &prompt).await {
+        match Self::ask_reviewer(&manager, &principal, &policy, &prompt, Some(stamp)).await {
             Ok(text) => match judge::parse_verdict(&text) {
                 // A reply cannot wait for the owner; unclear is withheld.
                 Verdict::AskOwner(reason) => Verdict::Deny(reason),
@@ -617,6 +626,7 @@ impl PolicyGate for PrincipalPolicyGate {
             let mut asked = prompt.clone();
             let mut earlier: Option<Vec<ClaimCheck>> = None;
             let found = loop {
+                // The memory pass's own upkeep: no run's record.
                 let answer = Self::complete(
                     &manager,
                     &principal,
@@ -624,6 +634,7 @@ impl PolicyGate for PrincipalPolicyGate {
                     memory_gate::REVIEW_SYSTEM,
                     &asked,
                     max_tokens,
+                    None,
                 )
                 .await;
                 match answer {
@@ -724,6 +735,8 @@ async fn resolve_session(
 /// principal's own model), charged to the principal's quota, and whether
 /// the answer stopped at `max_tokens`. The policy reviewer (ADR-078 D7)
 /// and the memory tidy-up (ADR-136 D2) both ask this way.
+/// `acting_for` is the record of the run the call is work for, written
+/// in the usage record (ADR-141 D1); `None` for the peko's own upkeep.
 pub(crate) async fn complete_once(
     manager: &PrincipalManager,
     principal: &Principal,
@@ -731,6 +744,7 @@ pub(crate) async fn complete_once(
     system: &str,
     prompt: &str,
     max_tokens: u32,
+    acting_for: Option<&ActingFor>,
 ) -> Result<(String, bool)> {
     let resolver = manager
         .llm_resolver()
@@ -753,11 +767,8 @@ pub(crate) async fn complete_once(
     let response = provider
         .chat_response_with_options(Some(system), prompt, &choice.model_id, &options)
         .await?;
-    let cost = peko_engine::compute_cost_usd(
-        choice.config.spec.and_then(|s| s.pricing),
-        response.usage.input,
-        response.usage.output,
-    );
+    let pricing = choice.config.spec.and_then(|s| s.pricing);
+    let cost = peko_engine::compute_cost_usd(pricing, response.usage.input, response.usage.output);
     // The review is made and paid for: recorded, and its verdict kept.
     if let Err(e) = principal
         .quota_meter
@@ -766,6 +777,13 @@ pub(crate) async fn complete_once(
     {
         tracing::info!("policy review crossed a limit ({e}); the next call is refused");
     }
+    let acting_for = acting_for.and_then(|stamp| serde_json::to_value(stamp).ok());
+    principal.quota_meter.record_call(peko_quota::UsageCall {
+        model: &choice.config.id,
+        usage: &response.usage,
+        cost_usd: pricing.map(|_| cost),
+        acting_for: acting_for.as_ref(),
+    });
     let text = response
         .content
         .iter()

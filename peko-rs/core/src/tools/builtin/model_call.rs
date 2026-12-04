@@ -59,7 +59,7 @@ use peko_message::{ContentBlock, TokenUsage};
 use peko_provider_api::ChatOptions;
 use peko_providers::catalog::ModelConfig;
 use peko_providers::resolver::{LlmResolver, ResolveRequest, ResolvedChoice};
-use peko_quota::QuotaMeter;
+use peko_quota::{QuotaMeter, UsageAttribution};
 use peko_tools_core::{Tool, ToolContext, ToolError};
 
 use crate::agents::subagent_executor::estimate_spawn_cost_usd;
@@ -458,31 +458,40 @@ impl Tool for ModelCallTool {
         refuse_if_exhausted(&meter)?;
 
         // ── 3. Dispatch ──────────────────────────────────────────────
-        let result = if completion_mode {
-            let max_tokens = max_tokens
-                .map(u32::try_from)
-                .transpose()
-                .map_err(|_| anyhow!("ModelCall: `max_tokens` exceeds u32 range"))?;
-            self.run_completion(
-                &resolver,
-                &meter,
-                &choice,
-                prompt.unwrap_or_default(),
-                system,
-                max_tokens,
-            )
-            .await?
-        } else {
-            self.run_judgment(
-                &resolver,
-                &meter,
-                &choice,
-                state.unwrap_or(Value::Null),
-                questions.unwrap_or(Value::Null),
-            )
-            .await?
+        // ADR-141 D1: the call is work for the calling run; the usage
+        // record writes its acting-for record.
+        let acting_for = ctx
+            .acting_for
+            .as_ref()
+            .and_then(|stamp| serde_json::to_value(stamp).ok())
+            .map(Arc::new);
+        let dispatch = async {
+            if completion_mode {
+                let max_tokens = max_tokens
+                    .map(u32::try_from)
+                    .transpose()
+                    .map_err(|_| anyhow!("ModelCall: `max_tokens` exceeds u32 range"))?;
+                self.run_completion(
+                    &resolver,
+                    &meter,
+                    &choice,
+                    prompt.unwrap_or_default(),
+                    system,
+                    max_tokens,
+                )
+                .await
+            } else {
+                self.run_judgment(
+                    &resolver,
+                    &meter,
+                    &choice,
+                    state.unwrap_or(Value::Null),
+                    questions.unwrap_or(Value::Null),
+                )
+                .await
+            }
         };
-        Ok(result)
+        UsageAttribution::with(acting_for, dispatch).await
     }
 }
 
@@ -527,10 +536,18 @@ pub(crate) fn refuse_if_exhausted(meter: &QuotaMeter) -> anyhow::Result<()> {
 /// limit is made and paid for, so it is recorded and its result kept;
 /// the next call is refused before it is made ([`refuse_if_exhausted`]).
 async fn charge_meter(meter: &QuotaMeter, config: &ModelConfig, usage: &TokenUsage) {
-    let cost = compute_usage_cost_usd(config.spec.and_then(|s| s.pricing), usage);
+    let pricing = config.spec.and_then(|s| s.pricing);
+    let cost = compute_usage_cost_usd(pricing, usage);
     if let Err(e) = meter.charge_with_cost(usage, cost).await {
         tracing::info!("ModelCall crossed a limit ({e}); the next call is refused until it resets");
     }
+    let acting_for = UsageAttribution::current();
+    meter.record_call(peko_quota::UsageCall {
+        model: &config.id,
+        usage,
+        cost_usd: pricing.map(|_| cost),
+        acting_for: acting_for.as_deref(),
+    });
 }
 
 /// Project a `TokenUsage` into the tool-result wire shape.

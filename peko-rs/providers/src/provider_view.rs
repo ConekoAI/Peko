@@ -51,6 +51,13 @@ pub trait ProviderView: Send + Sync + 'static {
     /// `provider.model_id()`.
     fn model_id(&self) -> String;
 
+    /// The catalog entry the provider was built from (`ModelConfig::id`),
+    /// if it came from the catalog. The usage record names calls by it
+    /// (ADR-141 D1).
+    fn catalog_id(&self) -> Option<String> {
+        None
+    }
+
     /// Maximum context window in tokens (None ⇒ caller uses a fallback).
     /// Field access at `agentic_loop.rs:884` —
     /// `provider.context_window().map(|n| n as usize)`.
@@ -115,6 +122,10 @@ impl ProviderView for Provider {
 
     fn model_id(&self) -> String {
         Provider::model_id(self)
+    }
+
+    fn catalog_id(&self) -> Option<String> {
+        Provider::catalog_id(self).map(str::to_string)
     }
 
     fn context_window(&self) -> Option<u32> {

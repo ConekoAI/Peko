@@ -105,6 +105,7 @@ fn build_provider(
 
     let options = ProviderRuntimeOptions {
         default_model_id: config.model_id.clone(),
+        catalog_id: Some(config.id.clone()),
         context_window: config.context_window,
         timeout_seconds: PROVIDER_TIMEOUT_SECS,
         max_retries: retry.max_retries,

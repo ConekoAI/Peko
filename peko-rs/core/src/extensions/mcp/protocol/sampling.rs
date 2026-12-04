@@ -26,7 +26,7 @@ use peko_engine::StackedMeteredProvider;
 use peko_message::{extract_dimensions_from_base64, ContentBlock, ImageSource, MessageRole};
 use peko_provider_api::{ChatOptions, StopReason, ToolDefinition};
 use peko_providers::resolver::{LlmResolver, ResolveRequest};
-use peko_quota::{QuotaMeter, QuotaScope};
+use peko_quota::{QuotaMeter, QuotaScope, UsageAttribution};
 use std::sync::Arc;
 use tracing::debug;
 
@@ -203,17 +203,23 @@ impl ServerRequestHandler for SamplingRequestHandler {
             ..Default::default()
         };
 
-        let response_result = QuotaScope::with(meter, async move {
-            let metered = StackedMeteredProvider::from_current_scope(provider);
-            metered
-                .chat_with_tools(&model_id, &messages, &tools, &options)
-                .await
-                .map_err(|e| JsonRpcError {
-                    code: JsonRpcError::INTERNAL_ERROR,
-                    message: format!("Host model completion failed: {}", e),
-                    data: None,
-                })
-        })
+        // ADR-141 D1: a sampling request doesn't say which run it serves,
+        // so its line carries no acting-for record, whatever scope this
+        // task happens to be in.
+        let response_result = UsageAttribution::with(
+            None,
+            QuotaScope::with(meter, async move {
+                let metered = StackedMeteredProvider::from_current_scope(provider);
+                metered
+                    .chat_with_tools(&model_id, &messages, &tools, &options)
+                    .await
+                    .map_err(|e| JsonRpcError {
+                        code: JsonRpcError::INTERNAL_ERROR,
+                        message: format!("Host model completion failed: {}", e),
+                        data: None,
+                    })
+            }),
+        )
         .await;
 
         let response = response_result?;

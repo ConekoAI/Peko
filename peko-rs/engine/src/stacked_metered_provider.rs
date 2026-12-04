@@ -62,7 +62,7 @@ use futures::StreamExt;
 
 use peko_message::{LlmMessage, TokenUsage};
 use peko_provider_api::{ChatOptions, ChatResponse, StreamEvent, ToolDefinition};
-use peko_quota::{QuotaMeter, QuotaScope};
+use peko_quota::{QuotaMeter, QuotaScope, UsageAttribution, UsageCall};
 
 use crate::ProviderView;
 
@@ -88,6 +88,10 @@ pub struct StackedMeteredProvider {
     /// charging walks innermost-first (the last entry is the most
     /// specific one and trips first).
     meters: Vec<Arc<QuotaMeter>>,
+    /// The acting-for record (JSON) of the run this provider was built
+    /// in, captured from [`UsageAttribution`] with the meter stack; the
+    /// usage record writes it with every call (ADR-141 D1).
+    acting_for: Option<Arc<serde_json::Value>>,
 }
 
 impl StackedMeteredProvider {
@@ -100,6 +104,17 @@ impl StackedMeteredProvider {
         Self {
             inner,
             meters: QuotaScope::collect_stack(),
+            acting_for: UsageAttribution::current(),
+        }
+    }
+
+    /// The name the usage record gives a call to `model_id`: the catalog
+    /// entry the provider was built from when the call goes to its own
+    /// model, else the wire model id the call named.
+    fn record_model(&self, model_id: &str) -> String {
+        match self.inner.catalog_id() {
+            Some(entry) if model_id == self.inner.model_id() => entry,
+            _ => model_id.to_string(),
         }
     }
 
@@ -182,6 +197,15 @@ impl StackedMeteredProvider {
         let pricing = self.inner.spec().and_then(|s| s.pricing);
         let cost_usd = compute_usage_cost_usd(pricing, &response.usage);
         self.charge_stack(&response.usage, cost_usd).await;
+        peko_quota::usage::record_once(
+            &self.meters,
+            UsageCall {
+                model: &self.record_model(model_id),
+                usage: &response.usage,
+                cost_usd: pricing.map(|_| cost_usd),
+                acting_for: self.acting_for.as_deref(),
+            },
+        );
         Ok(response)
     }
 
@@ -216,8 +240,12 @@ impl StackedMeteredProvider {
         // applies to every Usage event in this stream (we
         // delegate to one provider for the lifetime of the call).
         let pricing = self.inner.spec().and_then(|s| s.pricing);
+        let record_model = Arc::new(self.record_model(model_id));
+        let acting_for = self.acting_for.clone();
         let metered_stream = Box::pin(inner_stream.then(move |event_result| {
             let meters = meters.clone();
+            let record_model = Arc::clone(&record_model);
+            let acting_for = acting_for.clone();
             async move {
                 match event_result {
                     Ok(StreamEvent::Usage {
@@ -250,6 +278,15 @@ impl StackedMeteredProvider {
                                 note_crossed(&e);
                             }
                         }
+                        peko_quota::usage::record_once(
+                            &meters,
+                            UsageCall {
+                                model: &record_model,
+                                usage: &usage,
+                                cost_usd: pricing.map(|_| cost_usd),
+                                acting_for: acting_for.as_deref(),
+                            },
+                        );
                         Ok(StreamEvent::Usage {
                             input,
                             output,
@@ -432,6 +469,56 @@ mod tests {
         }
     }
 
+    /// ADR-141 D1: a streamed call writes one line per meter with a
+    /// sink, however often that meter sits in the stack, carrying the
+    /// run's acting-for record from the scope the provider was built in.
+    #[tokio::test]
+    async fn a_streamed_call_is_recorded_once_with_the_runs_record() {
+        type Line = (String, Option<f64>, Option<serde_json::Value>, u64);
+        #[derive(Default)]
+        struct Lines(std::sync::Mutex<Vec<Line>>);
+        impl peko_quota::UsageSink for Lines {
+            fn record(&self, call: UsageCall<'_>) {
+                self.0.lock().unwrap().push((
+                    call.model.to_string(),
+                    call.cost_usd,
+                    call.acting_for.cloned(),
+                    call.usage.input,
+                ));
+            }
+        }
+        let lines = Arc::new(Lines::default());
+        let meter = Arc::new(peko_quota::QuotaMeter::unlimited());
+        meter.set_usage_sink(Arc::clone(&lines) as Arc<dyn peko_quota::UsageSink>);
+        let record =
+            Arc::new(serde_json::json!({ "actor": "user:hub:maya", "trust": "untrusted" }));
+        let provider = UsageAttribution::with(
+            Some(Arc::clone(&record)),
+            QuotaScope::with(
+                Arc::clone(&meter),
+                QuotaScope::with(Arc::clone(&meter), async {
+                    StackedMeteredProvider::from_current_scope(Arc::new(UsageProvider))
+                }),
+            ),
+        )
+        .await;
+        let mut stream = provider
+            .stream_with_tools("usage-test", &[], &[], &ChatOptions::default())
+            .await
+            .unwrap();
+        assert!(stream.next().await.unwrap().is_ok());
+        let lines = lines.0.lock().unwrap();
+        assert_eq!(lines.len(), 1, "one line, not one per stack entry");
+        let (model, cost, acting_for, input) = &lines[0];
+        assert_eq!(model, "usage-test");
+        assert!(
+            cost.is_some_and(|c| c > 0.0),
+            "a priced model writes its cost"
+        );
+        assert_eq!(acting_for.as_ref(), Some(&*record));
+        assert_eq!(*input, 1000);
+    }
+
     #[tokio::test]
     async fn streamed_usage_survives_reload_before_stream_finishes() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -451,6 +538,7 @@ mod tests {
         let provider = StackedMeteredProvider {
             inner: Arc::new(UsageProvider),
             meters,
+            acting_for: None,
         };
         let mut stream = provider
             .stream_with_tools("usage-test", &[], &[], &ChatOptions::default())
@@ -499,6 +587,7 @@ mod tests {
         let provider = StackedMeteredProvider {
             inner: Arc::new(UsageProvider),
             meters: vec![Arc::clone(&meter)],
+            acting_for: None,
         };
         let mut stream = provider
             .stream_with_tools("usage-test", &[], &[], &ChatOptions::default())
@@ -536,6 +625,7 @@ mod tests {
         let provider = StackedMeteredProvider {
             inner: Arc::new(UsageProvider),
             meters: vec![meter],
+            acting_for: None,
         };
         let mut stream = provider
             .stream_with_tools("usage-test", &[], &[], &ChatOptions::default())

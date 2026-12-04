@@ -37,6 +37,7 @@ pub mod version;
 
 pub mod undo;
 pub mod update;
+pub mod usage;
 
 use clap::{Parser, Subcommand};
 use clap_complete::Shell;
@@ -272,6 +273,17 @@ pub enum Commands {
     ///   peko quota reset my-peko
     #[command(subcommand)]
     Quota(quota::QuotaCommands),
+
+    /// What your pekos spent on models, by day, model, peko or whom for
+    ///
+    /// Reads this computer's record of every model call. Spend is an
+    /// estimate from each model's price.
+    ///
+    /// Examples:
+    ///   peko usage
+    ///   peko usage --by day --by model --since 7d
+    ///   peko usage --by who --month 2026-11
+    Usage(usage::UsageArgs),
 
     /// Update Peko to the latest version
     Update {

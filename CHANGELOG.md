@@ -4,6 +4,20 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **A record of every model call, and `peko usage` to read it (ADR-141).**
+  The engine now writes one line per model call your pekos make to
+  `runtime/usage/<month>.jsonl`: when, which peko, which model, the tokens,
+  the estimated cost, and whom the peko was working for. Nothing of what was
+  said is kept. `peko usage` sums it for any range, by day, model, provider,
+  peko, or who it was for (you, people, other pekos, groups), with days in
+  your own timezone (`peko usage --by day --by model --since 7d`). The same
+  answer is the stable IPC request `usage_report`. Models without a price
+  are counted apart instead of as free. A policy check of a visitor's action
+  and a visitor's compaction count as that visitor's; the memory tidy-up and
+  MCP sampling count as yours.
+
 ### Fixed
 
 - **The title bar's update button shows a new version without a visit to

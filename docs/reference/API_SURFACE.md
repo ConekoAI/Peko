@@ -1081,6 +1081,18 @@ replies report (`read`, `note`, `last`, `key`; `HttpClient::with_limits_key`
 turns it on for a provider's client, `validator::limits_key(config)` names a
 configured model's key).
 
+`peko_quota::usage` (ADR-141) is the usage record's seam: a `QuotaMeter`
+given a `UsageSink` (`set_usage_sink`) hands it each charged call
+(`record_call(UsageCall { model, usage, cost_usd, acting_for })`;
+`usage::record_once` once per distinct meter of a stack), and
+`UsageAttribution::with(record, fut)` / `current()` carry the run's
+acting-for record (opaque JSON) to the charge point, like `QuotaScope`
+(not across `tokio::spawn`). `ProviderView::catalog_id()` names the catalog
+entry a provider was built from (`None` after `Provider::with_model_id`).
+`peko_core::usage` writes the record (`UsageLog`, one per runtime, reached
+through `PrincipalManager::usage_log`) and `usage::report` sums it
+(`Query::parse`, `report`, `UsageRow`).
+
 `peko_provider_api::ThinkingEffort` serializes as its lowercase wire name
 (`none`, `low`, `medium`, `high`, `xhigh`, `max`, `adaptive`;
 `as_wire` / `from_wire`, `LEVELS` the five a model can be set to).

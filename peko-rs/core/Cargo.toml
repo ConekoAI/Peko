@@ -244,6 +244,8 @@ ignore = "0.4"
 regex = "1.10"
 # Timezone resolution in `session/tool.rs` (cron DTOs use it via the sat).
 chrono-tz = "0.10"
+# ADR-141: `peko usage` cuts days in this machine's timezone.
+iana-time-zone = "0.1"
 
 # Binary discovery
 which = "6.0"

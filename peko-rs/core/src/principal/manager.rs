@@ -130,6 +130,9 @@ pub struct PrincipalManager {
     principals: RwLock<HashMap<PrincipalId, Arc<Principal>>>,
     principals_by_name: RwLock<HashMap<String, PrincipalId>>,
     path_resolver: PathResolver,
+    /// ADR-141: this runtime's usage record; every peko's meter hands
+    /// its charged calls to it.
+    usage_log: Arc<crate::usage::UsageLog>,
     memory_factory: Arc<dyn PrincipalMemoryFactory>,
     router_factory: Arc<dyn PrincipalRouterFactory>,
     resolver: Option<Arc<LlmResolver>>,
@@ -231,6 +234,9 @@ impl PrincipalManager {
             tooling: crate::tools::runtime::ToolingRuntime::standalone(),
             principals: RwLock::new(HashMap::new()),
             principals_by_name: RwLock::new(HashMap::new()),
+            usage_log: Arc::new(crate::usage::UsageLog::new(
+                path_resolver.runtime_dir().join("usage"),
+            )),
             path_resolver,
             memory_factory,
             router_factory,
@@ -396,6 +402,12 @@ impl PrincipalManager {
                 None
             }
         }
+    }
+
+    /// ADR-141: this runtime's usage record.
+    #[must_use]
+    pub fn usage_log(&self) -> &Arc<crate::usage::UsageLog> {
+        &self.usage_log
     }
 
     /// F20: optional reference to the attached peer registry. `None`
@@ -634,6 +646,7 @@ impl PrincipalManager {
         .await
         .map_err(|e| PrincipalManagerError::Config(format!("quota meter init: {e}")))?;
         let quota_meter = Arc::new(quota_meter);
+        quota_meter.set_usage_sink(self.usage_log.sink_for(&id.0));
 
         // Phase 12+ PR #1: per-principal plan DAG storage. The
         // concrete `PlanStorage` is wrapped in `Arc<dyn PlanPort>` —
@@ -796,6 +809,7 @@ impl PrincipalManager {
         .await
         .map_err(|e| PrincipalManagerError::Config(format!("quota meter init: {e}")))?;
         let quota_meter = Arc::new(quota_meter);
+        quota_meter.set_usage_sink(self.usage_log.sink_for(&id.0));
 
         // Phase 12+ PR #1: per-principal plan DAG storage. Same shape
         // as the `create` site above.

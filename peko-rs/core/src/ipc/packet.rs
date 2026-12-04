@@ -571,6 +571,28 @@ pub enum RequestPacket {
         is_peer: bool,
     },
 
+    // ─── Usage record (ADR-141) ─────────────────────────────────────
+    /// Sum this computer's usage record (ADR-141 D3): every model call
+    /// its pekos made from `from` to `to` (days, `YYYY-MM-DD`, both
+    /// included, cut in `tz`, an IANA name; UTC when absent), grouped by
+    /// up to two of `day`, `model`, `provider`, `peko`, `who`, `actor`,
+    /// `conversation`, `origin`. `peko` (a name or id) and `model` (a
+    /// configured model id) narrow it. Local callers only.
+    #[serde(rename = "usage_report")]
+    UsageReport {
+        request_id: u64,
+        from: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tz: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        by: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peko: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+
     // ─── Extension CRUD (ADR-030 Tier 1) ────────────────────────────
     // Removed in Phase 5 (ADR-047 §2.1): the entire extension IPC
     // surface (`ExtensionList` / `ExtensionInstall` / `ExtensionUninstall`
@@ -1907,6 +1929,7 @@ impl RequestPacket {
             | Self::QuotaGet { request_id, .. }
             | Self::QuotaSet { request_id, .. }
             | Self::QuotaReset { request_id, .. }
+            | Self::UsageReport { request_id, .. }
             | Self::ChannelCreate { request_id, .. }
             | Self::ChannelInvite { request_id, .. }
             | Self::ChannelRemove { request_id, .. }
@@ -2967,6 +2990,20 @@ pub enum ResponsePacket {
         /// CLI can render "1000 / 5000 input tokens" without a
         /// second round-trip.
         config: peko_quota::QuotaConfig,
+    },
+
+    /// The answer to `UsageReport` (ADR-141 D3): one row per group,
+    /// sorted by estimated cost then tokens, and the range's total.
+    /// `estimated_before` is set when the range starts before this
+    /// computer began recording: earlier figures were read from
+    /// conversation logs, or there are none.
+    #[serde(rename = "usage_report_result")]
+    UsageReportResult {
+        request_id: u64,
+        rows: Vec<crate::usage::report::UsageRow>,
+        total: crate::usage::report::UsageRow,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        estimated_before: Option<chrono::DateTime<chrono::Utc>>,
     },
 
     /// Cron job run started response
@@ -4767,6 +4804,7 @@ impl ResponsePacket {
             | Self::SeedPublished { request_id, .. }
             | Self::Status { request_id, .. }
             | Self::QuotaStatus { request_id, .. }
+            | Self::UsageReportResult { request_id, .. }
             | Self::PrincipalInviteMinted { request_id, .. }
             | Self::PrincipalInviteRevoked { request_id, .. }
             | Self::ChannelCreated { request_id, .. }
@@ -4898,6 +4936,7 @@ impl ResponsePacket {
             Self::SeedPublished { .. } => "SeedPublished",
             Self::Status { .. } => "Status",
             Self::QuotaStatus { .. } => "QuotaStatus",
+            Self::UsageReportResult { .. } => "UsageReportResult",
             Self::PrincipalInviteMinted { .. } => "PrincipalInviteMinted",
             Self::PrincipalInviteRevoked { .. } => "PrincipalInviteRevoked",
             Self::ChannelCreated { .. } => "ChannelCreated",
