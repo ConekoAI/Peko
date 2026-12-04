@@ -74,6 +74,7 @@ vi.mock("../hooks/usePrincipals", () => ({
   usePrincipalLogWatch: () => logWatch,
   useCallerSubject: () => "user:local",
   useYourName: () => "maya",
+  useYou: () => ({ name: "maya", handle: "maya" }),
   newestLogCursor: () => null,
   fetchOlderPrincipalLog: (args: unknown) => fetchOlderMock(args),
 }));
@@ -148,6 +149,14 @@ vi.mock("../hooks/useModels", () => ({
     hostModelsState.asked.push([runtimeId, name, enabled]);
     return { data: enabled ? hostModelsState.data : undefined };
   },
+}));
+
+// Saving picked messages as a file: what it was given, and where the
+// save dialog put it (`null` when cancelled).
+const exportMock = vi.fn(async (_name: string, _content: unknown): Promise<string | null> => null);
+vi.mock("../lib/api", async (original) => ({
+  ...(await original<typeof import("../lib/api")>()),
+  messagesExport: (name: string, content: unknown) => exportMock(name, content),
 }));
 
 const copyMock = vi.fn(async (_text: string) => true);
@@ -1395,5 +1404,183 @@ describe("Chat file changes", () => {
     turnChangesState.data = [];
     render(<Chat />);
     expect(screen.queryByRole("button", { name: "Recent file changes" })).toBeNull();
+  });
+});
+
+describe("Picking messages to export or forward", () => {
+  const thread = [
+    { id: "chat_1", sender: "user:local", text: "first question", timestamp: "2026-12-01T09:00:01Z", msgId: "m1" },
+    { id: "chat_2", sender: "principal:alice", text: "first answer", timestamp: "2026-12-01T09:00:02Z", msgId: "m2" },
+    {
+      id: "chat_3",
+      sender: "user:local",
+      text: "",
+      timestamp: "2026-12-01T09:00:03Z",
+      msgId: "m3",
+      attachments: [{ name: "report.pdf", path: "C:\\peko\\attachments\\report.pdf", mime: "application/pdf", size: 4 }],
+    },
+    { id: "chat_4", sender: "principal:alice", text: "last answer", timestamp: "2026-12-01T09:00:04Z", msgId: "m4" },
+  ];
+
+  beforeEach(() => {
+    routeState.pekoName = "alice";
+    for (const k of Object.keys(searchState)) delete searchState[k];
+    remoteState.list = [];
+    remoteState.record = undefined;
+    principalsState.data = [
+      { name: "alice", owner: "user:local", runtimeId: "local" },
+      { name: "bob", owner: "user:local", runtimeId: "local" },
+    ];
+    principalsState.isLoading = false;
+    turnChangesState.data = [];
+    logState.data = { messages: thread };
+    logState.failed = false;
+    logState.retrying = false;
+    navigateMock.mockReset();
+    sendMut.mutateAsync.mockReset();
+    exportMock.mockReset();
+    exportMock.mockResolvedValue(null);
+  });
+
+  const row = (msgId: string) => document.querySelector(`[data-msg-id="${msgId}"]`) as HTMLElement;
+  /** Start picking from `msgId`'s own actions. */
+  const startPicking = (msgId: string) =>
+    fireEvent.click(within(row(msgId)).getByRole("button", { name: "Select" }));
+  const checkbox = (msgId: string) => within(row(msgId)).getByRole("checkbox") as HTMLInputElement;
+
+  it("picks messages that are not next to each other, in place of the composer", () => {
+    render(<Chat />);
+    expect(screen.queryByTestId("selection-bar")).toBeNull();
+    startPicking("m4");
+
+    // The composer gives way to what can be done with the picked ones.
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.getByTestId("selection-bar")).toHaveTextContent("Selected: 1");
+    expect(checkbox("m4").checked).toBe(true);
+    expect(checkbox("m2").checked).toBe(false);
+
+    // The checkbox, or anywhere on the message.
+    fireEvent.click(checkbox("m1"));
+    fireEvent.click(within(row("m3")).getByText("maya"));
+    expect(screen.getByTestId("selection-bar")).toHaveTextContent("Selected: 3");
+    expect(checkbox("m2").checked).toBe(false);
+
+    fireEvent.click(checkbox("m1"));
+    expect(screen.getByTestId("selection-bar")).toHaveTextContent("Selected: 2");
+  });
+
+  it("offers Select on a message that is only files", () => {
+    render(<Chat />);
+    startPicking("m3");
+    expect(checkbox("m3").checked).toBe(true);
+  });
+
+  it("leaves picking with Cancel or Escape, and the composer comes back", () => {
+    render(<Chat />);
+    startPicking("m1");
+    fireEvent.click(within(screen.getByTestId("selection-bar")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("selection-bar")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
+
+    startPicking("m1");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("selection-bar")).toBeNull();
+  });
+
+  it("exports only the picked messages, in the chat's order, with their sender, time and files", async () => {
+    exportMock.mockResolvedValue("C:\\Users\\maya\\Downloads\\alice.zip");
+    render(<Chat />);
+    // Picked bottom-up; the one between them is left out.
+    startPicking("m4");
+    fireEvent.click(checkbox("m3"));
+    fireEvent.click(checkbox("m1"));
+    fireEvent.click(screen.getByTestId("selection-export"));
+
+    await waitFor(() => expect(exportMock).toHaveBeenCalledTimes(1));
+    const [name, content] = exportMock.mock.calls[0] as [
+      string,
+      { transcript: string; data: string; files: { name: string; path: string }[] },
+    ];
+    expect(name).toMatch(/^alice-\d{4}-\d{2}-\d{2}\.zip$/);
+    const data = JSON.parse(content.data);
+    expect(data.messages.map((m: { id: string }) => m.id)).toEqual(["chat_1", "chat_3", "chat_4"]);
+    expect(data.messages[0]).toMatchObject({
+      sender: "user:local",
+      name: "maya",
+      handle: "maya",
+      timestamp: "2026-12-01T09:00:01Z",
+      text: "first question",
+    });
+    expect(data.messages[2]).toMatchObject({ sender: "principal:alice", name: "alice", text: "last answer" });
+    expect(content.files).toEqual([{ name: "report.pdf", path: "C:\\peko\\attachments\\report.pdf" }]);
+    expect(content.transcript).not.toContain("first answer");
+
+    // Saved: it says where, and picking is over.
+    expect(await screen.findByTestId("export-note")).toHaveTextContent("alice.zip");
+    expect(screen.queryByTestId("selection-bar")).toBeNull();
+  });
+
+  it("keeps the messages picked when the save dialog is cancelled, and says why a save failed", async () => {
+    render(<Chat />);
+    startPicking("m1");
+    fireEvent.click(screen.getByTestId("selection-export"));
+    await waitFor(() => expect(exportMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("selection-bar")).toHaveTextContent("Selected: 1");
+    expect(screen.queryByTestId("export-note")).toBeNull();
+
+    exportMock.mockRejectedValue(new Error("disk full"));
+    fireEvent.click(screen.getByTestId("selection-export"));
+    expect(await screen.findByTestId("export-note")).toHaveTextContent("Couldn't export the messages: disk full");
+    expect(screen.getByTestId("selection-bar")).toBeInTheDocument();
+  });
+
+  it("forwards the picked messages to the chat you confirm, where they are sent with their files", async () => {
+    sendMut.mutateAsync.mockResolvedValue("ok");
+    const { rerender } = render(<Chat />);
+    startPicking("m1");
+    fireEvent.click(checkbox("m3"));
+    fireEvent.click(screen.getByTestId("selection-forward"));
+
+    // The dialog shows what goes; nothing is sent by opening it.
+    expect(within(screen.getByTestId("forward-review")).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByTestId("forward-confirm")).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: /bob/ }));
+    expect(sendMut.mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("forward-confirm"));
+
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/chat/$pekoName",
+      params: { pekoName: "bob" },
+      search: { runtimeId: "local" },
+    });
+    expect(sendMut.mutateAsync).not.toHaveBeenCalled();
+
+    // The other chat opens and sends them.
+    routeState.pekoName = "bob";
+    logState.data = { messages: [] };
+    rerender(<Chat />);
+    await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
+    const sent = sendMut.mutateAsync.mock.calls[0][0] as { name: string; message: string; attachments: string[] };
+    expect(sent.name).toBe("bob");
+    expect(sent.attachments).toEqual(["C:\\peko\\attachments\\report.pdf"]);
+    expect(sent.message).toContain("Forwarded from the chat with alice");
+    expect(sent.message).toContain("[maya (@maya) · ");
+    expect(sent.message).toContain("first question");
+    expect(sent.message).toContain("Files: report.pdf");
+    expect(sent.message).not.toContain("first answer");
+
+    // Once: coming back to that chat sends nothing more.
+    rerender(<Chat />);
+    expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing when the forward dialog is cancelled, and keeps what was picked", () => {
+    render(<Chat />);
+    startPicking("m2");
+    fireEvent.click(screen.getByTestId("selection-forward"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(navigateMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId("selection-bar")).toHaveTextContent("Selected: 1");
   });
 });

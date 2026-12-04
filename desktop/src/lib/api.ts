@@ -898,6 +898,24 @@ export async function attachmentPendingPreview(path: string): Promise<string> {
   return invoke<string>("attachment_pending_preview", { path });
 }
 
+/**
+ * Save messages picked in a chat as one file (issue #817): the system's
+ * save dialog asks where, and a zip is written there with the
+ * transcript, the same messages as JSON, and their files. Resolves to
+ * the path written, or `null` when the dialog was cancelled.
+ */
+export async function messagesExport(
+  suggestedName: string,
+  content: {
+    transcript: string;
+    data: string;
+    /** Each file's name in the export and the engine's copy of it. */
+    files: { name: string; path: string }[];
+  },
+): Promise<string | null> {
+  return invoke<string | null>("messages_export", { suggestedName, ...content });
+}
+
 /** Open an attached file with the system's default app. */
 export async function attachmentOpen(path: string): Promise<void> {
   await invoke("attachment_open", { path });

@@ -4,6 +4,7 @@ pub mod channel;
 pub mod daemon;
 pub mod device;
 pub mod engine;
+pub mod export;
 pub mod hub_http;
 pub mod model_admin;
 pub mod network;
@@ -153,6 +154,7 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         attachments::attachment_pending_preview,
         attachments::attachment_open,
         attachments::attachment_stage,
+        export::messages_export,
         scheduled::scheduled_add,
         scheduled::scheduled_list,
         scheduled::scheduled_update,

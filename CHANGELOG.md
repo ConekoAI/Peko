@@ -34,6 +34,19 @@ All notable changes to Peko.
   answering cannot.
 - **An emoji picker in the composer.** The smiley beside Send opens a
   sheet of emoji; the one you pick goes in where the caret is.
+- **Export or forward the messages you pick.** "Select" on a message in a
+  peko's chat starts picking: tick any messages, next to each other or
+  not, and the composer gives way to Export and Forward. Both take only
+  what you picked, in the chat's order, each message with who sent it
+  (and their handle), when, its whole text and its files; a message that
+  is only files counts too. Export asks where to save and writes one zip:
+  the transcript (`messages.md`), the same messages as `messages.json`,
+  and the files under `files/`. Forward shows what you picked and asks
+  which peko's chat it goes to; nothing is sent until you confirm, and
+  the files arrive there with the messages. A message carries up to 8
+  files, so a larger selection is forwarded as several. A file that never
+  reached this computer is named but cannot be copied or sent on, and the
+  dialog says so. Peko chats only for now: not groups or DMs with people.
 
 ### Changed
 

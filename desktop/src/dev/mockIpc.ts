@@ -848,6 +848,9 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     case "scheduled_send_now":
       mockScheduled = mockScheduled.filter((m) => m.id !== args.id);
       return null;
+    // The mock has no disk: it says where the export would have gone.
+    case "messages_export":
+      return `C:\\Users\\you\\Downloads\\${String(args.suggestedName)}`;
     default:
       return null;
   }
