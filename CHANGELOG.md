@@ -37,6 +37,16 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A peko's message to a person is a plain message.** `ChannelSend` to a
+  person's address (`user:…`, `visitor:…`) now posts in the peko's DM
+  with them exactly as a post to that DM's id does: the text as written,
+  from the peko. It used to arrive as a note with a `📨 [label]` in front,
+  and was also written into the peko's session with that person and its
+  main session. The `label` input is retired and ignored; suggested
+  replies (`options`) now work on these messages too. A turn acting for a
+  visitor that writes to the owner still has the runtime's
+  `📨 [via <who> (<standing>)]` in front, so the owner knows on whose behalf
+  it came. Reminders and scheduled messages are unchanged.
 - **What a peko is doing shows beside its picture, wherever it runs
   (ADR-140).** While a peko answers, the line under its name at the top of
   the chat says Thinking, Working (a tool is running) or Writing, with the
