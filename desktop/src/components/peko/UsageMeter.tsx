@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { SlidersHorizontal, Wallet } from "lucide-react";
+import { ChartColumn, SlidersHorizontal, Wallet } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { currentLocale } from "../../i18n";
@@ -25,7 +25,16 @@ const LENGTH = 2 * Math.PI * R;
  * so only their owner sees it. Nothing shows until there is something
  * to show.
  */
-export default function UsageMeter({ name, onOpen }: { name: string; onOpen: () => void }) {
+export default function UsageMeter({
+  name,
+  onOpen,
+  onSeeAll,
+}: {
+  name: string;
+  onOpen: () => void;
+  /** Open Settings → Usage, every peko's use over time. */
+  onSeeAll?: () => void;
+}) {
   const { t } = useTranslation();
   const { data } = usePekoUsage(name);
   const [open, setOpen] = useState(false);
@@ -163,7 +172,21 @@ export default function UsageMeter({ name, onOpen }: { name: string; onOpen: () 
 
           {tone === "over" && <p className="note-danger px-2.5 py-2 text-xs">{t("peko.usage.over")}</p>}
 
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            {onSeeAll && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onSeeAll();
+                }}
+                data-testid="usage-see-all"
+                className="btn-ghost btn-sm"
+              >
+                <ChartColumn className="h-3.5 w-3.5" />
+                {t("peko.meter.seeAll")}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

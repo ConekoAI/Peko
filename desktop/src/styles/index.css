@@ -117,6 +117,18 @@
   --ok: #17845e;
   --ok-soft: #e7f6ef;
   --scrollbar: #d0d0d0;
+  /* Chart series, in slot order (Settings → Usage). A categorical set
+     checked for color-blind separation on the card surface in both
+     themes; slots 2–5 are under 3:1 on light, so charts always carry a
+     legend and a table. --series-other is the folded rest. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-other: #a3a3a3;
   color-scheme: light;
 }
 
@@ -153,6 +165,14 @@
   --ok: #34d399;
   --ok-soft: rgb(52 211 153 / 0.1);
   --scrollbar: #37383f;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-other: #6b6b6b;
   color-scheme: dark;
 }
 

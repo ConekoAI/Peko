@@ -4,6 +4,7 @@
   "sections": {
     "general": "通用",
     "models": "模型",
+    "usage": "用量",
     "advanced": "高级",
     "about": "关于"
   },
@@ -178,5 +179,63 @@
       "try": "尝试连接的地址",
       "tryHint": "每行一个，host:port：即使对方没有告知地址也要连接的电脑。"
     }
+  },
+  "usage": {
+    "intro": "这台电脑上的 Peko 在模型上的花费，来自它对每次模型调用的记录。不会保存任何对话内容。",
+    "rangeLabel": "时间范围",
+    "range": {
+      "7d": "7 天",
+      "30d": "30 天",
+      "month": "本月",
+      "lastMonth": "上月"
+    },
+    "dates": "{{from}} – {{to}}",
+    "loading": "正在加载用量…",
+    "error": "无法读取用量：{{message}}",
+    "empty": "此时间范围内没有模型调用。",
+    "chartTitle": "按天",
+    "breakdownLabel": "分类方式",
+    "by": {
+      "model": "模型",
+      "peko": "Peko",
+      "who": "为谁"
+    },
+    "metricLabel": "指标",
+    "metric": {
+      "spend": "花费",
+      "tokens": "Token"
+    },
+    "legend": "系列",
+    "other": "其他",
+    "barLabel": "{{day}}：{{value}}",
+    "noCalls": "没有调用",
+    "spend": "花费",
+    "calls": "调用",
+    "tokensIn": "输入 Token",
+    "tokensOut": "输出 Token",
+    "cached": "其中缓存 {{n}}",
+    "estimate": "花费是根据 设置 → 模型 中每个模型的价格估算的，可能与服务商的账单不同。",
+    "unpriced_other": "{{count}} 次对无价格模型的调用未计入花费。",
+    "started": "记录始于 {{date}}，之前的用量未计入。",
+    "tables": {
+      "model": "按模型",
+      "peko": "按 Peko",
+      "who": "为谁使用"
+    },
+    "whoNote": "你自己的用量包括 Peko 为自己做的维护，比如整理记忆。访客的用量包括对其请求内容的检查。",
+    "columns": {
+      "model": "模型",
+      "provider": "服务商",
+      "peko": "Peko",
+      "who": "谁",
+      "actor": "具体是谁"
+    },
+    "who": {
+      "owner": "你",
+      "person": "其他人",
+      "peko": "其他 Peko",
+      "group": "群组"
+    },
+    "upkeep": "Peko 维护"
   }
 }

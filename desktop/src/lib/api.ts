@@ -54,6 +54,8 @@ import type {
   Setting,
   SystemStatus,
   UsageLimits,
+  UsageQuery,
+  UsageReport,
 } from "../types";
 
 // ─── Runtimes ───────────────────────────────────────────────────
@@ -688,6 +690,18 @@ export async function channelReact(
 }
 
 /** A local peko's usage this cycle (tokens, requests, spend) and limits. */
+/** This computer's usage record summed for `query` (runtime ADR-141). */
+export async function usageReport(query: UsageQuery): Promise<UsageReport> {
+  return invoke<UsageReport>("usage_report", {
+    from: query.from,
+    to: query.to,
+    tz: query.tz ?? null,
+    by: query.by,
+    peko: query.peko ?? null,
+    model: query.model ?? null,
+  });
+}
+
 export async function principalUsage(name: string): Promise<PekoUsage> {
   return invoke<PekoUsage>("principal_usage", { name });
 }

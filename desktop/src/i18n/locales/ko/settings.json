@@ -4,6 +4,7 @@
   "sections": {
     "general": "일반",
     "models": "모델",
+    "usage": "사용량",
     "advanced": "고급",
     "about": "정보"
   },
@@ -178,5 +179,63 @@
       "try": "시도할 주소",
       "tryHint": "한 줄에 하나, host:port: 위치를 알려 주지 않아도 연결할 컴퓨터."
     }
+  },
+  "usage": {
+    "intro": "이 컴퓨터의 페코들이 모델에 쓴 금액이에요. 모든 모델 호출 기록에서 집계하며, 대화 내용은 저장하지 않아요.",
+    "rangeLabel": "기간",
+    "range": {
+      "7d": "7일",
+      "30d": "30일",
+      "month": "이번 달",
+      "lastMonth": "지난달"
+    },
+    "dates": "{{from}} – {{to}}",
+    "loading": "사용량을 불러오는 중…",
+    "error": "사용량을 읽지 못했어요: {{message}}",
+    "empty": "이 기간에는 모델 호출이 없어요.",
+    "chartTitle": "일별",
+    "breakdownLabel": "나눠 보기",
+    "by": {
+      "model": "모델",
+      "peko": "페코",
+      "who": "누구를 위해"
+    },
+    "metricLabel": "기준",
+    "metric": {
+      "spend": "비용",
+      "tokens": "토큰"
+    },
+    "legend": "계열",
+    "other": "기타",
+    "barLabel": "{{day}}: {{value}}",
+    "noCalls": "호출 없음",
+    "spend": "비용",
+    "calls": "호출",
+    "tokensIn": "입력 토큰",
+    "tokensOut": "출력 토큰",
+    "cached": "캐시 {{n}}",
+    "estimate": "비용은 설정 → 모델에 있는 각 모델의 가격으로 추정한 값이에요. 제공업체의 청구액과 다를 수 있어요.",
+    "unpriced_other": "가격이 없는 모델 호출 {{count}}건은 비용에 포함되지 않아요.",
+    "started": "기록은 {{date}}에 시작됐어요. 그 이전 사용량은 포함되지 않아요.",
+    "tables": {
+      "model": "모델별",
+      "peko": "페코별",
+      "who": "누구를 위한 사용인지"
+    },
+    "whoNote": "내 사용량에는 페코가 스스로를 위해 하는 관리(기억 정리 등)가 포함돼요. 방문자의 사용량에는 그가 요청한 일을 확인하는 검사가 포함돼요.",
+    "columns": {
+      "model": "모델",
+      "provider": "제공업체",
+      "peko": "페코",
+      "who": "누구",
+      "actor": "자세히"
+    },
+    "who": {
+      "owner": "나",
+      "person": "사람",
+      "peko": "다른 페코",
+      "group": "그룹"
+    },
+    "upkeep": "페코 관리"
   }
 }

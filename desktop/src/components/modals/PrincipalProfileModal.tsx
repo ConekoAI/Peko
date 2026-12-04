@@ -650,7 +650,17 @@ function LocalPekoProfile({
 
           {principal && !isEditing && showManage && (
             <>
-              {!isRemote && <UsagePanel name={principal.name} priced={modelIsPriced} focused={focus === "usage"} />}
+              {!isRemote && (
+                <UsagePanel
+                  name={principal.name}
+                  priced={modelIsPriced}
+                  focused={focus === "usage"}
+                  onSeeAll={() => {
+                    onClose();
+                    void navigate({ to: "/settings", hash: "usage" });
+                  }}
+                />
+              )}
               {!isRemote && <SharingPanel name={principal.name} />}
               {/* Public share link (PR-D). Only meaningful when exposure
                   is `public` — otherwise the link would 404 on the

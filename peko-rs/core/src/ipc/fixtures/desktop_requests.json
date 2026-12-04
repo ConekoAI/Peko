@@ -87,6 +87,7 @@
   {"type": "channel_board", "protocol_version": 1, "request_id": 1, "channel": "group:stats", "sender_name": null, "op": {"op": "claim", "item": "b3f9a1", "check_at": "2026-11-10T13:00:00Z"}},
   {"type": "channel_undelivered", "protocol_version": 1, "request_id": 1, "channel": "dm_5fee03c3f83c3aeacfccbf73c96d022f7969ce92132adde9a6f457a74d842a30"},
   {"type": "quota_get", "protocol_version": 1, "request_id": 48, "name": "alice"},
+  {"type": "usage_report", "protocol_version": 1, "request_id": 1, "from": "2026-11-05", "to": "2026-12-04", "tz": "Asia/Tokyo", "by": ["day", "model"], "peko": null, "model": null},
   {"type": "quota_set", "protocol_version": 1, "request_id": 49, "name": "alice", "config": {"cycle": "monthly", "budget_per_cycle": 5.0}},
   {"type": "approval_list", "protocol_version": 1, "request_id": 50, "name": "alice"},
   {"type": "approval_decide", "protocol_version": 1, "request_id": 51, "name": "alice", "id": "apr_0123456789ab", "approve": true, "always": false},

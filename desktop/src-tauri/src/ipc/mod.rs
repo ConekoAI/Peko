@@ -2366,6 +2366,33 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Mirror of `RequestPacket::UsageReport` (ADR-141): this computer's
+    /// usage record summed from `from` to `to` (days, in `tz`), grouped
+    /// by up to two of `by`.
+    pub async fn usage_report(
+        &self,
+        from: &str,
+        to: &str,
+        tz: Option<&str>,
+        by: &[String],
+        peko: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "usage_report",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "from": from,
+            "to": to,
+            "tz": tz,
+            "by": by,
+            "peko": peko,
+            "model": model,
+        });
+        self.request_response(req).await
+    }
+
     /// Mirror of `RequestPacket::QuotaGet`: a peko's usage this cycle
     /// (tokens, requests, spend) and its limits.
     pub async fn quota_get(&self, name: &str) -> Result<serde_json::Value> {
