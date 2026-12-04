@@ -24,7 +24,15 @@
     "setupWarning": "It will run commands and download code on this computer, as you. Read each step before you agree.",
     "setupAccept": "Let {{name}} do this",
     "filesTitle": "This seed writes these files into {{name}}'s folder",
-    "fileRuns": "This file names something your computer will run:"
+    "fileRuns": "This file names something your computer will run:",
+    "commandsTitle": "This seed runs these commands on this computer, as you, before {{name}} starts",
+    "commandsWarning": "They run exactly as written, before any model is involved. Read each one before you agree.",
+    "commandHere": "Runs on this computer ({{shell}}):",
+    "commandNotHere": "Nothing runs on this computer for this step",
+    "commandElsewhere": "On other systems ({{shell}}), not run here:",
+    "commandSecrets": "It is given these secrets: {{names}}",
+    "commandsFinish": "After them {{name}} is ready; no model is used.",
+    "commandsContinue": "After them {{name}} sets itself up on its model."
   },
   "status": {
     "online": "Online",
@@ -184,7 +192,14 @@
     "pickModel": "Model",
     "useModel": "Use this model",
     "stuckTitle": "{{name}} couldn't finish setting itself up",
-    "failed": "Its first turn failed: {{error}}"
+    "failed": "Its first turn failed: {{error}}",
+    "commandsTitle": "Commands from its seed",
+    "commandOk": "Done",
+    "commandSkipped": "Nothing to run on this computer",
+    "commandFailed": "Failed",
+    "commandPending": "Not run yet",
+    "commandsFailedTitle": "A command from {{name}}'s seed failed",
+    "commandsFailedHint": "Nothing after it ran, and no model was used. Fix what the command needs, then try again."
   },
   "code": {
     "label": "Code",

@@ -68,6 +68,20 @@ pub struct CronEngine {
     nudges: Arc<Mutex<nudge::NudgeBook>>,
 }
 
+/// What a seed's bootstrap commands (issue #818) leave for the first
+/// turn they run ahead of.
+enum BootstrapGate {
+    /// The job has none to run.
+    None,
+    /// They are done; the turn runs.
+    Continue,
+    /// They are done and end genesis: no turn, no model. The text is the
+    /// run's output.
+    Finished(String),
+    /// One failed: no turn. The text names the step and why.
+    Failed(String),
+}
+
 impl CronEngine {
     /// Create a new cron engine.
     ///
@@ -423,7 +437,10 @@ impl CronEngine {
         if self.defer_for_stop(&job).await? {
             return Ok(());
         }
-        if self.defer_for_disruption(&job).await? {
+        // Issue #818: a seed's bootstrap commands run before its model is
+        // looked at, so a model that is not there yet (the commands may
+        // be what sets it up) does not hold the first turn back.
+        if !self.bootstrap_waits(&job).await && self.defer_for_disruption(&job).await? {
             return Ok(());
         }
         if self.quiet_tick(&job).await? {
@@ -592,6 +609,137 @@ impl CronEngine {
         Ok(true)
     }
 
+    /// The peko whose first turn `job` is, with its definition's
+    /// bootstrap commands while some are still to run (issue #818).
+    async fn bootstrap_due(
+        &self,
+        job: &CronJob,
+    ) -> Option<(
+        Arc<crate::principal::Principal>,
+        crate::principal::bootstrap::BootstrapConfig,
+        std::path::PathBuf,
+    )> {
+        if job.id != crate::principal::genesis::GENESIS_JOB_ID
+            || job.origin_session.is_some()
+            || !matches!(job.action, CronJobAction::Send { .. })
+        {
+            return None;
+        }
+        let pm = self.principal_manager.as_ref()?;
+        let principal = resolve_principal(pm, &job.principal_id).await?;
+        principal.reload_config_if_changed().await;
+        let config = principal
+            .config
+            .read()
+            .await
+            .bootstrap
+            .clone()
+            .filter(|b| !b.is_empty())?;
+        let local = crate::principal::setup_status::local_root(&principal.memory.sessions_dir());
+        crate::principal::bootstrap::pending(Some(&config), &local)
+            .then_some((principal, config, local))
+    }
+
+    /// Whether `job` is a first turn with bootstrap commands still to run.
+    async fn bootstrap_waits(&self, job: &CronJob) -> bool {
+        self.bootstrap_due(job).await.is_some()
+    }
+
+    /// Run the bootstrap commands ahead of `job`'s turn, if it is a first
+    /// turn that has some to run (issue #818).
+    async fn run_bootstrap(&self, job: &CronJob) -> BootstrapGate {
+        let Some((principal, config, local)) = self.bootstrap_due(job).await else {
+            return BootstrapGate::None;
+        };
+        let name = principal.name().await;
+        info!(
+            "🧱 Running {} bootstrap command(s) for '{name}' before its first turn",
+            config.steps.len()
+        );
+        let outcome = crate::principal::bootstrap::run(
+            &config,
+            &crate::principal::bootstrap::RunEnv {
+                peko: &name,
+                principal_id: &principal.id.0,
+                workspace: &principal.workspace_path,
+                local: &local,
+                desk: None,
+                principal: Some(&principal),
+            },
+        )
+        .await;
+        let _ = self
+            .observability
+            .audit_with_caller(
+                Some(&CallerContext::local().subject()),
+                "principal.bootstrap",
+                Some(&job.principal_id.0),
+                serde_json::json!({
+                    "peko": name,
+                    "digest": config.digest(),
+                    "steps": config.steps.len(),
+                    "ok": !matches!(outcome, crate::principal::bootstrap::Outcome::Failed(_)),
+                }),
+            )
+            .await;
+        match outcome {
+            crate::principal::bootstrap::Outcome::Failed(why) => {
+                warn!("bootstrap for '{name}' failed; its first turn does not run");
+                BootstrapGate::Failed(why)
+            }
+            crate::principal::bootstrap::Outcome::Done(
+                crate::principal::bootstrap::Then::Finish,
+            ) => BootstrapGate::Finished(format!(
+                "Bootstrap finished: {} step(s) done. No model was called.",
+                config.steps.len()
+            )),
+            crate::principal::bootstrap::Outcome::Done(
+                crate::principal::bootstrap::Then::Continue,
+            ) => {
+                self.pin_only_model(&principal, &name).await;
+                BootstrapGate::Continue
+            }
+        }
+    }
+
+    /// A peko created with no model, whose bootstrap commands have just
+    /// run: when they left exactly one model set up, that is its model.
+    /// With none or several the first turn says which is missing, as for
+    /// any peko.
+    async fn pin_only_model(&self, principal: &Arc<crate::principal::Principal>, name: &str) {
+        let unset = principal
+            .config
+            .read()
+            .await
+            .preferred_model_id
+            .as_deref()
+            .is_none_or(|id| id.trim().is_empty());
+        if !unset {
+            return;
+        }
+        let Some(pm) = self.principal_manager.as_ref() else {
+            return;
+        };
+        let Some(resolver) = pm.llm_resolver() else {
+            return;
+        };
+        // The commands may have written the catalog from outside.
+        if let Err(e) = resolver.catalog().reload().await {
+            debug!("could not re-read the model catalog after bootstrap: {e:#}");
+        }
+        let enabled = resolver.catalog().list_enabled().await;
+        if let [only] = enabled.as_slice() {
+            let id = only.id.clone();
+            match pm
+                .update_config(name, |config| config.preferred_model_id = Some(id.clone()))
+                .await
+            {
+                Ok(_) => info!("'{name}' uses '{id}', the one model its bootstrap set up"),
+                Err(e) => warn!("could not set the model of '{name}' after bootstrap: {e}"),
+            }
+        }
+    }
+
     async fn defer_for_disruption(&self, job: &CronJob) -> Result<bool> {
         let CronJobAction::Send { model, .. } = &job.action else {
             return Ok(false);
@@ -736,13 +884,23 @@ impl CronEngine {
             )
             .await;
 
-        let result = match &job.action {
-            CronJobAction::Send { .. } => self
+        // Issue #818: the first stage of genesis is the seed's bootstrap
+        // commands. A failure ends the run here, before any model call;
+        // `then = "finish"` ends genesis here too, with none.
+        let bootstrap = self.run_bootstrap(&job).await;
+        let result = match (&bootstrap, &job.action) {
+            (BootstrapGate::Failed(why), _) => Ok(("failed".to_string(), None, Some(why.clone()))),
+            (BootstrapGate::Finished(report), _) => {
+                Ok(("success".to_string(), Some(report.clone()), None))
+            }
+            (_, CronJobAction::Send { .. }) => self
                 .run_send_job(&job)
                 .await
                 .map(|(status, output)| (status, output, None)),
-            CronJobAction::SpawnTool { .. } => self.run_spawn_tool_job(&job).await,
+            (_, CronJobAction::SpawnTool { .. }) => self.run_spawn_tool_job(&job).await,
         };
+        let bootstrap_failed = matches!(bootstrap, BootstrapGate::Failed(_));
+        let bootstrap_finished = matches!(bootstrap, BootstrapGate::Finished(_));
 
         let (mut status, output, error) = match result {
             Ok((s, o, e)) => (s, o, e),
@@ -763,7 +921,9 @@ impl CronEngine {
         // ADR-089 D6: a fire whose turn met a disruption (its model went
         // unreachable or out of quota, or the peko's limit was reached
         // mid-run) is deferred, not failed — waiting fixes it.
+        // A failed bootstrap command is a failure whatever it printed.
         if status == "failed"
+            && !bootstrap_failed
             && error.as_deref().is_some_and(|e| {
                 crate::principal::run_failure::failure_kind(&anyhow::anyhow!(e.to_string()))
                     != crate::principal::run_failure::FAILED
@@ -945,8 +1105,10 @@ impl CronEngine {
                     // turn of their own. Scheduled before `organized` is
                     // stamped, so whoever waits on that stamp finds the
                     // job. Not after a first turn the owner stopped:
-                    // they start setup themselves (`peko setup`).
-                    if status == "success" {
+                    // they start setup themselves (`peko setup`). Nor
+                    // after bootstrap commands that end genesis (issue
+                    // #818): both would call a model.
+                    if status == "success" && !bootstrap_finished {
                         let config = principal.config.read().await.clone();
                         // Issue #777: with no setup steps, the first
                         // turns end here, and the peko says hello.
@@ -2595,6 +2757,7 @@ mod tests {
             preferred_model_id: Some("mock".to_string()),
             quota: None,
             children: Default::default(),
+            bootstrap: None,
         }
     }
 
@@ -2704,6 +2867,231 @@ mod tests {
                 expected_status == "failed"
             );
         }
+    }
+
+    /// Issue #818: a seed's bootstrap commands, as a definition carries
+    /// them. `passes` is whether the one step's command exits with 0;
+    /// `needs_fix` makes it pass only once `fixed` is in the peko's folder.
+    fn bootstrap_of(
+        then: crate::principal::bootstrap::Then,
+        bash: &str,
+        powershell: &str,
+    ) -> crate::principal::bootstrap::BootstrapConfig {
+        crate::principal::bootstrap::BootstrapConfig {
+            then,
+            steps: vec![crate::principal::bootstrap::BootstrapStep {
+                name: "Check Python".into(),
+                bash: Some(bash.into()),
+                powershell: Some(powershell.into()),
+                ..Default::default()
+            }],
+        }
+    }
+
+    async fn bootstrap_engine(tmp: &TempDir) -> (Arc<PrincipalManager>, PathResolver, CronEngine) {
+        peko_identity::init_test_env();
+        let manager = setup_principal_manager(tmp).await;
+        let paths = PathResolver::with_dirs(
+            tmp.path().join("config"),
+            tmp.path().join("data"),
+            tmp.path().join("cache"),
+        );
+        let engine = CronEngine::new(
+            paths.clone(),
+            Arc::new(IdleDetector::new()),
+            Arc::new(Observability::new("daemon")),
+            Some(manager.clone()),
+            Weak::new(),
+        );
+        (manager, paths, engine)
+    }
+
+    fn local_of(principal: &crate::principal::Principal) -> std::path::PathBuf {
+        crate::principal::setup_status::local_root(&principal.memory.sessions_dir())
+    }
+
+    /// Issue #818: a bootstrap command that fails stops genesis before
+    /// any model call and says which step failed. Nothing runs it again
+    /// until the owner asks; then it picks up and the first turn follows.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_failed_bootstrap_command_stops_genesis_before_the_model() {
+        use crate::principal::bootstrap::Then;
+        use crate::principal::genesis::{GENESIS_JOB_ID, SETUP_JOB_ID, WELCOME_JOB_ID};
+        let tmp = TempDir::new().unwrap();
+        let (manager, paths, engine) = bootstrap_engine(&tmp).await;
+
+        // "mock" answers: were the model called, the run would succeed.
+        let mut config = test_config("desk");
+        config.preferred_model_id = Some("mock".into());
+        let bootstrap = bootstrap_of(
+            Then::Continue,
+            "test -f fixed || { echo 'python3: not found' >&2; exit 7; }",
+            "if (-not (Test-Path fixed)) { [Console]::Error.WriteLine('python3: not found'); exit 7 }",
+        );
+        config.bootstrap = Some(bootstrap.clone());
+        let principal = manager.create(config).await.unwrap();
+        crate::principal::bootstrap::accept(&local_of(&principal), &bootstrap).unwrap();
+        crate::principal::genesis::seed_boot_defaults(&manager, &paths)
+            .await
+            .unwrap();
+        let scheduler = CronScheduler::new(paths.cron_schedule("desk")).unwrap();
+        let job = scheduler.get_job(GENESIS_JOB_ID).unwrap().unwrap();
+        engine.execute_job(job).await.unwrap();
+
+        let run = &scheduler.get_run_history(GENESIS_JOB_ID, 1).unwrap()[0];
+        assert_eq!(run.status, "failed", "{run:?}");
+        let error = run.error.clone().unwrap_or_default();
+        assert!(
+            error.starts_with(
+                "bootstrap step 1 (\"Check Python\") failed: its command exited with 7"
+            ),
+            "{error}"
+        );
+        assert!(error.contains("python3: not found"), "{error}");
+        // The owner is told, through the first turn's failure.
+        assert_eq!(
+            crate::principal::genesis::first_turn_failure(&scheduler).as_deref(),
+            Some(error.as_str())
+        );
+        assert_eq!(
+            principal.config.read().await.boot_state(),
+            crate::principal::config::BootState::GenesisPending
+        );
+        assert!(scheduler.get_job(SETUP_JOB_ID).unwrap().is_none());
+        assert!(scheduler.get_job(WELCOME_JOB_ID).unwrap().is_none());
+
+        // A restart does not run the command again.
+        let report = crate::principal::genesis::seed_boot_defaults(&manager, &paths)
+            .await
+            .unwrap();
+        assert!(!report.genesis_seeded.contains(&"desk".to_string()));
+        assert!(scheduler.get_job(GENESIS_JOB_ID).unwrap().is_none());
+
+        // The owner fixes it and starts the first turn again.
+        std::fs::write(principal.workspace_path.join("fixed"), "").unwrap();
+        let config = principal.config.read().await.clone();
+        assert!(crate::principal::genesis::rearm_first_turn(
+            &scheduler,
+            &config,
+            chrono::Utc::now()
+        )
+        .unwrap());
+        let job = scheduler.get_job(GENESIS_JOB_ID).unwrap().unwrap();
+        engine.execute_job(job).await.unwrap();
+        let run = &scheduler.get_run_history(GENESIS_JOB_ID, 1).unwrap()[0];
+        assert_eq!(run.status, "success", "{run:?}");
+        assert_eq!(
+            principal.config.read().await.boot_state(),
+            crate::principal::config::BootState::Organized
+        );
+        // The usual end of a first turn with no setup steps.
+        assert!(scheduler.get_job(WELCOME_JOB_ID).unwrap().is_some());
+    }
+
+    /// Issue #818: `then = "finish"` ends genesis once the commands are
+    /// done. The model is never checked or called: this peko's model does
+    /// not exist, which fails any turn that reaches it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn bootstrap_commands_can_finish_genesis_without_a_model() {
+        use crate::principal::bootstrap::Then;
+        use crate::principal::genesis::{GENESIS_JOB_ID, SETUP_JOB_ID, WELCOME_JOB_ID};
+        let tmp = TempDir::new().unwrap();
+        let (manager, paths, engine) = bootstrap_engine(&tmp).await;
+
+        for (name, model) in [("nomodel", None), ("ghost", Some("missing-model"))] {
+            let mut config = test_config(name);
+            config.preferred_model_id = model.map(str::to_string);
+            let bootstrap = bootstrap_of(
+                Then::Finish,
+                "echo ready > bootstrapped.txt",
+                "Set-Content -Encoding ascii bootstrapped.txt ready",
+            );
+            config.bootstrap = Some(bootstrap.clone());
+            let principal = manager.create(config).await.unwrap();
+            crate::principal::bootstrap::accept(&local_of(&principal), &bootstrap).unwrap();
+            crate::principal::genesis::seed_boot_defaults(&manager, &paths)
+                .await
+                .unwrap();
+            let scheduler = CronScheduler::new(paths.cron_schedule(name)).unwrap();
+            let job = scheduler.get_job(GENESIS_JOB_ID).unwrap().unwrap();
+            engine.execute_job(job).await.unwrap();
+
+            let run = &scheduler.get_run_history(GENESIS_JOB_ID, 1).unwrap()[0];
+            assert_eq!(run.status, "success", "{name}: {run:?}");
+            assert!(
+                run.output
+                    .as_deref()
+                    .is_some_and(|o| o.contains("No model was called")),
+                "{name}: {run:?}"
+            );
+            assert!(principal.workspace_path.join("bootstrapped.txt").exists());
+            assert_eq!(
+                principal.config.read().await.boot_state(),
+                crate::principal::config::BootState::Organized,
+                "{name}"
+            );
+            assert!(scheduler.get_job(GENESIS_JOB_ID).unwrap().is_none());
+            // Nothing that would call a model follows.
+            assert!(scheduler.get_job(SETUP_JOB_ID).unwrap().is_none());
+            assert!(scheduler.get_job(WELCOME_JOB_ID).unwrap().is_none());
+            // Done is done: a restart seeds no first turn.
+            let report = crate::principal::genesis::seed_boot_defaults(&manager, &paths)
+                .await
+                .unwrap();
+            assert!(!report.genesis_seeded.contains(&name.to_string()));
+        }
+    }
+
+    /// Issue #818: commands nobody accepted are not run, whatever the
+    /// definition says, and a peko without any behaves as before.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn bootstrap_commands_run_only_when_accepted_and_only_when_declared() {
+        use crate::principal::bootstrap::Then;
+        use crate::principal::genesis::GENESIS_JOB_ID;
+        let tmp = TempDir::new().unwrap();
+        let (manager, paths, engine) = bootstrap_engine(&tmp).await;
+
+        // A definition that gained commands without the create gate.
+        let mut config = test_config("edited");
+        config.preferred_model_id = Some("mock".into());
+        config.bootstrap = Some(bootstrap_of(
+            Then::Continue,
+            "echo x > ran.txt",
+            "Set-Content -Encoding ascii ran.txt x",
+        ));
+        let principal = manager.create(config).await.unwrap();
+        crate::principal::genesis::seed_boot_defaults(&manager, &paths)
+            .await
+            .unwrap();
+        let scheduler = CronScheduler::new(paths.cron_schedule("edited")).unwrap();
+        let job = scheduler.get_job(GENESIS_JOB_ID).unwrap().unwrap();
+        engine.execute_job(job).await.unwrap();
+        let run = &scheduler.get_run_history(GENESIS_JOB_ID, 1).unwrap()[0];
+        assert_eq!(run.status, "failed", "{run:?}");
+        assert!(
+            run.error
+                .as_deref()
+                .is_some_and(|e| e.contains("were not approved")),
+            "{run:?}"
+        );
+        assert!(!principal.workspace_path.join("ran.txt").exists());
+
+        // No `[bootstrap]`: the first turn runs as it always has.
+        let mut config = test_config("plain");
+        config.preferred_model_id = Some("mock".into());
+        let principal = manager.create(config).await.unwrap();
+        crate::principal::genesis::seed_boot_defaults(&manager, &paths)
+            .await
+            .unwrap();
+        let scheduler = CronScheduler::new(paths.cron_schedule("plain")).unwrap();
+        let job = scheduler.get_job(GENESIS_JOB_ID).unwrap().unwrap();
+        engine.execute_job(job).await.unwrap();
+        let run = &scheduler.get_run_history(GENESIS_JOB_ID, 1).unwrap()[0];
+        assert_eq!(run.status, "success", "{run:?}");
+        assert!(!crate::principal::bootstrap::state_path(&local_of(&principal)).exists());
     }
 
     /// Issue #777: a new peko with no setup steps says hello once its

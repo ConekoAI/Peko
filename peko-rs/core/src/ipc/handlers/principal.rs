@@ -5743,11 +5743,12 @@ async fn setup_status(
 ) -> ResponsePacket {
     use crate::principal::setup_status;
     principal.reload_config_if_changed().await;
-    let (boot_state, setup) = {
+    let (boot_state, setup, bootstrap) = {
         let config = principal.config.read().await;
         (
             config.boot_state(),
             crate::principal::seed::tidy_setup(&config.intent.setup),
+            config.bootstrap.clone().filter(|b| !b.is_empty()),
         )
     };
     let ledger_dir = crate::security::ledger::dir_for_sessions(&principal.memory.sessions_dir());
@@ -5756,7 +5757,9 @@ async fn setup_status(
     let schedule = schedule.to_path_buf();
     let steps_listed = setup.clone();
     let organized = boot_state == crate::principal::config::BootState::Organized;
-    let (steps, report, results, scheduled, first_turn_error) =
+    let bootstrap_then = bootstrap.as_ref().map(|b| b.then.as_str().to_string());
+    let bootstrap_local = local.clone();
+    let (steps, report, results, scheduled, first_turn_error, bootstrap_steps) =
         tokio::task::spawn_blocking(move || {
             let mut steps = setup_status::steps(&ledger_dir);
             let skip = steps.len().saturating_sub(SETUP_STATUS_STEPS);
@@ -5776,6 +5779,14 @@ async fn setup_status(
                 setup_status::results(&workspace, &local, &steps_listed),
                 scheduled,
                 first_turn_error,
+                bootstrap
+                    .map(|config| {
+                        crate::principal::bootstrap::steps_with_state(
+                            &config,
+                            &crate::principal::bootstrap::load(&bootstrap_local),
+                        )
+                    })
+                    .unwrap_or_default(),
             )
         })
         .await
@@ -5811,6 +5822,17 @@ async fn setup_status(
             })
             .collect(),
         first_turn_error,
+        bootstrap: bootstrap_steps
+            .into_iter()
+            .map(|step| crate::ipc::packet::BootstrapStepInfo {
+                name: step.name,
+                status: step.state.as_str().to_string(),
+                exit_code: step.exit_code,
+                note: step.note,
+                output: step.output,
+            })
+            .collect(),
+        bootstrap_then,
         missing_model,
     }
 }
@@ -5820,6 +5842,15 @@ async fn setup_status(
 /// `""` when it is set to none. `None` when its model is there (or there
 /// is no catalog to ask).
 async fn missing_model(host: &dyn PrincipalHost, principal: &Principal) -> Option<String> {
+    // Issue #818: while its seed's commands have yet to run, it needs no
+    // model: they come first, and may be what sets one up.
+    let local = crate::principal::setup_status::local_root(&principal.memory.sessions_dir());
+    if crate::principal::bootstrap::pending(
+        principal.config.read().await.bootstrap.as_ref(),
+        &local,
+    ) {
+        return None;
+    }
     let resolver = host.principal_manager().llm_resolver()?;
     let pinned = principal.config.read().await.preferred_model_id.clone();
     match pinned.filter(|id| !id.trim().is_empty()) {
@@ -6594,6 +6625,7 @@ mod tests {
                 preferred_model_id: Some("mock".to_string()),
                 quota: None,
                 children: Default::default(),
+                bootstrap: None,
             }
         }
 

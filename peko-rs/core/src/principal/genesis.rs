@@ -1509,7 +1509,14 @@ pub async fn seed_boot_defaults(
                 .as_deref()
                 .is_some_and(|status| status != "success" && status != "running")
         });
-        if genesis.is_none() || failed_genesis {
+        // Issue #818: a bootstrap command that failed is not run again
+        // by a restart. The owner fixes what it needs and starts the
+        // first turn again (`rearm_first_turn`).
+        let bootstrap_failed = crate::principal::bootstrap::failed(
+            config_snapshot.bootstrap.as_ref(),
+            &crate::principal::setup_status::local_root(&principal.memory.sessions_dir()),
+        );
+        if (genesis.is_none() && !bootstrap_failed) || failed_genesis {
             if failed_genesis {
                 scheduler.delete_job(GENESIS_JOB_ID)?;
             }
@@ -1577,6 +1584,7 @@ mod tests {
             preferred_model_id: None,
             quota: None,
             children: Default::default(),
+            bootstrap: None,
         }
     }
 

@@ -1,0 +1,44 @@
+# A peko that brings its own model: nothing has to be set up first.
+#
+# Its commands run before anything else, on a computer that may have no
+# model yet. They pull a small model with Ollama and add it to Peko; the
+# peko then sets itself up on it. `peko create` shows every command and
+# asks before it runs any:
+#
+#   peko create scout --seed local-model.seed.toml
+#
+# Ollama itself must be installed (https://ollama.com); the first command
+# says so and stops if it is not.
+#
+# See "Commands that run before the first turn" in
+# docs/user-guide/USERS_GUIDE.md.
+
+name = "scout"
+
+[identity]
+display_name = "Scout"
+description = "A helper that runs on this computer's own model"
+
+[intent]
+goals = ["Help with everyday questions, privately, on this computer"]
+
+[bootstrap]
+# "continue" (the default): once the commands are done, the peko's first
+# turn runs on a model. "finish" would end here, with no model at all.
+then = "continue"
+
+[[bootstrap.steps]]
+name = "Check that Ollama is installed"
+bash = "command -v ollama >/dev/null || { echo 'Ollama is not installed: get it from https://ollama.com' >&2; exit 1; }"
+powershell = "if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) { [Console]::Error.WriteLine('Ollama is not installed: get it from https://ollama.com'); exit 1 }"
+
+[[bootstrap.steps]]
+name = "Pull the model"
+bash = "ollama pull llama3.2"
+powershell = "ollama pull llama3.2; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+timeout_secs = 3600
+
+[[bootstrap.steps]]
+name = "Add the model to Peko"
+bash = "peko model add --id llama3.2 --model llama3.2 --base-url http://localhost:11434/v1 --api-format openai_completions --no-key"
+powershell = "peko model add --id llama3.2 --model llama3.2 --base-url http://localhost:11434/v1 --api-format openai_completions --no-key; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"

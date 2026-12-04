@@ -24,7 +24,15 @@
     "setupWarning": "它会以你的身份在这台电脑上运行命令并下载代码。同意之前请阅读每个步骤。",
     "setupAccept": "让 {{name}} 执行",
     "filesTitle": "这个种子会把这些文件写入 {{name}} 的文件夹",
-    "fileRuns": "此文件指定了你的电脑将要运行的内容："
+    "fileRuns": "此文件指定了你的电脑将要运行的内容：",
+    "commandsTitle": "此种子会在 {{name}} 开始之前，以你的身份在这台电脑上运行以下命令",
+    "commandsWarning": "它们会在任何模型参与之前按原样运行。同意之前请逐条阅读。",
+    "commandHere": "在这台电脑上运行（{{shell}}）：",
+    "commandNotHere": "此步骤不会在这台电脑上运行任何内容",
+    "commandElsewhere": "在其他系统上（{{shell}}），此处不运行：",
+    "commandSecrets": "会获得这些密钥：{{names}}",
+    "commandsFinish": "完成后 {{name}} 即准备就绪；不使用任何模型。",
+    "commandsContinue": "完成后 {{name}} 会用自己的模型进行设置。"
   },
   "status": {
     "online": "在线",
@@ -183,7 +191,14 @@
     "pickModel": "模型",
     "useModel": "使用这个模型",
     "stuckTitle": "{{name}} 没能完成设置",
-    "failed": "它的第一轮失败了：{{error}}"
+    "failed": "它的第一轮失败了：{{error}}",
+    "commandsTitle": "种子中的命令",
+    "commandOk": "完成",
+    "commandSkipped": "这台电脑上无需运行",
+    "commandFailed": "失败",
+    "commandPending": "尚未运行",
+    "commandsFailedTitle": "{{name}} 的种子中有一条命令失败了",
+    "commandsFailedHint": "其后的内容都没有运行，也没有使用模型。请修复该命令所需的条件，然后重试。"
   },
   "code": {
     "label": "代码",

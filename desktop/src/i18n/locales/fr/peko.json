@@ -24,7 +24,15 @@
     "setupWarning": "Il exécutera des commandes et téléchargera du code sur cet ordinateur, en votre nom. Lisez chaque étape avant d'accepter.",
     "setupAccept": "Laisser {{name}} le faire",
     "filesTitle": "Cette graine écrit ces fichiers dans le dossier de {{name}}",
-    "fileRuns": "Ce fichier désigne quelque chose que votre ordinateur exécutera :"
+    "fileRuns": "Ce fichier désigne quelque chose que votre ordinateur exécutera :",
+    "commandsTitle": "Cette graine exécute ces commandes sur cet ordinateur, en votre nom, avant que {{name}} ne démarre",
+    "commandsWarning": "Elles s'exécutent telles qu'elles sont écrites, avant qu'un modèle n'intervienne. Lisez chacune avant d'accepter.",
+    "commandHere": "S'exécute sur cet ordinateur ({{shell}}) :",
+    "commandNotHere": "Rien ne s'exécute sur cet ordinateur pour cette étape",
+    "commandElsewhere": "Sur d'autres systèmes ({{shell}}), non exécuté ici :",
+    "commandSecrets": "Reçoit ces secrets : {{names}}",
+    "commandsFinish": "Ensuite, {{name}} est prêt ; aucun modèle n'est utilisé.",
+    "commandsContinue": "Ensuite, {{name}} se prépare avec son modèle."
   },
   "status": {
     "online": "En ligne",
@@ -185,7 +193,14 @@
     "pickModel": "Modèle",
     "useModel": "Utiliser ce modèle",
     "stuckTitle": "{{name}} n'a pas pu finir de se configurer",
-    "failed": "Son premier tour a échoué : {{error}}"
+    "failed": "Son premier tour a échoué : {{error}}",
+    "commandsTitle": "Commandes de sa graine",
+    "commandOk": "Terminé",
+    "commandSkipped": "Rien à exécuter sur cet ordinateur",
+    "commandFailed": "Échec",
+    "commandPending": "Pas encore exécuté",
+    "commandsFailedTitle": "Une commande de la graine de {{name}} a échoué",
+    "commandsFailedHint": "Rien ne s'est exécuté ensuite et aucun modèle n'a été utilisé. Corrigez ce dont la commande a besoin, puis réessayez."
   },
   "code": {
     "label": "Code",

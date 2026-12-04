@@ -244,11 +244,32 @@ export interface SeedFile {
 }
 
 /** What a seed brings beyond a definition. */
+/**
+ * One shell command a seed runs before the new peko's first turn (its
+ * `[bootstrap]` table): every shell's text, with what runs here apart.
+ */
+export interface SeedCommand {
+  name: string;
+  /** What runs on this computer; `null` when the step has nothing for it. */
+  here: string | null;
+  /** The shell `here` runs in: `Bash` or `PowerShell`. */
+  shell: string;
+  /** What the step runs on other systems, in `otherShell`. */
+  elsewhere: string | null;
+  otherShell: string;
+  /** The peko secrets the command is given, by name. */
+  secrets: string[];
+}
+
 export interface SeedContents {
   /** Setup steps the new peko will carry out. */
   steps: string[];
   /** Files written into its folder. */
   files: SeedFile[];
+  /** Shell commands run before anything else, in order. */
+  commands?: SeedCommand[];
+  /** The commands end setup: no model is used. */
+  commandsFinish?: boolean;
 }
 
 /** What a seed will do to this computer; both lists empty when nothing. */
@@ -263,6 +284,18 @@ export interface SetupStep {
   line: string;
   /** `null` while it is still running; `"ok"` when it worked. */
   outcome: string | null;
+}
+
+/** One of the seed's shell commands and how it stands. */
+export interface BootstrapStep {
+  name: string;
+  /** `ok` | `skipped` (nothing for this computer) | `failed` | `pending`. */
+  status: string;
+  exitCode: number | null;
+  /** Why it failed, in a line. */
+  note: string | null;
+  /** The end of what it printed, secret values taken out. */
+  output: string | null;
 }
 
 /** One setup step from the peko's seed and how it stands. */
@@ -288,6 +321,11 @@ export interface SetupStatus {
   setupState: string;
   /** Each setup step with its result; empty when not known. */
   results: SetupResult[];
+  /**
+   * The shell commands its seed runs before its first turn, in order;
+   * absent or empty for a peko with none.
+   */
+  bootstrap?: BootstrapStep[];
   /** Why its first turn last failed, while nothing will run it again. */
   firstTurnError?: string | null;
   /**

@@ -24,7 +24,15 @@
     "setupWarning": "あなたの権限でこのコンピューター上のコマンドを実行し、コードをダウンロードします。同意する前に各手順を確認してください。",
     "setupAccept": "{{name}} に実行させる",
     "filesTitle": "このシードは {{name}} のフォルダーに次のファイルを書き込みます",
-    "fileRuns": "このファイルは、このコンピューターが実行するものを指定しています:"
+    "fileRuns": "このファイルは、このコンピューターが実行するものを指定しています:",
+    "commandsTitle": "このシードは、{{name}} が始まる前に、あなたとしてこのコンピューターで次のコマンドを実行します",
+    "commandsWarning": "モデルが関わる前に、書かれているとおりに実行されます。同意する前に一つずつ読んでください。",
+    "commandHere": "このコンピューターで実行 ({{shell}}):",
+    "commandNotHere": "このステップでは、このコンピューターで何も実行されません",
+    "commandElsewhere": "ほかのシステムでは ({{shell}})。ここでは実行されません:",
+    "commandSecrets": "次のシークレットが渡されます: {{names}}",
+    "commandsFinish": "これが終わると {{name}} は準備完了です。モデルは使われません。",
+    "commandsContinue": "これが終わると、{{name}} は自分のモデルで準備を進めます。"
   },
   "status": {
     "online": "オンライン",
@@ -183,7 +191,14 @@
     "pickModel": "モデル",
     "useModel": "このモデルを使う",
     "stuckTitle": "{{name}} は初期設定を終えられませんでした",
-    "failed": "最初のターンが失敗しました: {{error}}"
+    "failed": "最初のターンが失敗しました: {{error}}",
+    "commandsTitle": "シードのコマンド",
+    "commandOk": "完了",
+    "commandSkipped": "このコンピューターで実行するものはありません",
+    "commandFailed": "失敗",
+    "commandPending": "まだ実行されていません",
+    "commandsFailedTitle": "{{name}} のシードのコマンドが失敗しました",
+    "commandsFailedHint": "それ以降は何も実行されず、モデルも使われていません。コマンドに必要なものを直してから、もう一度お試しください。"
   },
   "code": {
     "label": "コード",

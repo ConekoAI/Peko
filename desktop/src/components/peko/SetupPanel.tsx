@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isSettingUp, useRunSetup, useSetupStatus, useStopSetup } from "../../hooks/useSetup";
 import { useModels } from "../../hooks/useModels";
 import { usePrincipalUpdate } from "../../hooks/usePrincipals";
-import type { RuntimeId, SetupResult, SetupStatus } from "../../lib/api";
+import type { BootstrapStep, RuntimeId, SetupResult, SetupStatus } from "../../lib/api";
 
 const DISMISSED_KEY = "peko.setupReportDismissed";
 
@@ -44,6 +44,7 @@ export default function SetupPanel({ name, runtimeId }: { name: string; runtimeI
     return <StuckFirstTurn name={name} runtimeId={runtimeId} status={status} />;
   }
   const working = isSettingUp(status);
+  const commands = status.bootstrap ?? [];
   const steps = status.results;
   // An engine that predates step-by-step results sends only the report.
   const report = steps.length === 0 && status.setup.length > 0 ? status.report : null;
@@ -134,6 +135,8 @@ export default function SetupPanel({ name, runtimeId }: { name: string; runtimeI
 
       {working && <p className="mt-1 text-fg-subtle">{t("peko.setup.stopHint")}</p>}
 
+      {working && status.settingUp && commands.length > 0 && <BootstrapSteps steps={commands} />}
+
       {steps.length > 0 && (
         <ol className="mt-2 space-y-1.5">
           {steps.map((step, index) => (
@@ -222,6 +225,9 @@ function StuckFirstTurn({
     );
   }
 
+  // One of its seed's commands failed: that is the reason, shown with
+  // what the command printed. No model was involved.
+  const commandFailed = (status.bootstrap ?? []).some((step) => step.status === "failed");
   const reason =
     missing == null
       ? t("peko.setup.failed", { error: status.firstTurnError })
@@ -238,13 +244,24 @@ function StuckFirstTurn({
     >
       <h2 className="flex items-center gap-1.5 font-medium text-fg">
         <AlertTriangle className="h-3.5 w-3.5 text-warn" />
-        {missing == null
-          ? t("peko.setup.stuckTitle", { name })
-          : t("peko.setup.needsModelTitle", { name })}
+        {commandFailed
+          ? t("peko.setup.commandsFailedTitle", { name })
+          : missing == null
+            ? t("peko.setup.stuckTitle", { name })
+            : t("peko.setup.needsModelTitle", { name })}
       </h2>
-      <p className="mt-1 break-words text-fg-soft" data-testid="setup-stuck-reason">
-        {reason}
-      </p>
+      {commandFailed ? (
+        <>
+          <p className="mt-1 text-fg-soft" data-testid="setup-stuck-reason">
+            {t("peko.setup.commandsFailedHint")}
+          </p>
+          <BootstrapSteps steps={status.bootstrap ?? []} />
+        </>
+      ) : (
+        <p className="mt-1 break-words text-fg-soft" data-testid="setup-stuck-reason">
+          {reason}
+        </p>
+      )}
       {missing == null ? (
         <button
           type="button"
@@ -286,6 +303,64 @@ function StuckFirstTurn({
       )}
       {failure && <p className="mt-2 text-danger">{failure}</p>}
     </section>
+  );
+}
+
+/**
+ * The shell commands a peko's seed runs before its first turn, each with
+ * how it stands; a failed one shows why and the end of what it printed.
+ */
+function BootstrapSteps({ steps }: { steps: BootstrapStep[] }) {
+  const { t } = useTranslation();
+  return (
+    <div className="mt-2" data-testid="setup-commands">
+      <p className="text-fg-subtle">{t("peko.setup.commandsTitle")}</p>
+      <ol className="mt-1 space-y-1.5">
+        {steps.map((step, index) => {
+          const ok = step.status === "ok";
+          const failed = step.status === "failed";
+          const label = ok
+            ? t("peko.setup.commandOk")
+            : failed
+              ? t("peko.setup.commandFailed")
+              : step.status === "skipped"
+                ? t("peko.setup.commandSkipped")
+                : t("peko.setup.commandPending");
+          return (
+            <li
+              key={index}
+              className="flex items-start gap-2"
+              data-testid="setup-command"
+              data-status={step.status}
+            >
+              <span className="mt-0.5 shrink-0" role="img" aria-label={label} title={label}>
+                {ok ? (
+                  <Check className="h-3.5 w-3.5 text-ok" />
+                ) : failed ? (
+                  <X className="h-3.5 w-3.5 text-danger" />
+                ) : (
+                  <Circle className="h-3.5 w-3.5 text-fg-subtle" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block break-words text-fg">{step.name}</span>
+                {step.status === "skipped" && (
+                  <span className="block text-fg-subtle">{t("peko.setup.commandSkipped")}</span>
+                )}
+                {failed && step.note && (
+                  <span className="block break-words text-danger">{step.note}</span>
+                )}
+                {failed && step.output && (
+                  <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-sunken p-2 font-mono text-2xs text-fg-soft">
+                    {step.output}
+                  </pre>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 

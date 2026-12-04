@@ -802,7 +802,8 @@ fn accept_setup(
     if !interactive {
         anyhow::bail!(
             "what the seed brings was not accepted. Read it above, then pass --yes to \
-             accept it, or remove `setup` from the seed's [intent] and its [files]."
+             accept it, or remove `[bootstrap]`, `setup` under [intent] and [files] from \
+             the seed."
         );
     }
     confirm_prompt("Go ahead with this?")
@@ -836,6 +837,14 @@ async fn setup_principal(name: &str, status_only: bool, paths: &GlobalPaths) -> 
     let client = DaemonClient::connect().await?;
     if !status_only {
         match client.principal_setup_run(name).await? {
+            // A peko whose first turn is not over had that turn started
+            // again (one that failed, or whose seed's command failed,
+            // issue #818): wait for it as `create` does.
+            ResponsePacket::Done { success: true, .. }
+                if first_turn_pending(&client, name).await =>
+            {
+                return wait_for_first_turn(name, paths, false, None).await;
+            }
             ResponsePacket::Done { success: true, .. } => println!(
                 "'{name}' is going through its setup steps. Ctrl-C stops the watching, \
                  not the peko; to stop the peko: peko stop {name} --main"
@@ -858,6 +867,14 @@ async fn setup_principal(name: &str, status_only: bool, paths: &GlobalPaths) -> 
         println!("Run the steps that are not ready again with: peko setup {name}");
     }
     Ok(())
+}
+
+/// Whether the peko's first turn is still ahead of it or under way.
+async fn first_turn_pending(client: &DaemonClient, name: &str) -> bool {
+    matches!(
+        client.principal_setup_status(name).await,
+        Ok(ResponsePacket::PrincipalSetupStatus { boot_state, .. }) if boot_state != "organized"
+    )
 }
 
 /// Follow a peko's setup turn until none is scheduled or running,
@@ -955,7 +972,12 @@ async fn create_principal(
     match response {
         peko_core::ipc::ResponsePacket::PrincipalCreated { principal, .. } => println!(
             "Created peko '{name}' at {} (model: {})",
-            principal.workspace_path, plan.model_id
+            principal.workspace_path,
+            if plan.model_id.is_empty() {
+                "none yet"
+            } else {
+                &plan.model_id
+            }
         ),
         peko_core::ipc::ResponsePacket::Error { message, .. } => {
             anyhow::bail!("could not create peko '{name}': {message}")
@@ -1053,10 +1075,22 @@ async fn plan_create(
     // neither, the only enabled model in the catalog is used (the
     // first-run case). Validate against the catalog now so a typo'd id
     // fails here instead of at first use.
+    //
+    // Issue #818: a seed with bootstrap commands is the exception. They
+    // run before any model is looked at and may be what sets the first
+    // one up, or the seed may need none at all, so a model that is not
+    // there yet does not stop the create.
+    let bootstrap = seed.as_ref().and_then(|seed| seed.bootstrap());
     let cat_path = paths.config_dir.join(ModelCatalog::FILENAME);
     let catalog = ModelCatalog::load_or_init(&cat_path).await?;
     let model_id = match model_id.map(str::to_string).or_else(|| seed_model.clone()) {
         Some(m) => m,
+        None if bootstrap
+            .is_some_and(|b| b.then == peko_core::principal::bootstrap::Then::Finish) =>
+        {
+            println!("This seed sets itself up with commands alone: no model is needed.");
+            String::new()
+        }
         None => {
             let enabled: Vec<String> = catalog
                 .list_enabled()
@@ -1069,6 +1103,13 @@ async fn plan_create(
                     println!("Using model '{only}', the only one set up.");
                     only.clone()
                 }
+                [] if bootstrap.is_some() => {
+                    println!(
+                        "No model is set up yet. The seed's commands run first; if they set \
+                         up one model, '{name}' uses it."
+                    );
+                    String::new()
+                }
                 [] => anyhow::bail!(
                     "no model is set up yet. Add one with: peko model add --api-format <fmt> \
                      --base-url <url> --key \"$YOUR_KEY\""
@@ -1080,7 +1121,14 @@ async fn plan_create(
             }
         }
     };
-    if catalog.get_enabled(&model_id).await.is_none() {
+    if model_id.is_empty() {
+        // None yet; said above.
+    } else if catalog.get_enabled(&model_id).await.is_none() && bootstrap.is_some() {
+        println!(
+            "Model '{model_id}' is not set up yet. The seed's commands run first; the first \
+             turn needs it once they are done."
+        );
+    } else if catalog.get_enabled(&model_id).await.is_none() {
         anyhow::bail!(
             "model '{model_id}' is not in the catalog (or is disabled).\n\
              Add one with: peko model add --api-format <fmt> --base-url <url> --key \"$YOUR_KEY\"\n\
@@ -1160,18 +1208,25 @@ async fn wait_for_first_turn(
          waiting, not the peko; to stop the peko: peko stop {name} --main"
     );
     let ledger_dir = paths.principal_layout(name).local.ledger_dir;
+    let local_root = paths.principal_layout(name).local.root;
     let mut shown = FirstTurnProgress::default();
+    let mut bootstrap_shown = 0;
     let schedule_path = paths.resolver().cron_schedule(name);
     let config_path = paths.resolver().principal_layout(name).shared.config_file;
     let deadline =
         wait_timeout.map(|secs| std::time::Instant::now() + std::time::Duration::from_secs(secs));
     let setup = loop {
+        // Issue #818: the seed's commands run first; each is shown as it
+        // ends.
+        for line in bootstrap_lines(&local_root, &mut bootstrap_shown) {
+            println!("{line}");
+        }
         for line in shown.new_steps(&ledger_dir) {
             println!("  · {line}");
         }
         let scheduler = peko_cron::CronScheduler::new(&schedule_path)
             .with_context(|| format!("open cron schedule for '{name}'"))?;
-        if genesis_completed(&scheduler)? {
+        if genesis_completed(&scheduler, name)? {
             // History is finalized before the daemon stamps completion.
             // Wait for both persisted writes, not this CLI's stale cache.
             let config: PrincipalConfig = toml::from_str(&std::fs::read_to_string(&config_path)?)?;
@@ -1231,7 +1286,60 @@ impl FirstTurnProgress {
 
 /// One-shot jobs are reaped even on failure. Only a finalized run is
 /// evidence of initialization; a missing job without history is pending.
-fn genesis_completed(scheduler: &peko_cron::CronScheduler) -> Result<bool> {
+/// A line for each bootstrap command (issue #818) that ended since the
+/// last look, from the peko's record of them; `shown` counts those
+/// already printed.
+fn bootstrap_lines(local_root: &std::path::Path, shown: &mut usize) -> Vec<String> {
+    use peko_core::principal::bootstrap::StepState;
+    let state = peko_core::principal::bootstrap::load(local_root);
+    let lines = state
+        .steps
+        .iter()
+        .enumerate()
+        .skip(*shown)
+        .map(|(i, step)| {
+            let n = i + 1;
+            match step.state {
+                StepState::Ok => format!("  ✓ command {n}: {}", step.name),
+                StepState::Skipped => format!(
+                    "  - command {n}: {} (nothing to run on this computer)",
+                    step.name
+                ),
+                StepState::Failed | StepState::Pending => {
+                    format!("  ✗ command {n}: {}", step.name)
+                }
+            }
+        })
+        .collect();
+    *shown = state.steps.len().max(*shown);
+    lines
+}
+
+/// What to tell the owner when the first turn did not finish: a seed
+/// command that failed is theirs to fix and start again (the engine does
+/// not run commands again on its own); anything else is tried again at
+/// the next start.
+fn first_turn_failure_advice(name: &str, detail: &str) -> String {
+    if detail.contains("bootstrap") {
+        format!(
+            "No model was called. Fix what the command needs, then start it again with: \
+             peko setup {name}"
+        )
+    } else {
+        "Check the engine log; restart the engine to try again".to_string()
+    }
+}
+
+fn genesis_completed(scheduler: &peko_cron::CronScheduler, name: &str) -> Result<bool> {
+    // A first turn that is scheduled or running is not over, whatever an
+    // earlier try left in the history: one started again after a failure
+    // must not be reported with the old failure.
+    if scheduler
+        .get_job(peko_core::principal::genesis::GENESIS_JOB_ID)?
+        .is_some()
+    {
+        return Ok(false);
+    }
     let runs = scheduler.get_run_history(peko_core::principal::genesis::GENESIS_JOB_ID, 1)?;
     let Some(run) = runs.first().filter(|run| run.finished_at.is_some()) else {
         return Ok(false);
@@ -1243,14 +1351,15 @@ fn genesis_completed(scheduler: &peko_cron::CronScheduler) -> Result<bool> {
         }
         return Ok(true);
     }
+    let detail = run
+        .error
+        .as_deref()
+        .or(run.output.as_deref())
+        .unwrap_or("no detail recorded");
     anyhow::bail!(
-        "the peko's first turn failed ({}): {}. Check the engine log; restart the engine \
-         to try again",
+        "the peko's first turn failed ({}): {detail}\n{}",
         run.status,
-        run.error
-            .as_deref()
-            .or(run.output.as_deref())
-            .unwrap_or("no detail recorded")
+        first_turn_failure_advice(name, detail)
     )
 }
 
@@ -2611,7 +2720,7 @@ mod tests {
         scheduler.add_job(&job).unwrap();
         scheduler.delete_job(&job.id).unwrap();
         assert!(
-            !genesis_completed(&scheduler).unwrap(),
+            !genesis_completed(&scheduler, "scout").unwrap(),
             "absence proves nothing"
         );
 
@@ -2632,16 +2741,18 @@ mod tests {
                 })
                 .unwrap();
             assert!(
-                !genesis_completed(&scheduler).unwrap(),
+                !genesis_completed(&scheduler, "scout").unwrap(),
                 "running is pending"
             );
             scheduler
                 .finalize_run(&run_id, status, None, Some("provider unavailable".into()))
                 .unwrap();
             if *status == "success" {
-                assert!(genesis_completed(&scheduler).unwrap());
+                assert!(genesis_completed(&scheduler, "scout").unwrap());
             } else {
-                let error = genesis_completed(&scheduler).unwrap_err().to_string();
+                let error = genesis_completed(&scheduler, "scout")
+                    .unwrap_err()
+                    .to_string();
                 assert!(error.contains(status), "{error}");
                 assert!(error.contains("provider unavailable"), "{error}");
             }
@@ -3507,5 +3618,106 @@ updated_at = "2026-01-01T00:00:00Z"
         let parsed: serde_json::Value = serde_json::from_str(&s).expect("valid JSON");
         assert_eq!(parsed["removed"].as_bool(), Some(true));
         assert_eq!(parsed["name"].as_str(), Some("scout"));
+    }
+    /// Issue #818: a seed command that failed is the owner's to fix and
+    /// start again; the engine does not retry it.
+    #[test]
+    fn a_failed_seed_command_says_how_to_start_again() {
+        let advice = first_turn_failure_advice(
+            "desk",
+            "bootstrap step 2 (\"Check Python\") failed: its command exited with 127",
+        );
+        assert!(advice.contains("No model was called"), "{advice}");
+        assert!(advice.contains("peko setup desk"), "{advice}");
+        assert!(
+            first_turn_failure_advice("desk", "no model configured for this call")
+                .contains("restart the engine")
+        );
+    }
+
+    /// Issue #818: each seed command is printed once, as it ends.
+    #[test]
+    fn seed_commands_are_shown_as_they_end() {
+        use peko_core::principal::bootstrap::{accept, BootstrapConfig, BootstrapStep};
+        let local = tempfile::tempdir().unwrap();
+        let mut shown = 0;
+        assert!(bootstrap_lines(local.path(), &mut shown).is_empty());
+
+        let config = BootstrapConfig {
+            steps: vec![BootstrapStep {
+                name: "Check Python".into(),
+                bash: Some("true".into()),
+                powershell: Some("exit 0".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        accept(local.path(), &config).unwrap();
+        assert!(bootstrap_lines(local.path(), &mut shown).is_empty());
+
+        // As the engine records them.
+        std::fs::write(
+            local
+                .path()
+                .join(peko_core::principal::bootstrap::STATE_FILE),
+            serde_json::json!({
+                "accepted": config.digest(),
+                "steps": [
+                    { "name": "Check Python", "state": "ok", "exit_code": 0 },
+                    { "name": "Pull the model", "state": "failed", "exit_code": 1 },
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            bootstrap_lines(local.path(), &mut shown),
+            [
+                "  ✓ command 1: Check Python",
+                "  ✗ command 2: Pull the model"
+            ]
+        );
+        assert!(bootstrap_lines(local.path(), &mut shown).is_empty());
+    }
+    /// A first turn started again after a failure is waited for, not
+    /// reported with the failure of the earlier try.
+    #[test]
+    fn a_first_turn_started_again_is_not_reported_as_the_old_failure() {
+        let temp = tempfile::tempdir().unwrap();
+        let scheduler = peko_cron::CronScheduler::new(temp.path().join("cron.json")).unwrap();
+        let config = peko_core::principal::provision::default_config(
+            "seedling",
+            None,
+            ActorRef::User("local".into()),
+            "m".into(),
+        );
+        let job = peko_core::principal::genesis::genesis_job(&config, chrono::Utc::now()).unwrap();
+        scheduler
+            .record_run(&peko_cron::CronRun {
+                id: "first-try".into(),
+                job_id: job.id.clone(),
+                started_at: chrono::Utc::now(),
+                finished_at: None,
+                status: "running".into(),
+                output: None,
+                error: None,
+            })
+            .unwrap();
+        scheduler
+            .finalize_run(
+                "first-try",
+                "failed",
+                None,
+                Some("bootstrap step 1 (\"Check Python\") failed".into()),
+            )
+            .unwrap();
+        let error = genesis_completed(&scheduler, "seedling")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("peko setup seedling"), "{error}");
+
+        // The owner starts it again: it is scheduled, so it is pending.
+        scheduler.add_job(&job).unwrap();
+        assert!(!genesis_completed(&scheduler, "seedling").unwrap());
     }
 }
