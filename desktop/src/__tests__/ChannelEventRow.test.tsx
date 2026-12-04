@@ -9,7 +9,7 @@
 //   • member_left event hides the runtime badge when showRuntimeBadge=false
 
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 // Pekos on this runtime: actors resolve to their names.
 // A person's face has its own tests (PersonFace.test.tsx).
@@ -282,5 +282,65 @@ describe("ChannelEventRow", () => {
       />,
     );
     expect(screen.getByTestId("reply-quote")).toHaveTextContent(/isn't loaded/);
+  });
+
+  // Runtime ADR-094: a post's files show with it, in a group as in a chat.
+  it("shows a post's files, a post that is only files too, and marks one that is not here", () => {
+    render(
+      <ChannelEventRow
+        event={{
+          kind: "posted",
+          channel: "chan_alpha",
+          author: "principal:prin_alice",
+          parent: null,
+          text: "",
+          at: "2026-12-01T09:00:00Z",
+          msg_id: "m1",
+          attachments: [
+            { name: "report.pdf", path: "C:\\peko\\files\\ab\\report.pdf", mime: "application/pdf", size: 2048 },
+            { name: "far.zip", path: "", mime: "application/zip", size: 9 },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText("alice")).toBeInTheDocument();
+    expect(screen.getByText("report.pdf")).toBeInTheDocument();
+    expect(screen.getByText("far.zip").parentElement).toHaveTextContent("not received yet");
+  });
+
+  // Issue #817: a post is picked like a message in a peko's chat.
+  it("offers Select on a post, and a checkbox on it while posts are picked", () => {
+    const post = {
+      kind: "posted" as const,
+      channel: "chan_alpha",
+      author: "principal:prin_alice",
+      parent: null,
+      text: "the plan",
+      at: "2026-12-01T09:00:00Z",
+      msg_id: "m1",
+    };
+    const onSelect = vi.fn();
+    const { rerender } = render(<ChannelEventRow event={post} onSelect={onSelect} onReply={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+
+    // While picking: its own actions are away, and anywhere on it picks it.
+    const onToggle = vi.fn();
+    rerender(
+      <ChannelEventRow
+        event={post}
+        onSelect={onSelect}
+        onReply={vi.fn()}
+        selecting
+        selection={{ picked: true, onToggle }}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+    const box = screen.getByRole("checkbox", { name: "Select the message from alice" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(screen.getByText("the plan"));
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 });

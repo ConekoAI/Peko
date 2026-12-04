@@ -14,7 +14,7 @@
 // try to load the real `@tauri-apps/api/event` module under jsdom.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const channelEventsMock = vi.fn();
@@ -25,6 +25,7 @@ const channelLeaveMock = vi.fn();
 const personGroupsMock = vi.fn();
 const groupHistoryOlderMock = vi.fn();
 const personDmsMock = vi.fn();
+const messagesExportMock = vi.fn();
 
 const markReadMock = vi.fn(async (_channel: string, _at: string) => true);
 // A person's face has its own tests (PersonFace.test.tsx).
@@ -64,7 +65,9 @@ vi.mock("../lib/api", () => ({
   personGroups: () => personGroupsMock(),
   personDms: () => personDmsMock(),
   groupHistoryOlder: (...args: unknown[]) => groupHistoryOlderMock(...args),
+  messagesExport: (name: string, content: unknown) => messagesExportMock(name, content),
 }));
+vi.mock("../hooks/useRemotePrincipals", () => ({ useRemotePrincipals: () => ({ data: [] }) }));
 
 // Stub the Tauri event API so the stream invalidator's `listen()` doesn't
 // error under jsdom. The hook treats a thrown listen() as "no live path",
@@ -87,10 +90,11 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 const usePrincipalsMock = vi.fn();
+const youState: { name: string; handle: string | null } = { name: "maya", handle: null };
 vi.mock("../hooks/usePrincipals", () => ({
   useLocalUserAccount: () => ({ data: null }),
   useYourName: () => "maya",
-  useYou: () => ({ name: "maya", handle: null }),
+  useYou: () => youState,
   usePrincipals: (...args: unknown[]) => usePrincipalsMock(...args),
 }));
 
@@ -143,6 +147,8 @@ describe("ChannelView", () => {
     personGroupsMock.mockReset().mockResolvedValue([]);
     personDmsMock.mockReset().mockResolvedValue([]);
     groupHistoryOlderMock.mockReset();
+    messagesExportMock.mockReset();
+    youState.handle = null;
     usePrincipalsMock.mockReset();
     usePrincipalsMock.mockReturnValue({
       data: [{ name: "alice" }, { name: "bob" }],
@@ -387,5 +393,109 @@ describe("ChannelView", () => {
     renderView();
     expect(await screen.findByText("latest")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
+  });
+
+  // Issue #817: posts are picked, exported and forwarded as in a peko's chat.
+  describe("picking posts to export or forward", () => {
+    const posts = [
+      { kind: "posted", author: "user:local", text: "the question", at: "2026-12-01T09:00:01Z", msg_id: "m1" },
+      { kind: "posted", author: "alice", text: "in between", at: "2026-12-01T09:00:02Z", msg_id: "m2" },
+      {
+        kind: "posted",
+        author: "alice",
+        text: "",
+        at: "2026-12-01T09:00:03Z",
+        msg_id: "m3",
+        attachments: [
+          { name: "report.pdf", path: "C:\\peko\\files\\ab\\report.pdf", mime: "application/pdf", size: 4 },
+        ],
+      },
+    ];
+    const row = (msgId: string) => document.querySelector(`[data-msg-id="${msgId}"]`) as HTMLElement;
+    const checkbox = (msgId: string) => within(row(msgId)).getByRole("checkbox") as HTMLInputElement;
+
+    it("picks posts in place of the composer and exports them with sender, handle, time and files", async () => {
+      youState.handle = "maya";
+      channelEventsMock.mockResolvedValue(posts);
+      messagesExportMock.mockResolvedValue("C:\\Users\\maya\\Downloads\\alpha.zip");
+      renderView();
+      await screen.findByText("the question");
+      expect(await screen.findByTestId("channel-composer-input")).toBeInTheDocument();
+
+      // Bottom-up, and not the one between them.
+      fireEvent.click(within(row("m3")).getByRole("button", { name: "Select" }));
+      expect(screen.queryByTestId("channel-composer-input")).toBeNull();
+      expect(screen.getByTestId("selection-bar")).toHaveTextContent("Selected: 1");
+      fireEvent.click(checkbox("m1"));
+      expect(checkbox("m2").checked).toBe(false);
+      fireEvent.click(screen.getByTestId("selection-export"));
+
+      await waitFor(() => expect(messagesExportMock).toHaveBeenCalledTimes(1));
+      const [name, content] = messagesExportMock.mock.calls[0] as [
+        string,
+        { transcript: string; data: string; files: { name: string; path: string }[] },
+      ];
+      expect(name).toMatch(/^alpha-\d{4}-\d{2}-\d{2}\.zip$/);
+      const data = JSON.parse(content.data);
+      expect(data.messages.map((m: { id: string }) => m.id)).toEqual(["m1", "m3"]);
+      expect(data.messages[0]).toMatchObject({
+        sender: "user:local",
+        name: "maya",
+        handle: "maya",
+        timestamp: "2026-12-01T09:00:01Z",
+        text: "the question",
+      });
+      // A peko of yours goes by your handle and its name; its post is files alone.
+      expect(data.messages[1]).toMatchObject({ sender: "alice", name: "alice", handle: "maya/alice", text: "" });
+      expect(content.files).toEqual([{ name: "report.pdf", path: "C:\\peko\\files\\ab\\report.pdf" }]);
+      expect(content.transcript).toContain("# Messages from the group alpha");
+      expect(content.transcript).not.toContain("in between");
+
+      // Saved: it says where, and the composer is back.
+      expect(await screen.findByTestId("export-note")).toHaveTextContent("alpha.zip");
+      expect(screen.queryByTestId("selection-bar")).toBeNull();
+      expect(screen.getByTestId("channel-composer-input")).toBeInTheDocument();
+    });
+
+    it("reviews the picked posts before forwarding, and offers other chats but not this group", async () => {
+      channelEventsMock.mockResolvedValue(posts);
+      renderView();
+      await screen.findByText("the question");
+      fireEvent.click(within(row("m1")).getByRole("button", { name: "Select" }));
+      fireEvent.click(checkbox("m3"));
+      fireEvent.click(screen.getByTestId("selection-forward"));
+
+      const review = within(screen.getByTestId("forward-review"));
+      expect(review.getAllByRole("listitem")).toHaveLength(2);
+      expect(review.getByText("the question")).toBeInTheDocument();
+      expect(review.getByText("report.pdf")).toBeInTheDocument();
+      // Your pekos' chats; nothing goes until one is chosen and confirmed.
+      expect(screen.getByRole("radio", { name: "alice" })).toBeInTheDocument();
+      expect(screen.getByTestId("forward-confirm")).toBeDisabled();
+      fireEvent.click(screen.getByRole("radio", { name: "bob" }));
+      fireEvent.click(screen.getByTestId("forward-confirm"));
+      await waitFor(() =>
+        expect(navigateMock).toHaveBeenCalledWith({
+          to: "/chat/$pekoName",
+          params: { pekoName: "bob" },
+          search: { runtimeId: "local" },
+        }),
+      );
+      const { takeForward } = await import("../lib/pickedMessages");
+      const parts = takeForward("bob", "local")!;
+      expect(parts[0].text).toContain("Forwarded from the group alpha");
+      expect(parts[0].attachments).toEqual(["C:\\peko\\files\\ab\\report.pdf"]);
+      await waitFor(() => expect(screen.queryByTestId("selection-bar")).toBeNull());
+    });
+
+    it("leaves picking on Escape", async () => {
+      channelEventsMock.mockResolvedValue(posts);
+      renderView();
+      await screen.findByText("the question");
+      fireEvent.click(within(row("m1")).getByRole("button", { name: "Select" }));
+      expect(screen.getByTestId("selection-bar")).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByTestId("selection-bar")).toBeNull();
+    });
   });
 });

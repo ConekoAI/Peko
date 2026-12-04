@@ -12,6 +12,7 @@ import {
   usePrincipalTurnChanges,
   useDecideApproval,
   useCallerSubject,
+  useYou,
   useYourName,
   newestLogCursor,
   fetchOlderPrincipalLog,
@@ -66,6 +67,7 @@ import {
   Moon,
   AlertTriangle,
   FileClock,
+  ListChecks,
 } from "lucide-react";
 import Markdown from "../components/chat/Markdown";
 import { copyText } from "../components/chat/copy";
@@ -89,6 +91,16 @@ import {
 import { showsQuote, type Reaction } from "../lib/reactions";
 import { principalReact } from "../lib/api";
 import PekoBrowser from "../components/chat/PekoBrowser";
+import SelectionBar from "../components/chat/SelectionBar";
+import ForwardModal from "../components/chat/ForwardModal";
+import {
+  conversationKey,
+  inChatOrder,
+  pekoHandle,
+  takeForward,
+  type PickedMessage,
+} from "../lib/pickedMessages";
+import { useMessagePicking } from "../hooks/useMessagePicking";
 import SecretRequestCards from "../components/chat/SecretRequestCard";
 import TurnChangesPanel, { recentTurns } from "../components/chat/TurnChanges";
 import { dmCardStates, type CardState } from "../lib/questions";
@@ -99,6 +111,13 @@ import { currentLocale, t as translate } from "../i18n";
 interface ChatItem {
   event: StreamEvent;
   isUser: boolean;
+  /**
+   * The thread's own id for the message, and who sent it as the engine
+   * names them: present once the thread holds it, which is when it can
+   * be picked to export or forward (issue #817).
+   */
+  id?: string;
+  sender?: string;
   /** A message sent while the peko was working, shown after its reply. */
   queued?: boolean;
   /** Files sent with the message. */
@@ -203,8 +222,17 @@ function ChatMessage({
   onJumpToQuote,
   onReply,
   onReact,
+  onSelect,
+  selecting,
+  selection,
 }: {
   item: ChatItem;
+  /** Start picking messages, with this one (issue #817). */
+  onSelect?: () => void;
+  /** Messages are being picked: a message's own actions are away. */
+  selecting?: boolean;
+  /** While picking, on a message that can be picked. */
+  selection?: { picked: boolean; onToggle: () => void };
   /**
    * The message this one replies to, when its quote shows (runtime
    * ADR-126 D6): `null` is one this copy does not hold.
@@ -254,8 +282,31 @@ function ChatMessage({
     }
   }
 
+  const author = isUser ? yourName : isError ? t("common.error") : peko.name;
+
   return (
-    <div className="group relative flex w-full gap-3 rounded-lg px-3 py-1.5 transition-colors hover:bg-surface-raised">
+    <div
+      // While picking, the whole message is the target; the checkbox is
+      // what a keyboard and a screen reader use.
+      onClick={selection?.onToggle}
+      data-picked={selection ? selection.picked : undefined}
+      className={[
+        "group relative flex w-full gap-3 rounded-lg px-3 py-1.5 transition-colors",
+        selection?.picked ? "bg-brand-soft" : "hover:bg-surface-raised",
+        selection ? "cursor-pointer" : "",
+        selecting && !selection ? "opacity-50" : "",
+      ].join(" ")}
+    >
+      {selection && (
+        <input
+          type="checkbox"
+          checked={selection.picked}
+          onChange={selection.onToggle}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={t("chat.select.pick", { name: author })}
+          className="mt-2.5 h-4 w-4 shrink-0 accent-brand"
+        />
+      )}
       <div className="mt-0.5 shrink-0">
         {isUser ? (
           <PersonFaceButton name={yourName} isYou />
@@ -267,11 +318,10 @@ function ChatMessage({
           <PekoAvatar peko={peko} size="md" />
         )}
       </div>
-      <div className="min-w-0 flex-1 overflow-hidden">
+      {/* While picking, nothing inside a message acts on its own. */}
+      <div className={`min-w-0 flex-1 overflow-hidden ${selecting ? "pointer-events-none" : ""}`}>
         <div className="flex items-baseline gap-2">
-          <span className="text-sm font-semibold text-fg">
-            {isUser ? yourName : isError ? t("common.error") : peko.name}
-          </span>
+          <span className="text-sm font-semibold text-fg">{author}</span>
           <span className="text-2xs text-fg-subtle">
             {formatTime(event.timestamp)}
           </span>
@@ -320,11 +370,13 @@ function ChatMessage({
         )}
         {/* Floats over the message on hover, like Slack: it takes no
             room, so messages sit close together. */}
-        {!item.queued && text && (
+        {!item.queued && !selecting && (text || onSelect) && (
           <div className="absolute -top-3 right-3 flex gap-0.5 rounded-lg border border-line bg-surface-card p-0.5 opacity-0 shadow-pop transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            <MessageAction label={copied ? t("common.copied") : t("common.copy")} onClick={copy}>
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            </MessageAction>
+            {text && (
+              <MessageAction label={copied ? t("common.copied") : t("common.copy")} onClick={copy}>
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              </MessageAction>
+            )}
             {onRetry && (
               <MessageAction label={t("common.retry")} onClick={onRetry}>
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -332,6 +384,11 @@ function ChatMessage({
             )}
             {onReply && <ReplyButton onReply={onReply} />}
             {onReact && <ReactButton onPick={(emoji) => onReact(emoji, false)} />}
+            {onSelect && (
+              <MessageAction label={t("chat.select.select")} onClick={onSelect}>
+                <ListChecks className="h-3.5 w-3.5" />
+              </MessageAction>
+            )}
           </div>
         )}
       </div>
@@ -691,6 +748,8 @@ export function chatLogMessagesToChatItems(
         timestamp: m.timestamp,
       } as StreamEvent,
       isUser,
+      id: m.id,
+      sender: m.sender,
       ...(m.msgId && { msgId: m.msgId }),
       ...(attachments.length > 0 && { attachments }),
       ...(options.length > 0 && { options }),
@@ -889,6 +948,10 @@ export default function Chat() {
   // The message you are replying to (runtime ADR-126 D6).
   const [replying, setReplying] = useState<{ msgId: string; author: string; text: string } | null>(null);
   const [reactError, setReactError] = useState<string | null>(null);
+  // The messages being picked to export or forward, by id; `null` while
+  // none are being picked (issue #817). A chat's picks end with the chat.
+  const picking = useMessagePicking(`${runtimeId}/${selectedPrincipal}`);
+  const picked = picking.picked;
   // Files going with the next message (paths on this computer).
   const [pendingFiles, setPendingFiles] = useState<string[]>([]);
   // The engine reads attachments from this computer; a peko on another
@@ -1358,6 +1421,19 @@ export default function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [say, selectedPrincipal, principalName]);
 
+  // Messages forwarded here from another chat (issue #817): sent once
+  // this thread has been read, like anything you send, so they and the
+  // peko's answer show here as they happen.
+  const threadRead = logQuery.isSuccess || logQuery.isError;
+  useEffect(() => {
+    if (!selectedPrincipal || !principalName || !threadRead) return;
+    const parts = takeForward(selectedPrincipal, runtimeId);
+    if (!parts) return;
+    for (const part of parts) void sendText(part.text, part.attachments);
+    // sendText reads current state; run once per arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPrincipal, principalName, runtimeId, threadRead]);
+
   // Requests someone else made that wait for you, the owner. The
   // peko's notice lands in this thread, so a new row refetches them.
   // One of yours on another computer is asked through its host.
@@ -1447,7 +1523,28 @@ export default function Chat() {
     for (const item of displayItems) if (item.msgId) map.set(item.msgId, item);
     return map;
   }, [displayItems]);
-  const yourName = useYourName();
+  const you = useYou();
+  const yourName = you.name;
+  // What is picked, as the thread shows it now and in its order: each
+  // message with its sender, time, whole text and files.
+  // A peko has no handle of its own: it goes by its owner's and its name.
+  const pekoOwnHandle = pekoHandle(
+    remotePeko ? remotePeko.owner : you.handle,
+    remotePeko?.principalName ?? selectedPrincipal,
+  );
+  const pickedMessages = useMemo<PickedMessage[]>(() => {
+    if (!picked || picked.size === 0) return [];
+    const pickable = displayItems.filter((i): i is ChatItem & { id: string } => !!i.id);
+    return inChatOrder(pickable, picked).map((i) => ({
+      id: i.id,
+      sender: i.sender ?? "",
+      name: i.isUser ? you.name : pekoFace.name,
+      handle: i.isUser ? you.handle : pekoOwnHandle,
+      timestamp: i.event.timestamp ?? "",
+      text: i.event.content ?? "",
+      attachments: i.attachments ?? [],
+    }));
+  }, [picked, displayItems, you.name, you.handle, pekoFace.name, pekoOwnHandle]);
   function quoteOf(idx: number): { author: string; text: string } | null | undefined {
     const item = displayItems[idx];
     if (!showsQuote(item.replyTo, displayItems[idx - 1]?.msgId)) return undefined;
@@ -1674,6 +1771,17 @@ export default function Chat() {
                       : undefined
                   }
                   onReact={item.msgId ? (emoji, remove) => void react(item.msgId!, emoji, remove) : undefined}
+                  onSelect={
+                    item.id && item.event.type !== "error"
+                      ? () => picking.toggle(item.id!)
+                      : undefined
+                  }
+                  selecting={picking.picking}
+                  selection={
+                    picked && item.id && item.event.type !== "error"
+                      ? { picked: picked.has(item.id), onToggle: () => picking.toggle(item.id!) }
+                      : undefined
+                  }
                   onRetry={
                     idx === retryIdx && retryText && !isStreaming
                       ? () => void sendText(retryText)
@@ -1697,7 +1805,12 @@ export default function Chat() {
               </Fragment>
             ))}
             {shownQueued.map((item, idx) => (
-              <ChatMessage key={`queued-${item.event.timestamp ?? idx}`} item={item} peko={pekoFace} />
+              <ChatMessage
+                key={`queued-${item.event.timestamp ?? idx}`}
+                item={item}
+                peko={pekoFace}
+                selecting={picking.picking}
+              />
             ))}
           </div>
         )}
@@ -1753,6 +1866,15 @@ export default function Chat() {
 
       <div className="bg-surface px-4 pb-4 pt-2">
         {reactError && <p className="mb-1 text-xs text-danger">{reactError}</p>}
+        {picking.note && (
+          <p
+            role="status"
+            data-testid="export-note"
+            className={`mb-1 break-all text-xs ${picking.note.failed ? "text-danger" : "text-fg-muted"}`}
+          >
+            {picking.note.text}
+          </p>
+        )}
         <ScheduledMessages messages={scheduled.messages} />
         {replying && (
           <ReplyingBar
@@ -1761,6 +1883,15 @@ export default function Chat() {
             onCancel={() => setReplying(null)}
           />
         )}
+        {picking.picking ? (
+          <SelectionBar
+            count={pickedMessages.length}
+            exporting={picking.exporting}
+            onExport={() => void picking.exportMessages(pickedMessages, { name: pekoFace.name })}
+            onForward={picking.openForward}
+            onCancel={picking.cancel}
+          />
+        ) : (
         <Composer
           value={input}
           onChange={setInput}
@@ -1778,7 +1909,18 @@ export default function Chat() {
           onEscape={replying ? () => setReplying(null) : undefined}
           inputRef={composerRef}
         />
+        )}
       </div>
+      <ForwardModal
+        open={picking.forwardOpen}
+        messages={pickedMessages}
+        from={{
+          key: conversationKey({ kind: "peko", peko: selectedPrincipal, runtimeId }),
+          label: pekoFace.name,
+        }}
+        onCancel={picking.closeForward}
+        onForwarded={picking.forwarded}
+      />
     </div>
   );
 }

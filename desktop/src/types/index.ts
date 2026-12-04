@@ -751,6 +751,11 @@ export type ChannelEvent =
       reply_to?: string | null;
       /** Runtime ADR-126: this post is a reaction, not a message. */
       react?: ReactOp | null;
+      /**
+       * Files attached to the post (runtime ADR-094). `path` is the file
+       * on this computer, empty when this computer does not hold it.
+       */
+      attachments?: ChatLogAttachment[];
     }
   | {
       kind: "member_joined";

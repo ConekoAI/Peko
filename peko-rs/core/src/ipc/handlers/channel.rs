@@ -1445,10 +1445,11 @@ impl ChannelHandler {
         match port.history_older(&channel, before).await {
             Ok(page) => {
                 let files_dir = port.local().files_dir(&channel).await.ok();
+                let folders = PekoFolders::of(self.host.principal_manager()).await;
                 let events = page
                     .events
                     .into_iter()
-                    .map(|ev| with_received_paths(files_dir.as_deref(), ev))
+                    .map(|ev| with_received_paths(files_dir.as_deref(), &folders, ev))
                     .collect();
                 send_response(
                     sink,
@@ -2218,9 +2219,10 @@ impl RequestHandler for ChannelHandler {
                         } else {
                             Default::default()
                         };
+                        let folders = PekoFolders::of(self.host.principal_manager()).await;
                         let events = events
                             .into_iter()
-                            .map(|ev| with_received_paths(files_dir.as_deref(), ev))
+                            .map(|ev| with_received_paths(files_dir.as_deref(), &folders, ev))
                             .collect();
                         let older_elsewhere = match self.host.tunnel_channel_port() {
                             Some(tunnel) => {
@@ -2495,6 +2497,7 @@ impl RequestHandler for ChannelHandler {
                     ch,
                     since.map(Checkpoint),
                     self.host.channel_port(),
+                    self.host.principal_manager().cloned(),
                     sink,
                 )
                 .await?;
@@ -2804,21 +2807,68 @@ impl RequestHandler for ChannelHandler {
 // `kind` discriminator on the frontend switches on `channel_event`
 // vs `principal_send_chunk`.
 
-/// ADR-094: a file that came from another runtime has no path on the
-/// post; once it arrived, name the channel's stored copy so a client on
-/// this host can open it. Other paths are left as they are.
+/// The folders of this runtime's pekos, by every form a post's `author`
+/// takes for one (its id, bare or as an address). A file a peko attached
+/// is recorded by its path inside that folder (ADR-088 D3).
+#[derive(Default)]
+struct PekoFolders(std::collections::HashMap<String, std::path::PathBuf>);
+
+impl PekoFolders {
+    async fn of(manager: Option<&Arc<crate::principal::manager::PrincipalManager>>) -> Self {
+        let mut folders = std::collections::HashMap::new();
+        if let Some(manager) = manager {
+            for principal in manager.list_all().await {
+                let id = &principal.id.0;
+                for key in [
+                    id.clone(),
+                    format!("principal:{id}"),
+                    format!("principal:local:{id}"),
+                ] {
+                    folders.insert(key, principal.workspace_path.clone());
+                }
+            }
+        }
+        Self(folders)
+    }
+}
+
+/// Name each attached file where a client on this host can open it, the
+/// way `principal_log` does for a DM, so every conversation's files read
+/// the same (issue #817):
+///
+/// - ADR-094: a file that came from another runtime, or that the local
+///   user posted, has no path on the post; once it is in the channel's
+///   store, that copy is named.
+/// - ADR-088 D3: a file one of this runtime's pekos attached is recorded
+///   relative to that peko's folder; it is named in full.
+///
+/// A path that is already absolute, or belongs to a peko that is not
+/// here, is left as it is.
 fn with_received_paths(
     files_dir: Option<&std::path::Path>,
+    folders: &PekoFolders,
     mut event: peko_protocol::channel::ChannelEvent,
 ) -> peko_protocol::channel::ChannelEvent {
-    if let (Some(files_dir), peko_protocol::channel::ChannelEvent::Posted { attachments, .. }) =
-        (files_dir, &mut event)
+    if let peko_protocol::channel::ChannelEvent::Posted {
+        author,
+        attachments,
+        ..
+    } = &mut event
     {
-        for attachment in attachments.iter_mut().filter(|a| a.path.is_empty()) {
-            if let Some(path) =
-                crate::principal::attachments::locate(None, Some(files_dir), attachment)
+        let workspace = folders.0.get(author.as_str());
+        for attachment in attachments.iter_mut() {
+            if attachment.path.is_empty() {
+                if let Some(path) =
+                    crate::principal::attachments::locate(None, files_dir, attachment)
+                {
+                    attachment.path = path.display().to_string();
+                }
+            } else if let Some(workspace) =
+                workspace.filter(|_| !std::path::Path::new(&attachment.path).is_absolute())
             {
-                attachment.path = path.display().to_string();
+                attachment.path = crate::principal::attachments::absolute(workspace, attachment)
+                    .display()
+                    .to_string();
             }
         }
     }
@@ -2831,6 +2881,7 @@ async fn run_channel_events_watch(
     channel: ChannelId,
     since: Option<Checkpoint>,
     port: Arc<dyn ChannelPort>,
+    manager: Option<Arc<crate::principal::manager::PrincipalManager>>,
     sink: &dyn ResponseSink,
 ) -> anyhow::Result<()> {
     // 1. Replay events from `since` (None = from start).
@@ -2847,11 +2898,12 @@ async fn run_channel_events_watch(
     };
     // ADR-094: posts arrive here only once their files are stored.
     let files_dir = port.files_dir(&channel).await.ok();
+    let folders = PekoFolders::of(manager.as_ref()).await;
     for ev in replay {
         let response = ResponsePacket::ChannelEventReceived {
             request_id,
             channel: channel.clone(),
-            event: with_received_paths(files_dir.as_deref(), ev),
+            event: with_received_paths(files_dir.as_deref(), &folders, ev),
         };
         if let Err(_e) = send_response(sink, response).await {
             // Client disconnected mid-replay — drop the stream.
@@ -2866,10 +2918,12 @@ async fn run_channel_events_watch(
     loop {
         match rx.recv().await {
             Ok(ev) => {
+                // Read again: a peko made since the watch began posts too.
+                let folders = PekoFolders::of(manager.as_ref()).await;
                 let response = ResponsePacket::ChannelEventReceived {
                     request_id,
                     channel: channel.clone(),
-                    event: with_received_paths(files_dir.as_deref(), ev),
+                    event: with_received_paths(files_dir.as_deref(), &folders, ev),
                 };
                 if let Err(_e) = send_response(sink, response).await {
                     // Sink closed (client disconnected). Stop the loop.
@@ -3788,6 +3842,77 @@ mod tests {
     /// wire `requester` anymore). A member reads; a non-member is
     /// refused; an API-key caller has no user identity and stays
     /// ungated.
+    /// Issue #817: a file one of this runtime's pekos attached to a post
+    /// is recorded inside its folder; a reader of the conversation gets
+    /// the whole path, as it does in a DM, whichever form names the peko.
+    /// Anything else is left alone.
+    #[test]
+    fn a_local_pekos_attached_file_is_named_in_full_for_readers() {
+        let folder = std::path::PathBuf::from(if cfg!(windows) {
+            "C:\\pekos\\ada"
+        } else {
+            "/pekos/ada"
+        });
+        let mut folders = PekoFolders::default();
+        for key in ["prin_ada", "principal:prin_ada", "principal:local:prin_ada"] {
+            folders.0.insert(key.to_string(), folder.clone());
+        }
+        let post = |author: &str, path: &str| -> peko_protocol::channel::ChannelEvent {
+            serde_json::from_value(serde_json::json!({
+                "kind": "posted",
+                "channel": "chan_abcdefgh",
+                "author": author,
+                "parent": null,
+                "text": "the chart",
+                "at": "2026-12-04T10:00:00Z",
+                "attachments": [
+                    { "name": "chart.png", "path": path, "mime": "image/png", "size": 4 }
+                ],
+            }))
+            .unwrap()
+        };
+        let path_of = |event: peko_protocol::channel::ChannelEvent| match event {
+            peko_protocol::channel::ChannelEvent::Posted { attachments, .. } => {
+                attachments[0].path.clone()
+            }
+            other => panic!("not a post: {other:?}"),
+        };
+        let relative = "attachments/2026-12-04/ab12cd34-chart.png";
+        let full = folder
+            .join("attachments")
+            .join("2026-12-04")
+            .join("ab12cd34-chart.png")
+            .display()
+            .to_string();
+
+        for author in ["prin_ada", "principal:prin_ada", "principal:local:prin_ada"] {
+            assert_eq!(
+                path_of(with_received_paths(None, &folders, post(author, relative))),
+                full,
+                "{author}"
+            );
+        }
+        // Already whole: not joined twice.
+        assert_eq!(
+            path_of(with_received_paths(None, &folders, post("prin_ada", &full))),
+            full
+        );
+        // A peko that is not on this runtime: its path means nothing here.
+        assert_eq!(
+            path_of(with_received_paths(
+                None,
+                &folders,
+                post("principal:hub:someone", relative)
+            )),
+            relative
+        );
+        // No path and nothing stored yet: still none.
+        assert_eq!(
+            path_of(with_received_paths(None, &folders, post("user:local", ""))),
+            ""
+        );
+    }
+
     /// ADR-094: the daemon reads attached files from this host, so only
     /// the local user attaches; their files land in the channel's store
     /// by digest, and a peek names the stored copy.
@@ -4668,6 +4793,7 @@ mod tests {
                 ch_for_task.clone(),
                 None,
                 port_for_task.clone(),
+                None,
                 sink_for_task.as_ref(),
             )
             .await

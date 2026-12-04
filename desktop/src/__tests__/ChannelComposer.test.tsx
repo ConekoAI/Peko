@@ -15,6 +15,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const channelPostMock = vi.fn();
+const pickAttachmentsMock = vi.fn();
 
 // Scheduled messages have tests of their own (composerExtras.test.tsx).
 vi.mock("../hooks/useScheduled", () => {
@@ -25,6 +26,8 @@ vi.mock("../hooks/useScheduled", () => {
 });
 vi.mock("../lib/api", () => ({
   channelPost: (...args: unknown[]) => channelPostMock(...args),
+  pickAttachments: () => pickAttachmentsMock(),
+  attachmentStage: async (file: File) => `C:\\staged\\${file.name}`,
   channelInfo: async () => ({
     channelId: "chan_alpha",
     kind: "group",
@@ -258,5 +261,46 @@ describe("ChannelComposer", () => {
     rerender(at("chan_alpha"));
     expect(input().value).toBe("for alpha");
     localStorage.clear();
+  });
+
+  // Runtime ADR-094: files go with a post in a group as they do in a chat.
+  it("attaches files to a post, and sends a post that is only files", async () => {
+    pickAttachmentsMock.mockResolvedValue(["C:\\docs\\report.pdf", "C:\\docs\\notes.txt"]);
+    channelPostMock.mockResolvedValue("task-1");
+    renderComposer();
+    const send = screen.getByTestId("channel-composer-send") as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to message" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Attach files" }));
+    expect(await screen.findByText("report.pdf")).toBeInTheDocument();
+    // One taken back before sending.
+    fireEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
+    expect(screen.queryByText("notes.txt")).toBeNull();
+
+    // No text: the files alone are a post.
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    await waitFor(() => expect(channelPostMock).toHaveBeenCalledTimes(1));
+    const [channel, sender, text, , , files] = channelPostMock.mock.calls[0];
+    expect([channel, sender, text]).toEqual(["chan_alpha", null, ""]);
+    expect(files).toEqual(["C:\\docs\\report.pdf"]);
+    // Sent: nothing is left waiting to go with the next post.
+    await waitFor(() => expect(screen.queryByText("report.pdf")).toBeNull());
+  });
+
+  it("attaches a file pasted into the text", async () => {
+    channelPostMock.mockResolvedValue("task-1");
+    renderComposer();
+    const input = screen.getByTestId("channel-composer-input");
+    fireEvent.paste(input, {
+      clipboardData: { files: [new File(["x"], "shot.txt", { type: "text/plain" })] },
+    });
+    expect(await screen.findByText("shot.txt")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "see this" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(channelPostMock).toHaveBeenCalledTimes(1));
+    expect(channelPostMock.mock.calls[0][2]).toBe("see this");
+    expect(channelPostMock.mock.calls[0][5]).toEqual(["C:\\staged\\shot.txt"]);
   });
 });
