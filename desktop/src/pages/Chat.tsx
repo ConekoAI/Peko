@@ -785,7 +785,7 @@ function PrincipalToolbar({
   const [profileOpen, setProfileOpen] = useState<false | "profile" | "usage">(false);
   const local = !runtimeId || runtimeId === "local";
   return (
-    <div className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface px-4">
+    <div className="flex h-14 shrink-0 select-none items-center justify-between border-b border-line bg-surface px-4">
       <button
         type="button"
         onClick={() => setProfileOpen("profile")}

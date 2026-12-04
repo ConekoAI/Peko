@@ -56,7 +56,7 @@ export default function ChannelHeader({
 
   if (!detail) {
     return (
-      <div className="flex h-14 items-center gap-2 border-b border-line px-4 text-sm text-fg-subtle">
+      <div className="flex h-14 select-none items-center gap-2 border-b border-line px-4 text-sm text-fg-subtle">
         <Hash className="h-4 w-4" />
         <span className="truncate font-mono">{channelId}</span>
       </div>
@@ -79,7 +79,7 @@ export default function ChannelHeader({
   const share = kind === "group" && isMember !== false && info?.group?.homeHere ? info.group : null;
 
   return (
-    <div className="border-b border-line bg-surface">
+    <div className="select-none border-b border-line bg-surface">
       <div className="flex h-14 items-center justify-between gap-3 px-4">
         <div className="flex min-w-0 items-center gap-3">
           <span className="tile h-9 w-9 rounded-xl text-[13px] font-semibold">

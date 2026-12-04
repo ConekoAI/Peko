@@ -42,7 +42,7 @@ export default function GroupSharePanel({
             <Trans
               i18nKey="channel.share.groupId"
               components={{
-                id: <span className="font-mono text-fg" data-testid="group-share-id">{group.hubId}</span>,
+                id: <span className="select-text font-mono text-fg" data-testid="group-share-id">{group.hubId}</span>,
               }}
             />
           </span>
@@ -104,7 +104,7 @@ export default function GroupSharePanel({
       </div>
       {link.data?.link && (
         <div className="flex items-center gap-1 rounded-lg border border-line bg-surface py-1 pl-3 pr-1">
-          <code className="min-w-0 flex-1 truncate font-mono text-xs text-fg" data-testid="group-share-link-value">
+          <code className="min-w-0 flex-1 select-text truncate font-mono text-xs text-fg" data-testid="group-share-link-value">
             {link.data.link}
           </code>
           <CopyButton value={link.data.link} label={t("channel.share.copyLink")} />
