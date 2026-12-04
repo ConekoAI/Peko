@@ -2418,6 +2418,46 @@ pub async fn usage_report(
     usage_report_envelope(value)
 }
 
+/// Change a local peko's access matrix (ADR-134): `changes` as the
+/// `Access` tool takes them. Answers `{ applied, summary, risks,
+/// needs_confirm }`, or the runtime's refusal.
+#[tauri::command]
+pub async fn peko_access_set(
+    name: String,
+    changes: serde_json::Value,
+    confirm: bool,
+) -> Result<serde_json::Value, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .access_set(&name, changes, confirm)
+        .await
+        .map_err(|e| format!("access_set failed: {e}"))?;
+    access_set_envelope(value)
+}
+
+/// The app's view of an `access_set_result`, or the refusal.
+fn access_set_envelope(value: serde_json::Value) -> Result<serde_json::Value, String> {
+    match value.get("type").and_then(|t| t.as_str()) {
+        Some("access_set_result") => {
+            let field = |k: &str| value.get(k).cloned().unwrap_or_default();
+            Ok(serde_json::json!({
+                "applied": field("applied"),
+                "summary": field("summary"),
+                "risks": field("risks"),
+                "needs_confirm": field("needs_confirm"),
+            }))
+        }
+        Some("error") => Err(value
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("runtime error")
+            .to_string()),
+        _ => Err(format!("unexpected access response: {value}")),
+    }
+}
+
 /// The Usage page's view of a `usage_report_result`, or the refusal.
 fn usage_report_envelope(value: serde_json::Value) -> Result<serde_json::Value, String> {
     match value.get("type").and_then(|t| t.as_str()) {

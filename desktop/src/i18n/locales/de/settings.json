@@ -217,7 +217,7 @@
     "estimate": "Die Ausgaben sind geschätzt nach dem Preis jedes Modells unter Einstellungen → Modelle; die Rechnung deines Anbieters kann abweichen.",
     "unpriced_one": "{{count}} Aufruf an ein Modell ohne Preis ist in den Ausgaben nicht enthalten.",
     "unpriced_other": "{{count}} Aufrufe an Modelle ohne Preis sind in den Ausgaben nicht enthalten.",
-    "started": "Die Aufzeichnung begann am {{date}}; Nutzung davor wird nicht gezählt.",
+    "started": "Vor dem {{date}} stammen die Zahlen aus den Gesprächsprotokollen: Richtlinienprüfungen und Gedächtnispflege fehlen, und die Kosten nutzen die heutigen Preise.",
     "tables": {
       "model": "Nach Modell",
       "peko": "Nach Peko",
@@ -237,6 +237,25 @@
       "peko": "Andere Pekos",
       "group": "Gruppen"
     },
-    "upkeep": "Peko-Pflege"
+    "upkeep": "Peko-Pflege",
+    "budget": {
+      "set": "Budget festlegen",
+      "title": "Ein Budget für {{name}}",
+      "intro": "Was die Person über einen deiner Pekos für Modelle ausgeben darf. Ist es aufgebraucht, wartet ihr Gespräch bis zum nächsten Zeitraum, und du wirst gefragt, ob du mehr erlaubst. Deine eigene Nutzung begrenzt es nie.",
+      "peko": "Peko",
+      "for": "Gilt für",
+      "forActor": "Nur {{name}}",
+      "forVisitors": "Jeden Besucher dieses Pekos, jeden für sich",
+      "amount": "Betrag",
+      "period": "Zeitraum",
+      "per": {
+        "day": "pro Tag",
+        "week": "pro Woche",
+        "month": "pro Monat"
+      },
+      "invalid": "Gib mindestens 0,01 $ ein.",
+      "save": "Budget speichern",
+      "needsConfirm": "Diese Änderung muss im Chat des Pekos bestätigt werden."
+    }
   }
 }

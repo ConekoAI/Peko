@@ -614,6 +614,38 @@ describe("Chat ToS gate", () => {
     );
   });
 
+  // Runtime ADR-141 D8: a visitor whose budget is spent waits.
+  it("words a spent visitor budget as its own, with allow and not now", async () => {
+    approvalsState.data = [
+      {
+        id: "apr_budget_4d752449a02c2463",
+        actor: "runtime",
+        actorName: "Peko",
+        trust: "owner",
+        summary:
+          "visitor:local:+15550100 reached what they may spend through this peko ($0.01 a day). Let them spend as much again now?",
+        reason: "Their conversation waits until 2026-12-04 15:00 UTC.",
+        createdAt: "2026-12-04T11:59:14Z",
+        expiresAt: "2026-12-04T15:00:00Z",
+        kind: "visitor_budget",
+      },
+    ];
+    decideMut.mutateAsync.mockResolvedValue("They may spend $0.01 more this day.");
+    render(<Chat />);
+    const cards = screen.getByTestId("approval-cards");
+    expect(cards).toHaveTextContent("Someone reached what they may spend through alice");
+    expect(screen.getByTestId("visitor-budget-summary")).toHaveTextContent("($0.01 a day)");
+    // Once only: no "always".
+    expect(screen.queryByRole("button", { name: "Always" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Allow as much again" }));
+    await waitFor(() =>
+      expect(decideMut.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "apr_budget_4d752449a02c2463", approve: true, always: false }),
+      ),
+    );
+  });
+
   // Runtime ADR-133 D5: a stop the peko made, for the owner to review.
   it("words a stop the peko made as its own, with keep, block and lift", async () => {
     approvalsState.data = [

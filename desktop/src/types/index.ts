@@ -865,6 +865,21 @@ export interface PekoUsage {
   config: UsageLimits;
 }
 
+/** The answer to an access-matrix change (runtime ADR-134 D11). */
+export interface AccessSetResult {
+  /** The log id of what was applied; absent when nothing was. */
+  applied?: string | null;
+  summary: string;
+  risks?: string[];
+  /** Nothing was applied: a change carries a risk and needs confirming. */
+  needs_confirm?: boolean;
+}
+
+/** One change to a peko's access matrix, as the `Access` tool takes it. */
+export type AccessChange =
+  | { column: string; setting: string; value: string }
+  | { column: string; resource: string; cell: string };
+
 /** What a usage report can group by (runtime ADR-141 D3). */
 export type UsageGrouping =
   | "day"

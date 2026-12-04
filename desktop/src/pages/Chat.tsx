@@ -506,7 +506,7 @@ function askerName(request: ApprovalRequest): string {
 }
 
 /** Requests approved once, never *always*: a task run as you. */
-const ONCE_ONLY_KINDS = new Set(["owner_task", "access_change", "access_request"]);
+const ONCE_ONLY_KINDS = new Set(["owner_task", "access_change", "access_request", "visitor_budget"]);
 
 /**
  * What is about your account rather than this peko's runs (runtime
@@ -575,6 +575,14 @@ function ApprovalCards({
                 {r.summary}
               </p>
             </>
+          ) : r.kind === "visitor_budget" ? (
+            <>
+              <p className="text-fg">{t("chat.approval.visitorBudget", { peko })}</p>
+              {/* Who, what they may spend, and until when. */}
+              <p className="mt-1 text-fg-soft" data-testid="visitor-budget-summary">
+                {r.summary}
+              </p>
+            </>
           ) : r.kind === "wake_limit" ? (
             <>
               <p className="text-fg">{t("chat.approval.wakeLimit", { peko })}</p>
@@ -624,6 +632,8 @@ function ApprovalCards({
                 ? t("chat.approval.accessConfirm")
                 : r.kind === "access_request"
                   ? t("chat.approval.accessAllow")
+                  : r.kind === "visitor_budget"
+                    ? t("chat.approval.visitorBudgetAllow")
                   : r.kind === "wake_limit"
                 ? t("chat.approval.wakeLimitContinue")
                 : r.kind === "visitor_block"
@@ -657,7 +667,7 @@ function ApprovalCards({
               onClick={() => void act(r.id, false)}
               className="btn-secondary btn-sm"
             >
-              {r.kind === "wake_limit"
+              {r.kind === "wake_limit" || r.kind === "visitor_budget"
                 ? t("chat.approval.wakeLimitNotNow")
                 : r.kind === "visitor_block"
                   ? t("chat.approval.visitorBlockLift")

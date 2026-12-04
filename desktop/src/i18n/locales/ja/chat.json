@@ -75,7 +75,9 @@
     "accessChange": "{{peko}} に、誰が何をできるかの変更が届いています。あなたの確認待ちです。",
     "accessRequest": "{{name}} が {{peko}} にさらにアクセスを求めています。",
     "accessConfirm": "確認する",
-    "accessAllow": "許可する"
+    "accessAllow": "許可する",
+    "visitorBudget": "{{peko}} を通じて使える額に達した人がいます。その会話は待機中です。",
+    "visitorBudgetAllow": "同じ額をもう一度許可"
   },
   "secret": {
     "request": "{{peko}} が <name/> を求めています",

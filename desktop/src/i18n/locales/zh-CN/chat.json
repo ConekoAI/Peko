@@ -75,7 +75,9 @@
     "accessChange": "{{peko}} 有一项关于谁能做什么的更改，等待你确认。",
     "accessRequest": "{{name}} 向 {{peko}} 请求更多权限。",
     "accessConfirm": "确认",
-    "accessAllow": "允许"
+    "accessAllow": "允许",
+    "visitorBudget": "有人已达到可通过 {{peko}} 花费的金额，对方的对话正在等待。",
+    "visitorBudgetAllow": "再允许同样多"
   },
   "secret": {
     "request": "{{peko}} 请求 <name/>",

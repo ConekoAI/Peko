@@ -218,7 +218,7 @@
     "unpriced_one": "{{count}} appel à un modèle sans prix n’est pas compté dans la dépense.",
     "unpriced_many": "{{count}} appels à des modèles sans prix ne sont pas comptés dans la dépense.",
     "unpriced_other": "{{count}} appels à des modèles sans prix ne sont pas comptés dans la dépense.",
-    "started": "Le relevé a commencé le {{date}} ; l’utilisation antérieure n’est pas comptée.",
+    "started": "Avant le {{date}}, les chiffres viennent des journaux de conversation : les vérifications de règles et l’entretien de la mémoire manquent, et le coût utilise les prix d’aujourd’hui.",
     "tables": {
       "model": "Par modèle",
       "peko": "Par peko",
@@ -238,6 +238,25 @@
       "peko": "Autres pekos",
       "group": "Groupes"
     },
-    "upkeep": "Entretien du peko"
+    "upkeep": "Entretien du peko",
+    "budget": {
+      "set": "Fixer un budget",
+      "title": "Un budget pour {{name}}",
+      "intro": "Ce que cette personne peut dépenser en modèles via l’un de tes pekos. Une fois épuisé, sa conversation attend la période suivante et on te demande si tu permets davantage. Ta propre utilisation n’est jamais limitée.",
+      "peko": "Peko",
+      "for": "S’applique à",
+      "forActor": "{{name}} seulement",
+      "forVisitors": "Chaque visiteur de ce peko, chacun pour soi",
+      "amount": "Montant",
+      "period": "Période",
+      "per": {
+        "day": "par jour",
+        "week": "par semaine",
+        "month": "par mois"
+      },
+      "invalid": "Saisis au moins 0,01 $.",
+      "save": "Enregistrer le budget",
+      "needsConfirm": "Ce changement doit être confirmé dans le chat du peko."
+    }
   }
 }

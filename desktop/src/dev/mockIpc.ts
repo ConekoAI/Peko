@@ -662,6 +662,15 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return 1;
     case "principal_usage":
       return mockUsage();
+    case "peko_access_set": {
+      const change = (args as { changes: { column: string; value?: string }[] }).changes[0];
+      return {
+        applied: "chg_mock",
+        summary: `${change.column}: budget ${change.value ?? ""}`,
+        risks: [],
+        needs_confirm: false,
+      };
+    }
     case "usage_report":
       return mockUsageReport(args as Parameters<typeof mockUsageReport>[0]);
     case "principal_set_limits":

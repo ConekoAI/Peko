@@ -218,7 +218,7 @@
     "unpriced_one": "{{count}} llamada a un modelo sin precio no se cuenta en el gasto.",
     "unpriced_many": "{{count}} llamadas a modelos sin precio no se cuentan en el gasto.",
     "unpriced_other": "{{count}} llamadas a modelos sin precio no se cuentan en el gasto.",
-    "started": "El registro empezó el {{date}}; el uso anterior no se cuenta.",
+    "started": "Antes del {{date}}, las cifras se leyeron de los registros de conversación: faltan las comprobaciones de política y el mantenimiento de la memoria, y el coste usa los precios de hoy.",
     "tables": {
       "model": "Por modelo",
       "peko": "Por peko",
@@ -238,6 +238,25 @@
       "peko": "Otros pekos",
       "group": "Grupos"
     },
-    "upkeep": "Mantenimiento del peko"
+    "upkeep": "Mantenimiento del peko",
+    "budget": {
+      "set": "Poner un presupuesto",
+      "title": "Un presupuesto para {{name}}",
+      "intro": "Lo que puede gastar en modelos a través de uno de tus pekos. Cuando se agota, su conversación espera hasta el siguiente periodo y se te pregunta si permites más. Tu propio uso nunca queda limitado.",
+      "peko": "Peko",
+      "for": "Se aplica a",
+      "forActor": "Solo {{name}}",
+      "forVisitors": "Cada visitante de este peko, cada uno por su cuenta",
+      "amount": "Importe",
+      "period": "Periodo",
+      "per": {
+        "day": "al día",
+        "week": "a la semana",
+        "month": "al mes"
+      },
+      "invalid": "Introduce al menos 0,01 $.",
+      "save": "Guardar presupuesto",
+      "needsConfirm": "Este cambio hay que confirmarlo en el chat del peko."
+    }
   }
 }

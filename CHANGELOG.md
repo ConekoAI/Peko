@@ -26,9 +26,11 @@ All notable changes to Peko.
   When someone's spend through that peko reaches it, their conversation
   waits until the period starts again: the peko tells them once when it
   will answer, keeps what they send meanwhile, and you get a request to let
-  them spend as much again now. Your own use is never limited by it. A file
-  with a budget can't be read by an older engine, so this needs a minor
-  release.
+  them spend as much again now. Your own use is never limited by it. In
+  Peko Desktop, "Set a budget" beside a person or peko in Settings → Usage
+  sets one, and the request shows as a card in the peko's chat ("Allow as
+  much again" / "Not now"). A file with a budget can't be read by an older
+  engine, so this needs a minor release.
 - **Settings → Usage in Peko Desktop (ADR-141).** One page for what every
   peko on this computer spent on models: a range (7 or 30 days, this or last
   month), the total, a bar a day stacked by model, peko or who it was for,
