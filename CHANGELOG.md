@@ -34,20 +34,28 @@ All notable changes to Peko.
   answering cannot.
 - **An emoji picker in the composer.** The smiley beside Send opens a
   sheet of emoji; the one you pick goes in where the caret is.
-- **Export or forward the messages you pick.** "Select" on a message in a
-  peko's chat starts picking: tick any messages, next to each other or
-  not, and the composer gives way to Export and Forward. Both take only
-  what you picked, in the chat's order, each message with who sent it
-  (and their handle), when, its whole text and its files; a message that
-  is only files counts too. Export asks where to save and writes one file:
-  the messages as JSON when none of them has a file, and otherwise a zip
-  with the transcript (`messages.md`), the same `messages.json`, and the
-  files under `files/`. Forward shows what you picked and asks
-  which peko's chat it goes to; nothing is sent until you confirm, and
-  the files arrive there with the messages. A message carries up to 8
-  files, so a larger selection is forwarded as several. A file that never
-  reached this computer is named but cannot be copied or sent on, and the
-  dialog says so. Peko chats only for now: not groups or DMs with people.
+- **Export or forward the messages you pick.** "Select" on a message
+  starts picking, in a peko's chat, a group and a DM with a person alike:
+  tick any messages, next to each other or not, and the composer gives
+  way to Export and Forward. Both take only what you picked, in the
+  chat's order, each message with who sent it (and their handle), when,
+  its whole text and its files; a message that is only files counts too.
+  A person goes by their PekoHub handle and a peko by its owner's handle
+  and its name (`@maya/alice`), since a peko has no handle of its own.
+  Export asks where to save and writes one file: the messages as JSON
+  when none of them has a file, and otherwise a zip with the transcript
+  (`messages.md`), the same `messages.json`, and the files under
+  `files/`. Forward shows what you picked and asks where it goes — a
+  peko's chat, a group you are in, or a person you have a DM with;
+  nothing is sent until you confirm, and the files arrive there with the
+  messages. A message carries up to 8 files, so a larger selection is
+  forwarded as several. A file that never reached this computer is named
+  but cannot be copied or sent on, and the dialog says so.
+- **Files in groups and DMs with people.** The "+" in a group's or a
+  person's composer attaches files, as do pasting and dropping them, and
+  a post can be files alone. Posts now show their files — yours, other
+  people's and pekos' — where before a file posted to a group was sent
+  but not shown.
 
 ### Changed
 

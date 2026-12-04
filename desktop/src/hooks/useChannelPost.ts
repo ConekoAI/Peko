@@ -34,19 +34,28 @@ export interface UseChannelPostArgs {
   answers?: Answers;
   /** Reply to this message, by `msg_id` (runtime ADR-126). */
   replyTo?: string | null;
+  /** Files to attach: paths on this computer (runtime ADR-094). */
+  attachments?: string[];
 }
 
 export function useChannelPost(runtimeId?: RuntimeId) {
   const qc = useQueryClient();
 
   return useMutation<string, ChannelError, UseChannelPostArgs>({
-    mutationFn: ({ channelId, senderName, text, parent, answers, replyTo }) =>
-      channelPost(channelId, senderName, text, parent, runtimeId, undefined, answers, replyTo).catch(
-        rethrowAsChannelError,
-      ),
+    mutationFn: ({ channelId, senderName, text, parent, answers, replyTo, attachments }) =>
+      channelPost(
+        channelId,
+        senderName,
+        text,
+        parent,
+        runtimeId,
+        attachments && attachments.length > 0 ? attachments : undefined,
+        answers,
+        replyTo,
+      ).catch(rethrowAsChannelError),
     onSuccess: (_taskId, vars) => {
       const channel = qc.getQueryData<{ kind?: string }>(["channel", runtimeId ?? "local", vars.channelId]);
-      track("message_sent", { kind: channel?.kind === "dm" ? "dm" : "group", has_attachment: false });
+      track("message_sent", { kind: channel?.kind === "dm" ? "dm" : "group", has_attachment: (vars.attachments?.length ?? 0) > 0 });
       void qc.invalidateQueries({
         queryKey: ["channel-events", runtimeId ?? "local", vars.channelId],
       });

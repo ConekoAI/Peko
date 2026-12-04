@@ -13,7 +13,11 @@ export interface PickedMessage {
   sender: string;
   /** The sender's name as the chat shows it. */
   name: string;
-  /** The sender's handle, without the `@`; pekos have none. */
+  /**
+   * The sender's handle, without the `@`: a person's PekoHub handle
+   * (runtime ADR-124), a peko's `owner/name` (see `pekoHandle`). `null`
+   * when the sender has none or it isn't known here.
+   */
   handle: string | null;
   /** When it was sent, as the chat recorded it (RFC 3339). */
   timestamp: string;
@@ -36,6 +40,16 @@ export function inChatOrder<T extends { id: string }>(all: T[], picked: Readonly
     seen.add(m.id);
     return true;
   });
+}
+
+/**
+ * A peko's handle. Handles are PekoHub account names, so a peko has none
+ * of its own: it is told from every other peko by its owner's handle and
+ * its name, `owner/name`, which is also its address on PekoHub (runtime
+ * ADR-098). `null` when the owner has no handle here (not signed in).
+ */
+export function pekoHandle(owner: string | null | undefined, name: string): string | null {
+  return owner && name ? `${owner}/${name}` : null;
 }
 
 /** "Rin (@rin)", or the name alone for a sender without a handle. */
@@ -230,6 +244,23 @@ export function forwardParts(messages: PickedMessage[], words: ForwardWords): Fo
       attachments: group.flatMap((m) => m.attachments.filter(isHere).map((a) => a.path)),
     };
   });
+}
+
+// ── Where a forward goes ────────────────────────────────────────────
+
+/**
+ * A conversation to forward to: a peko's chat, or a channel (a group, or
+ * a DM with a person).
+ */
+export type ForwardDestination =
+  | { kind: "peko"; peko: string; runtimeId: string; label: string }
+  | { kind: "channel"; channelId: string; runtimeId: string; label: string };
+
+/** Tells one conversation from every other, as a source or a destination. */
+export function conversationKey(
+  c: { kind: "peko"; peko: string; runtimeId: string } | { kind: "channel"; channelId: string },
+): string {
+  return c.kind === "peko" ? `peko:${c.runtimeId}/${c.peko}` : `channel:${c.channelId}`;
 }
 
 // ── Handing a forward to the chat it goes to ────────────────────────

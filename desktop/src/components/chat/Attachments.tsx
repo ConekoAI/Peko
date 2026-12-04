@@ -350,8 +350,9 @@ export function MessageAttachments({ attachments }: { attachments: ChatLogAttach
   if (attachments.length === 0) return null;
   return (
     <div className="mt-1.5 flex flex-wrap items-end gap-1.5">
-      {attachments.map((a) => (
-        <AttachmentView key={a.path} attachment={a} />
+      {attachments.map((a, i) => (
+        // A file that isn't on this computer has no path to tell it by.
+        <AttachmentView key={a.path || `${i}:${a.name}`} attachment={a} />
       ))}
     </div>
   );

@@ -2,6 +2,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const navigateMock = vi.fn();
 // The chat route's search params (`?say=` hands over a first message).
@@ -104,6 +105,10 @@ const removeMemberMut = { mutate: vi.fn(), isPending: false, isSuccess: false, e
 vi.mock("../hooks/useChannels", () => ({
   useChannelInfo: () => channelInfoState,
   useRemoveGroupMember: () => removeMemberMut,
+  // The forward dialog lists groups too; this person is in none.
+  useChannels: () => ({ data: [] }),
+  channelInfoQuery: (id: string) => ({ queryKey: ["channel-info", id], queryFn: async () => null }),
+  hasLeftGroup: () => false,
 }));
 
 // Who is answering (runtime ADR-140), as the engine would tell it.
@@ -157,6 +162,10 @@ const exportMock = vi.fn(async (_name: string, _content: unknown): Promise<strin
 vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
   messagesExport: (name: string, content: unknown) => exportMock(name, content),
+  // The forward dialog lists groups and people too; this person has none.
+  channelList: async () => [],
+  personGroups: async () => [],
+  personDms: async () => [],
 }));
 
 const copyMock = vi.fn(async (_text: string) => true);
@@ -1443,6 +1452,11 @@ describe("Picking messages to export or forward", () => {
   });
 
   const row = (msgId: string) => document.querySelector(`[data-msg-id="${msgId}"]`) as HTMLElement;
+  // The forward dialog reads the groups and people to forward to.
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const withQueries = (ui: React.ReactElement) => (
+    <QueryClientProvider client={queries}>{ui}</QueryClientProvider>
+  );
   /** Start picking from `msgId`'s own actions. */
   const startPicking = (msgId: string) =>
     fireEvent.click(within(row(msgId)).getByRole("button", { name: "Select" }));
@@ -1511,7 +1525,13 @@ describe("Picking messages to export or forward", () => {
       timestamp: "2026-12-01T09:00:01Z",
       text: "first question",
     });
-    expect(data.messages[2]).toMatchObject({ sender: "principal:alice", name: "alice", text: "last answer" });
+    // A peko goes by its owner's handle and its name.
+    expect(data.messages[2]).toMatchObject({
+      sender: "principal:alice",
+      name: "alice",
+      handle: "maya/alice",
+      text: "last answer",
+    });
     expect(content.files).toEqual([{ name: "report.pdf", path: "C:\\peko\\attachments\\report.pdf" }]);
     expect(content.transcript).not.toContain("first answer");
 
@@ -1554,7 +1574,7 @@ describe("Picking messages to export or forward", () => {
 
   it("forwards the picked messages to the chat you confirm, where they are sent with their files", async () => {
     sendMut.mutateAsync.mockResolvedValue("ok");
-    const { rerender } = render(<Chat />);
+    const { rerender } = render(withQueries(<Chat />));
     startPicking("m1");
     fireEvent.click(checkbox("m3"));
     fireEvent.click(screen.getByTestId("selection-forward"));
@@ -1572,11 +1592,12 @@ describe("Picking messages to export or forward", () => {
       search: { runtimeId: "local" },
     });
     expect(sendMut.mutateAsync).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     // The other chat opens and sends them.
     routeState.pekoName = "bob";
     logState.data = { messages: [] };
-    rerender(<Chat />);
+    rerender(withQueries(<Chat />));
     await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
     const sent = sendMut.mutateAsync.mock.calls[0][0] as { name: string; message: string; attachments: string[] };
     expect(sent.name).toBe("bob");
@@ -1588,12 +1609,12 @@ describe("Picking messages to export or forward", () => {
     expect(sent.message).not.toContain("first answer");
 
     // Once: coming back to that chat sends nothing more.
-    rerender(<Chat />);
+    rerender(withQueries(<Chat />));
     expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1);
   });
 
   it("sends nothing when the forward dialog is cancelled, and keeps what was picked", () => {
-    render(<Chat />);
+    render(withQueries(<Chat />));
     startPicking("m2");
     fireEvent.click(screen.getByTestId("selection-forward"));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));

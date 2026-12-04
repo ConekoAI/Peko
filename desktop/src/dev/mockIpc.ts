@@ -225,6 +225,9 @@ function channelEvents(channelId: string) {
       at: ago(30),
       msg_id: "m3",
       reply_to: "m1",
+      attachments: [
+        { name: "release-plan.pdf", path: "C:\\peko\\files\\release-plan.pdf", mime: "application/pdf", size: 48_213 },
+      ],
     },
     ...mockGroupReacts.filter((e) => e.channel === ch.channelId),
   ];

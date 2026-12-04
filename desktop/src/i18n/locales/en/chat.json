@@ -172,13 +172,17 @@
     "missing": "Files that aren't on this computer and can't be sent on: {{count}}",
     "parts": "A message carries up to {{max}} files, so these go as {{count}} messages",
     "to": "Forward to",
-    "search": "Search pekos",
-    "noPekos": "There is no other peko to forward to",
-    "noMatch": "No peko matches",
+    "search": "Search chats",
+    "noPekos": "There is no other chat to forward to",
+    "noMatch": "No chat matches",
     "confirm": "Forward to {{name}}",
     "confirmNone": "Forward",
     "header": "Forwarded from the chat with {{name}}",
-    "continued": "Forwarded from the chat with {{name}}, part {{part}} of {{of}}"
+    "continued": "Forwarded from the chat with {{name}}, part {{part}} of {{of}}",
+    "headerGroup": "Forwarded from the group {{name}}",
+    "continuedGroup": "Forwarded from the group {{name}}, part {{part}} of {{of}}",
+    "exportTitleGroup": "Messages from the group {{name}}",
+    "forwardFailed": "Couldn't forward to {{name}}: {{reason}}"
   },
   "schedule": {
     "title": "Schedule message",

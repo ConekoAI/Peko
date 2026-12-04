@@ -1,0 +1,143 @@
+import { useMemo } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
+
+import { channelPost, personDms, personGroups } from "../lib/api";
+import { rethrowAsChannelError } from "../lib/channelErrors";
+import { personLabel } from "../lib/people";
+import {
+  conversationKey,
+  handForward,
+  type ForwardDestination,
+  type ForwardPart,
+} from "../lib/pickedMessages";
+import { channelInfoQuery, hasLeftGroup, useChannels } from "./useChannels";
+import { usePrincipals } from "./usePrincipals";
+import { useRemotePrincipals } from "./useRemotePrincipals";
+
+/** One conversation in the forward dialog's list. */
+export type ForwardRow = ForwardDestination & {
+  key: string;
+  /** A line under the name: what the peko does, where it runs. */
+  detail: string;
+};
+
+/** The conversations of one kind, under their heading. */
+export interface ForwardSection {
+  id: "pekos" | "groups" | "people";
+  title: string;
+  rows: ForwardRow[];
+}
+
+/**
+ * Every conversation picked messages can be forwarded to (issue #817),
+ * as the sidebar and the group rail list them: your pekos and those of
+ * others you talk with, the groups you are in, and the people you have a
+ * DM with. `except` is the conversation the messages come from.
+ */
+export function useForwardDestinations(except: string): ForwardSection[] {
+  const { t } = useTranslation();
+  const { data: principals } = usePrincipals();
+  const { data: remotes } = useRemotePrincipals();
+  const pekoNames = useMemo(() => (principals ?? []).map((p) => p.name), [principals]);
+  const { data: pekoGroups } = useChannels(pekoNames);
+  // Both are empty when this computer isn't signed in to PekoHub.
+  const { data: joined } = useQuery({ queryKey: ["person-groups"], queryFn: personGroups });
+  const { data: people } = useQuery({ queryKey: ["person-dms"], queryFn: personDms });
+
+  const groups = useMemo(() => {
+    const rows = (pekoGroups ?? []).map((g) => ({ channelId: g.channelId, runtimeId: g.runtimeId || "local" }));
+    for (const g of joined ?? []) {
+      if (!rows.some((r) => r.channelId === g.channelId)) rows.push({ channelId: g.channelId, runtimeId: "local" });
+    }
+    return rows;
+  }, [pekoGroups, joined]);
+  const infos = useQueries({ queries: groups.map((g) => channelInfoQuery(g.channelId)) });
+  // A group's name, once known; groups you left are not offered.
+  const groupNames = groups.map((g, i) =>
+    hasLeftGroup(infos[i]?.data, infos[i]?.error) ? null : (infos[i]?.data?.name ?? g.channelId),
+  );
+  const groupNamesKey = groupNames.join("\n");
+
+  return useMemo(() => {
+    const pekos: ForwardRow[] = [];
+    for (const p of principals ?? []) {
+      const to = { kind: "peko", peko: p.name, runtimeId: "local" } as const;
+      pekos.push({ ...to, key: conversationKey(to), label: p.name, detail: p.description ?? "" });
+    }
+    for (const r of remotes ?? []) {
+      const to = { kind: "peko", peko: r.principalName, runtimeId: r.runtimeId } as const;
+      pekos.push({
+        ...to,
+        key: conversationKey(to),
+        label: r.displayName || r.principalName,
+        detail: r.runtimeName ? t("chat.onComputer", { computer: r.runtimeName }) : (r.description ?? ""),
+      });
+    }
+    const groupRows: ForwardRow[] = [];
+    groups.forEach((g, i) => {
+      const label = groupNames[i];
+      if (label === null) return;
+      const to = { kind: "channel", channelId: g.channelId, runtimeId: g.runtimeId } as const;
+      groupRows.push({ ...to, key: conversationKey(to), label, detail: "" });
+    });
+    const peopleRows: ForwardRow[] = (people ?? []).map((p) => {
+      const to = { kind: "channel", channelId: p.channelId, runtimeId: "local" } as const;
+      return { ...to, key: conversationKey(to), label: personLabel(p), detail: "" };
+    });
+    const sections: ForwardSection[] = [
+      { id: "pekos", title: t("sidebar.pekos"), rows: pekos },
+      { id: "groups", title: t("layout.rail.groups"), rows: groupRows },
+      { id: "people", title: t("sidebar.people"), rows: peopleRows },
+    ];
+    // "Another chat": not the one the messages are in.
+    return sections
+      .map((s) => ({ ...s, rows: s.rows.filter((r) => r.key !== except) }))
+      .filter((s) => s.rows.length > 0);
+    // `groupNames` is rebuilt each render; `groupNamesKey` says when it changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [principals, remotes, groups, groupNamesKey, people, except, t]);
+}
+
+/**
+ * Send forwarded messages to `to` and open it. A peko's chat sends them
+ * itself as it opens, so its answer streams there like any other; a
+ * group or a DM with a person gets them posted as you, one post a part,
+ * in order. Rejects with the reason when a post does not go out: the
+ * parts before it have been sent.
+ */
+export function useForwardTo(): (to: ForwardDestination, parts: ForwardPart[]) => Promise<void> {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  return async (to, parts) => {
+    if (to.kind === "peko") {
+      handForward({ peko: to.peko, runtimeId: to.runtimeId, parts });
+      navigate({
+        to: "/chat/$pekoName",
+        params: { pekoName: to.peko },
+        search: { runtimeId: to.runtimeId },
+      });
+      return;
+    }
+    try {
+      for (const part of parts) {
+        await channelPost(
+          to.channelId,
+          null,
+          part.text,
+          null,
+          to.runtimeId,
+          part.attachments.length > 0 ? part.attachments : undefined,
+        ).catch(rethrowAsChannelError);
+      }
+    } finally {
+      void qc.invalidateQueries({ queryKey: ["channel-events", to.runtimeId, to.channelId] });
+    }
+    navigate({
+      to: "/channels/$channelId",
+      params: { channelId: to.channelId },
+      search: { runtimeId: to.runtimeId },
+    });
+  };
+}

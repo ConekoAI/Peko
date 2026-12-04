@@ -174,13 +174,17 @@
     "missing": "Archivos que no están en este ordenador y no se pueden reenviar: {{count}}",
     "parts": "Un mensaje lleva hasta {{max}} archivos, así que se envían como {{count}} mensajes",
     "to": "Reenviar a",
-    "search": "Buscar pekos",
-    "noPekos": "No hay otro peko al que reenviar",
-    "noMatch": "Ningún peko coincide",
+    "search": "Buscar chats",
+    "noPekos": "No hay otro chat al que reenviar",
+    "noMatch": "Ningún chat coincide",
     "confirm": "Reenviar a {{name}}",
     "confirmNone": "Reenviar",
     "header": "Reenviado desde el chat con {{name}}",
-    "continued": "Reenviado desde el chat con {{name}}, parte {{part}} de {{of}}"
+    "continued": "Reenviado desde el chat con {{name}}, parte {{part}} de {{of}}",
+    "headerGroup": "Reenviado desde el grupo {{name}}",
+    "continuedGroup": "Reenviado desde el grupo {{name}}, parte {{part}} de {{of}}",
+    "exportTitleGroup": "Mensajes del grupo {{name}}",
+    "forwardFailed": "No se pudo reenviar a {{name}}: {{reason}}"
   },
   "schedule": {
     "title": "Programar mensaje",

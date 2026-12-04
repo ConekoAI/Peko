@@ -6,7 +6,6 @@ import { useChannelInfo } from "../hooks/useChannels";
 import { insertMention, mentionCandidates, mentionQuery, mentionsAny } from "../lib/mentions";
 import { mentionablePekos } from "../lib/channelPeople";
 import { isChannelForbidden } from "../lib/channelErrors";
-import type { RuntimeId } from "../lib/api";
 import { ReplyingBar } from "./chat/Reactions";
 import ComposerMenu from "./chat/ComposerMenu";
 import EmojiPicker from "./chat/EmojiPicker";
@@ -16,6 +15,9 @@ import { insertAt } from "../lib/emoji";
 import { useAutoGrow } from "../hooks/useAutoGrow";
 import { saveDraft, useDraft } from "../hooks/useDraft";
 import { useTypeToFocus } from "../hooks/useTypeToFocus";
+import { useFileDrop } from "../hooks/useFileDrop";
+import { attachmentStage, pickAttachments, type RuntimeId } from "../lib/api";
+import { MAX_ATTACHMENTS, PendingAttachments } from "./chat/Attachments";
 
 /**
  * PR-2a post composer. Mounts at the bottom of `<ChannelView>`. The
@@ -38,7 +40,11 @@ import { useTypeToFocus } from "../hooks/useTypeToFocus";
  * sent, unless it is a reply or one of your pekos here takes posts that
  * address no one.
  *
- * The "+" schedules the draft for later (this computer's engine sends
+ * The "+" attaches files, as do pasting and dropping them: the engine
+ * reads them from this computer and the post carries them to everyone in
+ * the conversation (runtime ADR-094). A post may be files alone.
+ *
+ * The "+" also schedules the draft for later (this computer's engine sends
  * it then, as you); the messages waiting show over the composer. The
  * smiley opens the emoji.
  */
@@ -90,6 +96,27 @@ export default function ChannelComposer({
   );
   const scheduled = useScheduled(scheduleTarget);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+  // Files going with the next post (paths on this computer). The engine
+  // reads them here, so a conversation kept on another computer has none.
+  const canAttach = !runtimeId || runtimeId === "local";
+  const [files, setFiles] = useState<string[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  useEffect(() => {
+    setFiles([]);
+    setAttachError(null);
+  }, [draftKey]);
+  function addFiles(paths: string[]) {
+    setFiles((prev) => [...prev, ...paths.filter((p) => !prev.includes(p))].slice(0, MAX_ATTACHMENTS));
+  }
+  const dragging = useFileDrop(canAttach, addFiles);
+  async function attach(pick: () => Promise<string[]>) {
+    setAttachError(null);
+    try {
+      addFiles(await pick());
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : String(err));
+    }
+  }
   const { data: info } = useChannelInfo(channelId);
   // The group's pekos: those here, and those on other computers.
   const pekoNames = useMemo(() => {
@@ -128,7 +155,7 @@ export default function ChannelComposer({
   }
 
   const trimmed = draft.trim();
-  const canSubmit = trimmed.length > 0 && !mutation.isPending;
+  const canSubmit = (trimmed.length > 0 || files.length > 0) && !mutation.isPending;
   const takesUnaddressed = (info?.pekos ?? []).some((p) => p.wake === "human");
   const addressesNoOne =
     !withPerson &&
@@ -152,10 +179,13 @@ export default function ChannelComposer({
         text: trimmed,
         parent: null,
         replyTo: replying?.msgId ?? null,
+        attachments: files,
       });
       // Clear the draft it came from, even if you moved on meanwhile.
-      if (draftKeyRef.current === sentFrom) setDraft("");
-      else saveDraft(sentFrom, "");
+      if (draftKeyRef.current === sentFrom) {
+        setDraft("");
+        setFiles([]);
+      } else saveDraft(sentFrom, "");
       onReplyDone?.();
       onSent?.();
       textareaRef.current?.focus();
@@ -167,17 +197,20 @@ export default function ChannelComposer({
 
   /** Keep the draft for the engine to post at `at`. */
   async function schedule(at: Date) {
-    if (!trimmed) return;
+    if (!trimmed && files.length === 0) return;
     const sentFrom = draftKey;
     setScheduleError(null);
     try {
       await scheduled.add.mutateAsync({
         text: trimmed,
         deliverAt: at,
+        attachments: files,
         replyTo: replying?.msgId,
       });
-      if (draftKeyRef.current === sentFrom) setDraft("");
-      else saveDraft(sentFrom, "");
+      if (draftKeyRef.current === sentFrom) {
+        setDraft("");
+        setFiles([]);
+      } else saveDraft(sentFrom, "");
       onReplyDone?.();
       textareaRef.current?.focus();
     } catch (err) {
@@ -242,6 +275,11 @@ export default function ChannelComposer({
           {scheduleError}
         </div>
       )}
+      {attachError && (
+        <div className="note-danger mb-2 text-xs" data-testid="channel-composer-attach-error">
+          {attachError}
+        </div>
+      )}
       {replying && onReplyDone && (
         <ReplyingBar author={replying.author} text={replying.text} onCancel={onReplyDone} />
       )}
@@ -262,7 +300,14 @@ export default function ChannelComposer({
           </div>
         )
       )}
-      <div className="relative flex items-end gap-2 rounded-xl border border-line-strong bg-surface-card p-1.5 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft">
+      <div
+        className={[
+          "relative rounded-xl border bg-surface-card transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft",
+          dragging ? "border-accent ring-2 ring-accent-soft" : "border-line-strong",
+        ].join(" ")}
+      >
+      <PendingAttachments paths={files} onRemove={(path) => setFiles((prev) => prev.filter((p) => p !== path))} />
+      <div className="flex items-end gap-2 p-1.5">
         {menuOpen && (
           <ul
             role="listbox"
@@ -289,8 +334,9 @@ export default function ChannelComposer({
           </ul>
         )}
         <ComposerMenu
+          onAttach={canAttach ? () => void attach(pickAttachments) : undefined}
           onSchedule={scheduleTarget ? (at) => void schedule(at) : undefined}
-          canSchedule={trimmed.length > 0}
+          canSchedule={trimmed.length > 0 || files.length > 0}
           className="h-9 w-9"
         />
         <textarea
@@ -303,6 +349,12 @@ export default function ChannelComposer({
           }}
           onSelect={(e) => track(e.currentTarget)}
           onKeyDown={onKeyDown}
+          onPaste={(e) => {
+            const pasted = Array.from(e.clipboardData.files);
+            if (pasted.length === 0 || !canAttach) return;
+            e.preventDefault();
+            void attach(() => Promise.all(pasted.map(attachmentStage)));
+          }}
           placeholder={
             withPerson
               ? channelName
@@ -337,6 +389,7 @@ export default function ChannelComposer({
             <Send className="h-4 w-4" />
           )}
         </button>
+      </div>
       </div>
       {addressesNoOne && (
         <p className="mt-1.5 px-1 text-2xs text-fg-muted" data-testid="channel-composer-no-mention">

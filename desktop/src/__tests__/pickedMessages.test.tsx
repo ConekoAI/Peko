@@ -2,21 +2,47 @@
 // and the dialog that confirms where a forward goes (issue #817).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 
 const principalsState: { data: unknown } = { data: [] };
 const remotesState: { data: unknown } = { data: [] };
+// The groups your pekos are in, and each group's name (`left`: you left it).
+const groupsState: { data: { channelId: string; runtimeId: string; memberPrincipals: string[] }[] } = {
+  data: [],
+};
+const groupInfo: Record<string, { name: string; left?: boolean }> = {};
+const peopleState: { joined: unknown[]; dms: unknown[] } = { joined: [], dms: [] };
+const channelPostMock = vi.fn();
+const navigateMock = vi.fn();
 vi.mock("../hooks/usePrincipals", () => ({ usePrincipals: () => principalsState }));
 vi.mock("../hooks/useRemotePrincipals", () => ({ useRemotePrincipals: () => remotesState }));
+vi.mock("../hooks/useChannels", () => ({
+  useChannels: () => groupsState,
+  channelInfoQuery: (id: string) => ({
+    queryKey: ["channel-info", id],
+    queryFn: async () => groupInfo[id] ?? null,
+  }),
+  hasLeftGroup: (info?: { left?: boolean } | null) => !!info?.left,
+}));
+vi.mock("../lib/api", () => ({
+  personGroups: async () => peopleState.joined,
+  personDms: async () => peopleState.dms,
+  channelPost: (...args: unknown[]) => channelPostMock(...args),
+}));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock }));
 
 import ForwardModal from "../components/chat/ForwardModal";
 import {
   MAX_FILES_PER_MESSAGE,
   buildExport,
   exportFileName,
+  conversationKey,
   forwardParts,
   handForward,
   inChatOrder,
+  pekoHandle,
   sentAt,
   takeForward,
   type PickedMessage,
@@ -224,12 +250,39 @@ describe("handing a forward to its chat", () => {
   });
 });
 
+describe("pekoHandle", () => {
+  it("is the owner's handle and the peko's name, and nothing without an owner's handle", () => {
+    expect(pekoHandle("maya", "alice")).toBe("maya/alice");
+    expect(pekoHandle(null, "alice")).toBeNull();
+    expect(pekoHandle(undefined, "alice")).toBeNull();
+  });
+});
+
 describe("ForwardModal", () => {
   const picked = [
     message({ id: "1", text: "Here is the plan." }),
-    message({ id: "2", sender: "principal:alice", name: "alice", handle: null, attachments: [file("chart.png")] }),
+    message({
+      id: "2",
+      sender: "principal:alice",
+      name: "alice",
+      handle: "maya/alice",
+      attachments: [file("chart.png")],
+    }),
   ];
-  const from = { peko: "alice", runtimeId: "local", label: "alice" };
+  const from = {
+    key: conversationKey({ kind: "peko", peko: "alice", runtimeId: "local" }),
+    label: "alice",
+  };
+  const show = (ui: ReactElement) =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        {ui}
+      </QueryClientProvider>,
+    );
+  const destinations = () =>
+    within(screen.getByTestId("forward-destinations"))
+      .getAllByRole("radio")
+      .map((r) => r.textContent);
 
   beforeEach(() => {
     principalsState.data = [
@@ -239,47 +292,154 @@ describe("ForwardModal", () => {
     remotesState.data = [
       { principalName: "cara", displayName: "Cara", runtimeId: "hub:studio", runtimeName: "Studio" },
     ];
+    groupsState.data = [];
+    for (const k of Object.keys(groupInfo)) delete groupInfo[k];
+    peopleState.joined = [];
+    peopleState.dms = [];
+    channelPostMock.mockReset();
+    channelPostMock.mockResolvedValue("task");
+    navigateMock.mockReset();
+    takeForward("cara", "hub:studio");
   });
 
   it("shows what is being forwarded: each message's sender, time, text and files", () => {
-    render(<ForwardModal open messages={picked} from={from} onForward={vi.fn()} onCancel={vi.fn()} />);
+    show(<ForwardModal open messages={picked} from={from} onForwarded={vi.fn()} onCancel={vi.fn()} />);
     const review = within(screen.getByTestId("forward-review"));
     expect(review.getAllByRole("listitem")).toHaveLength(2);
     expect(review.getByText("Maya (@maya)")).toBeInTheDocument();
+    expect(review.getByText("alice (@maya/alice)")).toBeInTheDocument();
     expect(review.getAllByText(sentAt("2026-12-01T09:05:07Z"))).toHaveLength(2);
     expect(review.getByText("Here is the plan.")).toBeInTheDocument();
     expect(review.getByText("chart.png")).toBeInTheDocument();
   });
 
   it("offers every other peko's chat, and not the one the messages are in", () => {
-    render(<ForwardModal open messages={picked} from={from} onForward={vi.fn()} onCancel={vi.fn()} />);
-    const names = within(screen.getByTestId("forward-destinations"))
-      .getAllByRole("radio")
-      .map((r) => r.textContent);
-    expect(names).toEqual(["bobKeeps the books", "Cara· on Studio"]);
+    show(<ForwardModal open messages={picked} from={from} onForwarded={vi.fn()} onCancel={vi.fn()} />);
+    expect(destinations()).toEqual(["bobKeeps the books", "Cara· on Studio"]);
   });
 
-  it("sends nothing until a chat is chosen and confirmed", () => {
-    const onForward = vi.fn();
-    render(<ForwardModal open messages={picked} from={from} onForward={onForward} onCancel={vi.fn()} />);
+  it("offers the groups you are in and the people you talk with, each under its heading", async () => {
+    groupsState.data = [
+      { channelId: "chan_crew", runtimeId: "local", memberPrincipals: ["alice"] },
+      { channelId: "chan_gone", runtimeId: "local", memberPrincipals: ["alice"] },
+    ];
+    groupInfo.chan_crew = { name: "Launch crew" };
+    groupInfo.chan_gone = { name: "Old plans", left: true };
+    groupInfo.chan_far = { name: "Book club" };
+    // A group joined from another computer, and a person you have a DM with.
+    peopleState.joined = [{ channelId: "chan_far" }];
+    peopleState.dms = [
+      { channelId: "dm_rin", peer: "user:hub:42", account: "42", name: "Rin", waiting: false },
+    ];
+    show(<ForwardModal open messages={picked} from={from} onForwarded={vi.fn()} onCancel={vi.fn()} />);
+
+    expect(await screen.findByRole("radio", { name: "Book club" })).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: "Rin" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Launch crew" })).toBeInTheDocument());
+    // A group you left is not a place to send to.
+    await waitFor(() => expect(screen.queryByRole("radio", { name: "Old plans" })).toBeNull());
+    expect(within(screen.getByTestId("forward-section-pekos")).getAllByRole("radio")).toHaveLength(2);
+    expect(within(screen.getByTestId("forward-section-groups")).getAllByRole("radio")).toHaveLength(2);
+    expect(within(screen.getByTestId("forward-section-people")).getAllByRole("radio")).toHaveLength(1);
+  });
+
+  it("sends nothing until a chat is chosen and confirmed, then hands a peko's chat the messages", async () => {
+    const onForwarded = vi.fn();
+    show(<ForwardModal open messages={picked} from={from} onForwarded={onForwarded} onCancel={vi.fn()} />);
     const confirm = screen.getByTestId("forward-confirm");
     expect(confirm).toBeDisabled();
     fireEvent.click(confirm);
-    expect(onForward).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("radio", { name: /Cara/ }));
     // Choosing is not sending: the button now names the chat.
-    expect(onForward).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
     expect(confirm).toHaveTextContent("Forward to Cara");
     fireEvent.click(confirm);
 
-    expect(onForward).toHaveBeenCalledTimes(1);
-    const [to, parts] = onForward.mock.calls[0];
-    expect(to).toMatchObject({ peko: "cara", runtimeId: "hub:studio" });
+    await waitFor(() => expect(onForwarded).toHaveBeenCalledTimes(1));
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/chat/$pekoName",
+      params: { pekoName: "cara" },
+      search: { runtimeId: "hub:studio" },
+    });
+    // A peko's chat sends them itself as it opens.
+    expect(channelPostMock).not.toHaveBeenCalled();
+    const parts = takeForward("cara", "hub:studio")!;
     expect(parts).toHaveLength(1);
     expect(parts[0].text).toContain("Forwarded from the chat with alice");
     expect(parts[0].text).toContain("Here is the plan.");
     expect(parts[0].attachments).toEqual(["C:\\peko\\attachments\\chart.png"]);
+  });
+
+  it("posts the messages to a group as you, with their files, then opens it", async () => {
+    groupsState.data = [{ channelId: "chan_crew", runtimeId: "local", memberPrincipals: ["alice"] }];
+    groupInfo.chan_crew = { name: "Launch crew" };
+    const many = [
+      message({ id: "1", text: "First half.", attachments: [1, 2, 3, 4, 5].map((n) => file(`a${n}.png`)) }),
+      message({ id: "2", attachments: [1, 2, 3, 4].map((n) => file(`b${n}.png`)) }),
+    ];
+    const onForwarded = vi.fn();
+    show(<ForwardModal open messages={many} from={from} onForwarded={onForwarded} onCancel={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("radio", { name: "Launch crew" }));
+    expect(channelPostMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("forward-confirm"));
+
+    await waitFor(() => expect(onForwarded).toHaveBeenCalledTimes(1));
+    // More files than one post carries: two posts, in order.
+    expect(channelPostMock).toHaveBeenCalledTimes(2);
+    const [channel, sender, text, parent, runtime, files] = channelPostMock.mock.calls[0];
+    expect([channel, sender, parent, runtime]).toEqual(["chan_crew", null, null, "local"]);
+    expect(text).toContain("Forwarded from the chat with alice");
+    expect(text).toContain("First half.");
+    expect(files).toHaveLength(5);
+    expect(channelPostMock.mock.calls[1][5]).toHaveLength(4);
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/channels/$channelId",
+      params: { channelId: "chan_crew" },
+      search: { runtimeId: "local" },
+    });
+  });
+
+  it("forwards to a person's DM, and says so when a post does not go out", async () => {
+    peopleState.dms = [
+      { channelId: "dm_rin", peer: "user:hub:42", account: "42", name: "Rin", waiting: false },
+    ];
+    channelPostMock.mockRejectedValue(new Error("file too large"));
+    const onForwarded = vi.fn();
+    show(<ForwardModal open messages={picked} from={from} onForwarded={onForwarded} onCancel={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("radio", { name: "Rin" }));
+    fireEvent.click(screen.getByTestId("forward-confirm"));
+
+    expect(await screen.findByTestId("forward-error")).toHaveTextContent(
+      "Couldn't forward to Rin: file too large",
+    );
+    expect(channelPostMock.mock.calls[0][0]).toBe("dm_rin");
+    // The dialog stays, for another try or another chat.
+    expect(onForwarded).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    channelPostMock.mockResolvedValue("task");
+    fireEvent.click(screen.getByTestId("forward-confirm"));
+    await waitFor(() => expect(onForwarded).toHaveBeenCalledTimes(1));
+  });
+
+  it("forwards out of a group: it is named as one, and is not offered to itself", async () => {
+    groupsState.data = [{ channelId: "chan_crew", runtimeId: "local", memberPrincipals: ["alice"] }];
+    groupInfo.chan_crew = { name: "Launch crew" };
+    const group = {
+      key: conversationKey({ kind: "channel", channelId: "chan_crew" }),
+      label: "Launch crew",
+      group: true,
+    };
+    show(<ForwardModal open messages={picked} from={group} onForwarded={vi.fn()} onCancel={vi.fn()} />);
+    // Every peko's chat is another chat now, the one named alice too.
+    expect(destinations()).toEqual(["aliceThe one you are in", "bobKeeps the books", "Cara· on Studio"]);
+    fireEvent.click(screen.getByRole("radio", { name: /bob/ }));
+    fireEvent.click(screen.getByTestId("forward-confirm"));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledTimes(1));
+    expect(takeForward("bob", "local")![0].text).toContain("Forwarded from the group Launch crew");
+    expect(screen.queryByRole("radio", { name: "Launch crew" })).toBeNull();
   });
 
   it("says when a file can't be sent on, and when the files need more than one message", () => {
@@ -287,16 +447,16 @@ describe("ForwardModal", () => {
       message({ id: "1", attachments: [1, 2, 3, 4, 5].map((n) => file(`a${n}.png`)) }),
       message({ id: "2", attachments: [...[1, 2, 3, 4].map((n) => file(`b${n}.png`)), file("far.pdf", "")] }),
     ];
-    render(<ForwardModal open messages={many} from={from} onForward={vi.fn()} onCancel={vi.fn()} />);
+    show(<ForwardModal open messages={many} from={from} onForwarded={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByTestId("forward-missing")).toHaveTextContent("1");
     expect(screen.getByTestId("forward-parts")).toHaveTextContent("these go as 2 messages");
   });
 
   it("filters the chats by what you type", () => {
-    render(<ForwardModal open messages={picked} from={from} onForward={vi.fn()} onCancel={vi.fn()} />);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search pekos" }), { target: { value: "car" } });
+    show(<ForwardModal open messages={picked} from={from} onForwarded={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search chats" }), { target: { value: "car" } });
     expect(screen.getAllByRole("radio")).toHaveLength(1);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search pekos" }), { target: { value: "zzz" } });
-    expect(screen.getByText("No peko matches")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search chats" }), { target: { value: "zzz" } });
+    expect(screen.getByText("No chat matches")).toBeInTheDocument();
   });
 });

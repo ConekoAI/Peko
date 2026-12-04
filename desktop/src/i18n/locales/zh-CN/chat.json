@@ -170,13 +170,17 @@
     "missing": "不在这台电脑上、无法转发的文件：{{count}}",
     "parts": "一条消息最多带 {{max}} 个文件，因此将分为 {{count}} 条消息发送",
     "to": "转发给",
-    "search": "搜索 peko",
-    "noPekos": "没有其他可转发的 peko",
-    "noMatch": "没有匹配的 peko",
+    "search": "搜索聊天",
+    "noPekos": "没有其他可转发的聊天",
+    "noMatch": "没有匹配的聊天",
     "confirm": "转发给 {{name}}",
     "confirmNone": "转发",
     "header": "转发自与 {{name}} 的聊天",
-    "continued": "转发自与 {{name}} 的聊天（第 {{part}}/{{of}} 部分）"
+    "continued": "转发自与 {{name}} 的聊天（第 {{part}}/{{of}} 部分）",
+    "headerGroup": "转发自群组 {{name}}",
+    "continuedGroup": "转发自群组 {{name}}（第 {{part}}/{{of}} 部分）",
+    "exportTitleGroup": "群组 {{name}} 的消息",
+    "forwardFailed": "无法转发到 {{name}}：{{reason}}"
   },
   "schedule": {
     "title": "定时发送",

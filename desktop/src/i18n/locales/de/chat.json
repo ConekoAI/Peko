@@ -172,13 +172,17 @@
     "missing": "Dateien, die nicht auf diesem Computer sind und nicht mitgesendet werden können: {{count}}",
     "parts": "Eine Nachricht fasst bis zu {{max}} Dateien, daher werden es {{count}} Nachrichten",
     "to": "Weiterleiten an",
-    "search": "Pekos suchen",
-    "noPekos": "Es gibt keinen anderen Peko zum Weiterleiten",
-    "noMatch": "Kein Peko passt",
+    "search": "Chats suchen",
+    "noPekos": "Es gibt keinen anderen Chat zum Weiterleiten",
+    "noMatch": "Kein Chat passt",
     "confirm": "An {{name}} weiterleiten",
     "confirmNone": "Weiterleiten",
     "header": "Weitergeleitet aus dem Chat mit {{name}}",
-    "continued": "Weitergeleitet aus dem Chat mit {{name}}, Teil {{part}} von {{of}}"
+    "continued": "Weitergeleitet aus dem Chat mit {{name}}, Teil {{part}} von {{of}}",
+    "headerGroup": "Weitergeleitet aus der Gruppe {{name}}",
+    "continuedGroup": "Weitergeleitet aus der Gruppe {{name}}, Teil {{part}} von {{of}}",
+    "exportTitleGroup": "Nachrichten aus der Gruppe {{name}}",
+    "forwardFailed": "Weiterleiten an {{name}} fehlgeschlagen: {{reason}}"
   },
   "schedule": {
     "title": "Nachricht planen",

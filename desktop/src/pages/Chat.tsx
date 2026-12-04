@@ -36,7 +36,7 @@ import { useStickToBottom } from "../hooks/useStickToBottom";
 import { useDraft } from "../hooks/useDraft";
 import { useTypeToFocus } from "../hooks/useTypeToFocus";
 import JumpToLatest from "../components/chat/JumpToLatest";
-import { attachmentStage, messagesExport, pickAttachments } from "../lib/api";
+import { attachmentStage, pickAttachments } from "../lib/api";
 import { useModels, useRemotePekoModels } from "../hooks/useModels";
 import { saveModelChoice, savedModelChoice } from "../lib/modelChoice";
 import {
@@ -94,13 +94,13 @@ import PekoBrowser from "../components/chat/PekoBrowser";
 import SelectionBar from "../components/chat/SelectionBar";
 import ForwardModal from "../components/chat/ForwardModal";
 import {
-  buildExport,
-  exportFileName,
-  handForward,
+  conversationKey,
   inChatOrder,
+  pekoHandle,
   takeForward,
   type PickedMessage,
 } from "../lib/pickedMessages";
+import { useMessagePicking } from "../hooks/useMessagePicking";
 import SecretRequestCards from "../components/chat/SecretRequestCard";
 import TurnChangesPanel, { recentTurns } from "../components/chat/TurnChanges";
 import { dmCardStates, type CardState } from "../lib/questions";
@@ -949,11 +949,9 @@ export default function Chat() {
   const [replying, setReplying] = useState<{ msgId: string; author: string; text: string } | null>(null);
   const [reactError, setReactError] = useState<string | null>(null);
   // The messages being picked to export or forward, by id; `null` while
-  // none are being picked (issue #817).
-  const [picked, setPicked] = useState<Set<string> | null>(null);
-  const [forwardOpen, setForwardOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [exportNote, setExportNote] = useState<{ failed: boolean; text: string } | null>(null);
+  // none are being picked (issue #817). A chat's picks end with the chat.
+  const picking = useMessagePicking(`${runtimeId}/${selectedPrincipal}`);
+  const picked = picking.picked;
   // Files going with the next message (paths on this computer).
   const [pendingFiles, setPendingFiles] = useState<string[]>([]);
   // The engine reads attachments from this computer; a peko on another
@@ -1128,10 +1126,6 @@ export default function Chat() {
     setOlderCursor(undefined);
     // A reply started in another chat points at that chat's message.
     setReplying(null);
-    // So do picked messages.
-    setPicked(null);
-    setForwardOpen(false);
-    setExportNote(null);
   }, [selectedPrincipal, runtimeId]);
 
   // Until an older page is loaded, the next one starts where the
@@ -1533,6 +1527,11 @@ export default function Chat() {
   const yourName = you.name;
   // What is picked, as the thread shows it now and in its order: each
   // message with its sender, time, whole text and files.
+  // A peko has no handle of its own: it goes by its owner's and its name.
+  const pekoOwnHandle = pekoHandle(
+    remotePeko ? remotePeko.owner : you.handle,
+    remotePeko?.principalName ?? selectedPrincipal,
+  );
   const pickedMessages = useMemo<PickedMessage[]>(() => {
     if (!picked || picked.size === 0) return [];
     const pickable = displayItems.filter((i): i is ChatItem & { id: string } => !!i.id);
@@ -1540,58 +1539,12 @@ export default function Chat() {
       id: i.id,
       sender: i.sender ?? "",
       name: i.isUser ? you.name : pekoFace.name,
-      handle: i.isUser ? you.handle : null,
+      handle: i.isUser ? you.handle : pekoOwnHandle,
       timestamp: i.event.timestamp ?? "",
       text: i.event.content ?? "",
       attachments: i.attachments ?? [],
     }));
-  }, [picked, displayItems, you.name, you.handle, pekoFace.name]);
-  function togglePicked(id: string) {
-    setPicked((prev) => {
-      const next = new Set(prev ?? []);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  }
-  // Escape leaves picking, unless the forward dialog is up to take it.
-  const picking = picked !== null;
-  useEffect(() => {
-    if (!picking || forwardOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPicked(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [picking, forwardOpen]);
-
-  /** Save the picked messages, with their files, as one file. */
-  async function exportPicked() {
-    if (pickedMessages.length === 0 || exporting) return;
-    setExporting(true);
-    setExportNote(null);
-    try {
-      const content = buildExport(pickedMessages, pekoFace.name, {
-        title: t("chat.select.exportTitle", { name: pekoFace.name }),
-        files: t("chat.select.files"),
-        notHere: t("chat.select.notHere"),
-      });
-      // No files to carry: the messages are saved as one JSON file.
-      const saved = await messagesExport(
-        exportFileName(pekoFace.name, content.files.length > 0),
-        content,
-      );
-      // Cancelled in the save dialog: the messages stay picked.
-      if (saved) {
-        setExportNote({ failed: false, text: t("chat.select.exported", { path: saved }) });
-        setPicked(null);
-      }
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      setExportNote({ failed: true, text: t("chat.select.exportFailed", { reason }) });
-    } finally {
-      setExporting(false);
-    }
-  }
+  }, [picked, displayItems, you.name, you.handle, pekoFace.name, pekoOwnHandle]);
   function quoteOf(idx: number): { author: string; text: string } | null | undefined {
     const item = displayItems[idx];
     if (!showsQuote(item.replyTo, displayItems[idx - 1]?.msgId)) return undefined;
@@ -1820,16 +1773,13 @@ export default function Chat() {
                   onReact={item.msgId ? (emoji, remove) => void react(item.msgId!, emoji, remove) : undefined}
                   onSelect={
                     item.id && item.event.type !== "error"
-                      ? () => {
-                          setExportNote(null);
-                          setPicked(new Set([item.id!]));
-                        }
+                      ? () => picking.toggle(item.id!)
                       : undefined
                   }
-                  selecting={picking}
+                  selecting={picking.picking}
                   selection={
                     picked && item.id && item.event.type !== "error"
-                      ? { picked: picked.has(item.id), onToggle: () => togglePicked(item.id!) }
+                      ? { picked: picked.has(item.id), onToggle: () => picking.toggle(item.id!) }
                       : undefined
                   }
                   onRetry={
@@ -1859,7 +1809,7 @@ export default function Chat() {
                 key={`queued-${item.event.timestamp ?? idx}`}
                 item={item}
                 peko={pekoFace}
-                selecting={picking}
+                selecting={picking.picking}
               />
             ))}
           </div>
@@ -1916,13 +1866,13 @@ export default function Chat() {
 
       <div className="bg-surface px-4 pb-4 pt-2">
         {reactError && <p className="mb-1 text-xs text-danger">{reactError}</p>}
-        {exportNote && (
+        {picking.note && (
           <p
             role="status"
             data-testid="export-note"
-            className={`mb-1 break-all text-xs ${exportNote.failed ? "text-danger" : "text-fg-muted"}`}
+            className={`mb-1 break-all text-xs ${picking.note.failed ? "text-danger" : "text-fg-muted"}`}
           >
-            {exportNote.text}
+            {picking.note.text}
           </p>
         )}
         <ScheduledMessages messages={scheduled.messages} />
@@ -1933,13 +1883,13 @@ export default function Chat() {
             onCancel={() => setReplying(null)}
           />
         )}
-        {picking ? (
+        {picking.picking ? (
           <SelectionBar
             count={pickedMessages.length}
-            exporting={exporting}
-            onExport={() => void exportPicked()}
-            onForward={() => setForwardOpen(true)}
-            onCancel={() => setPicked(null)}
+            exporting={picking.exporting}
+            onExport={() => void picking.exportMessages(pickedMessages, { name: pekoFace.name })}
+            onForward={picking.openForward}
+            onCancel={picking.cancel}
           />
         ) : (
         <Composer
@@ -1962,20 +1912,14 @@ export default function Chat() {
         )}
       </div>
       <ForwardModal
-        open={forwardOpen}
+        open={picking.forwardOpen}
         messages={pickedMessages}
-        from={{ peko: selectedPrincipal, runtimeId, label: pekoFace.name }}
-        onCancel={() => setForwardOpen(false)}
-        onForward={(to, parts) => {
-          handForward({ peko: to.peko, runtimeId: to.runtimeId, parts });
-          setForwardOpen(false);
-          setPicked(null);
-          navigate({
-            to: "/chat/$pekoName",
-            params: { pekoName: to.peko },
-            search: { runtimeId: to.runtimeId },
-          });
+        from={{
+          key: conversationKey({ kind: "peko", peko: selectedPrincipal, runtimeId }),
+          label: pekoFace.name,
         }}
+        onCancel={picking.closeForward}
+        onForwarded={picking.forwarded}
       />
     </div>
   );

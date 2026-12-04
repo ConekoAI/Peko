@@ -26,7 +26,7 @@ import {
 import { useToastQueue } from "../hooks/useToastQueue";
 import { useStickToBottom } from "../hooks/useStickToBottom";
 import JumpToLatest from "../components/chat/JumpToLatest";
-import { usePrincipals } from "../hooks/usePrincipals";
+import { usePrincipals, useYou } from "../hooks/usePrincipals";
 import { isChannelForbidden } from "../lib/channelErrors";
 import { groupHistoryOlder, personDms, personGroups } from "../lib/api";
 import { personLabel } from "../lib/people";
@@ -36,6 +36,15 @@ import { groupCardStates } from "../lib/questions";
 import { foldReactions, showsQuote } from "../lib/reactions";
 import { channelReact } from "../lib/api";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
+import { useMessagePicking } from "../hooks/useMessagePicking";
+import SelectionBar from "../components/chat/SelectionBar";
+import ForwardModal from "../components/chat/ForwardModal";
+import {
+  conversationKey,
+  inChatOrder,
+  pekoHandle,
+  type PickedMessage,
+} from "../lib/pickedMessages";
 
 /**
  * Channel view. PR-1 read-only + PR-2a composer + PR-3
@@ -54,6 +63,9 @@ import { useChannelDirectory } from "../hooks/useChannelDirectory";
  * directly here (rather than from the modal) because the page is
  * the navigation-aware owner — on a successful leave it sends the
  * user back to `/channels`.
+ *
+ * Posts can be picked to export or forward (issue #817), as messages in
+ * a peko's chat can: the same bar, the same file, the same dialog.
  */
 export default function ChannelView() {
   const { t } = useTranslation();
@@ -211,6 +223,40 @@ export default function ChannelView() {
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
   const canPost = isMember || !!person;
+  // Posts picked to export or forward (issue #817): any post you can
+  // read, by its `msg_id`.
+  const picking = useMessagePicking(channelId);
+  const picked = picking.picked;
+  const you = useYou();
+  const conversation = person ? personLabel(person) : (detail?.name ?? channelId);
+  function isYourPeko(author: string): boolean {
+    const id = author.replace(/^principal:(local:)?/, "");
+    return localPrincipals.some((p) => (p.localId && p.localId === id) || p.name === id);
+  }
+  const pickedMessages = useMemo<PickedMessage[]>(() => {
+    if (!picked || picked.size === 0) return [];
+    const pickable = [...posts.values()].filter((e) => !e.board).map((e) => ({ ...e, id: e.msg_id! }));
+    return inChatOrder(pickable, picked).map((e) => {
+      const who = directory.resolve(e.author);
+      return {
+        id: e.id,
+        sender: e.author,
+        name: who.label,
+        // A person's handle. A peko of yours goes by yours and its name;
+        // whose a peko on another computer is, a group does not say.
+        handle: who.peko
+          ? isYourPeko(e.author)
+            ? pekoHandle(you.handle, who.peko.name)
+            : null
+          : (who.handle ?? null),
+        timestamp: e.at,
+        text: directory.named(e.text),
+        attachments: e.attachments ?? [],
+      };
+    });
+    // `isYourPeko` reads `principals`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked, posts, directory, you.handle, principals]);
   const answerPost = useChannelPost(runtimeId);
   async function answer(text: string, answers: Answers) {
     await answerPost.mutateAsync({ channelId, senderName: null, text, parent: null, answers });
@@ -400,6 +446,17 @@ export default function ChannelView() {
                           ? (emoji, remove) => void react(e.msg_id!, emoji, remove)
                           : undefined
                       }
+                      onSelect={
+                        e.kind === "posted" && e.msg_id && !e.board
+                          ? () => picking.toggle(e.msg_id!)
+                          : undefined
+                      }
+                      selecting={picking.picking}
+                      selection={
+                        picked && e.kind === "posted" && e.msg_id && !e.board
+                          ? { picked: picked.has(e.msg_id), onToggle: () => picking.toggle(e.msg_id!) }
+                          : undefined
+                      }
                     />
                   </li>
                 ),
@@ -452,7 +509,28 @@ export default function ChannelView() {
           {t("channel.view.waitingAccept", { name: personLabel(person) })}
         </div>
       )}
-      {isMember || person ? (
+      {picking.note && (
+        <p
+          role="status"
+          data-testid="export-note"
+          className={`break-all px-4 text-xs ${picking.note.failed ? "text-danger" : "text-fg-muted"}`}
+        >
+          {picking.note.text}
+        </p>
+      )}
+      {picking.picking ? (
+        <div className="bg-surface px-4 pb-4 pt-2">
+          <SelectionBar
+            count={pickedMessages.length}
+            exporting={picking.exporting}
+            onExport={() =>
+              void picking.exportMessages(pickedMessages, { name: conversation, group: !person })
+            }
+            onForward={picking.openForward}
+            onCancel={picking.cancel}
+          />
+        </div>
+      ) : isMember || person ? (
         <>
           {reactError && <p className="px-4 text-xs text-danger">{reactError}</p>}
           {/* Runtime ADR-128: posts to one of your pekos held by its wake limit. */}
@@ -476,6 +554,18 @@ export default function ChannelView() {
           {t("channel.view.readOnly")}
         </div>
       )}
+
+      <ForwardModal
+        open={picking.forwardOpen}
+        messages={pickedMessages}
+        from={{
+          key: conversationKey({ kind: "channel", channelId }),
+          label: conversation,
+          group: !person,
+        }}
+        onCancel={picking.closeForward}
+        onForwarded={picking.forwarded}
+      />
 
       <ChannelInviteModal
         open={inviteOpen}

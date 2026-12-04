@@ -1,111 +1,120 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Forward, Paperclip, X } from "lucide-react";
+import { Forward, Loader2, Paperclip, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useModalA11y } from "../../hooks/useModalA11y";
-import { usePrincipals } from "../../hooks/usePrincipals";
-import { useRemotePrincipals } from "../../hooks/useRemotePrincipals";
+import { useForwardDestinations, useForwardTo } from "../../hooks/useForward";
 import {
   MAX_FILES_PER_MESSAGE,
   forwardParts,
   missingFiles,
   senderLabel,
   sentAt,
-  type ForwardPart,
   type PickedMessage,
 } from "../../lib/pickedMessages";
 
-/** A peko's chat to forward to. */
-export interface ForwardDestination {
-  peko: string;
-  runtimeId: string;
-  /** How the list and the button name it. */
+/** The conversation the picked messages come from. */
+export interface ForwardSource {
+  /** Its `conversationKey`: it is not offered as a destination. */
+  key: string;
+  /** Its name: the peko, the person, or the group. */
   label: string;
+  /** A group, not a chat with one peko or person. */
+  group?: boolean;
 }
 
-/**
- * Forward picked messages to another peko's chat (issue #817). The
- * dialog shows what was picked, each message with its sender, time and
- * files, in the chat's order, then asks which chat it goes to: nothing
- * is sent until a destination is chosen and "Forward to …" is pressed.
- */
-export default function ForwardModal({
-  open,
-  messages,
-  from,
-  onForward,
-  onCancel,
-}: {
+interface Props {
   open: boolean;
   /** The picked messages, in the chat's order. */
   messages: PickedMessage[];
-  /** The chat they come from: its peko and where that peko runs. */
-  from: { peko: string; runtimeId: string; label: string };
-  onForward: (to: ForwardDestination, parts: ForwardPart[]) => void;
+  from: ForwardSource;
+  /** They went out, and their destination is opening. */
+  onForwarded: () => void;
   onCancel: () => void;
-}) {
+}
+
+/**
+ * Forward picked messages to another conversation (issue #817): a peko's
+ * chat, a group, or a DM with a person, from any of the three. The dialog
+ * shows what was picked, each message with its sender, time and files,
+ * in the chat's order, then asks where it goes: nothing is sent until a
+ * destination is chosen and "Forward to …" is pressed.
+ */
+export default function ForwardModal(props: Props) {
+  // Closed, it asks for nothing: the lists are read when it opens.
+  return props.open ? <ForwardDialog {...props} /> : null;
+}
+
+function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const { data: principals } = usePrincipals();
-  const { data: remotes } = useRemotePrincipals();
+  const sections = useForwardDestinations(from.key);
+  const forwardTo = useForwardTo();
   const [search, setSearch] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Whether the dialog is still up when a send settles.
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
   useModalA11y(open, containerRef, onCancel);
-  useEffect(() => {
-    if (!open) return;
-    setSearch("");
-    setPicked(null);
-  }, [open]);
-
-  const destinations = useMemo(() => {
-    const rows: (ForwardDestination & { key: string; detail: string })[] = [];
-    for (const p of principals ?? []) {
-      rows.push({
-        key: `local/${p.name}`,
-        peko: p.name,
-        runtimeId: "local",
-        label: p.name,
-        detail: p.description ?? "",
-      });
-    }
-    for (const r of remotes ?? []) {
-      rows.push({
-        key: `${r.runtimeId}/${r.principalName}`,
-        peko: r.principalName,
-        runtimeId: r.runtimeId,
-        label: r.displayName || r.principalName,
-        detail: r.runtimeName ? t("chat.onComputer", { computer: r.runtimeName }) : (r.description ?? ""),
-      });
-    }
-    // "Another chat": not the one the messages are in.
-    return rows.filter((d) => !(d.peko === from.peko && d.runtimeId === from.runtimeId));
-  }, [principals, remotes, from.peko, from.runtimeId, t]);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return destinations;
-    return destinations.filter(
-      (d) => d.label.toLowerCase().includes(q) || d.peko.toLowerCase().includes(q),
-    );
-  }, [destinations, search]);
+    if (!q) return sections;
+    return sections
+      .map((s) => ({
+        ...s,
+        rows: s.rows.filter(
+          (d) =>
+            d.label.toLowerCase().includes(q) || (d.kind === "peko" && d.peko.toLowerCase().includes(q)),
+        ),
+      }))
+      .filter((s) => s.rows.length > 0);
+  }, [sections, search]);
 
   const parts = useMemo(
     () =>
       forwardParts(messages, {
-        header: t("chat.select.header", { name: from.label }),
-        continued: (part, of) => t("chat.select.continued", { name: from.label, part, of }),
+        header: t(from.group ? "chat.select.headerGroup" : "chat.select.header", { name: from.label }),
+        continued: (part, of) =>
+          t(from.group ? "chat.select.continuedGroup" : "chat.select.continued", {
+            name: from.label,
+            part,
+            of,
+          }),
         files: t("chat.select.files"),
         notHere: t("chat.select.notHere"),
       }),
-    [messages, from.label, t],
+    [messages, from.label, from.group, t],
   );
 
-  if (!open) return null;
-
-  const destination = destinations.find((d) => d.key === picked) ?? null;
+  const destination = sections.flatMap((s) => s.rows).find((d) => d.key === picked) ?? null;
   const missing = missingFiles(messages);
+
+  async function send() {
+    if (!destination || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      await forwardTo(destination, parts);
+      onForwarded();
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (mounted.current) {
+        setError(t("chat.select.forwardFailed", { name: destination.label, reason }));
+      }
+    } finally {
+      if (mounted.current) setSending(false);
+    }
+  }
 
   return createPortal(
     <div
@@ -190,33 +199,47 @@ export default function ForwardModal({
               role="radiogroup"
               aria-label={t("chat.select.to")}
               data-testid="forward-destinations"
-              className="mt-2 max-h-48 overflow-y-auto rounded-lg border border-line"
+              className="mt-2 max-h-56 overflow-y-auto rounded-lg border border-line"
             >
               {shown.length === 0 ? (
                 <p className="px-3 py-4 text-center text-xs text-fg-subtle">
-                  {destinations.length === 0 ? t("chat.select.noPekos") : t("chat.select.noMatch")}
+                  {sections.length === 0 ? t("chat.select.noPekos") : t("chat.select.noMatch")}
                 </p>
               ) : (
-                shown.map((d) => (
-                  <button
-                    key={d.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={picked === d.key}
-                    onClick={() => setPicked(d.key)}
-                    className={[
-                      "flex w-full items-baseline gap-2 border-b border-line px-3 py-2 text-left text-sm transition-colors last:border-b-0",
-                      picked === d.key
-                        ? "bg-brand-soft text-brand-text"
-                        : "text-fg-soft hover:bg-surface-sunken",
-                    ].join(" ")}
-                  >
-                    <span className="shrink-0 font-medium">{d.label}</span>
-                    {d.detail && <span className="min-w-0 truncate text-xs text-fg-subtle">{d.detail}</span>}
-                  </button>
+                shown.map((s) => (
+                  <div key={s.id} data-testid={`forward-section-${s.id}`}>
+                    <p className="border-b border-line bg-surface-raised px-3 py-1 text-2xs font-semibold uppercase tracking-wide text-fg-subtle">
+                      {s.title}
+                    </p>
+                    {s.rows.map((d) => (
+                      <button
+                        key={d.key}
+                        type="button"
+                        role="radio"
+                        aria-checked={picked === d.key}
+                        onClick={() => setPicked(d.key)}
+                        className={[
+                          "flex w-full items-baseline gap-2 border-b border-line px-3 py-2 text-left text-sm transition-colors",
+                          picked === d.key
+                            ? "bg-brand-soft text-brand-text"
+                            : "text-fg-soft hover:bg-surface-sunken",
+                        ].join(" ")}
+                      >
+                        <span className="shrink-0 font-medium">{d.label}</span>
+                        {d.detail && (
+                          <span className="min-w-0 truncate text-xs text-fg-subtle">{d.detail}</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
                 ))
               )}
             </div>
+            {error && (
+              <p role="alert" data-testid="forward-error" className="mt-1.5 break-words text-xs text-danger">
+                {error}
+              </p>
+            )}
           </section>
         </div>
 
@@ -226,12 +249,12 @@ export default function ForwardModal({
           </button>
           <button
             type="button"
-            disabled={!destination}
-            onClick={() => destination && onForward(destination, parts)}
+            disabled={!destination || sending}
+            onClick={() => void send()}
             className="btn-primary"
             data-testid="forward-confirm"
           >
-            <Forward className="h-3.5 w-3.5" />
+            {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Forward className="h-3.5 w-3.5" />}
             {destination
               ? t("chat.select.confirm", { name: destination.label })
               : t("chat.select.confirmNone")}

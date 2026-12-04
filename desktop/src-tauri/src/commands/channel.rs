@@ -77,6 +77,50 @@ pub struct ChannelDetail {
 /// `member_left`; `src/types/index.ts`). The tag must stay snake_case:
 /// camelCase sent `memberJoined`, which the view never matched, so joins
 /// and leaves were silently not shown. Field names are single words.
+/// A file attached to a post (runtime ADR-088, ADR-094), as the chat
+/// shows one: the same shape a peko's own chat gets from `principal_log`,
+/// so files read alike in every conversation. `path` is the copy on this
+/// computer, empty while a file from another computer has not arrived.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct PostAttachment {
+    pub name: String,
+    pub path: String,
+    pub mime: String,
+    pub size: u64,
+}
+
+/// The files on a post's wire value; none when it carries none.
+fn parse_attachments(value: &serde_json::Value) -> Vec<PostAttachment> {
+    value
+        .get("attachments")
+        .and_then(|a| a.as_array())
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|file| {
+                    Some(PostAttachment {
+                        name: file.get("name")?.as_str()?.to_string(),
+                        path: file
+                            .get("path")
+                            .and_then(|p| p.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        mime: file
+                            .get("mime")
+                            .and_then(|m| m.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        size: file
+                            .get("size")
+                            .and_then(|s| s.as_u64())
+                            .unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChannelEvent {
@@ -104,6 +148,9 @@ pub enum ChannelEvent {
         /// Runtime ADR-126 D1: the reaction this post is; not a message.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         react: Option<serde_json::Value>,
+        /// The files sent with the post.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<PostAttachment>,
     },
     MemberJoined {
         channel: String,
@@ -1090,6 +1137,7 @@ fn parse_channel_event(value: &serde_json::Value, fallback_channel: &str) -> Opt
                 .and_then(|m| m.as_str())
                 .map(str::to_string),
             react: value.get("react").filter(|r| r.is_object()).cloned(),
+            attachments: parse_attachments(value),
         }),
         "member_joined" => Some(ChannelEvent::MemberJoined {
             channel,
@@ -2278,6 +2326,7 @@ mod protocol_contract_tests {
             board,
             reply_to,
             react,
+            attachments,
         } = read(&posted(None, None))
         else {
             panic!("a post reads as a post");
@@ -2290,6 +2339,62 @@ mod protocol_contract_tests {
         assert_eq!(msg_id.as_deref(), Some("m_2"));
         assert_eq!(reply_to.as_deref(), Some("m_1"));
         assert!(board.is_none() && react.is_none());
+        assert!(attachments.is_empty());
+    }
+
+    /// Issue #817: a post's files reach the frontend, in a group or a DM
+    /// with a person as in a peko's chat: name, the copy on this
+    /// computer, type and size. A file that has not arrived has no path.
+    #[test]
+    fn a_post_arrives_with_its_files() {
+        let mut event = posted(None, None);
+        if let WireEvent::Posted { attachments, .. } = &mut event {
+            *attachments = vec![
+                peko_protocol::channel::Attachment {
+                    name: "chart.png".into(),
+                    path: "/peko/runtime/channels/chan_a/files/ab/chart.png".into(),
+                    mime: "image/png".into(),
+                    size: 2048,
+                    sha256: Some("ab".repeat(32)),
+                },
+                peko_protocol::channel::Attachment {
+                    name: "far.pdf".into(),
+                    path: String::new(),
+                    mime: "application/pdf".into(),
+                    size: 10,
+                    sha256: Some("cd".repeat(32)),
+                },
+            ];
+        }
+        let ChannelEvent::Posted { attachments, .. } = read(&event) else {
+            panic!("a post reads as a post");
+        };
+        assert_eq!(
+            attachments,
+            [
+                PostAttachment {
+                    name: "chart.png".into(),
+                    path: "/peko/runtime/channels/chan_a/files/ab/chart.png".into(),
+                    mime: "image/png".into(),
+                    size: 2048,
+                },
+                PostAttachment {
+                    name: "far.pdf".into(),
+                    path: String::new(),
+                    mime: "application/pdf".into(),
+                    size: 10,
+                },
+            ]
+        );
+        // What the webview gets names them as the chat's own type does.
+        let sent = serde_json::to_value(read(&event)).unwrap();
+        assert_eq!(sent["attachments"][0]["name"], "chart.png");
+        assert_eq!(sent["attachments"][1]["path"], "");
+        // A post without files says nothing about files.
+        assert!(serde_json::to_value(read(&posted(None, None)))
+            .unwrap()
+            .get("attachments")
+            .is_none());
     }
 
     /// The board op and the reaction reach the frontend as the runtime wrote

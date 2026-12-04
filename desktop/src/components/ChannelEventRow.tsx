@@ -1,4 +1,4 @@
-import { ClipboardList, Minus, Plus } from "lucide-react";
+import { ClipboardList, ListChecks, Minus, Plus } from "lucide-react";
 import type { ChannelEvent } from "../lib/api";
 import RuntimeBadge from "./RuntimeBadge";
 import PekoAvatar from "./peko/PekoAvatar";
@@ -14,6 +14,7 @@ import type { Answers } from "../types";
 import type { CardState } from "../lib/questions";
 import type { Reaction } from "../lib/reactions";
 import { QuotedLine, ReactButton, ReactionChips, ReplyButton } from "./chat/Reactions";
+import { MessageAttachments } from "./chat/Attachments";
 
 /**
  * PR-2a: per-event row, extracted from `ChannelView.tsx` so the
@@ -21,7 +22,9 @@ import { QuotedLine, ReactButton, ReactionChips, ReplyButton } from "./chat/Reac
  * threading, edit/delete) can share the rendering.
  *
  * `Posted` events show the author's face and name (pekos on this
- * runtime by name, the local user by their own name) over the markdown body.
+ * runtime by name, the local user by their own name) over the markdown
+ * body and the post's files. A post can be picked to export or forward
+ * (issue #817), as a message in a peko's chat can.
  * `Created` events get a single-line brand notice (channel birth).
  * `MemberJoined` / `MemberLeft` events get a muted meta row. The raw
  * actor id stays available as a tooltip.
@@ -41,8 +44,17 @@ export default function ChannelEventRow({
   onJumpToQuote,
   onReply,
   onReact,
+  onSelect,
+  selecting = false,
+  selection,
 }: {
   event: ChannelEvent;
+  /** Start picking posts, with this one; absent where it can't be picked. */
+  onSelect?: () => void;
+  /** Posts are being picked: a post's own actions are away. */
+  selecting?: boolean;
+  /** While picking, on a post that can be picked. */
+  selection?: { picked: boolean; onToggle: () => void };
   /** Runtime ADR-126: the emoji on this post. */
   reactions?: Reaction[];
   /**
@@ -94,7 +106,29 @@ export default function ChannelEventRow({
         );
       }
       return (
-        <div className="group relative flex gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-surface-raised" data-testid="channel-event-row-posted">
+        <div
+          // While picking, the whole post is the target; the checkbox is
+          // what a keyboard and a screen reader use.
+          onClick={selection?.onToggle}
+          data-picked={selection ? selection.picked : undefined}
+          className={[
+            "group relative flex gap-3 rounded-lg px-2 py-1.5 transition-colors",
+            selection?.picked ? "bg-brand-soft" : "hover:bg-surface-raised",
+            selection ? "cursor-pointer" : "",
+            selecting && !selection ? "opacity-50" : "",
+          ].join(" ")}
+          data-testid="channel-event-row-posted"
+        >
+          {selection && (
+            <input
+              type="checkbox"
+              checked={selection.picked}
+              onChange={selection.onToggle}
+              onClick={(e) => e.stopPropagation()}
+              aria-label={t("chat.select.pick", { name: who.label })}
+              className="mt-2.5 h-4 w-4 shrink-0 accent-brand"
+            />
+          )}
           <ActorFace who={who} address={event.author} />
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-2 text-xs">
@@ -108,13 +142,19 @@ export default function ChannelEventRow({
             </div>
             {/* Under the name, as in a DM (Chat.tsx). */}
             {quote !== undefined && <QuotedLine quoted={quote} onJump={onJumpToQuote} />}
-            <div className="mt-0.5 text-sm text-fg-soft">
-              {who.isYou ? (
-                <p className="whitespace-pre-wrap break-words">{directory.named(event.text)}</p>
-              ) : (
-                <Markdown>{directory.named(event.text)}</Markdown>
-              )}
-            </div>
+            {/* A post may be files alone. */}
+            {event.text && (
+              <div className="mt-0.5 text-sm text-fg-soft">
+                {who.isYou ? (
+                  <p className="whitespace-pre-wrap break-words">{directory.named(event.text)}</p>
+                ) : (
+                  <Markdown>{directory.named(event.text)}</Markdown>
+                )}
+              </div>
+            )}
+            {event.attachments && event.attachments.length > 0 && (
+              <MessageAttachments attachments={event.attachments} />
+            )}
             {reactions && reactions.length > 0 && (
               <ReactionChips
                 reactions={reactions}
@@ -139,10 +179,23 @@ export default function ChannelEventRow({
               );
             })()}
           </div>
-          {(onReply || onReact) && (
+          {!selecting && (onReply || onReact || onSelect) && (
             <div className="absolute -top-3 right-3 flex gap-0.5 rounded-lg border border-line bg-surface-card p-0.5 opacity-0 shadow-pop transition-opacity group-hover:opacity-100 focus-within:opacity-100">
               {onReply && <ReplyButton onReply={onReply} />}
               {onReact && <ReactButton onPick={(emoji) => onReact(emoji, false)} />}
+              {onSelect && (
+                <button
+                  type="button"
+                  onClick={onSelect}
+                  title={t("chat.select.select")}
+                  aria-label={t("chat.select.select")}
+                  data-testid="channel-event-select"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
+                >
+                  <ListChecks className="h-3.5 w-3.5" />
+                  {t("chat.select.select")}
+                </button>
+              )}
             </div>
           )}
         </div>

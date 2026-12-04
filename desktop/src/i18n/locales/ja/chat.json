@@ -170,13 +170,17 @@
     "missing": "このコンピューターになく、転送できないファイル: {{count}}",
     "parts": "1 つのメッセージに付けられるファイルは {{max}} 個までのため、{{count}} 通に分けて送ります",
     "to": "転送先",
-    "search": "peko を検索",
-    "noPekos": "転送できるほかの peko がありません",
-    "noMatch": "一致する peko がありません",
+    "search": "チャットを検索",
+    "noPekos": "転送できるほかのチャットがありません",
+    "noMatch": "一致するチャットがありません",
     "confirm": "{{name}} に転送",
     "confirmNone": "転送",
     "header": "{{name}} とのチャットから転送",
-    "continued": "{{name}} とのチャットから転送 ({{part}}/{{of}})"
+    "continued": "{{name}} とのチャットから転送 ({{part}}/{{of}})",
+    "headerGroup": "グループ {{name}} から転送",
+    "continuedGroup": "グループ {{name}} から転送 ({{part}}/{{of}})",
+    "exportTitleGroup": "グループ {{name}} のメッセージ",
+    "forwardFailed": "{{name}} に転送できませんでした: {{reason}}"
   },
   "schedule": {
     "title": "メッセージを予約",

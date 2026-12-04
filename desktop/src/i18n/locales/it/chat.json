@@ -174,13 +174,17 @@
     "missing": "File che non sono su questo computer e non possono essere inoltrati: {{count}}",
     "parts": "Un messaggio porta fino a {{max}} file, quindi questi partono come {{count}} messaggi",
     "to": "Inoltra a",
-    "search": "Cerca peko",
-    "noPekos": "Non c'è un altro peko a cui inoltrare",
-    "noMatch": "Nessun peko corrisponde",
+    "search": "Cerca chat",
+    "noPekos": "Non c'è un'altra chat a cui inoltrare",
+    "noMatch": "Nessuna chat corrisponde",
     "confirm": "Inoltra a {{name}}",
     "confirmNone": "Inoltra",
     "header": "Inoltrato dalla chat con {{name}}",
-    "continued": "Inoltrato dalla chat con {{name}}, parte {{part}} di {{of}}"
+    "continued": "Inoltrato dalla chat con {{name}}, parte {{part}} di {{of}}",
+    "headerGroup": "Inoltrato dal gruppo {{name}}",
+    "continuedGroup": "Inoltrato dal gruppo {{name}}, parte {{part}} di {{of}}",
+    "exportTitleGroup": "Messaggi dal gruppo {{name}}",
+    "forwardFailed": "Impossibile inoltrare a {{name}}: {{reason}}"
   },
   "schedule": {
     "title": "Programma messaggio",

@@ -174,13 +174,17 @@
     "missing": "Arquivos que não estão neste computador e não podem ser encaminhados: {{count}}",
     "parts": "Uma mensagem leva até {{max}} arquivos, então estas vão como {{count}} mensagens",
     "to": "Encaminhar para",
-    "search": "Buscar pekos",
-    "noPekos": "Não há outro peko para quem encaminhar",
-    "noMatch": "Nenhum peko corresponde",
+    "search": "Buscar conversas",
+    "noPekos": "Não há outra conversa para onde encaminhar",
+    "noMatch": "Nenhuma conversa corresponde",
     "confirm": "Encaminhar para {{name}}",
     "confirmNone": "Encaminhar",
     "header": "Encaminhado da conversa com {{name}}",
-    "continued": "Encaminhado da conversa com {{name}}, parte {{part}} de {{of}}"
+    "continued": "Encaminhado da conversa com {{name}}, parte {{part}} de {{of}}",
+    "headerGroup": "Encaminhado do grupo {{name}}",
+    "continuedGroup": "Encaminhado do grupo {{name}}, parte {{part}} de {{of}}",
+    "exportTitleGroup": "Mensagens do grupo {{name}}",
+    "forwardFailed": "Não foi possível encaminhar para {{name}}: {{reason}}"
   },
   "schedule": {
     "title": "Agendar mensagem",
