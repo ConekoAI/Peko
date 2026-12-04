@@ -108,6 +108,79 @@ pub enum Clearance {
     Visitors,
 }
 
+/// How long a visitor budget lasts before it starts again (ADR-141 D8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetPeriod {
+    Day,
+    Week,
+    Month,
+}
+
+impl BudgetPeriod {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Day => "day",
+            Self::Week => "week",
+            Self::Month => "month",
+        }
+    }
+}
+
+/// What the actors a column covers may spend through this peko, each of
+/// them, per period (ADR-141 D8): `budget = "1.50/day"`. Kept in cents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Budget {
+    pub cents: u64,
+    pub per: BudgetPeriod,
+}
+
+impl Budget {
+    /// Read `1.50/day`, `$5/week`, `20/month`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let wrong =
+            || format!("a budget is dollars per day, week or month, like 1.50/day (not `{text}`)");
+        let (amount, per) = text.trim().split_once('/').ok_or_else(wrong)?;
+        let usd: f64 = amount
+            .trim()
+            .trim_start_matches('$')
+            .parse()
+            .map_err(|_| wrong())?;
+        let per = match per.trim() {
+            "day" => BudgetPeriod::Day,
+            "week" => BudgetPeriod::Week,
+            "month" => BudgetPeriod::Month,
+            _ => return Err(wrong()),
+        };
+        let cents = (usd * 100.0).round();
+        if !(1.0..1e12).contains(&cents) {
+            return Err(format!("a budget is at least $0.01 (not `{text}`)"));
+        }
+        Ok(Self {
+            cents: cents as u64,
+            per,
+        })
+    }
+
+    #[must_use]
+    pub fn usd(self) -> f64 {
+        self.cents as f64 / 100.0
+    }
+}
+
+impl std::fmt::Display for Budget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}.{:02}/{}",
+            self.cents / 100,
+            self.cents % 100,
+            self.per.as_str()
+        )
+    }
+}
+
 /// A column: its settings and its cells.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Column {
@@ -124,6 +197,8 @@ pub struct Column {
     /// A version-1 `[contact]` section: it replaces `[visitors]` whole, so
     /// nothing falls through below it.
     pub whole: bool,
+    /// What each actor this column covers may spend (ADR-141 D8).
+    pub budget: Option<Budget>,
 }
 
 /// How a conversation caps its runs (D9).
@@ -202,6 +277,7 @@ const COLUMN_SETTINGS: &[&str] = &[
     "read",
     "write",
     "cells",
+    "budget",
 ];
 
 impl Column {
@@ -292,6 +368,15 @@ impl Matrix {
             }
         }
         None
+    }
+
+    /// The budget for `who`: the most specific column that names one
+    /// (ADR-141 D8). The owner's column never has one.
+    #[must_use]
+    pub fn budget(&self, who: &Who<'_>) -> Option<Budget> {
+        self.chain(who)
+            .into_iter()
+            .find_map(|(_, column)| column.budget)
     }
 
     /// The most specific `unlisted` setting for `who`; `deny` when none.
@@ -474,7 +559,10 @@ pub fn parse(
     }
     if let Some(owner) = table("owner") {
         matrix.owner = column("[owner]", owner, 2, clean, own_base)?;
-        if matrix.owner.clearance.is_some() || matrix.owner.unlisted.is_some() {
+        if matrix.owner.clearance.is_some()
+            || matrix.owner.unlisted.is_some()
+            || matrix.owner.budget.is_some()
+        {
             return Err("[owner] holds only cells (the owner's self-denies)".into());
         }
     }
@@ -605,6 +693,15 @@ fn column(
         let cell = if ask { Cell::Ask } else { Cell::Deny };
         col.unlisted.get_or_insert(cell);
         col.unclear.get_or_insert(cell);
+    }
+    if let Some(budget) = t.get("budget") {
+        if version == 1 {
+            return Err(format!("{section}: `budget` needs `version = 2`"));
+        }
+        let text = budget
+            .as_str()
+            .ok_or_else(|| format!("{section}: `budget` is a string like \"1.50/day\""))?;
+        col.budget = Some(Budget::parse(text).map_err(|e| format!("{section}: {e}"))?);
     }
     if let Some(clearance) = t.get("clearance") {
         if version == 1 {

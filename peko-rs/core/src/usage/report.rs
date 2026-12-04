@@ -267,7 +267,7 @@ pub fn report(dir: &Path, query: &Query, names: &Names, started: Option<DateTime
 
 /// The lines whose `at` falls in `[start, end)`, from the month files
 /// that range touches. A line that doesn't parse is skipped.
-fn lines_between(
+pub(crate) fn lines_between(
     dir: &Path,
     start: DateTime<Utc>,
     end: DateTime<Utc>,

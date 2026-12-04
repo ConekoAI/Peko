@@ -2280,6 +2280,10 @@ impl SubagentExecutor {
         // what it asks travels back with its result. A conversation turn
         // replies in its conversation instead, so it is not marked.
         let asks_session = (!conversation_for_closure).then(|| child_session_id.clone());
+        // ADR-141 D8: a visitor's budget gate rides into the spawned task
+        // (task-locals don't cross `tokio::spawn`), so the run and what it
+        // starts ask it before each model call.
+        let gate_for_closure = peko_quota::usage::current_gate();
         if let Some(session) = asks_session.as_deref() {
             crate::agents::delegated_asks::expect_report(session);
         }
@@ -2337,7 +2341,7 @@ impl SubagentExecutor {
                     // updated with `AsyncTaskStatus::Cancelled`
                     // rather than `Failed` when the parent was
                     // interrupted.
-                    let exec_fut = execute_subagent_task(
+                    let exec_fut = peko_quota::usage::with_gate(gate_for_closure, execute_subagent_task(
                         &agent_name,
                         &child_session_key_clone,
                         child_base,
@@ -2370,7 +2374,7 @@ impl SubagentExecutor {
                         inbox_registry_for_closure,
                         peer_surface_for_task,
                         stamps_for_task,
-                    );
+                    ));
                     let result = if timeout > 0 {
                         match tokio::time::timeout(
                             tokio::time::Duration::from_secs(timeout),

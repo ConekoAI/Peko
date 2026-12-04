@@ -13,6 +13,7 @@
 //! `usage_report` and `peko usage`.
 
 pub mod backfill;
+pub mod budget;
 pub mod report;
 
 use std::io::Write as _;
@@ -54,6 +55,10 @@ pub struct UsageLine {
 pub struct UsageLog {
     dir: PathBuf,
     write: Mutex<()>,
+    /// Visitors' spend per budget period (ADR-141 D8).
+    budgets: budget::SpendBook,
+    /// Where budget periods are cut: this computer's timezone.
+    tz: chrono_tz::Tz,
 }
 
 impl UsageLog {
@@ -64,7 +69,18 @@ impl UsageLog {
         Self {
             dir,
             write: Mutex::new(()),
+            budgets: budget::SpendBook::default(),
+            tz: local_timezone()
+                .and_then(|tz| tz.parse().ok())
+                .unwrap_or(chrono_tz::Tz::UTC),
         }
+    }
+
+    /// Cut budget periods in `tz` instead of this computer's timezone.
+    #[must_use]
+    pub fn with_timezone(mut self, tz: chrono_tz::Tz) -> Self {
+        self.tz = tz;
+        self
     }
 
     /// The folder the month files live in.
@@ -121,6 +137,7 @@ impl UsageLog {
     /// Append `line` to its month's file. A failure is logged, never
     /// raised: the call it records has already been made.
     pub fn append(&self, line: &UsageLine) {
+        self.budgets.add(line);
         if let Err(e) = self.try_append(line) {
             tracing::warn!(
                 "usage record: couldn't write a line to {}: {e}",

@@ -70,6 +70,48 @@ impl UsageAttribution {
     }
 }
 
+/// A visitor's budget is spent (ADR-141 D8): no more model calls for the
+/// run until `resets_at`, unless the owner allows more. The text keeps
+/// the "(resets at …)" the waiting logic reads when only it survives.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("visitor budget spent: {actor} may spend ${usd:.2} {per} (resets at {resets_at})")]
+pub struct BudgetSpent {
+    /// The actor the run acts for.
+    pub actor: String,
+    pub usd: f64,
+    /// `a day`, `a week` or `a month`.
+    pub per: String,
+    pub resets_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Asked before each model call of a run (ADR-141 D8): `Err` refuses the
+/// call before it is made. Implemented by the runtime for runs that act
+/// for a visitor with a budget.
+pub trait UsageGate: Send + Sync {
+    fn admit(&self) -> Result<(), BudgetSpent>;
+}
+
+tokio::task_local! {
+    /// The gate of the run this task works for.
+    static GATE: Option<Arc<dyn UsageGate>>;
+}
+
+/// Run `fut` with `gate` asked before each model call inside it that is
+/// made through a metered provider built there. Does not cross
+/// `tokio::spawn`.
+pub async fn with_gate<F, T>(gate: Option<Arc<dyn UsageGate>>, fut: F) -> T
+where
+    F: Future<Output = T>,
+{
+    GATE.scope(gate, fut).await
+}
+
+/// The gate of the innermost [`with_gate`], if any.
+#[must_use]
+pub fn current_gate() -> Option<Arc<dyn UsageGate>> {
+    GATE.try_with(Clone::clone).ok().flatten()
+}
+
 /// Hand `call` to each distinct meter's sink once: a meter that sits in
 /// a stack twice still writes one line.
 pub fn record_once(meters: &[Arc<QuotaMeter>], call: UsageCall<'_>) {

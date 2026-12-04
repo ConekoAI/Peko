@@ -20,6 +20,15 @@ All notable changes to Peko.
   from your pekos' conversation logs, so the history isn't empty on the first
   day; those figures leave out policy checks and memory upkeep and are priced
   at today's prices.
+- **Budgets for visitors (ADR-141).** Tell your peko "keep visitors to a
+  dollar a day", or run `peko access <peko> set visitors --setting budget
+  --value 1/day` (also `/week`, `/month`, and per person on their address).
+  When someone's spend through that peko reaches it, their conversation
+  waits until the period starts again: the peko tells them once when it
+  will answer, keeps what they send meanwhile, and you get a request to let
+  them spend as much again now. Your own use is never limited by it. A file
+  with a budget can't be read by an older engine, so this needs a minor
+  release.
 - **Settings → Usage in Peko Desktop (ADR-141).** One page for what every
   peko on this computer spent on models: a range (7 or 30 days, this or last
   month), the total, a bar a day stacked by model, peko or who it was for,

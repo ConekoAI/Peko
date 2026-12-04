@@ -414,11 +414,11 @@ pub enum AccessAction {
         resource: Option<String>,
         /// allow, review, ask, propose, deny, or default
         cell: Option<String>,
-        /// A setting instead: clearance, unlisted, unclear, cap
+        /// A setting instead: clearance, unlisted, unclear, cap, budget
         #[arg(long, conflicts_with_all = ["resource", "cell"])]
         setting: Option<String>,
-        /// The setting's value: owner/visitors, ask/deny, least/driver,
-        /// or default
+        /// The setting's value: owner/visitors, ask/deny, least/driver, a
+        /// budget like 1.50/day (or /week, /month), or default
         #[arg(long, requires = "setting")]
         value: Option<String>,
         /// Apply a change that carries a risk without asking

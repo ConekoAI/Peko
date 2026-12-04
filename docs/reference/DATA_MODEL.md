@@ -443,6 +443,19 @@ registered to, while the computer is on their device list; the answer is
     clearance; a cell allowing one elsewhere refuses the file.
   - `cap = "driver"` lifts a conversation's cap: a run there gets the
     standing of the actor it acts for.
+  - `budget = "<dollars>/<day|week|month>"` (ADR-141 D8, not on `[owner]`):
+    what each actor the column covers may spend on models through this peko
+    per period, resolved like `unlisted` (the most specific column naming
+    one). Periods start at midnight, Monday or the 1st in the computer's
+    timezone; spend is summed from the usage record. A run acting for that
+    actor is refused its next model call once spend reaches the budget (plus
+    what the owner allowed on top this period): the conversation parks as
+    `visitor_budget` (`parked.json` keeps `actor`, and `declined` once the
+    owner said no) until the period starts again, the peko posts one line
+    saying when it answers, and the owner gets a request (kind
+    `visitor_budget`, id `apr_budget_…`): approve lets that actor spend the
+    budget again this period (held in memory). Older engines refuse a file
+    with `budget` in it.
   - Beside the sessions (`<local>/`): `access_pending.json` (cards waiting:
     `{id: "acc_…", kind: change|request|hand_edit, by, changes, summary,
     risks, why}`), `access_log.jsonl` (applied changes with the text before

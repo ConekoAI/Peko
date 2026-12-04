@@ -45,4 +45,4 @@ pub use error::QuotaError;
 pub use meter::QuotaMeter;
 pub use scope::QuotaScope;
 pub use state::QuotaState;
-pub use usage::{UsageAttribution, UsageCall, UsageSink};
+pub use usage::{BudgetSpent, UsageAttribution, UsageCall, UsageGate, UsageSink};

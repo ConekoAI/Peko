@@ -514,6 +514,13 @@ pub fn column_view(
         "write": rule.write,
         "unlisted": if rule.ask_owner { "ask" } else { "deny" },
         "unclear": if rule.unclear_asks { "ask" } else { "deny" },
+        // ADR-141 D8: what this actor may spend through the peko.
+        "budget": access.matrix.budget(&crate::security::matrix::Who {
+            actor,
+            conversation,
+            mine,
+            same_actor: &same,
+        }).map(|b| b.to_string()),
         "reach": stopped.map(|s| json!({"cell": "deny", "until": s.until.map(|u| u.to_rfc3339()), "reason": s.reason})),
     })
 }
@@ -541,17 +548,18 @@ pub fn matrix_view(sessions: &std::path::Path, access: &Access) -> Value {
         "version": m.version,
         "error": access.error,
         "owner": {"cells": cells(&m.owner)},
-        "visitors": {"cells": cells(&m.visitors), "unlisted": m.visitors.unlisted.map(Cell::as_str)},
+        "visitors": {"cells": cells(&m.visitors), "unlisted": m.visitors.unlisted.map(Cell::as_str), "budget": m.visitors.budget.map(|b| b.to_string())},
         "actors": m.actors.iter().map(|(a, c)| json!({
             "actor": a,
             "clearance": c.clearance.as_ref().map(|c| match c { Clearance::Owner => "owner", Clearance::Visitors => "visitors" }),
             "replaces_visitors": c.whole,
             "unlisted": c.unlisted.map(Cell::as_str),
             "unclear": c.unclear.map(Cell::as_str),
+            "budget": c.budget.map(|b| b.to_string()),
             "cells": cells(c),
         })).collect::<Vec<_>>(),
-        "members": m.members.iter().map(|(g, c)| json!({"group": g, "cells": cells(c)})).collect::<Vec<_>>(),
-        "mine": m.mine.as_ref().map(|c| json!({"cells": cells(c), "clearance": access_edit::is_owner_clearance(c).then_some("owner")})),
+        "members": m.members.iter().map(|(g, c)| json!({"group": g, "cells": cells(c), "budget": c.budget.map(|b| b.to_string())})).collect::<Vec<_>>(),
+        "mine": m.mine.as_ref().map(|c| json!({"cells": cells(c), "clearance": access_edit::is_owner_clearance(c).then_some("owner"), "budget": c.budget.map(|b| b.to_string())})),
         "conversations": m.conversations.iter().map(|(c, cap)| json!({"conversation": c, "cap": access_edit::cap_text(*cap)})).collect::<Vec<_>>(),
         "stops": stops::list(&stops::path_in_sessions_parent(sessions), now, false)
             .iter()
@@ -598,8 +606,8 @@ impl Tool for AccessTool {
                         "resource":{"type":"string", "minLength":1},
                         "cell":{"type":"string", "enum":["allow", "review", "ask", "propose", "deny", "default"]},
                         "until":{"type":"string", "description":"RFC 3339: the cell lapses then."},
-                        "setting":{"type":"string", "enum":["clearance", "unlisted", "unclear", "cap"]},
-                        "value":{"type":"string", "description":"owner/visitors, ask/deny, least/driver, or default to remove."}
+                        "setting":{"type":"string", "enum":["clearance", "unlisted", "unclear", "cap", "budget"]},
+                        "value":{"type":"string", "description":"owner/visitors, ask/deny, least/driver, a budget like 1.50/day, or default to remove."}
                     }, "required":["column"], "additionalProperties":false}}
                 }, "required":["changes"], "additionalProperties":false}),
             ),
