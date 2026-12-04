@@ -26,6 +26,15 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **`peko remove` while the engine runs removes the peko from the engine
+  too.** The command removed the peko's folders itself, so the running
+  engine still held it: `peko create` with the same name said it already
+  existed, its schedules and any turn still running wrote its folder back,
+  and it stayed listed on PekoHub. It now asks the engine to remove it (as
+  Peko Desktop does), and removes the files itself only when no engine is
+  running. A turn still running when its peko is removed no longer writes
+  its usage state back, and a new peko never picks up state a removed one
+  of the same name left behind.
 - **The title bar's update button shows a new version without a visit to
   Settings.** Peko Desktop asked for a newer version when it started and
   then once a day, and the day counted only time the Mac was awake, so a
