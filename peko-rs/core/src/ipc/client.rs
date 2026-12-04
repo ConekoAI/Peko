@@ -1115,6 +1115,21 @@ impl DaemonClient {
     }
 
     /// Remove a Principal and delete its workspace/data.
+    /// Rename a peko (ADR-142).
+    pub async fn principal_rename(
+        &self,
+        name: impl Into<String>,
+        new_name: impl Into<String>,
+    ) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        self.request_response(RequestPacket::PrincipalRename {
+            request_id,
+            name: name.into(),
+            new_name: new_name.into(),
+        })
+        .await
+    }
+
     pub async fn principal_remove(
         &self,
         name: impl Into<String>,

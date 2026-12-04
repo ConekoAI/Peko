@@ -259,6 +259,17 @@ pub enum RequestPacket {
     #[serde(rename = "principal_remove")]
     PrincipalRemove { request_id: u64, name: String },
 
+    /// Rename a peko (ADR-142): its folders, `peko.toml` and the name
+    /// others see; its ids, conversations and records stay. Only while it
+    /// is idle. The owner, on this computer; answered with
+    /// `principal_renamed`.
+    #[serde(rename = "principal_rename")]
+    PrincipalRename {
+        request_id: u64,
+        name: String,
+        new_name: String,
+    },
+
     /// ADR-137 D3: make `image` (standard base64 of a PNG, JPEG or WebP
     /// the owner picked, at most what one packet carries) the peko's own
     /// picture: cropped square, 256×256, encoded again, kept in its
@@ -1841,6 +1852,7 @@ impl RequestPacket {
             | Self::PrincipalReload { request_id, .. }
             | Self::PrincipalUpdate { request_id, .. }
             | Self::PrincipalRemove { request_id, .. }
+            | Self::PrincipalRename { request_id, .. }
             | Self::PrincipalAvatarSet { request_id, .. }
             | Self::AvatarPrepare { request_id, .. }
             | Self::AvatarGet { request_id, .. }
@@ -3061,6 +3073,15 @@ pub enum ResponsePacket {
     #[serde(rename = "principal_updated")]
     PrincipalUpdated {
         request_id: u64,
+        principal: crate::principal::PrincipalSummary,
+    },
+
+    /// Result of `PrincipalRename` (ADR-142): the peko as it is now, and
+    /// the name it had.
+    #[serde(rename = "principal_renamed")]
+    PrincipalRenamed {
+        request_id: u64,
+        old_name: String,
         principal: crate::principal::PrincipalSummary,
     },
 
@@ -4735,6 +4756,7 @@ impl ResponsePacket {
             | Self::PrincipalGet { request_id, .. }
             | Self::PrincipalCreated { request_id, .. }
             | Self::PrincipalUpdated { request_id, .. }
+            | Self::PrincipalRenamed { request_id, .. }
             | Self::PrincipalRemoved { request_id, .. }
             | Self::AvatarPicture { request_id, .. }
             | Self::PrincipalLoaded { request_id, .. }
@@ -4867,6 +4889,7 @@ impl ResponsePacket {
             Self::PrincipalGet { .. } => "PrincipalGet",
             Self::PrincipalCreated { .. } => "PrincipalCreated",
             Self::PrincipalUpdated { .. } => "PrincipalUpdated",
+            Self::PrincipalRenamed { .. } => "PrincipalRenamed",
             Self::PrincipalRemoved { .. } => "PrincipalRemoved",
             Self::AvatarPicture { .. } => "AvatarPicture",
             Self::PrincipalLoaded { .. } => "PrincipalLoaded",

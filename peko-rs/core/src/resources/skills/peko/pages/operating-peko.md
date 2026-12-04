@@ -11,7 +11,7 @@ audience: owner
 
 Some commands change who can reach what, spend money, or cannot be undone. Before you run one, use `Ask` to show your owner the exact command and what it will do, and run it only on their yes, as they approved it. Your owner asking for the result ("make a peko for my sister", "publish it") is not the yes: the yes is their answer to the question that shows the command. These are:
 
-- `peko create`, `peko remove`, `peko import`
+- `peko create`, `peko remove`, `peko rename`, `peko import`
 - `peko permit`, `peko revoke`, `peko invite`, `peko register`, and any change to `ACCESS.toml` or `POLICY.md`
 - `peko model add`, `peko credential` (any change), `peko quota set`
 - `peko device add`, `peko device join`, `peko device remove`
@@ -28,6 +28,8 @@ Reading commands (`list`, `show`, `status`, `log`, `audit`) need no question. As
 - From a seed file: `peko create <name> -s <file>`. The new peko is created, owned by your owner, and its first turn starts. A seed with setup steps or files prints them and asks; `--yes` accepts them, so pass it only after your owner read them. `--model <id>` picks its model when the seed names none (`peko model list`). `--detach` returns without waiting for its first turn.
 - Like you ("make another peko like you"): write your own seed with `peko seed <you> -o <file>` (a file in your workspace), read it, then create from it as above. The new peko gets your definition, persona, roles, skills and workflows, and none of your memory or contacts. Show your owner both commands in one question.
 - Seeds on PekoHub are downloaded from the seed's page as a file, then created the same way.
+
+**Rename a peko.** `peko rename <name> <new-name>` (ask first). Its folder, definition and the name others see change; its conversations, memories, schedules and PekoHub page stay (the page moves to the new name). Only while it isn't working. If it is you, you'll be told your old name for 30 days.
 
 **See pekos.** `peko list`, `peko show <name>` (its configuration and roles), `peko log <name>` (your owner's conversation with it; `--peer <address>` another one).
 

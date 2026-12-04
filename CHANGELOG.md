@@ -6,6 +6,16 @@ All notable changes to Peko.
 
 ### Added
 
+- **Rename a peko (ADR-142).** `peko rename <name> <new-name>`, or Rename
+  in the peko's profile in Peko Desktop. Its folder, `peko.toml` and the
+  name people and other pekos see change (its display name too, if it was
+  the old name); its conversations, memories, schedules, access rules and
+  records stay, and on PekoHub it keeps its place: its page moves to the
+  new name. It's done only while the peko isn't working. The peko's
+  journal notes the rename, and for 30 days its prompt tells it its old
+  name, which older notes and conversations still use. Other computers
+  pick up the new name within an hour.
+
 - **A record of every model call, and `peko usage` to read it (ADR-141).**
   The engine now writes one line per model call your pekos make to
   `runtime/usage/<month>.jsonl`: when, which peko, which model, the tokens,

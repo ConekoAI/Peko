@@ -66,6 +66,7 @@ pub mod setup_status;
 // `/Users/rlsn/.claude/plans/goofy-humming-wall.md`).
 // `seen_models.json` persistence + the `PrincipalContext::mark_model_seen`
 // helper that powers the first-use-per-model audit-warning UX.
+pub mod former_names;
 pub mod owner_name;
 pub mod seen_models;
 pub mod stopped_view;
@@ -164,7 +165,22 @@ fn config_file_stamp(path: &std::path::Path) -> Option<ConfigFileStamp> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
+/// ADR-142 D3: in a peko's Local tier, the name its PekoHub instance id is
+/// made from, written when it is first renamed.
+pub const INSTANCE_KEY_FILE: &str = "instance_key";
+
 impl Principal {
+    /// The name its PekoHub instance id is made from, when it has been
+    /// renamed (ADR-142 D3); `None` means its current name.
+    #[must_use]
+    pub fn instance_key(&self) -> Option<String> {
+        let local = self.memory.sessions_dir().parent()?.to_path_buf();
+        std::fs::read_to_string(local.join(INSTANCE_KEY_FILE))
+            .ok()
+            .map(|key| key.trim().to_string())
+            .filter(|key| !key.is_empty())
+    }
+
     /// The stamp of `<workspace>/peko.toml` right now, for the
     /// constructor: the config being installed is the one on disk.
     fn current_config_file_stamp(

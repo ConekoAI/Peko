@@ -3939,6 +3939,16 @@ impl crate::ipc::handlers::credential::BindingHost for AppState {
 /// through this trait.
 #[async_trait::async_trait]
 impl crate::ipc::handlers::principal::PrincipalHost for AppState {
+    async fn principal_renamed(&self, id: &peko_subject::PrincipalId) {
+        if let Some(engine) = &self.cron_engine {
+            engine.forget_principal(id).await;
+        }
+        self.channel_binding_supervisor.restart_principal(id).await;
+        if let Some(desk) = crate::browser::browser_desk() {
+            desk.forget(&id.0).await;
+        }
+    }
+
     fn principal_manager(&self) -> &Arc<PrincipalManager> {
         AppState::principal_manager(self)
     }

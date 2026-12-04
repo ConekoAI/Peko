@@ -173,6 +173,12 @@ pub(crate) trait PrincipalHost: Send + Sync {
     /// accessor.
     fn principal_manager(&self) -> &Arc<PrincipalManager>;
 
+    /// ADR-142: the peko `id` was renamed and loaded again under its new
+    /// name; the daemon's per-peko parts (schedulers, channel subscribers
+    /// and turn drivers, browser) let go of its old folder. Test hosts
+    /// have none.
+    async fn principal_renamed(&self, _id: &peko_subject::PrincipalId) {}
+
     /// Soft-interrupt cancel-token registry for in-flight root-agent
     /// runs, keyed by peer child session id. The handler inserts on
     /// start, removes on drop (StreamingRunGuard), and
@@ -330,6 +336,7 @@ impl RequestHandler for PrincipalHandler {
                 | RequestPacket::PrincipalReload { .. }
                 | RequestPacket::PrincipalUpdate { .. }
                 | RequestPacket::PrincipalRemove { .. }
+                | RequestPacket::PrincipalRename { .. }
                 | RequestPacket::PrincipalAvatarSet { .. }
                 | RequestPacket::AvatarPrepare { .. }
                 | RequestPacket::AvatarGet { .. }
@@ -2232,6 +2239,25 @@ impl RequestHandler for PrincipalHandler {
                 };
                 avatar::get(host, caller, sink, request_id, hash, name, peko, public).await?;
             }
+            RequestPacket::PrincipalRename {
+                request_id,
+                name,
+                new_name,
+            } => {
+                let response = match rename_principal(host, &name, &new_name, caller).await {
+                    Ok(principal) => ResponsePacket::PrincipalRenamed {
+                        request_id,
+                        old_name: name,
+                        principal,
+                    },
+                    Err(message) => ResponsePacket::Error {
+                        request_id,
+                        message,
+                    },
+                };
+                send_response(sink, response).await?;
+            }
+
             RequestPacket::PrincipalRemove { request_id, name } => {
                 // Validate name before `load_principal` and `manager.remove`.
                 // `remove` joins `name` into `config_dir/principals/<name>/`
@@ -2330,6 +2356,48 @@ impl RequestHandler for PrincipalHandler {
 /// The principal `name`, when the caller may make its owner's decisions
 /// (ADR-078 D7): its owner, or the operator — `ManageSettings`, as for a
 /// settings change. The error is the response message.
+/// ADR-142: rename a peko, as its owner on this computer, then let the
+/// daemon's per-peko parts pick up its new folder and PekoHub its new name.
+async fn rename_principal(
+    host: &dyn PrincipalHost,
+    name: &str,
+    new_name: &str,
+    caller: &CallerContext,
+) -> Result<crate::principal::PrincipalSummary, String> {
+    use crate::common::identifiers::validate_agent_name;
+    use crate::principal::manager::PrincipalManagerError as E;
+    if !caller.is_local() {
+        return Err("[permission_denied] a peko is renamed on the computer that runs it".into());
+    }
+    validate_agent_name(name).map_err(|e| format!("[unsafe_name] invalid peko name: {e}"))?;
+    validate_agent_name(new_name)
+        .map_err(|e| format!("[bad_request] `{new_name}` can't be a name: {e}"))?;
+    let before = owner_principal(host, name, caller).await?;
+    let id = before.id.clone();
+    let manager = host.principal_manager();
+    let registered = manager.hub_id_of(&before).await.is_some();
+    drop(before);
+    let renamed = manager.rename(name, new_name).await.map_err(|e| match e {
+        E::NotFound(_) => format!("[not_found] Peko '{name}' not found"),
+        E::AlreadyExists(n) => format!("[conflict] a peko called '{n}' already exists here"),
+        E::Busy(why) => format!("[busy] {why}"),
+        other => format!("[rename_failed] {other}"),
+    })?;
+    host.principal_renamed(&id).await;
+    if registered {
+        if let Some(dispatcher) = host.tunnel_dispatcher().await {
+            let exposure = renamed.exposure().await;
+            if let Err(e) = dispatcher
+                .register_principal(new_name, exposure.into())
+                .await
+            {
+                warn!(principal = %new_name, "renamed, but PekoHub wasn't told yet: {e:#}");
+            }
+        }
+    }
+    Ok(renamed.summary_in(manager).await)
+}
+
 async fn owner_principal(
     host: &dyn PrincipalHost,
     name: &str,

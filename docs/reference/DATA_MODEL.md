@@ -578,6 +578,25 @@ registered to, while the computer is on their device list; the answer is
 
 ---
 
+## Renaming a peko (ADR-142)
+
+IPC `PrincipalRename { name, new_name }` (local owner; `stable`) answers
+`principal_renamed { old_name, principal }` or an error: `[busy]` while the
+peko's setup hasn't finished, its main-session turn runs, or it is
+answering in a conversation; `[conflict]` when the new name is taken here.
+The peko's folders `pekos/<name>` and `data/pekos/<name>` move, `name` in
+`peko.toml` changes, and `[identity] display_name` changes when it was the
+old name. In its Local tier:
+
+- `instance_key`: the name its PekoHub instance id is made from
+  (`uuid_v5(runtime_did + ":" + key)`), written on the first rename so the
+  instance keeps its id;
+- `former_names.json`: `{ "former": [{ "name", "until": "YYYY-MM-DD" }] }`,
+  newest first, at most 3. For 30 days after `until` the identity section
+  says the peko's old name.
+
+The journal (`kb/journal/<date>.md`) gets a "Renamed: from … to …" line.
+
 ## Usage record (ADR-141)
 
 `{data_dir}/runtime/usage/<YYYY-MM>.jsonl`, one file per UTC month, one line

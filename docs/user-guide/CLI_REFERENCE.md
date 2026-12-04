@@ -16,6 +16,7 @@ Commands:
   avatar         Give a peko a picture: a PNG, JPEG or WebP file (cropped to a square and scaled to 256×256 here), or a bundled preset such as `garden:aloe`
   list           List pekos
   show           Show a peko's configuration and roles
+  rename         Rename a peko: its folder, its definition and the name others see
   remove         Remove a peko and all its data
   export         Save a peko to a `.peko` file, to back it up or move it
   setup          Run a peko's setup steps again, or show how they stand
@@ -170,6 +171,24 @@ Usage: peko show [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  Peko name
+
+```
+
+## `peko rename`
+
+```text
+Rename a peko: its folder, its definition and the name others see
+
+Its conversations, memories, schedules and records stay; so do its ids, so on PekoHub its page moves to the new name. Only while it is idle. The peko is told its old name for 30 days.
+
+Usage: peko rename [OPTIONS] <NAME> <NEW_NAME>
+
+Arguments:
+  <NAME>
+          The peko's name now
+
+  <NEW_NAME>
+          Its new name (letters, digits, `-` and `_`)
 
 ```
 

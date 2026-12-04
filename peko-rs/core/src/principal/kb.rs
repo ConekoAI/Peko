@@ -149,6 +149,29 @@ pub fn seed_journal_birth_entry(
     Ok(Some(relative))
 }
 
+/// Append `entry` to today's journal file (UTC), creating it with its
+/// date heading when it doesn't exist yet. The journal is append-only.
+pub fn append_journal_entry(
+    workspace: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+    entry: &str,
+) -> Result<()> {
+    use std::io::Write as _;
+    let journal_dir = workspace.join(KB_DIR).join("journal");
+    std::fs::create_dir_all(&journal_dir)?;
+    let date = now.format("%Y-%m-%d");
+    let path = journal_dir.join(format!("{date}.md"));
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
+    if file.metadata()?.len() == 0 {
+        write!(file, "# {date}\n\n")?;
+    }
+    writeln!(file, "- {entry} ({})", now.format("%Y-%m-%d %H:%M UTC"))?;
+    Ok(())
+}
+
 /// One-time migration of a pre-ADR-055 principal: move the legacy
 /// `<workspace>/MEMORY.md` into `<workspace>/kb/MEMORY.md`.
 ///

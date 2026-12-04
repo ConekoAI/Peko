@@ -883,6 +883,33 @@
           "type": "object"
         },
         {
+          "description": "Rename a peko (ADR-142): its folders, `peko.toml` and the name\nothers see; its ids, conversations and records stay. Only while it\nis idle. The owner, on this computer; answered with\n`principal_renamed`.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "new_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "principal_rename",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "name",
+            "new_name"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-137 D3: make `image` (standard base64 of a PNG, JPEG or WebP\nthe owner picked, at most what one packet carries) the peko's own\npicture: cropped square, 256×256, encoded again, kept in its\nfolder and named in `identity.avatar` as `img:<hash>`. Needs\n`ManageSettings`, like `principal_update`; answers\n`principal_updated`.",
           "properties": {
             "image": {
@@ -8062,6 +8089,34 @@
           "x-stability": "stable"
         },
         {
+          "description": "Rename a peko (ADR-142): its folders, `peko.toml` and the name\nothers see; its ids, conversations and records stay. Only while it\nis idle. The owner, on this computer; answered with\n`principal_renamed`.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "new_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "principal_rename",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "name",
+            "new_name"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
           "description": "ADR-137 D3: make `image` (standard base64 of a PNG, JPEG or WebP\nthe owner picked, at most what one packet carries) the peko's own\npicture: cropped square, 256×256, encoded again, kept in its\nfolder and named in `identity.avatar` as `img:<hash>`. Needs\n`ManageSettings`, like `principal_update`; answers\n`principal_updated`.",
           "properties": {
             "image": {
@@ -13971,6 +14026,34 @@
           "required": [
             "type",
             "request_id",
+            "principal"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Result of `PrincipalRename` (ADR-142): the peko as it is now, and\nthe name it had.",
+          "properties": {
+            "old_name": {
+              "type": "string"
+            },
+            "principal": {
+              "$ref": "#/$defs/PrincipalSummary"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "principal_renamed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "old_name",
             "principal"
           ],
           "type": "object",

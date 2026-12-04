@@ -25,6 +25,32 @@ use peko_session::RunPermitGuard;
 use peko_session::SteeringMessage;
 use peko_subject::PrincipalDID;
 
+/// Write `new` as the name in the `peko.toml` at `path`, and as its
+/// display name when that was `old` (ADR-142 D2), keeping the file as
+/// written.
+fn set_config_name(path: &Path, old: &str, new: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| e.to_string())?;
+    doc["name"] = toml_edit::value(new);
+    if let Some(identity) = doc
+        .get_mut("identity")
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        if identity
+            .get("display_name")
+            .and_then(toml_edit::Item::as_str)
+            .is_some_and(|d| d == old)
+        {
+            identity.insert("display_name", toml_edit::value(new));
+        }
+    }
+    let temp = path.with_extension("toml.tmp");
+    std::fs::write(&temp, doc.to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, path).map_err(|e| e.to_string())
+}
+
 /// Error type for PrincipalManager operations.
 #[derive(Debug, thiserror::Error)]
 pub enum PrincipalManagerError {
@@ -46,6 +72,9 @@ pub enum PrincipalManagerError {
     Identity(String),
     #[error("permission denied: {0}")]
     PermissionDenied(String),
+    /// ADR-142 D1: the peko is working; it is renamed only while idle.
+    #[error("{0}")]
+    Busy(String),
 }
 
 /// B8c.4: outcome of [`PrincipalManager::drive_principal_ingress`].
@@ -1097,6 +1126,166 @@ impl PrincipalManager {
                 .map_err(|e| PrincipalManagerError::Config(e.to_string()))?;
         }
 
+        Ok(())
+    }
+
+    /// Rename the peko called `old` to `new` (ADR-142). Only while it is
+    /// idle: its folders move, `peko.toml` takes the new name (and the
+    /// display name, when that was the old name), and it is loaded again
+    /// under the new name. Its ids, keys, conversations and records stay.
+    /// The caller resets the daemon's own per-peko caches afterwards.
+    pub async fn rename(
+        &self,
+        old: &str,
+        new: &str,
+    ) -> Result<Arc<Principal>, PrincipalManagerError> {
+        crate::common::identifiers::validate_agent_name(new)
+            .map_err(|e| PrincipalManagerError::Config(format!("`{new}` can't be a name: {e}")))?;
+        if old == new {
+            return Err(PrincipalManagerError::Config(format!(
+                "it is already called {new}"
+            )));
+        }
+        let principal = self
+            .get_by_name(old)
+            .await
+            .ok_or_else(|| PrincipalManagerError::NotFound(old.to_string()))?;
+        let old_layout = self.path_resolver.principal_layout(old);
+        let new_layout = self.path_resolver.principal_layout(new);
+        let new_data = new_layout.local.root.parent().map(Path::to_path_buf);
+        if self.principals_by_name.read().await.contains_key(new)
+            || new_layout.shared.root.exists()
+            || new_data.as_deref().is_some_and(Path::exists)
+        {
+            return Err(PrincipalManagerError::AlreadyExists(new.to_string()));
+        }
+        if let Some(reason) = self.busy(&principal).await {
+            return Err(PrincipalManagerError::Busy(reason));
+        }
+        let id = principal.id.clone();
+
+        // Nothing reaches it while it moves.
+        principal.mcp.shutdown().await;
+        self.tooling.unbind_mcp(&id).await;
+        {
+            self.principals.write().await.remove(&id);
+            self.principals_by_name.write().await.remove(old);
+            self.peer_child_turns.write().await.remove(&id);
+        }
+
+        let moved = self
+            .move_principal(&principal, old, new, &old_layout, &new_layout)
+            .await;
+        let reloaded = match moved {
+            Ok(()) => self.load(&new_layout.shared.config_file).await,
+            Err(e) => Err(e),
+        };
+        match reloaded {
+            Ok(renamed) => {
+                tracing::info!(principal = %id, "renamed '{old}' to '{new}'");
+                Ok(renamed)
+            }
+            Err(e) => {
+                // Put it back as it was.
+                tracing::warn!(principal = %id, "renaming '{old}' to '{new}' failed: {e}; putting it back");
+                if new_layout.shared.root.exists() && !old_layout.shared.root.exists() {
+                    let _ =
+                        tokio::fs::rename(&new_layout.shared.root, &old_layout.shared.root).await;
+                    let _ = set_config_name(&old_layout.shared.config_file, new, old);
+                }
+                if let (Some(old_data), Some(new_data)) =
+                    (old_layout.local.root.parent(), new_data.as_deref())
+                {
+                    if new_data.exists() && !old_data.exists() {
+                        let _ = tokio::fs::rename(new_data, old_data).await;
+                    }
+                }
+                let _ = self.load(&old_layout.shared.config_file).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// What keeps `principal` from being renamed now, if anything.
+    async fn busy(&self, principal: &Principal) -> Option<String> {
+        let name = principal.config.read().await.name.clone();
+        if principal.config.read().await.boot_state()
+            != crate::principal::config::BootState::Organized
+        {
+            return Some(format!(
+                "{name} is still setting itself up; rename it once that's done"
+            ));
+        }
+        if principal.main_run.is_running() {
+            return Some(format!("{name} is working; rename it once it has finished"));
+        }
+        let mut answering = false;
+        if let Some(port) = &self.channel_port {
+            if let Some(entries) = port.answering().map(|a| a.local()) {
+                let me = port
+                    .actor_info(&peko_auth::ActorRef::from(&principal.id))
+                    .await;
+                let hub = me.hub_address();
+                answering = entries
+                    .iter()
+                    .any(|e| e.actor == me.address || hub.as_deref() == Some(e.actor.as_str()));
+            }
+        }
+        if answering {
+            return Some(format!(
+                "{name} is answering in a conversation; rename it once it has finished"
+            ));
+        }
+        None
+    }
+
+    /// Move a peko's folders to `new` and write the new name into them:
+    /// `peko.toml`, the PekoHub instance key, the former name, the journal.
+    async fn move_principal(
+        &self,
+        principal: &Principal,
+        old: &str,
+        new: &str,
+        old_layout: &crate::common::paths::PrincipalLayout,
+        new_layout: &crate::common::paths::PrincipalLayout,
+    ) -> Result<(), PrincipalManagerError> {
+        let now = chrono::Utc::now();
+        // ADR-142 D3: PekoHub keeps knowing it by the instance id it was
+        // first announced with, which is made from this key.
+        let key_file = old_layout
+            .local
+            .root
+            .join(crate::principal::INSTANCE_KEY_FILE);
+        if !key_file.exists() {
+            let key = principal.instance_key().unwrap_or_else(|| old.to_string());
+            tokio::fs::create_dir_all(&old_layout.local.root).await?;
+            tokio::fs::write(&key_file, key).await?;
+        }
+        if let Some(parent) = new_layout.shared.root.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        tokio::fs::rename(&old_layout.shared.root, &new_layout.shared.root).await?;
+        if let (Some(old_data), Some(new_data)) = (
+            old_layout.local.root.parent(),
+            new_layout.local.root.parent(),
+        ) {
+            if old_data.exists() {
+                if let Some(parent) = new_data.parent() {
+                    tokio::fs::create_dir_all(parent).await?;
+                }
+                tokio::fs::rename(old_data, new_data).await?;
+            }
+        }
+        set_config_name(&new_layout.shared.config_file, old, new)
+            .map_err(PrincipalManagerError::Config)?;
+        crate::principal::former_names::record(&new_layout.local.root, old, new, now.date_naive())?;
+        if let Err(e) = crate::principal::kb::append_journal_entry(
+            &new_layout.shared.root,
+            now,
+            &format!("Renamed: from `{old}` to `{new}` by your owner."),
+        ) {
+            tracing::warn!("renamed '{old}' to '{new}', but its journal entry wasn't written: {e}");
+        }
         Ok(())
     }
 
@@ -3183,6 +3372,80 @@ mod tests {
             .resolve_actor(&format!("principal:local:{}", id.0))
             .await
             .is_err());
+    }
+
+    /// ADR-142: a rename moves the folders, writes the new name into the
+    /// definition (and the display name that was the old name), keeps the
+    /// ids and everything in the folders, and tells the peko.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_peko_is_renamed_and_keeps_everything_but_its_name() {
+        let (_temp, manager, _adapter, id) = setup().await;
+        manager
+            .update_config("stressy", |c| {
+                c.identity.display_name = Some("stressy".into());
+                c.set_boot_state(crate::principal::config::BootState::Organized);
+            })
+            .await
+            .unwrap();
+        let old = manager.path_resolver.principal_layout("stressy");
+        std::fs::create_dir_all(&old.local.cron_dir).unwrap();
+        std::fs::write(old.local.root.join("visitors.json"), "{}").unwrap();
+        std::fs::write(old.shared.root.join("kb").join("note.md"), "kept").ok();
+
+        // Not while it works.
+        let working = manager.get(id.clone()).await.unwrap();
+        let (_token, guard) = working.main_run.begin();
+        let Err(busy) = manager.rename("stressy", "calm").await else {
+            panic!("renamed while it works");
+        };
+        assert!(matches!(busy, PrincipalManagerError::Busy(_)), "{busy}");
+        drop(guard);
+        drop(working);
+        assert!(matches!(
+            manager.rename("stressy", "bad name").await,
+            Err(PrincipalManagerError::Config(_))
+        ));
+
+        let renamed = manager.rename("stressy", "calm").await.unwrap();
+        assert_eq!(renamed.id, id, "the same peko");
+        let new = manager.path_resolver.principal_layout("calm");
+        assert!(!old.shared.root.exists() && !old.local.root.exists());
+        assert!(new.shared.config_file.exists() && new.local.root.join("visitors.json").exists());
+        let config = renamed.config.read().await.clone();
+        assert_eq!(config.name, "calm");
+        assert_eq!(config.identity.display_name.as_deref(), Some("calm"));
+        assert_eq!(renamed.workspace_path, new.shared.root);
+        assert!(manager.get_by_name("stressy").await.is_none());
+        assert_eq!(manager.get_by_name("calm").await.unwrap().id, id);
+        // PekoHub keeps the id it was announced with.
+        assert_eq!(renamed.instance_key().as_deref(), Some("stressy"));
+        // It knows.
+        let note = crate::principal::former_names::note(
+            &new.local.root,
+            "calm",
+            chrono::Utc::now().date_naive(),
+        )
+        .unwrap();
+        assert!(note.contains("it was `stressy`"), "{note}");
+        let journal = std::fs::read_dir(new.shared.root.join("kb").join("journal"))
+            .unwrap()
+            .flatten()
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect::<String>();
+        assert!(
+            journal.contains("Renamed: from `stressy` to `calm`"),
+            "{journal}"
+        );
+
+        // A second rename keeps the first key, and the name is free again.
+        manager.rename("calm", "serene").await.unwrap();
+        let again = manager.get_by_name("serene").await.unwrap();
+        assert_eq!(again.instance_key().as_deref(), Some("stressy"));
+        assert!(matches!(
+            manager.rename("serene", "serene").await,
+            Err(PrincipalManagerError::Config(_))
+        ));
     }
 
     /// A turn still running when its peko is removed charges its meter
