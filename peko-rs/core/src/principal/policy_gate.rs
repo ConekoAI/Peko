@@ -1080,7 +1080,7 @@ fn decide_budget(
                 .context("they have no budget now; their conversation continues as it is")?;
             manager
                 .usage_log()
-                .allow_more(&principal.id.0, &actor, budget.per, budget.usd(), now);
+                .allow_more(&principal.id.0, &actor, budget, now);
             principal.parking.budget_allowed(&sessions, now);
             format!(
                 "{actor} may spend ${:.2} more this {}; their conversation continues.",

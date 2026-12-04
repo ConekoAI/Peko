@@ -126,22 +126,18 @@ impl super::UsageLog {
         spent
     }
 
-    /// The owner allowed `actor` `usd` more through `peko` this period.
-    pub fn allow_more(
-        &self,
-        peko: &str,
-        actor: &str,
-        per: BudgetPeriod,
-        usd: f64,
-        now: DateTime<Utc>,
-    ) {
-        let _ = self.spent(peko, actor, per, now);
+    /// The owner let `actor` spend through `peko` as much as `budget`
+    /// again, from what they have spent so far: a call that crossed the
+    /// budget may have gone well past it.
+    pub fn allow_more(&self, peko: &str, actor: &str, budget: Budget, now: DateTime<Utc>) {
+        let _ = self.spent(peko, actor, budget.per, now);
         if let Some(spent) =
             self.budgets
                 .lock()
-                .get_mut(&(peko.to_string(), actor.to_string(), per))
+                .get_mut(&(peko.to_string(), actor.to_string(), budget.per))
         {
-            spent.extra_usd += usd;
+            // The limit becomes what they spent plus the budget.
+            spent.extra_usd = spent.extra_usd.max(spent.usd);
         }
     }
 
@@ -343,11 +339,33 @@ mod tests {
         assert!(refused.to_string().starts_with(
             "visitor budget spent: visitor:local:a may spend $1.00 a day (resets at "
         ));
-        // The owner allows as much again.
-        log.allow_more("p1", "visitor:local:a", budget.per, budget.usd(), now);
+        // The owner allows as much again, from what they spent ($1.10).
+        log.allow_more("p1", "visitor:local:a", budget, now);
         assert!(log
             .check_budget("p1", "visitor:local:a", budget, now)
             .is_ok());
+        log.append(&line(
+            "2026-12-04T10:02:00Z",
+            "visitor:local:a",
+            "untrusted",
+            0.95,
+        ));
+        assert!(
+            log.check_budget("p1", "visitor:local:a", budget, now)
+                .is_ok(),
+            "$2.05 of $2.10"
+        );
+        log.append(&line(
+            "2026-12-04T10:03:00Z",
+            "visitor:local:a",
+            "untrusted",
+            0.1,
+        ));
+        assert!(
+            log.check_budget("p1", "visitor:local:a", budget, now)
+                .is_err(),
+            "$2.15 of $2.10"
+        );
         // Tomorrow starts over.
         assert!(log
             .check_budget("p1", "visitor:local:a", budget, at("2026-12-05T01:00:00Z"))
