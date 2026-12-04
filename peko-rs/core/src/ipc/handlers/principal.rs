@@ -2382,7 +2382,9 @@ async fn rename_principal(
         .values()
         .any(|run| run.principal_name == name);
     if running {
-        return Err(format!("[busy] {name} is working; rename it once it has finished"));
+        return Err(format!(
+            "[busy] {name} is working; rename it once it has finished"
+        ));
     }
     let id = before.id.clone();
     let manager = host.principal_manager();
