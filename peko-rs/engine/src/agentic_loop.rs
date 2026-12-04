@@ -60,7 +60,7 @@ use peko_provider_api::{
     clamp_openai_prompt_cache_key, BodyStringClassifier, CacheRetention, ChatOptions, MessageRole,
     RetryClassifier, StopReason, TokenUsage, ToolDefinition, DEFAULT_MAX_OUTPUT_TOKENS,
 };
-use peko_quota::QuotaScope;
+use peko_quota::{QuotaScope, UsageAttribution};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
@@ -970,18 +970,29 @@ impl AgenticLoop {
         // we keep the stacked shape so the AgenticLoop API stays
         // uniform with the B5e subagent wrapping
         // (`subagent_executor.rs:2162-2174`, two-layer stack).
-        QuotaScope::with(meter, async move {
-            let stacked = StackedMeteredProvider::from_current_scope(provider_clone);
-            self.run_inner_with_meter(
-                messages,
-                session,
-                on_event,
-                run_id,
-                streaming_config,
-                stacked,
-            )
-            .await
-        })
+        //
+        // ADR-141 D1: every call in this run, and the compactor it
+        // builds, writes the run's acting-for record in the usage record.
+        let acting_for = self
+            .agent
+            .acting_for()
+            .and_then(|stamp| serde_json::to_value(stamp).ok())
+            .map(Arc::new);
+        UsageAttribution::with(
+            acting_for,
+            QuotaScope::with(meter, async move {
+                let stacked = StackedMeteredProvider::from_current_scope(provider_clone);
+                self.run_inner_with_meter(
+                    messages,
+                    session,
+                    on_event,
+                    run_id,
+                    streaming_config,
+                    stacked,
+                )
+                .await
+            }),
+        )
         .await
     }
 

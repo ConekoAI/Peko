@@ -40,7 +40,9 @@ use std::sync::Mutex;
 use super::config::{QuotaConfig, QuotaCycle};
 use super::error::QuotaError;
 use super::state::QuotaState;
+use super::usage::{UsageCall, UsageSink};
 use peko_message::TokenUsage;
+use std::sync::Arc;
 
 /// In-process quota meter. Cheap to clone — the work happens under
 /// the inner `Mutex<QuotaState>`, not on the `Arc` itself.
@@ -55,6 +57,9 @@ pub struct QuotaMeter {
     state: Mutex<QuotaState>,
     /// Serialize atomic temp-file writes and take snapshots after acquiring it.
     persistence: tokio::sync::Mutex<()>,
+    /// Where this meter hands each charged call (ADR-141 D1); only a
+    /// peko's own meter has one.
+    usage_sink: std::sync::OnceLock<Arc<dyn UsageSink>>,
 }
 
 impl QuotaMeter {
@@ -70,6 +75,7 @@ impl QuotaMeter {
             state_path: None,
             state: Mutex::new(QuotaState::fresh(QuotaCycle::Daily, Utc::now())),
             persistence: tokio::sync::Mutex::new(()),
+            usage_sink: std::sync::OnceLock::new(),
         }
     }
 
@@ -90,6 +96,7 @@ impl QuotaMeter {
             state_path,
             state: Mutex::new(state),
             persistence: tokio::sync::Mutex::new(()),
+            usage_sink: std::sync::OnceLock::new(),
         }
     }
 
@@ -114,6 +121,7 @@ impl QuotaMeter {
             state_path,
             state: Mutex::new(state),
             persistence: tokio::sync::Mutex::new(()),
+            usage_sink: std::sync::OnceLock::new(),
         })
     }
 
@@ -256,6 +264,19 @@ impl QuotaMeter {
     pub fn current(&self, now: DateTime<Utc>) -> QuotaState {
         self.advance_if_needed(now);
         self.snapshot()
+    }
+
+    /// Give this meter the sink its charged calls go to. Set once, when
+    /// the peko's meter is built; a second call is ignored.
+    pub fn set_usage_sink(&self, sink: Arc<dyn UsageSink>) {
+        let _ = self.usage_sink.set(sink);
+    }
+
+    /// Hand one charged call to this meter's sink, if it has one.
+    pub fn record_call(&self, call: UsageCall<'_>) {
+        if let Some(sink) = self.usage_sink.get() {
+            sink.record(call);
+        }
     }
 
     /// View of the configured limits (the `[quota]` TOML block).

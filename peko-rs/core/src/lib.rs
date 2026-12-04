@@ -234,6 +234,10 @@ pub mod browser;
 // ADR-123: a peko uses its owner's computer (`Computer`).
 pub mod computer;
 
+// [kept] ADR-141: the record of every model call this computer's
+// pekos make, and the reports read from it.
+pub mod usage;
+
 // ADR-078: acting-for stamps and the trust floor. Kept free of
 // `principal/` so `agents/` can enforce it.
 pub mod security;

@@ -1128,6 +1128,35 @@ impl DaemonClient {
     }
 
     // ------------------------------------------------------------------
+    // Usage record (ADR-141)
+    // ------------------------------------------------------------------
+
+    /// Sum this computer's usage record from `from` to `to` (days,
+    /// `YYYY-MM-DD`, in `tz`), grouped by up to two of `by`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn usage_report(
+        &self,
+        from: impl Into<String>,
+        to: impl Into<String>,
+        tz: Option<String>,
+        by: Vec<String>,
+        peko: Option<String>,
+        model: Option<String>,
+    ) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        self.request_response(RequestPacket::UsageReport {
+            request_id,
+            from: from.into(),
+            to: to.into(),
+            tz,
+            by,
+            peko,
+            model,
+        })
+        .await
+    }
+
+    // ------------------------------------------------------------------
     // Quota management (F18)
     // ------------------------------------------------------------------
 

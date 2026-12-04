@@ -565,6 +565,48 @@ registered to, while the computer is on their device list; the answer is
 
 ---
 
+## Usage record (ADR-141)
+
+`{data_dir}/runtime/usage/<YYYY-MM>.jsonl`, one file per UTC month, one line
+per model call any peko on this computer makes, appended when the call is
+charged to the peko's quota meter:
+
+```json
+{ "v": 1, "at": "2026-12-04T08:15:02Z", "peko": "<local id>", "model": "haiku",
+  "usage": { "input": 18234, "output": 412, "total": 18646, "cache_read_input_tokens": 16000 },
+  "cost": 0.0041,
+  "acting_for": { "actor": "user:hub:…", "trust": "untrusted",
+                  "compartment": { "kind": "conversation", "channel": "chan_…" },
+                  "origin": { "kind": "ingress", "channel": "chan_…" } } }
+```
+
+- `model` is the configured model's catalog id; the wire model id when the
+  call went to a model the provider wasn't built from.
+- `usage` is the call's `TokenUsage` as the session log writes it.
+- `cost` is US dollars at the model's price when the call was made; `null`
+  when the model has no price (not the same as free).
+- `acting_for` is the run's acting-for record as the tool ledger writes it.
+  The policy reviewer writes the record of the call or reply it reviews, and
+  compaction the record of the run it compacts. `null` for the memory
+  tidy-up, the memory claim review and every MCP sampling call; reports count
+  those as the owner's.
+- No prompt, reply, tool name or person's words.
+
+`{data_dir}/runtime/usage/started` holds when the first line was written
+(RFC 3339). A failed write is logged and never fails the call.
+
+IPC `UsageReport { from, to, tz?, by?, peko?, model? }` (local callers only,
+`stable`) answers `usage_report_result { rows, total, estimated_before? }`:
+`from` / `to` are days (`YYYY-MM-DD`, both included) cut in `tz` (an IANA
+name, UTC when absent); `by` is up to two of `day`, `model`, `provider`,
+`peko`, `who` (`owner` for owner runs and `null` records, else `person`,
+`peko` or `group`), `actor`, `conversation`, `origin`. Each row has `keys`
+and `labels` by grouping name, `calls`, `input`, `cached`, `output`,
+`cost_usd` and `unpriced_calls`; rows are sorted by cost, then tokens.
+`peko usage` prints it.
+
+---
+
 ## Tool ledger (ADR-079)
 
 `{data_dir}/pekos/<name>/local/ledger/ledger-YYYY-MM-DD.jsonl`

@@ -26,6 +26,10 @@ pub struct ProviderRuntimeOptions {
     /// Catalog-declared default model id, surfaced through
     /// `Provider::model_id()` for legacy callers.
     pub default_model_id: String,
+    /// The catalog entry this provider was built from (`ModelConfig::id`),
+    /// when it came from the catalog. The usage record names calls by it
+    /// (ADR-141 D1): the wire model id alone doesn't say which entry.
+    pub catalog_id: Option<String>,
     /// Catalog-declared context window, used by the agentic loop.
     pub context_window: Option<u32>,
     /// Per-request HTTP timeout, in seconds.
@@ -78,6 +82,7 @@ impl Default for ProviderRuntimeOptions {
     fn default() -> Self {
         Self {
             default_model_id: String::new(),
+            catalog_id: None,
             context_window: None,
             timeout_seconds: 300,
             max_retries: 3,
@@ -287,6 +292,12 @@ impl Provider {
         self.options.context_window
     }
 
+    /// The catalog entry this provider was built from, if any.
+    #[must_use]
+    pub fn catalog_id(&self) -> Option<&str> {
+        self.options.catalog_id.as_deref()
+    }
+
     /// Borrow the resolved runtime options (model id, context
     /// window, headers, …). Useful for tests that want to assert
     /// how the catalog entry was projected onto the live provider.
@@ -309,6 +320,8 @@ impl Provider {
     #[must_use]
     pub fn with_model_id(mut self, model_id: impl Into<String>) -> Self {
         self.options.default_model_id = model_id.into();
+        // No longer the entry it was built from.
+        self.options.catalog_id = None;
         self
     }
 

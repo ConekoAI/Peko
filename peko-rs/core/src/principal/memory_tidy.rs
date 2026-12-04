@@ -785,7 +785,7 @@ async fn ask(
     let mut asked = prompt.to_string();
     loop {
         let (text, truncated) = crate::principal::policy_gate::complete_once(
-            manager, principal, model, SYSTEM, &asked, max_tokens,
+            manager, principal, model, SYSTEM, &asked, max_tokens, None,
         )
         .await?;
         if let Some(ops) = parse_ops(&text) {

@@ -193,6 +193,7 @@ pub const REQUESTS: &[(&str, Stability)] = &[
     ("tunnel_stop", Stable),
     ("turn_changes", Stable),
     ("turn_undo", Stable),
+    ("usage_report", Stable),
     ("visitor_block_list", Stable),
     ("visitor_block_set", Stable),
 ];
@@ -322,6 +323,7 @@ pub const RESPONSES: &[(&str, Stability)] = &[
     ("tunnel_status", Stable),
     ("turn_changes_result", Stable),
     ("turn_undone", Stable),
+    ("usage_report_result", Stable),
     ("visitor_blocks_result", Stable),
 ];
 

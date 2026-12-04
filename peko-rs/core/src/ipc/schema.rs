@@ -124,7 +124,7 @@ mod tests {
         #[test]
         fn every_variant_carries_its_mark() {
             let doc: Value = serde_json::from_str(&generate_text()).unwrap();
-            for (name, count) in [("RequestPacket", 148), ("ResponsePacket", 124)] {
+            for (name, count) in [("RequestPacket", 149), ("ResponsePacket", 125)] {
                 let variants = doc["$defs"][name]["oneOf"].as_array().unwrap();
                 assert_eq!(variants.len(), count, "{name} variants");
                 for v in variants {
@@ -203,6 +203,15 @@ mod tests {
                     "limit": 20,
                 }))
                 .unwrap(),
+                RequestPacket::UsageReport {
+                    request_id: 5,
+                    from: "2026-11-05".into(),
+                    to: "2026-12-04".into(),
+                    tz: Some("Asia/Tokyo".into()),
+                    by: vec!["day".into(), "model".into()],
+                    peko: None,
+                    model: None,
+                },
             ];
             for packet in &packets {
                 assert_valid(&requests, &wire(packet));
@@ -284,6 +293,22 @@ mod tests {
                     request_id: 5,
                     channel: peko_protocol::channel::ChannelId("dm_1".into()),
                     event,
+                },
+                ResponsePacket::UsageReportResult {
+                    request_id: 6,
+                    rows: vec![serde_json::from_value(json!({
+                        "keys": {"day": "2026-12-04", "model": "haiku"},
+                        "labels": {"model": "Claude Haiku"},
+                        "calls": 12, "input": 180_000, "cached": 150_000, "output": 2_400,
+                        "cost_usd": 0.042, "unpriced_calls": 0,
+                    }))
+                    .unwrap()],
+                    total: serde_json::from_value(json!({
+                        "calls": 12, "input": 180_000, "cached": 150_000, "output": 2_400,
+                        "cost_usd": 0.042, "unpriced_calls": 0,
+                    }))
+                    .unwrap(),
+                    estimated_before: None,
                 },
             ];
             for packet in &packets {

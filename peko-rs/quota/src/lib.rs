@@ -38,9 +38,11 @@ pub mod error;
 pub mod meter;
 pub mod scope;
 pub mod state;
+pub mod usage;
 
 pub use config::{QuotaConfig, QuotaCycle};
 pub use error::QuotaError;
 pub use meter::QuotaMeter;
 pub use scope::QuotaScope;
 pub use state::QuotaState;
+pub use usage::{UsageAttribution, UsageCall, UsageSink};

@@ -12,7 +12,7 @@ use crate::compaction::{CompactionConfig, Compactor};
 use anyhow::Result;
 use peko_message::LlmMessage;
 use peko_providers::ProviderView;
-use peko_quota::{QuotaMeter, QuotaScope};
+use peko_quota::{QuotaMeter, QuotaScope, UsageAttribution};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot, Mutex};
@@ -168,6 +168,9 @@ impl BackgroundCompactor {
 
         let state_clone = state.clone();
         let meter_clone = Arc::clone(&meter);
+        // ADR-141 D1: compaction writes the record of the run it
+        // compacts; the run built this compactor inside its scope.
+        let acting_for = UsageAttribution::current();
 
         // Spawn background worker task. We wrap the loop body in
         // `QuotaScope::with` because `tokio::spawn` does NOT inherit
@@ -196,7 +199,7 @@ impl BackgroundCompactor {
 
                 debug!("Background compaction worker stopped");
             };
-            QuotaScope::with(meter_clone, worker_body).await;
+            UsageAttribution::with(acting_for, QuotaScope::with(meter_clone, worker_body)).await;
         });
 
         Self {
@@ -225,6 +228,9 @@ impl BackgroundCompactor {
 
         let state_clone = state.clone();
         let meter_clone = Arc::clone(&meter);
+        // ADR-141 D1: compaction writes the record of the run it
+        // compacts; the run built this compactor inside its scope.
+        let acting_for = UsageAttribution::current();
 
         // Spawn background worker task with custom config. Same
         // `QuotaScope::with` wrap as `new` — see comment there.
@@ -249,7 +255,7 @@ impl BackgroundCompactor {
 
                 debug!("Background compaction worker stopped");
             };
-            QuotaScope::with(meter_clone, worker_body).await;
+            UsageAttribution::with(acting_for, QuotaScope::with(meter_clone, worker_body)).await;
         });
 
         Self {

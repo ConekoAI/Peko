@@ -1,7 +1,7 @@
-//! `quota` domain request handler (F18, F20).
+//! `quota` domain request handler (F18, F20, ADR-141).
 //!
 //! Owns the per-principal quota IPC variants: `QuotaGet`, `QuotaSet`,
-//! `QuotaReset`. F20 extended the same variants to also handle
+//! `QuotaReset`, and the usage record's `UsageReport`. F20 extended the same variants to also handle
 //! per-peer quota via the `--peer` CLI flag / `is_peer` IPC field.
 //! The handler holds a narrow [`QuotaHost`] port; the
 //! daemon-side implementation (`AppState`) is reached only through the
@@ -84,6 +84,71 @@ impl QuotaHandler {
         }
     }
 
+    /// ADR-141 D3: sum this computer's usage record. Names are looked
+    /// up now: pekos from the manager, models (and their providers)
+    /// from the catalog.
+    #[allow(clippy::too_many_arguments)]
+    async fn usage_report(
+        &self,
+        request_id: u64,
+        from: &str,
+        to: &str,
+        tz: Option<&str>,
+        by: &[String],
+        peko: Option<String>,
+        model: Option<String>,
+    ) -> ResponsePacket {
+        let manager = self.host.principal_manager();
+        let mut names = crate::usage::report::Names::default();
+        for principal in manager.list_all().await {
+            let name = principal.config.read().await.name.clone();
+            names.pekos.insert(principal.id.0.clone(), name);
+        }
+        if let Some(resolver) = manager.llm_resolver() {
+            for entry in resolver.catalog().list_all().await {
+                let provider = peko_providers::provider_list::at_base_url(&entry.base_url)
+                    .map(|p| p.name.clone());
+                names
+                    .models
+                    .insert(entry.id.clone(), (entry.display_name.clone(), provider));
+            }
+        }
+        // A peko may be named by name or by id.
+        let peko = peko.map(|wanted| {
+            names
+                .pekos
+                .iter()
+                .find(|(_, name)| **name == wanted)
+                .map_or(wanted, |(id, _)| id.clone())
+        });
+        let query = match crate::usage::report::Query::parse(from, to, tz, by, peko, model) {
+            Ok(query) => query,
+            Err(message) => {
+                return ResponsePacket::Error {
+                    request_id,
+                    message,
+                }
+            }
+        };
+        let log = std::sync::Arc::clone(manager.usage_log());
+        let report = tokio::task::spawn_blocking(move || {
+            crate::usage::report::report(log.dir(), &query, &names, log.started())
+        })
+        .await;
+        match report {
+            Ok(report) => ResponsePacket::UsageReportResult {
+                request_id,
+                rows: report.rows,
+                total: report.total,
+                estimated_before: report.estimated_before,
+            },
+            Err(e) => ResponsePacket::Error {
+                request_id,
+                message: format!("the usage report failed: {e}"),
+            },
+        }
+    }
+
     /// F20: build a `QuotaStatus` from a peer's meter. Mirrors
     /// [`Self::quota_status_response`] but resolves through the
     /// `PeerRegistry`. Errors with a clear message when no peer
@@ -128,17 +193,39 @@ impl RequestHandler for QuotaHandler {
             RequestPacket::QuotaGet { .. }
                 | RequestPacket::QuotaSet { .. }
                 | RequestPacket::QuotaReset { .. }
+                | RequestPacket::UsageReport { .. }
         )
     }
 
     async fn handle(
         &self,
         request: RequestPacket,
-        _caller: &CallerContext,
+        caller: &CallerContext,
         sink: &dyn ResponseSink,
         _peer: &PeerAddr,
     ) -> anyhow::Result<()> {
         match request {
+            RequestPacket::UsageReport {
+                request_id,
+                from,
+                to,
+                tz,
+                by,
+                peko,
+                model,
+            } => {
+                let response = if caller.is_local() {
+                    self.usage_report(request_id, &from, &to, tz.as_deref(), &by, peko, model)
+                        .await
+                } else {
+                    ResponsePacket::Error {
+                        request_id,
+                        message: "[permission_denied] local callers only".to_string(),
+                    }
+                };
+                send_response(sink, response).await
+            }
+
             RequestPacket::QuotaGet {
                 request_id,
                 name,
