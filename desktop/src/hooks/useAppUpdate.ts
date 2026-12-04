@@ -3,20 +3,24 @@ import { useQuery } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { updateCheck, updateInstall } from "../lib/api";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 /**
- * Whether a newer Peko Desktop exists: asked when the app starts and
- * once a day after. A check that fails is an error on the query; the
- * banner shows nothing for it, and Settings says so when asked.
+ * Whether a newer Peko Desktop exists: asked when the app starts, every
+ * hour while the window is in front, and when the person comes back to
+ * the window after an hour or more away. The app stays open for days and
+ * the Mac sleeps in between, which stops timers, so coming back is when
+ * a release made meanwhile has to show. A check that fails is an error
+ * on the query and is asked again the same way; the title bar shows
+ * nothing for it, and Settings says so when asked.
  */
 export function useAppUpdate() {
   return useQuery({
     queryKey: ["app-update"],
     queryFn: updateCheck,
-    staleTime: 60 * 60 * 1000,
-    refetchInterval: DAY_MS,
-    refetchOnWindowFocus: false,
+    staleTime: HOUR_MS,
+    refetchInterval: HOUR_MS,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 }

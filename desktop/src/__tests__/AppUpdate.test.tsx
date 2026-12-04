@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 type Status = { current: string; available: string | null; canInstall: boolean };
@@ -113,6 +113,36 @@ describe("UpdateButton (title bar)", () => {
     fireEvent.click(button);
     expect(openUrlMock).toHaveBeenCalledWith("https://pekohub.ai/download");
     expect(installMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a release made while the app was open once the window is back", async () => {
+    const start = new Date("2026-12-04T09:00:00Z");
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    try {
+      wrap(<UpdateButton />);
+      await waitFor(() => expect(checkMock).toHaveBeenCalledTimes(1));
+      expect(screen.queryByTestId("update-button")).toBeNull();
+
+      // The person comes back within the hour: no new check.
+      offer();
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      expect(checkMock).toHaveBeenCalledTimes(1);
+
+      // Back after the Mac slept through a release: it is asked again.
+      vi.setSystemTime(new Date(start.getTime() + 2 * 60 * 60 * 1000));
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      expect(await screen.findByTestId("update-button")).toBeInTheDocument();
+      expect(checkMock).toHaveBeenCalledTimes(2);
+    } finally {
+      focusManager.setFocused(undefined);
+      vi.useRealTimers();
+    }
   });
 
   it("opens the download page where the app can't replace itself", async () => {
