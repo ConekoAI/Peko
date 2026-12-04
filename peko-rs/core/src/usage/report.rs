@@ -289,6 +289,17 @@ fn lines_between(
     }
     files
         .into_iter()
+        // Each month's live file, then what was read from session logs
+        // for the time before recording began (D6).
+        .flat_map(|live| {
+            let name = live
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            let month = name.trim_end_matches(".jsonl").to_string();
+            let read = live.with_file_name(super::backfill::sessions_file(&month));
+            [live, read]
+        })
         .filter_map(|path| std::fs::File::open(path).ok())
         .flat_map(|file| std::io::BufReader::new(file).lines().map_while(Result::ok))
         .filter_map(|text| serde_json::from_str::<UsageLine>(&text).ok())
@@ -523,6 +534,28 @@ mod tests {
         };
         let r = report(dir.path(), &only_p2, &names, None);
         assert_eq!((r.total.calls, r.rows.len()), (1, 0));
+    }
+
+    #[test]
+    fn lines_read_from_session_logs_count_too() {
+        let dir = write(&[line("2026-12-03T10:00:00Z", "p1", "haiku", Some(1.0), None)]);
+        let earlier = serde_json::to_string(&line(
+            "2026-12-01T10:00:00Z",
+            "p1",
+            "haiku",
+            Some(2.0),
+            None,
+        ))
+        .unwrap();
+        std::fs::write(
+            dir.path()
+                .join(crate::usage::backfill::sessions_file("2026-12")),
+            format!("{earlier}\n"),
+        )
+        .unwrap();
+        let r = report(dir.path(), &query(&["day"], "UTC"), &Names::default(), None);
+        assert_eq!(r.total.calls, 2);
+        assert!((r.total.cost_usd - 3.0).abs() < 1e-9);
     }
 
     #[test]

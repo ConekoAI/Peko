@@ -592,8 +592,17 @@ charged to the peko's quota meter:
   those as the owner's.
 - No prompt, reply, tool name or person's words.
 
-`{data_dir}/runtime/usage/started` holds when the first line was written
-(RFC 3339). A failed write is logged and never fails the call.
+`{data_dir}/runtime/usage/started` holds when recording began (RFC 3339): the
+engine writes it at start if it is missing. A failed write is logged and never
+fails the call.
+
+Use from before then is read once from the loaded pekos' session logs (D6),
+in the background at start, into `{data_dir}/runtime/usage/<YYYY-MM>.sessions.jsonl`
+(the same line shape, `acting_for: null`, `model` the catalog id when exactly
+one entry has the logged wire name, cost at today's price). Each file is
+written whole; `{data_dir}/runtime/usage/from-sessions` marks it done. Reports
+read both files of a month. Calls made outside a session (the policy
+reviewer, the memory tidy-up) are not in any log.
 
 IPC `UsageReport { from, to, tz?, by?, peko?, model? }` (local callers only,
 `stable`) answers `usage_report_result { rows, total, estimated_before? }`:

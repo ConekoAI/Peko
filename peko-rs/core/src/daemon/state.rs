@@ -778,6 +778,29 @@ impl AppState {
             } else {
                 tracing::warn!("Skipping actor locality reconciliation: hosted principal inventory is incomplete");
             }
+            // ADR-141 D6: use from before the record, read once from the
+            // loaded pekos' session logs, in the background.
+            if complete_inventory {
+                let mut pekos = Vec::new();
+                for principal in manager.list_all().await {
+                    let name = principal.config.read().await.name.clone();
+                    pekos.push(crate::usage::backfill::PekoLogs {
+                        peko: principal.id.0.clone(),
+                        sessions_dir: path_resolver.principal_layout(&name).local.sessions_dir,
+                    });
+                }
+                let catalog = resolver.catalog().list_all().await;
+                let log = Arc::clone(manager.usage_log());
+                tokio::task::spawn_blocking(move || match log.backfill(&pekos, &catalog) {
+                    Ok(Some(n)) => tracing::info!(
+                        "usage record: read {n} earlier model calls from session logs"
+                    ),
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!(
+                        "usage record: couldn't read earlier use from session logs: {e}"
+                    ),
+                });
+            }
             // ADR-111 D5: routes for a person are checked against their list.
             tunnel_channel_port
                 .as_ref()
