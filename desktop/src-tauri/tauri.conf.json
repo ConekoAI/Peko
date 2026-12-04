@@ -44,7 +44,7 @@
     ],
     "externalBin": ["binaries/peko-daemon"],
     "createUpdaterArtifacts": true,
-    "copyright": "© 2026 ConekoAI",
+    "copyright": "© 2026 Peko Technology Inc.",
     "windows": {
       "nsis": {
         "installMode": "currentUser",
