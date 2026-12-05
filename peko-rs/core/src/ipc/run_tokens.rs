@@ -56,6 +56,12 @@ pub struct RunTokenEntry {
     /// (ADR-079 D4); every callback names it as its parent. In-memory
     /// only — never a wire field.
     pub parent_call_id: Option<String>,
+    /// ADR-143 D4: the tools a turn hook's token may call; `None` for a
+    /// workflow's token (no narrowing beyond its stamp).
+    pub tools: Option<Vec<String>>,
+    /// ADR-143 D10: the turn hook the token was minted for. Calls made
+    /// with it fire no hooks.
+    pub hook: Option<String>,
     /// Absolute expiry (mint time + run timeout + margin, or the
     /// uncapped-run lease).
     pub expires_at: DateTime<Utc>,
@@ -104,6 +110,8 @@ impl RunTokenRegistry {
             caller_session_id,
             acting_for,
             parent_call_id,
+            tools: None,
+            hook: None,
             expires_at: Utc::now()
                 + chrono::Duration::from_std(ttl).unwrap_or_else(|_| chrono::Duration::hours(1)),
         };
@@ -131,6 +139,25 @@ impl RunTokenRegistry {
             .filter(|(_, entry)| entry.expires_at > now)
             .map(|(token, _)| token.clone())
             .collect()
+    }
+
+    /// Narrow `token` to a turn hook's `tools` (ADR-143 D4, D10).
+    pub fn scope_to_hook(&self, token: &str, hook: &str, tools: Vec<String>) {
+        let mut map = self.inner.lock().expect("run-token registry poisoned");
+        if let Some(entry) = map.get_mut(token) {
+            entry.tools = Some(tools.clone());
+            entry.hook = Some(hook.to_string());
+        }
+        #[cfg(test)]
+        if let Some(entry) = self
+            .minted
+            .lock()
+            .expect("run-token registry poisoned")
+            .get_mut(token)
+        {
+            entry.tools = Some(tools);
+            entry.hook = Some(hook.to_string());
+        }
     }
 
     /// Invalidate `token` now (its run ended).

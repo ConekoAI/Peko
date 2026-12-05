@@ -360,6 +360,15 @@ where
     // `stateless_service.rs:667` path stays `None` because it doesn't
     // build a `PrincipalContext` at all.
     let quota_meter = ctx.quota_meter().map(Arc::clone);
+    // ADR-143 D2, D7: the trunk's turn begins; `BeforeTurn` runs once.
+    let stamp = ctx.acting_for().cloned();
+    let peko = crate::principal::turn_hooks::turn_begins(
+        &ctx.principal_id().0,
+        stamp.as_ref(),
+        &session_id,
+        &user_text,
+    )
+    .await;
     let result = agent
         .execute_streaming_with_session(
             &user_text,
@@ -371,8 +380,23 @@ where
             cancel,
             quota_meter,
         )
-        .await
-        .context("root agent execution failed")?;
+        .await;
+    // ADR-143 D8: the turn ended; `AfterTurn` runs in the background.
+    crate::principal::turn_hooks::turn_ends(
+        peko,
+        stamp,
+        &session_id,
+        match &result {
+            Ok(done) => crate::principal::turn_hooks::Outcome::Done {
+                final_text: done.final_answer.clone(),
+                iterations: Some(done.iterations),
+                usage: serde_json::to_value(done.usage).ok(),
+                interrupted: done.interrupted,
+            },
+            Err(error) => crate::principal::turn_hooks::Outcome::Failed(format!("{error:#}")),
+        },
+    );
+    let result = result.context("root agent execution failed")?;
 
     Ok(result.final_answer)
 }

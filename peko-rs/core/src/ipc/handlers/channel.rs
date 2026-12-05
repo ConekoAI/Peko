@@ -5318,6 +5318,7 @@ mod wake_tests {
             risks: vec!["Anyone who can talk to lead can now run commands.".into()],
             why: "it carries a risk".into(),
             text: None,
+            words: None,
         };
         let held = access_edit::hold(
             &path,

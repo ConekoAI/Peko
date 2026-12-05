@@ -5,9 +5,6 @@
 //!
 //! - [`ToolCatalog`] — tool registration + the wire catalog;
 //! - [`ToolDispatcher`] — the single execution point;
-//! - `WorkspaceHookDispatcher` — the surviving hook path (workspace hooks:
-//!   PreToolUse / PostToolUse / Stop / AfterAgent / PromptSection /
-//!   SessionContextBuild, executed in registration order);
 //! - [`SessionKeys`] — per-agent session-key bookkeeping;
 //! - `AgentRunLimits` — principal-wide live-run admission (ADR-067);
 //! - the prompt-section providers (`PromptSectionProvider`).
@@ -24,15 +21,10 @@ type RunBindings =
     std::collections::HashMap<(PrincipalId, String), std::sync::Weak<ToolingRuntime>>;
 
 use peko_engine::{EngineHooks, PromptSectionRequest, PromptSections, ToolCallSpec, ToolFunnel};
-use peko_session::SessionSnapshot;
 use peko_subject::PrincipalId;
 
 use crate::extensions::framework::core::ExtensionServices;
 use crate::extensions::framework::transport::async_router::AsyncExecutionRouter;
-use crate::extensions::workspace_dispatcher::{
-    WorkspaceHookContext, WorkspaceHookDispatcher, WorkspaceHookPoint,
-};
-use crate::extensions::workspace_io::HookInput;
 use crate::tools::catalog::ToolCatalog;
 use crate::tools::dispatcher::ToolDispatcher;
 use crate::tools::prompt_sections::{PromptSectionInput, PromptSectionProvider};
@@ -75,7 +67,6 @@ pub struct ToolingRuntime {
     agent_runs: Arc<crate::agents::run_limits::AgentRunLimits>,
     catalog: Arc<ToolCatalog>,
     dispatcher: Arc<ToolDispatcher>,
-    hooks: Arc<WorkspaceHookDispatcher>,
     session_keys: SessionKeys,
     services: Arc<ExtensionServices>,
     prompt_providers: Arc<std::sync::RwLock<Vec<Arc<dyn PromptSectionProvider>>>>,
@@ -92,7 +83,6 @@ impl std::fmt::Debug for ToolingRuntime {
         f.debug_struct("ToolingRuntime")
             .field("catalog", &self.catalog)
             .field("dispatcher", &"<ToolDispatcher>")
-            .field("hooks", &"<WorkspaceHookDispatcher>")
             .finish()
     }
 }
@@ -149,17 +139,11 @@ impl ToolingRuntime {
     #[must_use]
     pub fn new(
         catalog: Arc<ToolCatalog>,
-        hooks: Arc<WorkspaceHookDispatcher>,
         services: Arc<ExtensionServices>,
         router: Arc<AsyncExecutionRouter>,
         audit: Option<Arc<peko_observability::Observability>>,
     ) -> Self {
-        let dispatcher = Arc::new(ToolDispatcher::new(
-            Arc::clone(&catalog),
-            Arc::clone(&hooks),
-            router,
-            audit,
-        ));
+        let dispatcher = Arc::new(ToolDispatcher::new(Arc::clone(&catalog), router, audit));
         Self {
             mcp: Default::default(),
             run_bindings: Default::default(),
@@ -169,7 +153,6 @@ impl ToolingRuntime {
             agent_runs: Default::default(),
             catalog,
             dispatcher,
-            hooks,
             session_keys: SessionKeys::new(),
             services,
             prompt_providers: Arc::new(std::sync::RwLock::new(Vec::new())),
@@ -187,10 +170,8 @@ impl ToolingRuntime {
     #[must_use]
     pub fn standalone() -> Arc<Self> {
         let services = Arc::new(ExtensionServices::new());
-        let hooks = Arc::new(WorkspaceHookDispatcher::new());
         Arc::new(Self::new(
             Arc::new(ToolCatalog::new()),
-            hooks,
             services,
             Arc::new(AsyncExecutionRouter::new()),
             None,
@@ -215,7 +196,6 @@ impl ToolingRuntime {
                     .with_catalog(Arc::clone(&catalog), binding.clone()),
             ),
             catalog,
-            hooks: Arc::clone(&self.hooks),
             session_keys: SessionKeys::new(),
             services: Arc::clone(&self.services),
             prompt_providers: Arc::clone(&self.prompt_providers),
@@ -306,12 +286,6 @@ impl ToolingRuntime {
         &self.dispatcher
     }
 
-    /// The principal-owned workspace hook dispatcher.
-    #[must_use]
-    pub fn hooks(&self) -> &Arc<WorkspaceHookDispatcher> {
-        &self.hooks
-    }
-
     /// The per-agent session-key table.
     #[must_use]
     pub fn session_keys(&self) -> &SessionKeys {
@@ -345,24 +319,8 @@ impl ToolingRuntime {
             .push(provider);
     }
 
-    /// Fire an observe-only hook point with the 2s soft-fail budget.
-    async fn fire_observe(&self, point: WorkspaceHookPoint, mut input: HookInput) {
-        if let HookInput::Json(ref mut payload) = input {
-            if let Some(session_id) = payload["agent_did"]
-                .as_str()
-                .and_then(|agent_id| self.session_keys.get(agent_id))
-            {
-                if let Some(object) = payload.as_object_mut() {
-                    object.insert("session_id".into(), session_id.into());
-                }
-            }
-        }
-        let _ = self.hooks.invoke_hook(point, input).await;
-    }
-
-    /// Aggregate the per-turn prompt sections: built-in providers +
-    /// workspace-hook `PromptSection` binds (custom sections and
-    /// built-in-name augmentations fire in registration order).
+    /// Aggregate the per-turn prompt sections: the built-in providers, and
+    /// what this turn's `BeforeTurn` hooks said (ADR-143 D7).
     async fn render_prompt_sections(&self, request: &PromptSectionRequest) -> PromptSections {
         let input = PromptSectionInput {
             principal_id: request.principal_id.clone(),
@@ -377,19 +335,10 @@ impl ToolingRuntime {
             .expect("prompt providers lock poisoned")
             .clone();
 
-        let mut names: Vec<String> = BUILTIN_PROMPT_SECTIONS
+        let names: Vec<String> = BUILTIN_PROMPT_SECTIONS
             .iter()
             .map(|name| (*name).to_string())
             .collect();
-        let mut custom_names = self
-            .hooks
-            .prompt_sections(&PrincipalId(request.principal_id.clone()))
-            .await;
-        custom_names
-            .retain(|name| !BUILTIN_PROMPT_SECTIONS.contains(&name.as_str()) && name != "tools");
-        custom_names.sort();
-        custom_names.dedup();
-        names.extend(custom_names);
         // Independent sections preserve the renderer's parallel, soft-fail contract.
         let providers = &providers;
         let input = &input;
@@ -410,11 +359,6 @@ impl ToolingRuntime {
                     }
                 }
             }
-            if let Some(text) = self.fire_section_hook(name, request).await {
-                if !text.is_empty() {
-                    texts.push(text);
-                }
-            }
             (name.clone(), texts.join("\n"))
         }))
         .await;
@@ -429,57 +373,22 @@ impl ToolingRuntime {
                 sections.push(("mcp_context".into(), binding.mcp_context.clone()));
             }
         }
-        PromptSections { sections }
-    }
-
-    /// Fire workspace handlers for one prompt section with
-    /// the 2s soft-fail budget; returns the combined text.
-    async fn fire_section_hook(
-        &self,
-        name: &str,
-        request: &PromptSectionRequest,
-    ) -> Option<String> {
-        let point = if name == "session_context" {
-            WorkspaceHookPoint::SessionContextBuild
-        } else {
-            WorkspaceHookPoint::PromptSection {
-                section: name.to_string(),
-            }
-        };
-        let input = if name == "session_context" {
-            HookInput::SessionState(SessionSnapshot {
-                session_id: request.session_id.clone(),
-                message_count: 0,
-                context_tokens: 0,
-                metadata: std::collections::HashMap::new(),
-            })
-        } else {
-            HookInput::Unit
-        };
-        let mut ctx = WorkspaceHookContext::new(point, input);
-        ctx.runtime = crate::extensions::workspace_io::ToolRuntimeContext::new()
-            .with_principal_id(request.principal_id.clone())
-            .with_workspace(request.workspace.clone())
-            .with_session_id(request.session_id.clone());
-        let result = self.hooks.invoke_hook_with_context(ctx).await;
-        match result {
-            crate::extensions::workspace_io::HookResult::Continue(output) => {
-                output.as_text().map(str::to_owned).or_else(|| {
-                    if let crate::extensions::workspace_io::HookOutput::Vec(outputs) = output {
-                        Some(
-                            outputs
-                                .iter()
-                                .filter_map(|o| o.as_text())
-                                .collect::<Vec<_>>()
-                                .join("\n"),
-                        )
-                    } else {
-                        None
+        // ADR-143 D7: what this turn's `BeforeTurn` hooks said.
+        for name in crate::principal::turn_hooks::turn_section_names(&request.session_id) {
+            if let Some(text) =
+                crate::principal::turn_hooks::turn_section(&request.session_id, &name)
+            {
+                match sections.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, existing)) if !existing.is_empty() => {
+                        existing.push('\n');
+                        existing.push_str(&text);
                     }
-                })
+                    Some((_, existing)) => *existing = text,
+                    None => sections.push((name, text)),
+                }
             }
-            _ => None,
         }
+        PromptSections { sections }
     }
 }
 
@@ -559,13 +468,6 @@ impl EngineHooks for ToolingRuntime {
         if let Some(run_id) = payload.get("run_id").and_then(serde_json::Value::as_str) {
             crate::computer::run_ended(run_id);
         }
-        self.fire_observe(WorkspaceHookPoint::Stop, HookInput::Json(payload))
-            .await;
-    }
-
-    async fn fire_after_agent_hook(&self, payload: serde_json::Value) {
-        self.fire_observe(WorkspaceHookPoint::AfterAgent, HookInput::Json(payload))
-            .await;
     }
 
     async fn set_session_key(&self, agent_id: &str, key: Option<String>) {
@@ -806,7 +708,6 @@ mod tests {
             .catalog()
             .register_system(Arc::new(BoundTool("fallback")), ToolSource::BuiltIn)
             .await;
-        assert!(Arc::ptr_eq(first.hooks(), shared.hooks()));
         assert!(Arc::ptr_eq(
             first.dispatcher().router(),
             shared.dispatcher().router()
@@ -851,7 +752,6 @@ mod tests {
     async fn detached_tools_keep_workflow_callback_bindings_until_completion() {
         let shared = Arc::new(ToolingRuntime::new(
             Arc::new(ToolCatalog::new()),
-            Arc::new(WorkspaceHookDispatcher::new()),
             Arc::new(ExtensionServices::new()),
             Arc::new(AsyncExecutionRouter::with_default_tool_timeout(1)),
             None,

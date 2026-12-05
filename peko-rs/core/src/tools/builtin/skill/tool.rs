@@ -596,6 +596,7 @@ mod tests {
                 "browser",
                 "changing-yourself",
                 "groups",
+                "hooks",
                 "how-you-work",
                 "improving-peko",
                 "operating-peko",

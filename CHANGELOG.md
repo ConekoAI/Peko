@@ -6,6 +6,34 @@ All notable changes to Peko.
 
 ### Added
 
+- **Hooks at a turn's edges, written by your peko (ADR-143).** Tell your
+  peko what should happen by itself ("check visitors' messages for abuse
+  before you answer them", "after each turn, add a line to my task list")
+  and it writes the hook. Three new moments: `Incoming` (a message has
+  arrived; the hook lets it through, adds a note beside it, or holds it
+  until you let it through with `Access lift`), `BeforeTurn` (its output
+  joins the turn's context) and `AfterTurn` (after every ending, failures
+  included, with the outcome). A hook acts for whom the turn acts for, for
+  a visitor's message the visitor: its model calls are charged to them and
+  capped by their budget, and its token reaches only the tools its
+  `hook.toml` lists (none by default). Every hook run is in the tool
+  ledger; held messages and failing hooks are listed for your peko to tell
+  you. A hook written while your peko's context holds others' words, or
+  one that acts for you with tools, waits for your Confirm. Hooks are read
+  at each turn, no restart. `Workflow` takes `input` for
+  the script's stdin, to try a hook on a sample.
+
+- **Tags (ADR-144).** Your peko can tag people and pekos (`customer`,
+  `lead`, `probation`): "customers can use the triage workflow" holds for
+  every customer, now and later. An actor carries any number of tags; tags
+  are ranked, and for each permission the highest-ranked tag that sets it
+  decides, so a narrow tag overrides only what it names. Ask your peko
+  "why can't Ana use Fetch?" and it answers from the engine's own
+  resolution: which tag decided, who set it, when, and your words. Tags are
+  between you and your peko; nobody else learns theirs. `Access` gains
+  `tag`, `rank` and `drop`; `ACCESS.toml` becomes version 3 the first time
+  a tag is made, which older engines refuse.
+
 - **A peko's name and its handle (ADR-142).** A peko has a display name,
   the name people see, and a handle, its unique name on this computer and
   in its PekoHub address. The display name is edited with the rest of the
@@ -84,6 +112,17 @@ All notable changes to Peko.
   panel (and `peko quota status`) showed the last period's spend, tokens
   and requests, with a reset time already past, until the peko next
   called its model; the period now rolls over when it is read.
+
+### Changed
+
+- **The older hook points are retired.** `PreToolUse`, `PostToolUse`,
+  `Stop`, `AfterAgent`, `PromptSection` and `SessionContextBuild` are gone;
+  hooks now run at a turn's edges (`Incoming`, `BeforeTurn`, `AfterTurn`).
+  A `hook.toml` that names a retired point loads nothing, and the engine
+  log says what replaces it: `AfterTurn` for `Stop` and `AfterAgent`,
+  `BeforeTurn` with `section` for the prompt points. Tool-call hooks have no
+  replacement. Hooks now get a minimal environment (`PATH`, `HOME`, locale
+  and temp variables, and their `env`), not the engine's whole one.
 
 ## [0.9.5] - 2026-12-04
 

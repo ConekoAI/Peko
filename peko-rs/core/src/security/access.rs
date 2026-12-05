@@ -299,6 +299,7 @@ impl Access {
                 .map(|(g, c)| (section("members", g), c)),
         );
         columns.extend(matrix.mine.iter().map(|c| ("[mine]".to_string(), c)));
+        columns.extend(matrix.labels.iter().map(|(t, c)| (format!("[tag.{t}]"), c)));
         for (name, column) in &columns {
             if column.clearance == Some(Clearance::Owner) {
                 continue;
@@ -454,6 +455,7 @@ impl Access {
             .chain(self.matrix.actors.iter().map(|(_, c)| c))
             .chain(self.matrix.members.iter().map(|(_, c)| c))
             .chain(self.matrix.mine.iter())
+            .chain(self.matrix.labels.iter().map(|(_, c)| c))
             .filter_map(|c| c.own_base.as_deref())
             .chain(self.visitors.own_base.as_deref())
     }
@@ -933,7 +935,7 @@ pub fn set_cell_in(
     cell: &str,
 ) -> Result<String, String> {
     use toml_edit::{Item, Table};
-    if doc.get("version").and_then(Item::as_integer) != Some(2) {
+    if doc.get("version").and_then(Item::as_integer).unwrap_or(1) < 2 {
         let mut fresh = toml_edit::DocumentMut::new();
         fresh.insert("version", toml_edit::value(2));
         for (key, item) in doc.iter() {

@@ -176,6 +176,8 @@ pub(crate) async fn install_daemon(
     observability: Arc<peko_observability::Observability>,
 ) -> Result<()> {
     install_agent_fallback(catalog, manager.clone(), observability).await?;
+    // ADR-143 D4: turn hooks mint their tokens from the same registry.
+    crate::principal::turn_hooks::set_run_tokens(Arc::clone(&tokens));
     install_defaults(
         catalog,
         PrincipalId::system(),

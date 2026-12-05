@@ -1383,7 +1383,6 @@ mod tests {
             true
         }
         async fn fire_stop_hook(&self, _payload: serde_json::Value) {}
-        async fn fire_after_agent_hook(&self, _payload: serde_json::Value) {}
 
         async fn set_session_key(&self, _agent_id: &str, _key: Option<String>) {}
     }

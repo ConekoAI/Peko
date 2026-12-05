@@ -33,7 +33,6 @@ pub mod framework;
 // it (the adapter has been thinned to a no-op shell that just
 // delegates to the workspace scanner); co-locating it under
 // `general::` was a historical artifact.
-pub mod command_handler;
 
 /// MCP extension — Model Context Protocol server integration.
 pub mod mcp;
@@ -58,10 +57,9 @@ pub mod role;
 // attributed Python subprocesses calling back through the tool funnel).
 // Historical "universal-tool" manifest bytes are likewise inert.
 
-/// ADR-047 §5 Phase 4: workspace-resident hook scanner. Reads
-/// `<workspace>/hooks/<id>/hook.toml` and registers each binding
-/// against the canonical `ToolingRuntime` hook registry.
-pub mod workspace_hooks;
+// ADR-143: the workspace hook scanner, command handler and dispatcher
+// for the six older hook points were retired; hooks run at a turn's
+// edges (`principal::turn_hooks`).
 
 // PR-C: `extensions/validation.rs` (788 lines) deleted. The
 // `ExtensionValidationService` it hosted had zero production callers —
@@ -198,8 +196,5 @@ mod tests {
         assert!(!types.contains(&"general"));
     }
 }
-
-/// Principal-owned workspace hook dispatch (ADR-066 D3).
-pub mod workspace_dispatcher;
 
 pub mod workspace_io;

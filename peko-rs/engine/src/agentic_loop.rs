@@ -870,62 +870,18 @@ impl AgenticLoop {
             .await
     }
 
-    /// F31x: fire the `Stop` hook at every loop-exit site.
-    ///
-    /// Observe-only — the loop's return value is unaffected by handler
-    /// output. The `payload` object is forwarded via `HookInput::Json`
-    /// so handlers can pattern-match on `reason` (`"end"`,
-    /// `"interrupted"`) and the iteration count.
-    /// `role_name` + `agent_did` are folded into the same payload
-    /// so the `AfterAgent` handler sees the agent identity.
-    ///
-    /// Wrapped in `tokio::time::timeout(HOOK_TIMEOUT, ...)`; soft-fails
-    /// on timeout (matches the `loop_per_hook_timeout_fails_open` test
-    /// shape — handlers cannot stall the loop).
+    /// Tell the runtime the run ended, at every loop-exit site (`reason`:
+    /// `end`, `interrupted`, `failed`), so it lets go of what the run held
+    /// (ADR-123 D2: the owner's computer). Workspace `Stop` hooks were
+    /// retired (ADR-143): hooks run at a turn's edges.
     async fn fire_stop_hook(&self, run_id: &str, payload: serde_json::Value) {
-        // Merge agent identity into the payload so both `Stop` and
-        // `AfterAgent` handlers see `role_name` + `agent_did`
-        // alongside the per-exit-reason fields. Pre-existing Stop
-        // handlers that only read `reason` / `iterations` keep
-        // working — the new fields are additive.
         let mut merged = payload;
         if let serde_json::Value::Object(ref mut map) = merged {
             map.insert("role_name".to_string(), self.agent.name().into());
             map.insert("principal_id".to_string(), self.agent.principal_id().into());
             map.insert("run_id".to_string(), run_id.into());
-            if let Some(workspace) = self.agent.principal_workspace() {
-                map.insert(
-                    "workspace".to_string(),
-                    workspace.to_string_lossy().into_owned().into(),
-                );
-            }
-            map.insert(
-                "agent_did".to_string(),
-                self.agent.identity_did().to_string().into(),
-            );
         }
-
-        // `Stop` hook — per-turn exit signal.
-        //
-        // Phase 9b.N.5b.3 routed the firing through the
-        // `EngineHooks::fire_stop_hook` trait method (ADR-066 P3).
-        // builds `HookInput::Json(merged) + HookPoint::Stop`
-        // internally, so this agentic loop no longer touches
-        // `HookPoint` or `HookInput` directly at the loop-exit seam.
-        // Soft-fails on timeout (the impl wraps `invoke_hook` in
-        // `HOOK_TIMEOUT`).
-        let funnel = &*self.tooling;
-        funnel.fire_stop_hook(merged.clone()).await;
-
-        // F31x.1: fire `AfterAgent` alongside `Stop` so the per-turn
-        // cleanup hook actually fires every run. `Agent::stop()`
-        // still fires `AfterAgent` for the rare long-running-agent
-        // case, but the loop-exit site is the natural seam for the
-        // stateless-service flow (where agents are cold-started per
-        // request and never explicitly stopped). Symmetric with the
-        // `Stop` site above — both go through `ToolFunnel` trait
-        // methods.
-        funnel.fire_after_agent_hook(merged).await;
+        self.tooling.fire_stop_hook(merged).await;
     }
 
     /// Unified agent loop — always streams internally; delivery mode controls presentation.
@@ -978,7 +934,8 @@ impl AgenticLoop {
             .acting_for()
             .and_then(|stamp| serde_json::to_value(stamp).ok())
             .map(Arc::new);
-        UsageAttribution::with(
+        let failed_run_id = run_id.clone();
+        let result = UsageAttribution::with(
             acting_for,
             QuotaScope::with(meter, async move {
                 let stacked = StackedMeteredProvider::from_current_scope(provider_clone);
@@ -993,7 +950,16 @@ impl AgenticLoop {
                 .await
             }),
         )
-        .await
+        .await;
+        // A run that ends in an error has ended too.
+        if let Err(error) = &result {
+            self.fire_stop_hook(
+                &failed_run_id,
+                serde_json::json!({ "reason": "failed", "error": format!("{error:#}") }),
+            )
+            .await;
+        }
+        result
     }
 
     /// Inner run body. Identical to the pre-F19 body except it goes

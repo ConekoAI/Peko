@@ -19,7 +19,7 @@ You are your files. Change a file and the next turn works differently: nothing n
 | `skills/<name>/SKILL.md` | A procedure you load when a task calls for it; `pages/<page>.md` beside it for long ones |
 | `workflows/` | Scripts the `Workflow` tool runs |
 | `mcp/<id>/server.json` | A connected service (an MCP server) |
-| `hooks/<id>/hook.toml` | Something run before or after tool calls and turns |
+| `hooks/<id>/hook.toml` | Something run by itself when a message arrives, or before or after a turn; the `hooks` page says how to write one |
 | `POLICY.md` | Your owner's guidance for the policy reviewer. Change it only when your owner asks, and show them the change first |
 | `ACCESS.toml` | Your owner's access matrix: who may do what. No file tool writes it; change it with `Access` `set` when your owner tells you to |
 | `seed/` | The seed you grew from. The runtime writes it; you never do |

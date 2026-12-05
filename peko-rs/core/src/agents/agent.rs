@@ -769,14 +769,6 @@ impl Agent {
     pub async fn stop(&self) -> Result<()> {
         info!("Stopping agent: {}", self.config.name);
 
-        let after_agent_payload = serde_json::json!({
-            "role_name": self.config.name,
-            "agent_did": self.identity.did,
-            "principal_id": self.subagent_executor.principal_id().to_string(),
-            "workspace": self.principal_workspace.as_ref().map(|path| path.to_string_lossy().into_owned()),
-        });
-        peko_engine::EngineHooks::fire_after_agent_hook(&*self.tooling, after_agent_payload).await;
-
         Ok(())
     }
 

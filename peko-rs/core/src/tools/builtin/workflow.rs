@@ -190,6 +190,9 @@ impl Tool for WorkflowTool {
                 "timeout_ms": {
                     "type": "integer",
                     "description": "Optional run timeout in milliseconds; omit (or 0) for no limit. On timeout the script and every process it started are killed."
+                },
+                "input": {
+                    "description": "Optional value written to the script's stdin (an object as JSON, a string as is). Try a hook's workflow on a sample payload with it."
                 }
             },
             "required": ["path"],
@@ -243,6 +246,9 @@ impl Tool for WorkflowTool {
             .get("timeout_ms")
             .and_then(Value::as_u64)
             .filter(|&t| t > 0);
+        // ADR-143 D12: a JSON value for the script's stdin, so a peko can
+        // try a hook's workflow on a sample payload.
+        let input = params.get("input").filter(|v| !v.is_null()).cloned();
 
         // ── 2. Recursion guard (D8) — server-derived depth first ─────
         // `_workflow_depth` arrives via the ExecuteTool handler (stamped
@@ -329,8 +335,26 @@ impl Tool for WorkflowTool {
             .stderr(std::process::Stdio::piped());
         // Timeout, abort, and a dropped call kill the script and every
         // process it started.
-        let (mut child, tree) = crate::tools::builtin::process::spawn_in_own_group(&mut command)
-            .map_err(|e| anyhow!("Workflow: failed to spawn python3 for '{path}': {e}"))?;
+        let (mut child, tree) = crate::tools::builtin::process::spawn_group_with_stdin(
+            &mut command,
+            if input.is_some() {
+                std::process::Stdio::piped()
+            } else {
+                std::process::Stdio::null()
+            },
+        )
+        .map_err(|e| anyhow!("Workflow: failed to spawn python3 for '{path}': {e}"))?;
+        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+            use tokio::io::AsyncWriteExt as _;
+            let body = match input {
+                Value::String(text) => text.into_bytes(),
+                other => serde_json::to_vec(&other).unwrap_or_default(),
+            };
+            tokio::spawn(async move {
+                let _ = stdin.write_all(&body).await;
+                let _ = stdin.shutdown().await;
+            });
+        }
 
         let mut stdout_pipe = child.stdout.take();
         let mut stderr_pipe = child.stderr.take();
@@ -435,7 +459,7 @@ impl Drop for RevokeOnDrop<'_> {
 /// Resolve `rel` to a canonical path inside `<workspace>/workflows/`,
 /// refusing rooted or drive-prefixed paths, `..` traversal, symlink escapes, missing
 /// files, and non-`.py` targets.
-fn resolve_workflow_path(workspace: &Path, rel: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn resolve_workflow_path(workspace: &Path, rel: &str) -> anyhow::Result<PathBuf> {
     let path = Path::new(rel);
     if path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_))) {
         bail!("Workflow: `path` must be relative to the workspace workflows/ directory, got non-relative '{rel}'");
@@ -529,7 +553,7 @@ fn workflow_session_key(principal_name: &str, session_id: Option<&str>) -> Strin
 /// App Execution Alias: a stub that only offers the Store and exits 9009
 /// while Python isn't installed from it. So on Windows each candidate is
 /// tried in turn and kept only if it really runs Python 3.
-async fn find_python() -> anyhow::Result<(PathBuf, &'static [&'static str])> {
+pub(crate) async fn find_python() -> anyhow::Result<(PathBuf, &'static [&'static str])> {
     #[cfg(not(windows))]
     {
         which::which("python3").map(|p| (p, &[][..])).map_err(|_| {
@@ -569,7 +593,7 @@ async fn find_python() -> anyhow::Result<(PathBuf, &'static [&'static str])> {
     }
 }
 
-fn build_workflow_env(
+pub(crate) fn build_workflow_env(
     workspace: &Path,
     principal: &Principal,
     session_key: &str,
@@ -615,7 +639,10 @@ fn build_workflow_env(
 
 /// Read a child stream to EOF, keeping only the last `cap` bytes.
 /// Returns `(tail, truncated)`.
-async fn read_tail(reader: &mut (impl AsyncReadExt + Unpin), cap: usize) -> (Vec<u8>, bool) {
+pub(crate) async fn read_tail(
+    reader: &mut (impl AsyncReadExt + Unpin),
+    cap: usize,
+) -> (Vec<u8>, bool) {
     let mut buf: Vec<u8> = Vec::new();
     let mut truncated = false;
     let mut chunk = [0u8; 8192];

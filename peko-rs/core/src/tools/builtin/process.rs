@@ -16,7 +16,16 @@ use tokio::process::{Child, Command};
 /// Spawn `cmd` as the leader of a new process group, with stdin closed and
 /// `kill_on_drop` set, and return it with its tree guard.
 pub(crate) fn spawn_in_own_group(cmd: &mut Command) -> std::io::Result<(Child, KillTreeOnDrop)> {
-    cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
+    spawn_group_with_stdin(cmd, std::process::Stdio::null())
+}
+
+/// [`spawn_in_own_group`] with the given stdin (a turn hook reads its
+/// payload there, ADR-143 D5).
+pub(crate) fn spawn_group_with_stdin(
+    cmd: &mut Command,
+    stdin: std::process::Stdio,
+) -> std::io::Result<(Child, KillTreeOnDrop)> {
+    cmd.stdin(stdin).kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
     let child = cmd.spawn()?;

@@ -725,7 +725,8 @@ sampling, and `McpAuthConfig` that `PrincipalMcpRuntime` uses for legacy SSE pee
 `CatalogBoundTooling` freezes the snapshot for one model request and forwards it
 to execution and prompt rendering. Foreign owner bindings fail closed.
 `EngineHooks` carries
-Stop/AfterAgent hooks, session-key bookkeeping, and the parallel-execution probe;
+the run-ended signal (`fire_stop_hook`; workspace `Stop` / `AfterAgent` hooks
+were retired by ADR-143), session-key bookkeeping, and the parallel-execution probe;
 `ToolingSeam` combines both traits without a root dependency in the engine.
 `ToolCallSpec` carries tool name, params, workspace, agent/session/caller/
 principal identity, principal name, optional real run/tool-call identifiers, and abort receiver. Execution returns
@@ -762,22 +763,16 @@ maps, and host path/vault ports. It has no concrete adapter dependencies.
 adapter handles. The hook registry, point zoo, bindings, handler factories,
 priority/wildcard dispatch, and hook telemetry scaffolding were deleted in P4.
 
-### `extensions::workspace_dispatcher` (ADR-066 P4)
+### Hooks (ADR-143)
 
-`WorkspaceHookDispatcher::register_hook(point, handler, principal_id)` appends
-an owner-scoped handler to a `Vec`. `invoke_hook` / `invoke_hook_with_context`
-run matching handlers in registration order with a two-second budget per
-handler; errors, panics, timeouts, and `Handled` never prevent later handlers.
-`WorkspaceHookHandler::handle(WorkspaceHookContext)` receives the input and
-an explicit `ToolRuntimeContext`; there are no hook ids or priorities.
-
-The six `WorkspaceHookPoint` variants are `PreToolUse { tool_name: Option<String> }`,
-`PostToolUse { tool_name: Option<String> }`, `Stop`, `AfterAgent`,
-`PromptSection { section: String }`, and `SessionContextBuild`. Tool selectors
-are exact names; `None` observes all tools. Workspace manifests with wildcard
-selectors are rejected with migration guidance. Text results append to the
-named runtime-context section. Directory names are sorted before loading,
-then each manifest's binds retain their order; legacy `priority` is ignored.
+`extensions::workspace_dispatcher`, `extensions::workspace_hooks` and
+`extensions::command_handler` were deleted with the six older hook points.
+`principal::turn_hooks` reads `hooks/<id>/hook.toml` at each turn's edges:
+`parse_manifest`, `load`, `run` (workflow runner, stdin payload, scoped run
+token, ledger entry), `incoming` → `Verdict`, `turn_begins` / `turn_ends`
+(called by `PeerChildTurns::drive_turn` and the root runner), `held` /
+`release`, `written` (the file-tool write report, D12). A retired point
+refuses the manifest with what replaces it.
 
 `Tool::exposure`, `ToolMetadata::exposure`, `ToolExposure`, tool-search config /
 probes, `__tool_search`, and its metadata/scoring backend were deleted. The
@@ -815,8 +810,8 @@ proxy that injects them) plus `mcp::protocol` (JSON-RPC client, SSE transport,
 OAuth, sampling for legacy SSE peers). The shared-manager stack
 (`McpManager`, `McpClientRegistry`, runtime starter/adapter/proxies,
 `load_workspace_mcp_servers`, `McpServerConfig`, `reserved_params`) and the
-daemon's `background_runtime` supervisor are deleted. `workspace_hooks` loads the
-six observer points documented above, using `command_handler` for subprocesses.
+daemon's `background_runtime` supervisor are deleted. Hooks are read by
+`principal::turn_hooks` (ADR-143).
 There is no adapter trait, extension manager, global store, or enable/disable API.
 
 ## Module: `principal` / `subject`
@@ -1237,8 +1232,8 @@ sanitizers remain in `peko_session::key`.
 | Component | Module | Status | Purpose |
 |-----------|--------|--------|---------|
 | `ToolingRuntime` | `tools::runtime` | ⚠️ Changed | Explicit daemon tooling composition; no process-global accessor |
-| `WorkspaceHookPoint` (six variants) | `extensions::workspace_dispatcher` | ⚠️ Changed | Principal-owned workspace hook points (ADR-066 P4) |
-| `WorkspaceHookHandler` trait | `extensions::workspace_dispatcher` | ⚠️ Changed | Registration-order observe-only hook handler |
+| `WorkspaceHookPoint`, `WorkspaceHookHandler`, `WorkspaceHookDispatcher` | `extensions::workspace_dispatcher` | ❌ Deleted | The six older hook points (ADR-143); hooks are `principal::turn_hooks` |
+| `turn_hooks::{Point, TurnHook, Verdict, turn_begins, turn_ends, incoming}` | `principal::turn_hooks` | ✅ New | Hooks at a turn's edges (ADR-143) |
 | `tools::installation` | `tools` | ✅ Current | Native tool composition; the redundant BuiltinToolAdapter is retired |
 
 > **PR-E #1–#5 deletions (2026-08-26):** the `ExtensionManager`,
@@ -1497,8 +1492,8 @@ items:
 | `discover_project_instructions` / `PROJECT_INSTRUCTIONS_MAX_BYTES` | `peko_engine::prompt::memory` | ✅ New | D5 (T2): walk up from the run's focus directory to the nearest `AGENTS.md` — no workspace cap; stops after a `.git`-owning directory or at the filesystem root; non-empty only; 32 KiB cap with notice |
 | `TurnPromptContext.project_instructions` / `AgenticLoop::build_turn_context` `focus_dir` param | `peko_engine::prompt::context`, `peko_engine::agentic_loop` | ⚠️ Changed | D5 (T2): the loop tracks the last directory a path-bearing tool call touched (per-run state) and the context carries the discovered `(path-label, content)`; `build_turn_context` gains a `focus_dir: Option<&Path>` parameter |
 | `SectionSlot::ProjectContext` ("project instructions" tail section) | `peko_engine::prompt::renderer` | ✅ New | D5 (T2): renders `## Project instructions (<path>)` + environment-provided provenance note; full D2 update/retraction semantics (rides once, update notice on project/file change, retracts when leaving all AGENTS.md scopes) |
-| `ToolFunnel::render_prompt_sections` | `peko_engine::tooling` (impl: `tools::runtime`) | ⚠️ Changed | Returns `PromptSections` aggregating built-in providers and workspace-hook sections visible to the requested principal; retains empty custom sections for retraction |
-| `BindSpec.section` + `PromptSection` bind point | `extensions::workspace_hooks` | ⚠️ Changed | Commands render named tail sections; nonempty section names cannot contain control characters. Registration order replaces legacy priority in ADR-066 P4 |
+| `ToolFunnel::render_prompt_sections` | `peko_engine::tooling` (impl: `tools::runtime`) | ⚠️ Changed | Returns `PromptSections` aggregating built-in providers and the turn's `BeforeTurn` sections (ADR-143 D7); retains empty custom sections for retraction |
+| `BindSpec.section` + `PromptSection` bind point | `extensions::workspace_hooks` | ❌ Deleted | Retired by ADR-143; `BeforeTurn` with `section` replaces it |
 | `RuntimeContextState` custom-section map + `take_changed_custom` | `peko_engine::prompt::renderer` | ✅ New | D6: open `HashMap<String, String>` change tracker for workspace-hook sections; shares the D2 notice-decision helper (`take_changed_cell`) with the fixed slots — notices always on, label = section name. `render_runtime_context` dedupes `registered_prompt_sections` against the built-in dispatches and renders sorted for byte-stable ordering |
 
 ### Channel-binding wake collision → queued steering (2026-09-12)

@@ -157,7 +157,7 @@ pub trait ToolFunnel: Send + Sync + 'static {
 
 /// The engine-facing lifecycle/bookkeeping seam (ADR-066 D2 split).
 ///
-/// Observe-only Stop/AfterAgent hooks, per-agent session keys, and the
+/// The run-ended signal, per-agent session keys, and the
 /// parallel-execution catalog probe. Implemented by the root-side runtime
 /// using the minimal workspace hook dispatcher (ADR-066 P4).
 #[async_trait::async_trait]
@@ -172,12 +172,10 @@ pub trait EngineHooks: Send + Sync + 'static {
         principal_id: &peko_subject::PrincipalId,
     ) -> bool;
 
-    /// Fire the Stop workspace point (observe-only; return value discarded).
+    /// A run ended, however it ended (the runtime lets go of what the run
+    /// held, such as the owner's computer). Workspace `Stop` / `AfterAgent`
+    /// hooks were retired (ADR-143); hooks run at a turn's edges instead.
     async fn fire_stop_hook(&self, payload: serde_json::Value);
-
-    /// Fire the AfterAgent workspace point (observe-only; return value
-    /// discarded).
-    async fn fire_after_agent_hook(&self, payload: serde_json::Value);
 
     /// Set the per-agent session key (issue #68 — concurrent agents
     /// use distinct session keys on the shared runtime). The lifted
@@ -231,9 +229,6 @@ impl EngineHooks for CatalogBoundTooling {
     }
     async fn fire_stop_hook(&self, payload: serde_json::Value) {
         self.inner.fire_stop_hook(payload).await;
-    }
-    async fn fire_after_agent_hook(&self, payload: serde_json::Value) {
-        self.inner.fire_after_agent_hook(payload).await;
     }
     async fn set_session_key(&self, agent_id: &str, key: Option<String>) {
         self.inner.set_session_key(agent_id, key).await;

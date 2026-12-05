@@ -317,6 +317,25 @@ impl ResponderInner {
     /// its author. With no turn running, or none whose standing is
     /// known, the post gets its own turn.
     async fn deliver(&self, event_id: String, text: String, author: Option<ActorRef>) {
+        // ADR-143 D6: the owner's `Incoming` hooks see the post first; one
+        // may hold it, or add a note beside it.
+        let text = match author.as_ref() {
+            Some(author) => {
+                let verdict = crate::principal::turn_hooks::incoming(
+                    &self.principal.0,
+                    &author.canonical_address(),
+                    self.channel.as_str(),
+                    Some(&event_id),
+                    &text,
+                )
+                .await;
+                if verdict == crate::principal::turn_hooks::Verdict::Hold {
+                    return;
+                }
+                verdict.noted(&text)
+            }
+            None => text,
+        };
         if let Some(author) = author.as_ref() {
             if let Some(session_id) = self.session().await {
                 // ADR-123 D2: the owner writing where a run was paused
@@ -909,6 +928,44 @@ pub(crate) fn post_origin(event: &ChannelEvent) -> Option<String> {
 // GroupWakeResponder (ADR-049 Phase 3, D4)
 // ---------------------------------------------------------------------------
 
+/// Each peko's group responders, by `principal/channel`, so a post its
+/// owner let through can be delivered again (ADR-143 D6).
+fn group_responders() -> &'static std::sync::Mutex<HashMap<String, std::sync::Weak<ResponderInner>>>
+{
+    static R: std::sync::OnceLock<
+        std::sync::Mutex<HashMap<String, std::sync::Weak<ResponderInner>>>,
+    > = std::sync::OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+/// Deliver a released group post to `principal` as though it had just
+/// arrived. `false` when no responder for that group runs here.
+pub(crate) async fn release_to_group(
+    principal: &str,
+    channel: &str,
+    post: Option<String>,
+    text: String,
+    author: &str,
+) -> bool {
+    let inner = group_responders()
+        .lock()
+        .expect("group responders lock")
+        .get(&format!("{principal}/{channel}"))
+        .and_then(std::sync::Weak::upgrade);
+    let Some(inner) = inner else {
+        return false;
+    };
+    let Ok(author) = author.parse::<ActorRef>() else {
+        return false;
+    };
+    tokio::spawn(async move {
+        inner
+            .deliver(post.unwrap_or_default(), text, Some(author))
+            .await;
+    });
+    true
+}
+
 /// `ChannelResponder` for group-tier (unbound) channels. See the
 /// module docs' "ADR-049 Phase 3" section for the design; the trigger
 /// is [`Self::response_trigger`].
@@ -952,25 +1009,29 @@ impl GroupWakeResponder {
             peko_session::path::SCHEME_PREFIX,
             crate::principal::peer_children::group_child_base_slug(channel.as_str())
         );
-        Self {
-            inner: Arc::new(ResponderInner {
-                binding: channel.as_str().to_string(),
-                channel,
-                principal,
-                via: Some(via),
-                port,
-                resolver,
-                driver,
-                resolved_session: tokio::sync::OnceCell::new(),
-                turn_lock: tokio::sync::Mutex::new(()),
-                pushed: std::sync::Mutex::new(HashMap::new()),
-                wakes,
-                batch: std::sync::Mutex::new(Vec::new()),
-                held_timer: std::sync::atomic::AtomicBool::new(false),
-            }),
-            name,
-            stops,
-        }
+        let inner = Arc::new(ResponderInner {
+            binding: channel.as_str().to_string(),
+            channel,
+            principal,
+            via: Some(via),
+            port,
+            resolver,
+            driver,
+            resolved_session: tokio::sync::OnceCell::new(),
+            turn_lock: tokio::sync::Mutex::new(()),
+            pushed: std::sync::Mutex::new(HashMap::new()),
+            wakes,
+            batch: std::sync::Mutex::new(Vec::new()),
+            held_timer: std::sync::atomic::AtomicBool::new(false),
+        });
+        group_responders()
+            .lock()
+            .expect("group responders lock")
+            .insert(
+                format!("{}/{}", inner.principal.0, inner.channel.as_str()),
+                Arc::downgrade(&inner),
+            );
+        Self { inner, name, stops }
     }
 
     /// Whether `event` was posted by a member this peko stopped (ADR-133

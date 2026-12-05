@@ -517,7 +517,6 @@ pub(crate) async fn ensure_principal_tool_bag(
             for tool in ["Skill", "RoleCatalog"] {
                 core.catalog().unregister(tool, principal_id).await;
             }
-            core.hooks().forget_owner(principal_id).await;
             installed.remove(principal_id);
         }
         // Phase 2 PR 1 (ADR-047): skills live under
@@ -525,21 +524,14 @@ pub(crate) async fn ensure_principal_tool_bag(
         // runtime reads from that directory.
         let skills_dir = workspace_path.join("skills");
         // MCP is reconciled per model request by the principal-owned service.
-        // Phase 4 (ADR-047 §5): workspace hooks live under
-        // `<workspace>/hooks/<id>/hook.toml`. See
-        // `extensions::workspace_hooks::load_workspace_hooks`.
-        let hooks_dir = workspace_path.join("hooks");
+        // Hooks (`<workspace>/hooks/<id>/hook.toml`) are read at each turn's
+        // edges by `principal::turn_hooks` (ADR-143).
         // Standalone defaults use the daemon's channel port when available.
         // Non-replacing installation preserves already configured adapters.
         let channel_port = resolve_channel_port();
-        if let Err(e) = install_principal_tool_bag(
-            Arc::clone(&core),
-            &skills_dir,
-            &hooks_dir,
-            principal_id,
-            channel_port,
-        )
-        .await
+        if let Err(e) =
+            install_principal_tool_bag(Arc::clone(&core), &skills_dir, principal_id, channel_port)
+                .await
         {
             tracing::warn!(
                 "failed to install principal-scoped tools on the shared tooling runtime: {e}. \
@@ -588,7 +580,6 @@ fn resolve_channel_port() -> Arc<dyn peko_channel::ChannelPort> {
 async fn install_principal_tool_bag(
     core: Arc<crate::tools::runtime::ToolingRuntime>,
     skills_dir: &Path,
-    hooks_dir: &Path,
     principal_id: &peko_subject::PrincipalId,
     channel_port: Arc<dyn peko_channel::ChannelPort>,
 ) -> anyhow::Result<()> {
@@ -664,43 +655,8 @@ async fn install_principal_tool_bag(
         core.mark_tool_bag_installed();
     }
 
-    // Phase 4 (ADR-047 §5): workspace-resident hooks live under
-    // `<workspace>/hooks/<id>/hook.toml`. The scanner reads each
-    // manifest and registers every `binds` entry against the canonical
-    // hook registry. Firing surface (PreToolUse / PostToolUse / Stop /
-    // AfterAgent) is unchanged — the scanner only changes discovery.
-    //
-    // Each bind entry spawns an external `command` via the existing
-    // `CommandHookHandler` (the same handler general extensions have
-    // used since pre-Phase 2). One `CommandHookHandler` per bind; the
-    // manifest's `command` / `args` / `env` / `timeout_secs` / `output`
-    // map directly to `CommandHookConfig`.
-    //
-    // Failure isolation matches the MCP posture:
-    // malformed manifests are logged at `warn!` and skipped, never
-    // block the principal boot.
-    if hooks_dir.exists() {
-        match crate::extensions::workspace_hooks::load_workspace_hooks(
-            hooks_dir,
-            core.hooks().as_ref(),
-            principal_id,
-        )
-        .await
-        {
-            Ok(loaded) => {
-                if loaded > 0 {
-                    tracing::info!(
-                        "registered {loaded} workspace hook binding(s) from {}",
-                        hooks_dir.display()
-                    );
-                }
-            }
-            Err(e) => tracing::warn!(
-                "Hooks workspace scan failed for {}: {e}",
-                hooks_dir.display()
-            ),
-        }
-    }
+    // ADR-143: turn hooks reach the ledger and actor registry through it.
+    crate::principal::turn_hooks::set_tooling(&core);
 
     // Cross-peer session introspection is handled by the per-agent `Session`
     // tool, which now accepts `peer` and `agent_id` filters (see

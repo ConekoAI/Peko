@@ -60,6 +60,12 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ActingForPromptHan
             if let Some(extra) = extra {
                 text = with_lines(&text, &extra);
             }
+            // ADR-143 D6, D9: held posts and failing hooks, for the owner.
+            if stamp.is_owner() {
+                if let Some(hooks) = crate::principal::turn_hooks::owner_lines(workspace) {
+                    text = with_lines(&text, &hooks);
+                }
+            }
             if !stamp.is_owner() {
                 if let Some(standing) = standing_lines(workspace, &stamp, &*keys) {
                     text = with_lines(&text, &standing);
@@ -321,7 +327,6 @@ fn owner_column_lines(
     stamp: &ActingFor,
     keys: &dyn peko_subject::ActorKeys,
 ) -> Option<String> {
-    use crate::security::matrix::Clearance;
     let same = |a: &str, b: &str| match (
         a.parse::<peko_subject::ActorRef>(),
         b.parse::<peko_subject::ActorRef>(),
@@ -335,17 +340,29 @@ fn owner_column_lines(
             .map(|(k, r)| format!("`{k}` {}", r.cell.as_str()))
             .collect()
     };
-    if let Some(column) = access
+    if access
         .matrix
-        .actor_column(&stamp.actor, &same)
-        .filter(|c| c.clearance == Some(Clearance::Owner))
+        .has_owner_clearance(&stamp.actor, false, &same)
     {
         let mut line = format!(
             "Your owner gave {} their clearance: this turn may do what your owner can, except \
              change who may do what (`Access set`)",
             stamp.name.as_deref().unwrap_or(&stamp.actor)
         );
-        let denied = denies(column);
+        // ADR-144 D4: the denies of every layer down to the clearance.
+        let who = crate::security::matrix::Who {
+            actor: &stamp.actor,
+            conversation: None,
+            mine: false,
+            same_actor: &same,
+        };
+        let mut denied = Vec::new();
+        for (_, column) in access.matrix.chain(&who) {
+            denied.extend(denies(column));
+            if column.clearance.is_some() {
+                break;
+            }
+        }
         if !denied.is_empty() {
             line.push_str(&format!(" and {}", capped(denied)));
         }

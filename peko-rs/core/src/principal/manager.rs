@@ -743,6 +743,7 @@ impl PrincipalManager {
             .await
             .insert(id.clone(), principal.clone());
         crate::security::owners::register(&id.0, &principal.config.read().await.owner);
+        crate::principal::turn_hooks::register(&principal);
         if let Some(port) = self.channel_port() {
             self.register_actor_identity(&principal, &port)
                 .await
@@ -902,6 +903,7 @@ impl PrincipalManager {
             .await
             .insert(id.clone(), principal.clone());
         crate::security::owners::register(&id.0, &principal.config.read().await.owner);
+        crate::principal::turn_hooks::register(&principal);
         if let Some(port) = self.channel_port() {
             self.register_actor_identity(&principal, &port)
                 .await
@@ -1671,6 +1673,24 @@ impl PrincipalManager {
             }
             return Ok(IngressOutcome::Stopped { notice });
         }
+        // ADR-143 D6: the owner's `Incoming` hooks see the post first.
+        let verdict = match (&self.channel_port, &ingress.dm_channel) {
+            (Some(port), Some(dm)) => {
+                let id = crate::principal::peer_dm::posted_id(port.as_ref(), dm, message).await;
+                crate::principal::turn_hooks::incoming(
+                    &principal.id.0,
+                    &peer.canonical_address(),
+                    dm.as_str(),
+                    id.as_deref(),
+                    message,
+                )
+                .await
+            }
+            _ => crate::principal::turn_hooks::Verdict::Allow,
+        };
+        if verdict == crate::principal::turn_hooks::Verdict::Hold {
+            return Ok(IngressOutcome::Stopped { notice: None });
+        }
         // ADR-126 D5, D6: the turn reads the post's id, and for a reply
         // the message it answers.
         let noted;
@@ -1689,6 +1709,8 @@ impl PrincipalManager {
             }
             _ => message,
         };
+        let hooked = verdict.noted(message);
+        let message = hooked.as_str();
 
         // ADR-123 D2: the owner writing where their hand paused a run on
         // the computer lets it continue, as a channel post does.
@@ -2196,6 +2218,18 @@ impl PrincipalManager {
         // any that did not arrive.
         // ADR-126 D5: the id of the post, for the turn to name.
         let msg_id = crate::principal::peer_dm::posted_id(port.as_ref(), channel, message).await;
+        // ADR-143 D6: the owner's `Incoming` hooks see the post first.
+        let verdict = crate::principal::turn_hooks::incoming(
+            &principal.id.0,
+            &author.canonical_address(),
+            channel.as_str(),
+            msg_id.as_deref(),
+            message,
+        )
+        .await;
+        if verdict == crate::principal::turn_hooks::Verdict::Hold {
+            return Ok(());
+        }
         let dir = self
             .attachments_dir(&principal, author, Some(channel))
             .await;
@@ -2217,6 +2251,7 @@ impl PrincipalManager {
             &message,
         )
         .await;
+        let message = verdict.noted(&message);
         let message = message.as_str();
         let peer = port.actor_info(author).await.subject();
         let (owner, agent_name) = {
