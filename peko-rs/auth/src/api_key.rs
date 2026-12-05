@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
-use argon2::password_hash::rand_core::OsRng;
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand::RngCore;
@@ -137,15 +137,14 @@ impl ApiKeyStore {
             &full_key[API_KEY_PREFIX.len()..API_KEY_PREFIX.len() + 8]
         );
 
-        // Argon2id PHC string. Salt is freshly generated via OsRng so each
-        // key has a unique salt (default Argon2id params: m=19456 KiB,
-        // t=2, p=1). The PHC form is self-describing, so verify_key
-        // recovers params from the stored hash.
-        let salt = SaltString::generate(&mut OsRng);
-        let hash = Argon2::default()
-            .hash_password(full_key.as_bytes(), &salt)
-            .map_err(|e| anyhow::anyhow!("argon2 hash_password failed: {e}"))?
-            .to_string();
+        // Argon2id PHC string. `hash_password` draws a fresh salt from the
+        // OS so each key has a unique salt (default Argon2id params:
+        // m=19456 KiB, t=2, p=1). The PHC form is self-describing, so
+        // verify_key recovers params from the stored hash.
+        let hash: PasswordHash = Argon2::default()
+            .hash_password(full_key.as_bytes())
+            .map_err(|e| anyhow::anyhow!("argon2 hash_password failed: {e}"))?;
+        let hash = hash.to_string();
 
         let entry = ApiKeyEntry {
             id: key_id.clone(),
