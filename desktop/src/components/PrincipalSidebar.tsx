@@ -289,7 +289,7 @@ function RemotePekoRow({
           unread ? "font-semibold text-fg" : "font-medium",
         ].join(" ")}
       >
-        {remote.principalName}
+        {remote.displayName?.trim() || remote.principalName}
       </span>
       {unread > 0 && <UnreadBadge count={unread} testId={`unread-${remote.principalName}`} />}
       <RowStatus

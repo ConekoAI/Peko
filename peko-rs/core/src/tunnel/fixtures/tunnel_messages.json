@@ -133,6 +133,7 @@
       "capabilities": [
         "chat"
       ],
+      "displayName": "Ada",
       "exposure": "public",
       "id": "inst-1",
       "identityKey": "3f0f6b1e-0000-4000-8000-000000000001",

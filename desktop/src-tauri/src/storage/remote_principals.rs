@@ -50,6 +50,10 @@ pub struct RemotePrincipalRecord {
     /// The computer it runs on, as that computer names itself on PekoHub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_name: Option<String>,
+    /// The name it shows (runtime ADR-142 D7), when it has one of its own;
+    /// its handle is `principal_name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
 }
 
 /// Wrapper so JSON reads stay forward-compatible — missing fields on

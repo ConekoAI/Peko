@@ -4286,6 +4286,10 @@ pub struct ChannelPerson {
     /// names may repeat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
+    /// A peko's display name, when it has one (ADR-142 D7); its handle is
+    /// `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// This runtime's own person.
     #[serde(default)]
     pub you: bool,

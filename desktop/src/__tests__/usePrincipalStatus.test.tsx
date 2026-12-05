@@ -139,6 +139,7 @@ describe("usePrincipalStatus — remote hub path", () => {
       avatar: "🦊",
       description: "Finds things",
       localId: "prin_123",
+      displayName: "Finder",
     });
     const { result } = renderHookWith(() => remote(), freshClient());
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -146,6 +147,7 @@ describe("usePrincipalStatus — remote hub path", () => {
       avatar: "🦊",
       description: "Finds things",
       localId: "prin_123",
+      displayName: "Finder",
     });
   });
 

@@ -518,6 +518,7 @@ impl Fixture {
                 agent_did: "did:key:remote".into(),
                 owner_principal: peko_auth::ActorRef::Public,
                 owner_handle: None,
+                display_name: None,
                 exposure: ResolvedExposure::Public,
             }),
             calls: Mutex::new(Vec::new()),

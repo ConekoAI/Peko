@@ -584,7 +584,14 @@ registered to, while the computer is on their device list; the answer is
 A peko's handle is `name` in `peko.toml` (its folders, its PekoHub
 address); its display name is `[identity] display_name`, which
 `PrincipalUpdate.display_name` sets (`""` clears it, and the handle is
-shown) and `PrincipalSummary.display_name` carries when set.
+shown) and `PrincipalSummary.display_name` carries when set. It crosses
+computers as `displayName` in `instance_announce` (always sent, `null`
+when none), PekoHub's directory answers carry it, and each computer keeps
+it on the peko's entry in `runtime/actors.json` (`display_name`, set by
+the peko's own computer at load and on change, by others from the
+directory at first contact and in the hourly refresh). `ChannelInfo`
+`people[].display_name` and the phone's conversation and author names use
+it; the handle stays in `name` and in every mention and address.
 
 IPC `PrincipalRename { name, new_name }` (local owner; `stable`) answers
 `principal_renamed { old_name, principal }` or an error: `[busy]` while the

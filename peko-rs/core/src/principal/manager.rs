@@ -1011,15 +1011,22 @@ impl PrincipalManager {
             peko_channel::Registration::Private
         };
         drop(config);
-        port.register_actor(
-            &ActorRef::from(&principal.id),
-            hub_id.as_deref(),
-            did.as_deref(),
-            key.as_deref(),
-            Some(&name),
-            registration,
-        )
-        .await
+        let mut actor = port
+            .register_actor(
+                &ActorRef::from(&principal.id),
+                hub_id.as_deref(),
+                did.as_deref(),
+                key.as_deref(),
+                Some(&name),
+                registration,
+            )
+            .await?;
+        // ADR-142 D7: what `Contacts`, rosters and clients show beside its handle.
+        let display_name = principal.display_name().await;
+        port.set_display_name(&ActorRef::from(&principal.id), display_name.as_deref())
+            .await?;
+        actor.display_name = display_name;
+        Ok(actor)
     }
 
     /// Find a loaded Principal by its stable DID.

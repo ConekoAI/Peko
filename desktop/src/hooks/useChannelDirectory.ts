@@ -35,7 +35,11 @@ export function useChannelDirectory(
           handle: who.handle ?? local.yourHandle,
         };
       }
-      const label = who.name ?? shownAddress(who.address.replace(/^user:(hub:)?/, ""));
+      // Runtime ADR-142 D7: a peko by the name it shows.
+      const label =
+        (who.kind === "principal" ? who.displayName : null) ??
+        who.name ??
+        shownAddress(who.address.replace(/^user:(hub:)?/, ""));
       return {
         label,
         peko: who.kind === "principal" && who.name ? pekoIdentity({ name: who.name }) : null,

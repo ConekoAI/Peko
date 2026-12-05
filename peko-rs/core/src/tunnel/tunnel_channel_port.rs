@@ -1351,6 +1351,21 @@ impl TunnelChannelPort {
                     }
                 }
             }
+            // ADR-142 D7: and by the name it shows, for the same peko.
+            if answer.identity_key == actor.identity_key
+                && answer.display_name.as_deref().map(str::trim) != actor.display_name.as_deref()
+            {
+                if let Err(e) = self
+                    .local
+                    .set_display_name(
+                        &ActorRef::Principal(peko_subject::Route::hub(hub_id.clone())),
+                        answer.display_name.as_deref(),
+                    )
+                    .await
+                {
+                    tracing::warn!(hub_id = %hub_id, "a peko's display name wasn't recorded: {e}");
+                }
+            }
         }
         answered
     }
@@ -1874,6 +1889,13 @@ impl ChannelPort for TunnelChannelPort {
     }
     async fn known_actors(&self) -> Result<Vec<peko_channel::ActorInfo>> {
         self.local.known_actors().await
+    }
+    async fn set_display_name(
+        &self,
+        subject: &ActorRef,
+        display_name: Option<&str>,
+    ) -> Result<bool> {
+        self.local.set_display_name(subject, display_name).await
     }
     async fn resolve_actor(&self, reference: &str) -> Result<peko_channel::ActorInfo> {
         self.local.resolve_actor(reference).await
@@ -2814,6 +2836,7 @@ mod tests {
                 agent_did: remote_did.clone(),
                 owner_principal: ActorRef::Public,
                 owner_handle: None,
+                display_name: Some("Remote Reader".into()),
                 exposure: crate::tunnel::hub_directory::ResolvedExposure::Public,
             },
         );
@@ -2845,6 +2868,7 @@ mod tests {
                     agent_did: did.clone(),
                     owner_principal: ActorRef::Public,
                     owner_handle: None,
+                    display_name: None,
                     exposure: crate::tunnel::hub_directory::ResolvedExposure::Public,
                 },
             );
@@ -3920,7 +3944,17 @@ mod tests {
         let (ctx, _rx) = build_test_ctx(&port, "did:key:zRuntimeA").await;
         port.set_ctx(ctx).await;
         // remote-hub, admin-hub, other-hub, target-hub.
+        let remote: ActorRef = "principal:hub:remote-hub".parse().unwrap();
+        assert_eq!(port.actor_info(&remote).await.display_name, None);
         assert_eq!(port.refresh_remote_owners().await, 4);
+        // ADR-142 D7: and takes the name each shows.
+        let info = port.actor_info(&remote).await;
+        assert_eq!(info.display_name.as_deref(), Some("Remote Reader"));
+        assert_eq!(info.name.as_deref(), Some("Remote"), "the handle stays");
+        assert_eq!(
+            serde_json::to_value(&info).unwrap()["display_name"],
+            "Remote Reader"
+        );
     }
 
     /// ADR-133 D11: an admin on another computer asks the home, which

@@ -18,7 +18,11 @@ All notable changes to Peko.
   access rules and records stay, and on PekoHub it keeps its place while
   its page moves to the new handle (the old address stops working). It's
   done only while the peko isn't working, and other computers pick up the
-  new handle within an hour. Either way the peko is told: its journal
+  new handle within an hour. The display name reaches PekoHub and other
+  computers too: PekoHub's pages, your other computers' chat lists and
+  group members, and your phone's conversations show it, again within an
+  hour on computers that already know the peko (PekoHub needs its update
+  first). Either way the peko is told: its journal
   notes the change, and for 30 days its prompt says what it was called
   before, which older notes and conversations still use.
 

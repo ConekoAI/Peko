@@ -668,6 +668,7 @@ fn remote_resolution(
         agent_did: agent_did.into(),
         owner_principal: ActorRef::Public,
         owner_handle: None,
+        display_name: None,
         exposure,
     }
 }

@@ -835,6 +835,7 @@ impl TunnelDispatcher {
                 capabilities: None,
                 metadata: None,
                 avatar: principal.config.read().await.identity.avatar.clone(),
+                display_name: principal.display_name().await,
                 // B5: `runtime_direct_endpoint` field dropped from payload.
             };
 
@@ -1039,6 +1040,7 @@ impl TunnelDispatcher {
             capabilities: None,
             metadata: None,
             avatar: principal.config.read().await.identity.avatar.clone(),
+            display_name: principal.display_name().await,
             // B5: `runtime_direct_endpoint` field dropped from payload.
         };
 
@@ -2948,6 +2950,7 @@ impl TunnelDispatcher {
                         capabilities: None,
                         metadata: None,
                         avatar: principal.config.read().await.identity.avatar.clone(),
+                        display_name: principal.display_name().await,
                         // B5: `runtime_direct_endpoint` field dropped from payload.
                     };
                     self.put_public_picture(&handle, &principal).await;
@@ -7030,6 +7033,7 @@ mod tests {
                 agent_did: source_did.clone(),
                 owner_principal: ActorRef::Public,
                 owner_handle: None,
+                display_name: None,
                 exposure: ResolvedExposure::Public,
             },
         );
@@ -7235,6 +7239,7 @@ mod tests {
                 agent_did: other_did.clone(),
                 owner_principal: ActorRef::Public,
                 owner_handle: None,
+                display_name: None,
                 exposure: ResolvedExposure::Public,
             },
         );
@@ -7727,6 +7732,7 @@ mod tests {
             agent_did: peko_did.clone(),
             owner_principal: human.clone(),
             owner_handle: None,
+            display_name: None,
             exposure: ResolvedExposure::Private,
         };
         directory.register_hub_id(&hub_id, resolution);
@@ -8232,6 +8238,7 @@ mod tests {
                 agent_did: peko_did.clone(),
                 owner_principal: human.clone(),
                 owner_handle: None,
+                display_name: None,
                 exposure: ResolvedExposure::Private,
             },
         );
@@ -9035,6 +9042,7 @@ mod tests {
                 agent_did: did,
                 owner_principal: ActorRef::Public,
                 owner_handle: None,
+                display_name: None,
                 exposure: ResolvedExposure::Private,
             },
         );
@@ -9873,6 +9881,7 @@ mod tests {
                     agent_did: did,
                     owner_principal: ActorRef::Public,
                     owner_handle: None,
+                    display_name: None,
                     exposure: ResolvedExposure::Public,
                 },
             );
@@ -10450,6 +10459,7 @@ mod tests {
                 agent_did: peko_did.clone(),
                 owner_principal: alice.clone(),
                 owner_handle: None,
+                display_name: None,
                 exposure: ResolvedExposure::Private,
             },
         );
@@ -11242,6 +11252,7 @@ mod tests {
                 agent_did: peko_did.clone(),
                 owner_principal: alice.clone(),
                 owner_handle: None,
+                display_name: None,
                 exposure: ResolvedExposure::Private,
             },
         );
@@ -11588,6 +11599,7 @@ mod tests {
                 agent_did: peko_did.clone(),
                 owner_principal: alice.clone(),
                 owner_handle: None,
+                display_name: None,
                 exposure: ResolvedExposure::Private,
             },
         );
@@ -11812,6 +11824,7 @@ mod tests {
                 agent_did: peko_did.clone(),
                 owner_principal: alice.clone(),
                 owner_handle: None,
+                display_name: None,
                 exposure: ResolvedExposure::Private,
             },
         );
@@ -12054,6 +12067,7 @@ mod tests {
                     agent_did: did.clone(),
                     owner_principal: ActorRef::Public,
                     owner_handle: None,
+                    display_name: None,
                     exposure: ResolvedExposure::Public,
                 },
             );

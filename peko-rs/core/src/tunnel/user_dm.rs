@@ -154,6 +154,8 @@ impl TunnelChannelPort {
             resolved.exposure != ResolvedExposure::LocalOnly,
             "This peko is local-only"
         );
+        let display_name = resolved.display_name.clone();
+        let shown_as = ActorRef::Principal(Route::hub(hub_id.clone()));
         let opened = self
             .open_resolved_hub_dm(
                 &ctx,
@@ -168,6 +170,11 @@ impl TunnelChannelPort {
                 },
             )
             .await?;
+        // ADR-142 D7: the name the peko shows, beside its handle.
+        let _ = self
+            .local
+            .set_display_name(&shown_as, display_name.as_deref())
+            .await;
         // The person's other computers that hold this DM become routes
         // for them here, and this one there (ADR-095 D5), so what they
         // write on any of them shows on all.
@@ -418,6 +425,7 @@ mod tests {
             agent_did: "did:key:zPeko".into(),
             owner_principal: ActorRef::Public,
             owner_handle: None,
+            display_name: None,
             exposure: ResolvedExposure::Public,
         }
     }
