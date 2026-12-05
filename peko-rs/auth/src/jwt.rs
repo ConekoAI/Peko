@@ -631,15 +631,15 @@ mod tests {
     #[tokio::test]
     async fn test_rs256_valid_token() {
         // Generate an RSA key pair using the `rsa` crate
-        use rand::rngs::OsRng;
-        use rsa::{traits::PublicKeyParts, RsaPrivateKey, RsaPublicKey};
+        use getrandom::SysRng as OsRng;
+        use rsa::{traits::PublicKeyParts, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 
         let private_key = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
         let public_key = RsaPublicKey::from(&private_key);
 
         // Encode n and e for JWKS (base64url without padding)
-        let n = b64_encode(public_key.n().to_bytes_be());
-        let e = b64_encode(public_key.e().to_bytes_be());
+        let n = b64_encode(public_key.n().to_be_bytes_trimmed_vartime());
+        let e = b64_encode(public_key.e().to_be_bytes_trimmed_vartime());
 
         let jwks = JwksResponse {
             keys: vec![JwkEntry {
@@ -688,17 +688,17 @@ mod tests {
 
     #[tokio::test]
     async fn test_rs256_invalid_signature() {
-        use rand::rngs::OsRng;
+        use getrandom::SysRng as OsRng;
         use rsa::pkcs8::EncodePrivateKey;
-        use rsa::{traits::PublicKeyParts, RsaPrivateKey, RsaPublicKey};
+        use rsa::{traits::PublicKeyParts, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 
         // Generate two different RSA key pairs
         let private_key1 = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
         let public_key1 = RsaPublicKey::from(&private_key1);
         let private_key2 = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
 
-        let n = b64_encode(public_key1.n().to_bytes_be());
-        let e = b64_encode(public_key1.e().to_bytes_be());
+        let n = b64_encode(public_key1.n().to_be_bytes_trimmed_vartime());
+        let e = b64_encode(public_key1.e().to_be_bytes_trimmed_vartime());
 
         let jwks = JwksResponse {
             keys: vec![JwkEntry {
@@ -1053,15 +1053,15 @@ mod tests {
 
     #[tokio::test]
     async fn test_jwks_fetch_from_endpoint() {
-        use rand::rngs::OsRng;
+        use getrandom::SysRng as OsRng;
         use rsa::pkcs8::EncodePrivateKey;
-        use rsa::{traits::PublicKeyParts, RsaPrivateKey, RsaPublicKey};
+        use rsa::{traits::PublicKeyParts, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 
         let private_key = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
         let public_key = RsaPublicKey::from(&private_key);
 
-        let n = b64_encode(public_key.n().to_bytes_be());
-        let e = b64_encode(public_key.e().to_bytes_be());
+        let n = b64_encode(public_key.n().to_be_bytes_trimmed_vartime());
+        let e = b64_encode(public_key.e().to_be_bytes_trimmed_vartime());
 
         let jwks = serde_json::json!({
             "keys": [{
