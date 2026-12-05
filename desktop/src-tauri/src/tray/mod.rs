@@ -86,8 +86,7 @@ pub fn build_tray(app: &AppHandle) -> Result<TrayIcon> {
     let icon = tauri::image::Image::from_bytes(TRAY_ICON)
         .map_err(|e| TrayError::BuildFailed(e.to_string()))?;
     let tray = TrayIconBuilder::new()
-        .icon(icon)
-        .icon_as_template(cfg!(target_os = "macos"))
+        .icon_templated(icon)
         .tooltip("Peko Desktop")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
