@@ -3902,6 +3902,11 @@ async fn run_principal_send(
             if client_gone {
                 return Ok(());
             }
+            // The client is sent the reply as it was posted: without the
+            // quiet marker, and empty for a turn that posted nothing.
+            let content = crate::principal::quiet_reply::postable(&content, false)
+                .unwrap_or_default()
+                .to_string();
             let final_packet = match response_kind {
                 PrincipalSendResponseKind::Streaming => ResponsePacket::PrincipalSentDone {
                     request_id,
