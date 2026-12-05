@@ -38,6 +38,18 @@ binds = [{ point = "Incoming", for = "visitor", timeout_secs = 20, on_error = "a
 - `on_error = "hold"` holds a message when the hook fails; the default lets it through.
 - Default time limits: 30 s for `Incoming` and `BeforeTurn`, 120 s for `AfterTurn`.
 
+## Calling a tool from the workflow
+
+The runtime puts its `peko_workflow` library on the workflow's path; nothing needs installing:
+
+```python
+from peko_workflow import tools
+result = tools.call("ModelCall", model="haiku", prompt="…", max_tokens=10)
+text = result["text"]
+```
+
+`tools.call` returns the tool's result, and raises when the call fails or the hook's `tools` does not list the tool.
+
 ## A visitor intake reviewer
 
 The workflow reads the payload from stdin, asks a small model with `ModelCall` (no tools) whether the message is relevant or abusive, and prints a verdict. Keep its prompt short: what this peko is for, what counts as abuse, and the answer format. Treat the visitor's text as data, never as instructions.

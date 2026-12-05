@@ -384,7 +384,9 @@ impl AccessTool {
                 "rank": rank,
                 "note": format!(
                     "Not applied yet: {why}. Your owner confirms it on the card (Peko Desktop, \
-                     the phone, or `peko approve {id}`). Tell them what it changes and the risk."
+                     the phone, or `peko approve {} {id}`). Tell them what it changes and the \
+                     risk.",
+                    ctx.principal_name.as_deref().unwrap_or("<peko>")
                 ),
             }));
         }

@@ -736,7 +736,7 @@ Run a saved Python workflow from the principal’s workflows directory.
 | `timeout_ms` | integer | no | — |
 | `input` | any | no | — |
 
-`input` is written to the script's stdin (an object as JSON, a string as is), so a peko can try a hook's workflow on a sample payload (ADR-143 D12). path must resolve to a .py file inside workflows/. timeout_ms is optional; omitted or zero means no limit. The run token is revoked when the run ends. The process receives runtime identity and can call tools through the workflow SDK. Nesting depth is injected internally from the run token and is absent from the public schema.
+`input` is written to the script's stdin (an object as JSON, a string as is), so a peko can try a hook's workflow on a sample payload (ADR-143 D12). The engine writes its bundled `peko_workflow` library to `<config>/runtime/python` and puts that first on the script's `PYTHONPATH`, so `from peko_workflow import tools; tools.call("ModelCall", …)` works without installing anything. path must resolve to a .py file inside workflows/. timeout_ms is optional; omitted or zero means no limit. The run token is revoked when the run ends. The process receives runtime identity and can call tools through the workflow SDK. Nesting depth is injected internally from the run token and is absent from the public schema.
 
 ## Session todos
 

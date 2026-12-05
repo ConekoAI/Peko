@@ -593,6 +593,49 @@ pub(crate) async fn find_python() -> anyhow::Result<(PathBuf, &'static [&'static
     }
 }
 
+/// The `peko_workflow` SDK a workflow imports to call back into the engine,
+/// shipped with the runtime (a copy of `sdks/python/peko_workflow`; a test
+/// keeps them equal). Without it a workflow, or a hook that runs one
+/// (ADR-143), could not call `ModelCall` on a computer where nobody
+/// installed the SDK.
+const SDK_FILES: &[(&str, &str)] = &[
+    (
+        "__init__.py",
+        include_str!("../../resources/python/peko_workflow/__init__.py"),
+    ),
+    (
+        "client.py",
+        include_str!("../../resources/python/peko_workflow/client.py"),
+    ),
+    (
+        "tools.py",
+        include_str!("../../resources/python/peko_workflow/tools.py"),
+    ),
+];
+
+/// The folder holding the bundled SDK, written on first use under the
+/// engine's own folder (`<config>/runtime/python`), for `PYTHONPATH`.
+/// `None` when it cannot be written; the workflow then needs the SDK
+/// installed.
+pub(crate) fn sdk_dir() -> Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let root = crate::common::paths::PathResolver::new()
+            .runtime_dir()
+            .join("python");
+        let package = root.join("peko_workflow");
+        std::fs::create_dir_all(&package).ok()?;
+        for (name, text) in SDK_FILES {
+            let file = package.join(name);
+            if std::fs::read_to_string(&file).ok().as_deref() != Some(*text) {
+                std::fs::write(&file, text).ok()?;
+            }
+        }
+        Some(root)
+    })
+    .clone()
+}
+
 pub(crate) fn build_workflow_env(
     workspace: &Path,
     principal: &Principal,
@@ -634,6 +677,19 @@ pub(crate) fn build_workflow_env(
     env.insert("PEKO_SESSION_KEY".to_string(), session_key.to_string());
     env.insert("PEKO_RUN_TOKEN".to_string(), run_token.to_string());
     env.insert("PEKO_WORKFLOW_DEPTH".to_string(), depth.to_string());
+    // The bundled SDK first; an installed one still loads when the copy
+    // could not be written.
+    if let Some(sdk) = sdk_dir() {
+        let path = match std::env::var("PYTHONPATH") {
+            Ok(existing) if !existing.is_empty() => format!(
+                "{}{}{existing}",
+                sdk.display(),
+                if cfg!(windows) { ';' } else { ':' }
+            ),
+            _ => sdk.display().to_string(),
+        };
+        env.insert("PYTHONPATH".to_string(), path);
+    }
     env
 }
 
@@ -1768,6 +1824,24 @@ print("argv:" + ",".join(sys.argv[1:]))
 
     /// The caps match what the model is told: the truncation marker names
     /// the kept size, and the catalog shares the skills catalog's 8 KB.
+    /// The SDK shipped with the runtime is the one in `sdks/python`.
+    #[test]
+    fn the_bundled_sdk_is_the_published_one() {
+        let sdk = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../sdks/python/peko_workflow/src/peko_workflow/"
+        );
+        for (name, text) in SDK_FILES {
+            let published = std::fs::read_to_string(format!("{sdk}{name}"))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                published.replace("\r\n", "\n"),
+                text.replace("\r\n", "\n"),
+                "peko-rs/core/src/resources/python/peko_workflow/{name} differs from sdks/python; copy it over"
+            );
+        }
+    }
+
     #[test]
     fn caps_match_their_stated_sizes() {
         assert_eq!(OUTPUT_CAP_BYTES % 1024, 0);

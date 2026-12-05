@@ -3416,16 +3416,18 @@ async fn run_principal_send(
     // stay alive for the lifetime of the streaming task that runs
     // after this match. Bind it before the match so the binding
     // outlives the early-return branches (Queued/Err).
-    let (session_id, dm_channel, _permit_guard): (
+    let (session_id, dm_channel, _permit_guard, hook_note): (
         String,
         Option<peko_channel::ChannelId>,
         Option<peko_session::RunPermitGuard>,
+        crate::principal::turn_hooks::Verdict,
     ) = match ingress_outcome {
         Ok(IngressOutcome::Ready {
             child_id,
             dm_channel,
             permit,
-        }) => (child_id, dm_channel, Some(permit)),
+            hook_note,
+        }) => (child_id, dm_channel, Some(permit), hook_note),
         Ok(IngressOutcome::Queued { child_id }) => {
             // Phase 11: the "Queued…" notice is transport UX — no DM
             // channel row; the inbound post above is the durable
@@ -3457,6 +3459,33 @@ async fn run_principal_send(
                         content: queued,
                     };
                     send_response(sink, final_packet).await?;
+                    let done = ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
+                    };
+                    send_response(sink, done).await?;
+                }
+            }
+            return Ok(());
+        }
+        Ok(IngressOutcome::Held) => {
+            // ADR-143 D6: the owner's hook held it. A bridge reads the
+            // `[held]` prefix and sends the person nothing.
+            match response_kind {
+                PrincipalSendResponseKind::Streaming => {
+                    let done = ResponsePacket::Done {
+                        request_id,
+                        success: false,
+                        error: Some(
+                            "[held] the owner's check held this message; the peko did not \
+                             read it"
+                                .to_string(),
+                        ),
+                    };
+                    send_response(sink, done).await?;
+                }
+                PrincipalSendResponseKind::OneShot => {
                     let done = ResponsePacket::Done {
                         request_id,
                         success: true,
@@ -3639,6 +3668,8 @@ async fn run_principal_send(
         }
         _ => message,
     };
+    // ADR-143 D6: the owner's `Incoming` hooks' note rides beside it.
+    let message = hook_note.noted(&message);
     let message_for_task =
         crate::principal::attachments::turn_text(&message, &principal.workspace_path, &attachments);
     let media_for_task =

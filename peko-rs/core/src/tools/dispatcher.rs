@@ -1358,10 +1358,17 @@ impl ToolDispatcher {
             && params["to"].as_str().is_some_and(|to| {
                 crate::security::owners::owner_of(&principal_id.0).as_deref() == Some(to)
             });
+        // ADR-143 D4: a turn hook's call is the owner's own code, not a
+        // model's choice under someone's words: the reviewer, which judges
+        // those, does not look. The floor, deny cells, the hook's `tools`
+        // and the actor's budget still hold. (A reviewer that read an
+        // abusive post in an intake check's prompt refused the check.)
+        let hook_call = crate::principal::turn_hooks::in_hook();
         if owner_decides.is_some()
             || (!listed_file_call
                 && !allowed_outright
                 && !note_to_owner
+                && !hook_call
                 && crate::security::judge::needs_review(&stamp, &tool_name, &params))
         {
             use crate::security::judge::Verdict;

@@ -94,6 +94,9 @@ pub enum IngressOutcome {
         child_id: String,
         dm_channel: Option<peko_channel::ChannelId>,
         permit: RunPermitGuard,
+        /// ADR-143 D6: what the owner's `Incoming` hooks said beside the
+        /// message; the caller adds it to the turn's text.
+        hook_note: crate::principal::turn_hooks::Verdict,
     },
     /// No run permit (a run is already active for this child
     /// session). The message was pushed to the child's inbox as a
@@ -110,6 +113,9 @@ pub enum IngressOutcome {
     /// and starts nothing. `notice` is the one notice, posted in reply to
     /// the first message after the stop; later ones get none.
     Stopped { notice: Option<String> },
+    /// ADR-143 D6: one of the owner's `Incoming` hooks held the message. It
+    /// is kept and starts nothing; the sender is told nothing.
+    Held,
 }
 
 /// B8c.4: dispatch mode for [`PrincipalManager::drive_principal_ingress`].
@@ -1689,7 +1695,7 @@ impl PrincipalManager {
             _ => crate::principal::turn_hooks::Verdict::Allow,
         };
         if verdict == crate::principal::turn_hooks::Verdict::Hold {
-            return Ok(IngressOutcome::Stopped { notice: None });
+            return Ok(IngressOutcome::Held);
         }
         // ADR-126 D5, D6: the turn reads the post's id, and for a reply
         // the message it answers.
@@ -1744,6 +1750,7 @@ impl PrincipalManager {
                             child_id,
                             dm_channel: ingress.dm_channel,
                             permit,
+                            hook_note: verdict,
                         })
                     }
                     None => {
@@ -2113,6 +2120,7 @@ impl PrincipalManager {
                 child_id,
                 dm_channel,
                 permit: _permit,
+                hook_note,
             }) => {
                 // Same serial-queue discipline as `receive`: only one
                 // run may be active per peer child (the helper
@@ -2135,7 +2143,7 @@ impl PrincipalManager {
                     .drive_conversation_turn(
                         watched,
                         &child_id,
-                        &ctx.message,
+                        &hook_note.noted(&ctx.message),
                         Vec::new(),
                         Arc::from(on_event),
                         None,
@@ -2168,6 +2176,7 @@ impl PrincipalManager {
             Ok(IngressOutcome::Stopped { notice }) => {
                 Ok(PrincipalResponse::text(notice.unwrap_or_default()))
             }
+            Ok(IngressOutcome::Held) => Ok(PrincipalResponse::text(String::new())),
             Err(IngressError::Resolve(e)) => Err(e),
             Err(IngressError::Post(e)) => Err(PrincipalManagerError::Config(format!(
                 "peer DM inbound post: {e:#}"

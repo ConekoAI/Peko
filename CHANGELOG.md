@@ -21,7 +21,11 @@ All notable changes to Peko.
   you. A hook written while your peko's context holds others' words, or
   one that acts for you with tools, waits for your Confirm. Hooks are read
   at each turn, no restart. `Workflow` takes `input` for
-  the script's stdin, to try a hook on a sample.
+  the script's stdin, to try a hook on a sample. The `peko_workflow`
+  library now ships with the engine and is on every workflow's path, so a
+  workflow (or a hook) can call tools such as `ModelCall` without
+  installing anything. A held message tells whoever sent it nothing:
+  `peko send --as` prints `[held]` on stderr only.
 
 - **Tags (ADR-144).** Your peko can tag people and pekos (`customer`,
   `lead`, `probation`): "customers can use the triage workflow" holds for

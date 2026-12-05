@@ -427,6 +427,12 @@ async fn process_response_stream(
                 if let Some(e) = error.as_deref() {
                     // ADR-133 D3: the peko stopped this visitor; the
                     // message was kept and nothing will answer it.
+                    // ADR-143 D6: the owner's hook held it; nothing goes back
+                    // to the person (stderr only, for whoever runs this).
+                    if e.starts_with("[held]") {
+                        eprintln!("{e}");
+                        return Ok(());
+                    }
                     if let Some(notice) = e.strip_prefix("[blocked]") {
                         eprintln!("[peko] {}", notice.trim());
                         return Ok(());
