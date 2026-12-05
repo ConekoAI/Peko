@@ -617,14 +617,11 @@ impl AppState {
             path_resolver.audit_dir(),
         )?);
         let services = Arc::new(crate::extensions::framework::core::ExtensionServices::new());
-        let hooks =
-            Arc::new(crate::extensions::workspace_dispatcher::WorkspaceHookDispatcher::new());
         let router = crate::extensions::framework::transport::async_router::AsyncExecutionRouter::with_transport(
             crate::extensions::framework::transport::async_transport::create_local_transport_with_inbox(Arc::clone(&inbox_registry)),
         );
         let tooling = Arc::new(crate::tools::runtime::ToolingRuntime::new(
             Arc::new(crate::tools::catalog::ToolCatalog::new()),
-            hooks,
             services,
             Arc::new(router),
             Some(Arc::clone(&observability)),
@@ -1004,6 +1001,54 @@ impl AppState {
             }));
         }
 
+        // ADR-143 D6: a held post the owner lets through is delivered as
+        // though it had just arrived: in a group through its responder,
+        // otherwise as a direct message.
+        {
+            let manager = std::sync::Arc::downgrade(&principal_manager);
+            crate::principal::turn_hooks::set_releaser(std::sync::Arc::new(
+                move |held: crate::principal::turn_hooks::Held, principal: String| {
+                    let manager = manager.clone();
+                    Box::pin(async move {
+                        if crate::daemon::channel_binding::release_to_group(
+                            &principal,
+                            &held.channel,
+                            held.post.clone(),
+                            held.text.clone(),
+                            &held.author,
+                        )
+                        .await
+                        {
+                            return true;
+                        }
+                        let (Some(manager), Ok(author)) =
+                            (manager.upgrade(), held.author.parse::<ActorRef>())
+                        else {
+                            return false;
+                        };
+                        let channel = peko_channel::ChannelId(held.channel.clone());
+                        tokio::spawn(async move {
+                            if let Err(e) = manager
+                                .receive_channel_dm_post(
+                                    &peko_subject::PrincipalId(principal),
+                                    &author,
+                                    &channel,
+                                    &held.text,
+                                    &[],
+                                    None,
+                                    None,
+                                    None,
+                                )
+                                .await
+                            {
+                                tracing::warn!("released post: {e:#}");
+                            }
+                        });
+                        true
+                    })
+                },
+            ));
+        }
         Ok(Self {
             started_at: SystemTime::now(),
             workspace_path,

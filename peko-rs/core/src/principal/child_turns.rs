@@ -1243,6 +1243,67 @@ impl PeerChildTurns {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Run one turn, waiting for a free run slot first (see the comment
+    /// inside).
+    async fn run_turn_waiting_for_a_slot(
+        &self,
+        executor: &SubagentExecutor,
+        message: &str,
+        session_id: &str,
+        config: &ExecutionConfig,
+        on_event: &AgenticEventSink,
+        cancel: Option<tokio_util::sync::CancellationToken>,
+    ) -> Result<StreamingResumeOutcome> {
+        // A message that arrives while every run slot is taken waits for
+        // one: a person who wrote to a busy peko is answered late, not
+        // refused. This turn holds no slot while it waits (its session's
+        // own permit keeps a second turn off the session), so it cannot
+        // hold up the runs it waits for. `Agent` spawns stay fail-fast.
+        let slots = executor
+            .tooling()
+            .agent_runs()
+            .for_principal(&self.principal_id);
+        let mut waited = false;
+        let outcome = loop {
+            match &cancel {
+                Some(stop) => tokio::select! {
+                    () = slots.room() => {}
+                    () = stop.cancelled() => anyhow::bail!("stopped while waiting for a free run"),
+                },
+                None => slots.room().await,
+            }
+            match executor
+                .resume_streaming(
+                    message,
+                    session_id,
+                    &self.parent_session_key,
+                    config.clone(),
+                    Arc::clone(on_event),
+                    cancel.clone(),
+                )
+                .await
+            {
+                Err(e)
+                    if matches!(
+                        e.downcast_ref::<crate::agents::SpawnError>(),
+                        Some(crate::agents::SpawnError::ConcurrentLimitExceeded { .. })
+                    ) =>
+                {
+                    if !waited {
+                        waited = true;
+                        tracing::info!(
+                            principal = %self.principal_id,
+                            session = %session_id,
+                            "every run slot is taken; this turn waits for one: {e}"
+                        );
+                    }
+                }
+                other => break other?,
+            }
+        };
+        Ok(outcome)
+    }
+
     async fn drive_turn(
         &self,
         session_id: &str,
@@ -1321,51 +1382,55 @@ impl PeerChildTurns {
         let executor = self
             .turn_executor(binding_role.as_deref(), in_group)
             .await?;
-        // A message that arrives while every run slot is taken waits for
-        // one: a person who wrote to a busy peko is answered late, not
-        // refused. This turn holds no slot while it waits (its session's
-        // own permit keeps a second turn off the session), so it cannot
-        // hold up the runs it waits for. `Agent` spawns stay fail-fast.
-        let slots = executor
-            .tooling()
-            .agent_runs()
-            .for_principal(&self.principal_id);
-        let mut waited = false;
-        let mut outcome = loop {
-            match &cancel {
-                Some(stop) => tokio::select! {
-                    () = slots.room() => {}
-                    () = stop.cancelled() => anyhow::bail!("stopped while waiting for a free run"),
-                },
-                None => slots.room().await,
+        // ADR-143 D2, D7: the turn begins; `BeforeTurn` runs once, however
+        // many model calls the turn then makes.
+        let hook_stamp = config.acting_for.clone();
+        let peko = crate::principal::turn_hooks::turn_begins(
+            &self.principal_id.0,
+            hook_stamp.as_ref(),
+            session_id,
+            message,
+        )
+        .await;
+        let outcome = self
+            .run_turn_waiting_for_a_slot(
+                &executor,
+                message,
+                session_id,
+                &config,
+                &on_event,
+                cancel.clone(),
+            )
+            .await;
+        // ADR-143 D8: the turn ended; `AfterTurn` runs in the background,
+        // with the reply as posted (after the policy review below).
+        let stopped = cancel
+            .as_ref()
+            .is_some_and(tokio_util::sync::CancellationToken::is_cancelled);
+        let ended = |final_text: String, usage: Option<(usize, usize, usize)>| {
+            crate::principal::turn_hooks::Outcome::Done {
+                final_text,
+                iterations: None,
+                usage: usage.map(|(input, output, total)| {
+                    serde_json::json!({"input": input, "output": output, "total": total})
+                }),
+                interrupted: stopped,
             }
-            match executor
-                .resume_streaming(
-                    message,
+        };
+        let mut outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                crate::principal::turn_hooks::turn_ends(
+                    peko,
+                    hook_stamp,
                     session_id,
-                    &self.parent_session_key,
-                    config.clone(),
-                    Arc::clone(&on_event),
-                    cancel.clone(),
-                )
-                .await
-            {
-                Err(e)
-                    if matches!(
-                        e.downcast_ref::<crate::agents::SpawnError>(),
-                        Some(crate::agents::SpawnError::ConcurrentLimitExceeded { .. })
-                    ) =>
-                {
-                    if !waited {
-                        waited = true;
-                        tracing::info!(
-                            principal = %self.principal_id,
-                            session = %session_id,
-                            "every run slot is taken; this turn waits for one: {e}"
-                        );
-                    }
-                }
-                other => break other?,
+                    if stopped {
+                        ended(String::new(), None)
+                    } else {
+                        crate::principal::turn_hooks::Outcome::Failed(format!("{error:#}"))
+                    },
+                );
+                return Err(error);
             }
         };
         if let (true, Some(gate)) = (review_reply, gate) {
@@ -1392,6 +1457,12 @@ impl PeerChildTurns {
                 is_interstitial: false,
             });
         }
+        crate::principal::turn_hooks::turn_ends(
+            peko,
+            hook_stamp,
+            session_id,
+            ended(outcome.final_text.clone(), outcome.token_usage),
+        );
         Ok(outcome)
     }
 }
@@ -1975,6 +2046,118 @@ mod tests {
             None => 0,
         };
         assert_eq!(queued, 0, "the trunk's inbox got the conversation reply");
+    }
+
+    /// ADR-143 D2: a turn runs its `BeforeTurn` and `AfterTurn` hooks once
+    /// each, however many model calls and tool calls it makes.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn turn_hooks_run_once_per_turn_not_per_model_call() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("PEKO_HOME", tmp.path());
+        peko_identity::init_test_env();
+        let (llm, adapter) = peko_providers::resolver::LlmResolver::mock(
+            peko_providers::mock::MockAdapter::new(),
+            tmp.path().join("models.toml"),
+        )
+        .await;
+        let manager = crate::principal::PrincipalManager::with_path_resolver(
+            crate::common::paths::PathResolver::with_dirs(
+                tmp.path().join("config"),
+                tmp.path().join("data"),
+                tmp.path().join("cache"),
+            ),
+            Arc::new(crate::principal::DefaultPrincipalMemoryFactory),
+            Arc::new(crate::principal::DefaultPrincipalRouterFactory),
+            crate::async_exec::executor::standalone_inbox_registry(),
+        )
+        .with_resolver(llm.clone());
+        let principal = manager
+            .create(test_config(
+                "hooked-turns",
+                PrincipalRoutingConfig::default(),
+            ))
+            .await
+            .unwrap();
+        crate::principal::turn_hooks::register(&principal);
+        let log = tmp.path().join("hooks.log");
+        let dir = principal.workspace_path.join("hooks/count");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("hook.toml"),
+            "command = \"run.sh\"\nbinds = [{ point = \"BeforeTurn\" }, { point = \"AfterTurn\" }]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("run.sh"),
+            format!(
+                "#!/bin/sh\ncat >/dev/null\necho \"$PEKO_HOOK_POINT\" >> {}\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(dir.join("run.sh"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let port: Arc<dyn ChannelPort> = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: tmp.path().join("channels"),
+                shared_dir: None,
+            },
+        ));
+        let tooling = crate::tools::runtime::ToolingRuntime::standalone();
+        tooling.services().set_channel_port(Arc::clone(&port));
+        let turns = PeerChildTurns::build(
+            &principal,
+            &llm,
+            Arc::new(Observability::new("test")),
+            Some(manager.shared_inbox_registry()),
+            tooling,
+        )
+        .await
+        .unwrap()
+        .with_channel_port(Some(Arc::clone(&port)));
+        let child = turns
+            .ensure_child_ingress(&ActorRef::User("test-owner".into()))
+            .await
+            .unwrap()
+            .child_id;
+        // Three model calls: two tool calls, then the answer.
+        adapter.queue_tool_call("c1", "Read", serde_json::json!({"file_path": "a.txt"}));
+        adapter.queue_tool_call("c2", "Read", serde_json::json!({"file_path": "b.txt"}));
+        adapter.queue_text("done");
+        let stamp = turns
+            .root_stamp(
+                None,
+                &child,
+                peko_tools_core::Origin::Ingress { channel: None },
+            )
+            .await;
+        let outcome = turns
+            .drive_turn_streaming(&child, "go", Arc::new(|_| {}), None, None, stamp)
+            .await
+            .unwrap();
+        assert_eq!(outcome.final_text, "done");
+        // `AfterTurn` runs in the background.
+        for _ in 0..50 {
+            if std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .count()
+                >= 2
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let lines: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(lines, vec!["BeforeTurn", "AfterTurn"], "{lines:?}");
     }
 
     /// ADR-141 D8: a visitor whose budget is spent gets no model call.

@@ -4,9 +4,9 @@
 //! (principal/session/agent identity, abort receiver), applies the
 //! execution timeout and panic isolation + background detach (the
 //! behavior kept from `transport::async_router`), bridges abort
-//! signals, fires the observe-only `PreToolUse` / `PostToolUse` hooks
-//! through the workspace dispatcher, writes the call to its principal's
-//! tool ledger (ADR-079), and emits the `tool.call` audit event.
+//! signals, writes the call to its principal's tool ledger (ADR-079), and
+//! emits the `tool.call` audit event. Tool-call hooks were retired with the
+//! other older hook points (ADR-143): hooks run at a turn's edges.
 //!
 //! Replaces the P2 stack (`BuiltinExecuteHandler` + `WorkspaceHookDispatcher`
 //! priority dispatch + companion-hook codegen) for the execution path:
@@ -27,9 +27,6 @@ use peko_tools_core::{ActingFor, ToolInterruptNotice};
 use crate::extensions::framework::transport::async_router::{
     AsyncExecutionRouter, ToolExecutionContext,
 };
-use crate::extensions::workspace_dispatcher::WorkspaceHookDispatcher;
-use crate::extensions::workspace_dispatcher::WorkspaceHookPoint;
-use crate::extensions::workspace_io::HookInput;
 use crate::security::ledger::{self, redact::Redactor, Ledger, Outcome};
 use crate::tools::catalog::ToolCatalog;
 
@@ -48,7 +45,6 @@ enum MemoryScreen {
 pub struct ToolDispatcher {
     run_binding: std::sync::Weak<crate::tools::runtime::ToolingRuntime>,
     catalog: Arc<ToolCatalog>,
-    hooks: Arc<WorkspaceHookDispatcher>,
     router: Arc<AsyncExecutionRouter>,
     audit: Option<Arc<peko_observability::Observability>>,
     /// Each principal's Async runtime and executor, bound at installation.
@@ -120,7 +116,7 @@ impl std::fmt::Debug for ToolDispatcher {
 }
 
 impl ToolDispatcher {
-    /// Rebind lookup while retaining the same hooks, router, and audit sink.
+    /// Rebind lookup while retaining the same router and audit sink.
     pub(crate) fn with_catalog(
         &self,
         catalog: Arc<ToolCatalog>,
@@ -132,21 +128,19 @@ impl ToolDispatcher {
             ..self.clone()
         }
     }
-    /// Compose the dispatcher over the catalog + hook registry + the
+    /// Compose the dispatcher over the catalog + the
     /// timeout/detach router. `audit` is the observability hub the
     /// `tool.call` event lands on (`None` for tests / standalone
     /// contexts — execution is unaffected).
     #[must_use]
     pub fn new(
         catalog: Arc<ToolCatalog>,
-        hooks: Arc<WorkspaceHookDispatcher>,
         router: Arc<AsyncExecutionRouter>,
         audit: Option<Arc<peko_observability::Observability>>,
     ) -> Self {
         Self {
             run_binding: std::sync::Weak::new(),
             catalog,
-            hooks,
             router,
             audit,
             principal_async: Arc::default(),
@@ -281,8 +275,7 @@ impl ToolDispatcher {
         let cleared = stamp.actor != "runtime"
             && access
                 .matrix
-                .actor_column(&stamp.actor, &same_actor)
-                .is_some_and(|c| c.clearance == Some(crate::security::matrix::Clearance::Owner));
+                .has_owner_clearance(&stamp.actor, false, &same_actor);
         let who = crate::security::matrix::Who {
             actor: &stamp.actor,
             conversation: stamp.compartment.channel(),
@@ -697,13 +690,6 @@ impl ToolDispatcher {
             ))
         });
 
-        self.fire_observe(
-            WorkspaceHookPoint::PreToolUse {
-                tool_name: Some(call.tool_name.clone()),
-            },
-            &call,
-        )
-        .await;
         // ADR-117: what the call changes on disk, for undo.
         let turn = principal.as_ref().and_then(|id| {
             let log = self.changes(id)?;
@@ -741,19 +727,19 @@ impl ToolDispatcher {
                     key.clone(),
                 )) as Arc<dyn peko_tools_core::FileChangeSink>
             });
-        let dispatched = self
+        let mut dispatched = self
             .execute_inner(&call, &call_id, late.clone(), recorder)
             .await;
         if let Some((log, key)) = &turn {
             Self::record_changes(log, key, &call, shell_scan, &dispatched).await;
         }
-        self.fire_observe(
-            WorkspaceHookPoint::PostToolUse {
-                tool_name: Some(call.tool_name.clone()),
-            },
-            &call,
-        )
-        .await;
+        // ADR-143 D12: a hook an owner run wrote reports what loaded, or
+        // waits for the owner's Confirm.
+        if let Ok(done) = dispatched.as_mut() {
+            if done.success && matches!(call.tool_name.as_str(), "Write" | "Edit") {
+                Self::report_hook_write(&call, done).await;
+            }
+        }
         let elapsed = start.elapsed();
 
         let (outcome, success) = match &dispatched {
@@ -1372,10 +1358,17 @@ impl ToolDispatcher {
             && params["to"].as_str().is_some_and(|to| {
                 crate::security::owners::owner_of(&principal_id.0).as_deref() == Some(to)
             });
+        // ADR-143 D4: a turn hook's call is the owner's own code, not a
+        // model's choice under someone's words: the reviewer, which judges
+        // those, does not look. The floor, deny cells, the hook's `tools`
+        // and the actor's budget still hold. (A reviewer that read an
+        // abusive post in an intake check's prompt refused the check.)
+        let hook_call = crate::principal::turn_hooks::in_hook();
         if owner_decides.is_some()
             || (!listed_file_call
                 && !allowed_outright
                 && !note_to_owner
+                && !hook_call
                 && crate::security::judge::needs_review(&stamp, &tool_name, &params))
         {
             use crate::security::judge::Verdict;
@@ -1697,24 +1690,6 @@ impl ToolDispatcher {
         self.audit.as_ref()
     }
 
-    /// Fire an observe-only hook point for the call (PreToolUse /
-    /// PostToolUse). The result is discarded by design; the 2s
-    /// soft-fail budget applies to each handler in `WorkspaceHookDispatcher`.
-    async fn fire_observe(&self, point: WorkspaceHookPoint, call: &ToolCallSpec) {
-        let input = HookInput::ToolCall {
-            tool_name: call.tool_name.clone(),
-            params: call.params.clone(),
-            workspace: call.workspace.clone(),
-            agent_id: call.agent_id.clone(),
-            session_id: call.session_id.clone(),
-            acting_for: call.acting_for.clone(),
-            principal_id: call.principal_id.clone(),
-            principal_name: call.principal_name.clone(),
-            abort_signal: None,
-        };
-        let _ = self.hooks.invoke_hook(point, input).await;
-    }
-
     /// Emit a `Security` audit event for a call the ADR-078 floor refused.
     async fn emit_floor_denial(
         &self,
@@ -1828,6 +1803,44 @@ impl ToolDispatcher {
 }
 
 /// What [`ToolDispatcher::execute_inner`] settled on.
+impl ToolDispatcher {
+    /// ADR-143 D12: when an owner run's write changed a hook, add what
+    /// loaded (or that it waits for Confirm) to the call's result.
+    async fn report_hook_write(call: &ToolCallSpec, done: &mut Dispatched) {
+        let Some(stamp) = call.acting_for.as_ref().filter(|s| s.is_owner()) else {
+            return;
+        };
+        let (Some(workspace), Some(path)) =
+            (call.workspace.as_deref(), call.params["file_path"].as_str())
+        else {
+            return;
+        };
+        let workspace = std::path::Path::new(workspace);
+        let path = std::path::Path::new(path);
+        let full = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            workspace.join(path)
+        };
+        let Some(report) = crate::principal::turn_hooks::written(
+            workspace,
+            &full,
+            stamp,
+            call.principal_id.as_deref(),
+            call.session_id.as_deref(),
+        )
+        .await
+        else {
+            return;
+        };
+        done.text
+            .push_str(&format!("\n\nHooks this write changed: {report}"));
+        if let Some(object) = done.json.as_object_mut() {
+            object.insert("hooks".into(), report);
+        }
+    }
+}
+
 struct Dispatched {
     text: String,
     json: Value,
@@ -2230,12 +2243,7 @@ mod tests {
         catalog
             .register_system(Arc::new(Failing), ToolSource::BuiltIn)
             .await;
-        let dispatcher = ToolDispatcher::new(
-            catalog,
-            Arc::new(WorkspaceHookDispatcher::new()),
-            Arc::new(AsyncExecutionRouter::new()),
-            None,
-        );
+        let dispatcher = ToolDispatcher::new(catalog, Arc::new(AsyncExecutionRouter::new()), None);
         let mut call = ToolCallSpec::new("Failing", serde_json::json!({}));
         call.acting_for = Some(peko_tools_core::ActingFor::runtime());
         call.principal_id = Some("principal".into());
@@ -2255,12 +2263,7 @@ mod tests {
         catalog
             .register_system(Arc::new(ProbeTool), ToolSource::BuiltIn)
             .await;
-        let dispatcher = ToolDispatcher::new(
-            catalog,
-            Arc::new(WorkspaceHookDispatcher::new()),
-            Arc::new(AsyncExecutionRouter::new()),
-            None,
-        );
+        let dispatcher = ToolDispatcher::new(catalog, Arc::new(AsyncExecutionRouter::new()), None);
         dispatcher.bind_workspace(
             peko_subject::PrincipalId("principal".into()),
             workspace.clone(),
@@ -2292,7 +2295,6 @@ mod tests {
             .await;
         let dispatcher = ToolDispatcher::new(
             catalog,
-            Arc::new(WorkspaceHookDispatcher::new()),
             Arc::new(AsyncExecutionRouter::new()),
             Some(Arc::clone(&audit)),
         );
@@ -2405,7 +2407,6 @@ mod tests {
             .await;
         let dispatcher = ToolDispatcher::new(
             catalog,
-            Arc::new(WorkspaceHookDispatcher::new()),
             Arc::new(AsyncExecutionRouter::new()),
             Some(Arc::clone(&audit)),
         );

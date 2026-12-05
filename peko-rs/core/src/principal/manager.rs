@@ -94,6 +94,9 @@ pub enum IngressOutcome {
         child_id: String,
         dm_channel: Option<peko_channel::ChannelId>,
         permit: RunPermitGuard,
+        /// ADR-143 D6: what the owner's `Incoming` hooks said beside the
+        /// message; the caller adds it to the turn's text.
+        hook_note: crate::principal::turn_hooks::Verdict,
     },
     /// No run permit (a run is already active for this child
     /// session). The message was pushed to the child's inbox as a
@@ -110,6 +113,9 @@ pub enum IngressOutcome {
     /// and starts nothing. `notice` is the one notice, posted in reply to
     /// the first message after the stop; later ones get none.
     Stopped { notice: Option<String> },
+    /// ADR-143 D6: one of the owner's `Incoming` hooks held the message. It
+    /// is kept and starts nothing; the sender is told nothing.
+    Held,
 }
 
 /// B8c.4: dispatch mode for [`PrincipalManager::drive_principal_ingress`].
@@ -743,6 +749,7 @@ impl PrincipalManager {
             .await
             .insert(id.clone(), principal.clone());
         crate::security::owners::register(&id.0, &principal.config.read().await.owner);
+        crate::principal::turn_hooks::register(&principal);
         if let Some(port) = self.channel_port() {
             self.register_actor_identity(&principal, &port)
                 .await
@@ -902,6 +909,7 @@ impl PrincipalManager {
             .await
             .insert(id.clone(), principal.clone());
         crate::security::owners::register(&id.0, &principal.config.read().await.owner);
+        crate::principal::turn_hooks::register(&principal);
         if let Some(port) = self.channel_port() {
             self.register_actor_identity(&principal, &port)
                 .await
@@ -1671,6 +1679,24 @@ impl PrincipalManager {
             }
             return Ok(IngressOutcome::Stopped { notice });
         }
+        // ADR-143 D6: the owner's `Incoming` hooks see the post first.
+        let verdict = match (&self.channel_port, &ingress.dm_channel) {
+            (Some(port), Some(dm)) => {
+                let id = crate::principal::peer_dm::posted_id(port.as_ref(), dm, message).await;
+                crate::principal::turn_hooks::incoming(
+                    &principal.id.0,
+                    &peer.canonical_address(),
+                    dm.as_str(),
+                    id.as_deref(),
+                    message,
+                )
+                .await
+            }
+            _ => crate::principal::turn_hooks::Verdict::Allow,
+        };
+        if verdict == crate::principal::turn_hooks::Verdict::Hold {
+            return Ok(IngressOutcome::Held);
+        }
         // ADR-126 D5, D6: the turn reads the post's id, and for a reply
         // the message it answers.
         let noted;
@@ -1689,6 +1715,8 @@ impl PrincipalManager {
             }
             _ => message,
         };
+        let hooked = verdict.noted(message);
+        let message = hooked.as_str();
 
         // ADR-123 D2: the owner writing where their hand paused a run on
         // the computer lets it continue, as a channel post does.
@@ -1722,6 +1750,7 @@ impl PrincipalManager {
                             child_id,
                             dm_channel: ingress.dm_channel,
                             permit,
+                            hook_note: verdict,
                         })
                     }
                     None => {
@@ -2091,6 +2120,7 @@ impl PrincipalManager {
                 child_id,
                 dm_channel,
                 permit: _permit,
+                hook_note,
             }) => {
                 // Same serial-queue discipline as `receive`: only one
                 // run may be active per peer child (the helper
@@ -2113,7 +2143,7 @@ impl PrincipalManager {
                     .drive_conversation_turn(
                         watched,
                         &child_id,
-                        &ctx.message,
+                        &hook_note.noted(&ctx.message),
                         Vec::new(),
                         Arc::from(on_event),
                         None,
@@ -2146,6 +2176,7 @@ impl PrincipalManager {
             Ok(IngressOutcome::Stopped { notice }) => {
                 Ok(PrincipalResponse::text(notice.unwrap_or_default()))
             }
+            Ok(IngressOutcome::Held) => Ok(PrincipalResponse::text(String::new())),
             Err(IngressError::Resolve(e)) => Err(e),
             Err(IngressError::Post(e)) => Err(PrincipalManagerError::Config(format!(
                 "peer DM inbound post: {e:#}"
@@ -2196,6 +2227,18 @@ impl PrincipalManager {
         // any that did not arrive.
         // ADR-126 D5: the id of the post, for the turn to name.
         let msg_id = crate::principal::peer_dm::posted_id(port.as_ref(), channel, message).await;
+        // ADR-143 D6: the owner's `Incoming` hooks see the post first.
+        let verdict = crate::principal::turn_hooks::incoming(
+            &principal.id.0,
+            &author.canonical_address(),
+            channel.as_str(),
+            msg_id.as_deref(),
+            message,
+        )
+        .await;
+        if verdict == crate::principal::turn_hooks::Verdict::Hold {
+            return Ok(());
+        }
         let dir = self
             .attachments_dir(&principal, author, Some(channel))
             .await;
@@ -2217,6 +2260,7 @@ impl PrincipalManager {
             &message,
         )
         .await;
+        let message = verdict.noted(&message);
         let message = message.as_str();
         let peer = port.actor_info(author).await.subject();
         let (owner, agent_name) = {

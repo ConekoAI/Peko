@@ -34,6 +34,8 @@ pub enum Target {
     Members(String),
     /// A conversation's settings (`cap`).
     Conversation(String),
+    /// ADR-144: a label (`tag:<name>`).
+    Tag(String),
 }
 
 impl Target {
@@ -53,12 +55,14 @@ impl Target {
                     Self::Members(rest.to_string())
                 } else if let Some(rest) = text.strip_prefix("conversation:") {
                     Self::Conversation(rest.to_string())
+                } else if let Some(rest) = text.strip_prefix("tag:") {
+                    Self::Tag(rest.trim().to_string())
                 } else if text.contains(':') {
                     Self::Actor(text.to_string())
                 } else {
                     return Err(format!(
                         "`{text}` names no column: use owner, visitors, mine, an actor's \
-                         address, members:<group>, or conversation:<channel>"
+                         address, members:<group>, tag:<name>, or conversation:<channel>"
                     ));
                 }
             }
@@ -74,6 +78,7 @@ impl Target {
             Self::Actor(a) => ("actor".into(), Some(a.clone())),
             Self::Members(c) => ("members".into(), Some(c.clone())),
             Self::Conversation(c) => ("conversation".into(), Some(c.clone())),
+            Self::Tag(t) => ("tag".into(), Some(t.clone())),
         }
     }
 
@@ -87,6 +92,22 @@ impl Target {
             Self::Actor(a) => a.clone(),
             Self::Members(c) => format!("the members of {c}"),
             Self::Conversation(c) => c.clone(),
+            Self::Tag(t) => format!("everyone tagged `{t}`"),
+        }
+    }
+
+    /// The layer a change to this column touches, as `Access show` names
+    /// layers (ADR-144 D6).
+    #[must_use]
+    pub fn layer(&self) -> String {
+        match self {
+            Self::Owner => "owner".into(),
+            Self::Visitors => crate::security::matrix::FACT_VISITOR.into(),
+            Self::Mine => crate::security::matrix::FACT_MINE.into(),
+            Self::Actor(a) => format!("actor:{a}"),
+            Self::Members(c) => format!("member:{c}"),
+            Self::Conversation(c) => format!("conversation:{c}"),
+            Self::Tag(t) => t.clone(),
         }
     }
 }
@@ -109,13 +130,62 @@ pub enum Change {
         key: String,
         value: Option<String>,
     },
+    /// ADR-144 D5: give an actor labels, or take them. A label not made
+    /// yet is made, just above `member`.
+    Tag {
+        actor: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<String>,
+    },
+    /// ADR-144 D3: move one tag just above or just below another.
+    Rank {
+        tag: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        above: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        below: Option<String>,
+    },
+    /// ADR-144 D5: delete a label, taking it from everyone who has it.
+    Drop { tag: String },
 }
 
 impl Change {
+    /// The column a cell or setting is in; tag changes touch no column.
     #[must_use]
-    pub fn column(&self) -> &Target {
+    pub fn column(&self) -> Option<&Target> {
         match self {
-            Self::Cell { column, .. } | Self::Setting { column, .. } => column,
+            Self::Cell { column, .. } | Self::Setting { column, .. } => Some(column),
+            Self::Tag { .. } | Self::Rank { .. } | Self::Drop { .. } => None,
+        }
+    }
+
+    /// Whether it changes tags or their rank (ADR-144), which is judged by
+    /// what it does to people.
+    #[must_use]
+    pub fn is_tagging(&self) -> bool {
+        matches!(
+            self,
+            Self::Tag { .. } | Self::Rank { .. } | Self::Drop { .. }
+        )
+    }
+
+    /// `layer|resource` keys this change sets, so `Access show` can say
+    /// who set a cell and when (ADR-144 D6).
+    #[must_use]
+    pub fn touched(&self) -> Vec<String> {
+        match self {
+            Self::Cell {
+                column, resource, ..
+            } => vec![format!("{}|{resource}", column.layer())],
+            Self::Setting { column, key, .. } => vec![format!("{}|{key}", column.layer())],
+            Self::Tag { actor, add, remove } => add
+                .iter()
+                .chain(remove)
+                .map(|t| format!("actor:{actor}|tag:{t}"))
+                .collect(),
+            Self::Rank { tag, .. } | Self::Drop { tag } => vec![format!("{tag}|rank")],
         }
     }
 
@@ -162,6 +232,30 @@ impl Change {
                 (key, Some(value)) => format!("{}: `{key}` = `{value}`", name(column)),
                 (key, None) => format!("{}: `{key}` removed", name(column)),
             },
+            Self::Tag { actor, add, remove } => {
+                let who = name(&Target::Actor(actor.clone()));
+                let list = |tags: &[String]| {
+                    tags.iter()
+                        .map(|t| format!("`{t}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                match (add.is_empty(), remove.is_empty()) {
+                    (false, true) => format!("{who} is now tagged {}", list(add)),
+                    (true, false) => format!("{who} is no longer tagged {}", list(remove)),
+                    _ => format!(
+                        "{who} is now tagged {} and no longer {}",
+                        list(add),
+                        list(remove)
+                    ),
+                }
+            }
+            Self::Rank { tag, above, below } => match (above, below) {
+                (Some(other), _) => format!("`{tag}` now ranks just above `{other}`"),
+                (_, Some(other)) => format!("`{tag}` now ranks just below `{other}`"),
+                _ => format!("`{tag}` moved"),
+            },
+            Self::Drop { tag } => format!("the tag `{tag}` is gone, from everyone who had it"),
         }
     }
 }
@@ -173,7 +267,7 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e: toml_edit::TomlError| e.to_string())?;
-    if doc.get("version").and_then(Item::as_integer) != Some(2) {
+    if doc.get("version").and_then(Item::as_integer).unwrap_or(1) < 2 {
         let mut fresh = DocumentMut::new();
         fresh.insert("version", toml_edit::value(2));
         for (key, item) in doc.iter() {
@@ -181,8 +275,34 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
         }
         doc = fresh;
     }
+    // ADR-144: tags need version 3.
+    if changes
+        .iter()
+        .any(|c| c.is_tagging() || matches!(c.column(), Some(Target::Tag(_))))
+        && doc.get("version").and_then(Item::as_integer).unwrap_or(1) < 3
+    {
+        doc.insert("version", toml_edit::value(3));
+    }
     for change in changes {
-        let (kind, key) = change.column().table();
+        let column = match change {
+            Change::Tag { actor, add, remove } => {
+                tag_actor(&mut doc, actor, add, remove)?;
+                continue;
+            }
+            Change::Rank { tag, above, below } => {
+                rank_tag(&mut doc, tag, above.as_deref(), below.as_deref())?;
+                continue;
+            }
+            Change::Drop { tag } => {
+                drop_label(&mut doc, tag)?;
+                continue;
+            }
+            Change::Cell { column, .. } | Change::Setting { column, .. } => column,
+        };
+        if let Target::Tag(tag) = column {
+            ensure_label(&mut doc, tag)?;
+        }
+        let (kind, key) = column.table();
         // An actor that has a v1 `[contact]` section keeps it there.
         let kind = match (&kind[..], &key) {
             ("actor", Some(k))
@@ -268,11 +388,188 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
                     table.remove(key);
                 }
             },
+            Change::Tag { .. } | Change::Rank { .. } | Change::Drop { .. } => {}
         }
     }
     let updated = doc.to_string();
     Access::parse(&updated).map_err(|e| format!("the change would not be valid: {e}"))?;
     Ok(updated)
+}
+
+/// The `[tag.<name>]` table, made when missing (ADR-144 D5).
+fn ensure_label(doc: &mut toml_edit::DocumentMut, name: &str) -> Result<(), String> {
+    use toml_edit::{Item, Table};
+    crate::security::matrix::check_label(name)?;
+    let exists = doc
+        .get("tag")
+        .and_then(Item::as_table)
+        .is_some_and(|t| t.contains_key(name));
+    if exists {
+        return Ok(());
+    }
+    // The file's tables carry no order of their own, so a new label's
+    // place is written into `rank`: just above group members, under the
+    // labels already there (ADR-144 D3).
+    let mut order = Access::parse(&doc.to_string())
+        .map(|a| a.matrix.ranked())
+        .unwrap_or_else(|_| {
+            vec![
+                crate::security::matrix::FACT_MEMBER.into(),
+                crate::security::matrix::FACT_MINE.into(),
+                crate::security::matrix::FACT_VISITOR.into(),
+            ]
+        });
+    let at = order
+        .iter()
+        .position(|n| n == crate::security::matrix::FACT_MEMBER)
+        .unwrap_or(order.len());
+    order.insert(at, name.to_string());
+    let mut rank = toml_edit::Array::new();
+    for n in &order {
+        rank.push(n.as_str());
+    }
+    doc.insert("rank", toml_edit::value(rank));
+    if !doc.contains_key("tag") {
+        let mut t = Table::new();
+        t.set_implicit(true);
+        doc.insert("tag", Item::Table(t));
+    }
+    let tags = doc["tag"]
+        .as_table_mut()
+        .ok_or("`tag` in ACCESS.toml is not a table")?;
+    if !tags.contains_key(name) {
+        tags.insert(name, Item::Table(Table::new()));
+    }
+    Ok(())
+}
+
+/// The table an actor's own column is in: a v1 `[contact]` section keeps
+/// it there, otherwise `[actor."…"]`, made when missing.
+fn actor_table<'a>(
+    doc: &'a mut toml_edit::DocumentMut,
+    actor: &str,
+) -> Result<&'a mut toml_edit::Table, String> {
+    use toml_edit::{Item, Table};
+    let kind = if doc
+        .get("contact")
+        .and_then(Item::as_table)
+        .is_some_and(|t| t.contains_key(actor))
+    {
+        "contact"
+    } else {
+        "actor"
+    };
+    if !doc.contains_key(kind) {
+        let mut t = Table::new();
+        t.set_implicit(true);
+        doc.insert(kind, Item::Table(t));
+    }
+    let table = doc[kind]
+        .as_table_mut()
+        .ok_or_else(|| format!("`{kind}` in ACCESS.toml is not a table"))?;
+    if !table.contains_key(actor) {
+        table.insert(actor, Item::Table(Table::new()));
+    }
+    table[actor]
+        .as_table_mut()
+        .ok_or_else(|| format!("`{kind}.{actor}` in ACCESS.toml is not a table"))
+}
+
+fn tag_actor(
+    doc: &mut toml_edit::DocumentMut,
+    actor: &str,
+    add: &[String],
+    remove: &[String],
+) -> Result<(), String> {
+    use toml_edit::Array;
+    for tag in add {
+        ensure_label(doc, tag)?;
+    }
+    let table = actor_table(doc, actor)?;
+    if !table.contains_key("tags") {
+        table.insert("tags", toml_edit::value(Array::new()));
+    }
+    let tags = table["tags"]
+        .as_array_mut()
+        .ok_or("`tags` in ACCESS.toml is not a list")?;
+    for tag in add {
+        if !tags.iter().any(|v| v.as_str() == Some(tag.as_str())) {
+            tags.push(tag.as_str());
+        }
+    }
+    tags.retain(|v| v.as_str().is_none_or(|t| !remove.iter().any(|r| r == t)));
+    if tags.is_empty() {
+        table.remove("tags");
+    }
+    Ok(())
+}
+
+fn rank_tag(
+    doc: &mut toml_edit::DocumentMut,
+    tag: &str,
+    above: Option<&str>,
+    below: Option<&str>,
+) -> Result<(), String> {
+    let matrix = Access::parse(&doc.to_string())?.matrix;
+    let mut order = matrix.ranked();
+    let other = above
+        .or(below)
+        .ok_or("say which tag it goes `above` or `below`")?;
+    for name in [tag, other] {
+        if name == "owner" {
+            return Err("the owner is above every tag and is not ranked".into());
+        }
+        if !order.iter().any(|n| n == name) {
+            return Err(format!("`{name}` is not a tag here"));
+        }
+    }
+    if tag == other {
+        return Err("a tag cannot move relative to itself".into());
+    }
+    order.retain(|n| n != tag);
+    let at = order
+        .iter()
+        .position(|n| n == other)
+        .expect("checked above");
+    order.insert(if above.is_some() { at } else { at + 1 }, tag.to_string());
+    let mut array = toml_edit::Array::new();
+    for name in &order {
+        array.push(name.as_str());
+    }
+    doc.insert("rank", toml_edit::value(array));
+    Ok(())
+}
+
+fn drop_label(doc: &mut toml_edit::DocumentMut, tag: &str) -> Result<(), String> {
+    use toml_edit::Item;
+    let removed = doc
+        .get_mut("tag")
+        .and_then(Item::as_table_mut)
+        .and_then(|t| t.remove(tag))
+        .is_some();
+    if !removed {
+        return Err(format!("`{tag}` is not a tag here"));
+    }
+    for kind in ["actor", "contact"] {
+        let Some(table) = doc.get_mut(kind).and_then(Item::as_table_mut) else {
+            continue;
+        };
+        for (_, item) in table.iter_mut() {
+            let Some(actor) = item.as_table_mut() else {
+                continue;
+            };
+            if let Some(tags) = actor.get_mut("tags").and_then(Item::as_array_mut) {
+                tags.retain(|v| v.as_str() != Some(tag));
+                if tags.is_empty() {
+                    actor.remove("tags");
+                }
+            }
+        }
+    }
+    if let Some(rank) = doc.get_mut("rank").and_then(Item::as_array_mut) {
+        rank.retain(|v| v.as_str() != Some(tag));
+    }
+    Ok(())
 }
 
 /// What a change does to someone's reach (D10, D11).
@@ -320,7 +617,10 @@ pub fn assess(before: &Matrix, changes: &[Change], name: &dyn Fn(&Target) -> Str
     };
     let mut widening = false;
     for change in changes {
-        let who = name(change.column());
+        let Some(column) = change.column() else {
+            continue;
+        };
+        let who = name(column);
         match change {
             Change::Cell { column, .. } if *column == Target::Owner => {}
             Change::Cell {
@@ -372,6 +672,7 @@ pub fn assess(before: &Matrix, changes: &[Change], name: &dyn Fn(&Target) -> Str
                 ("budget", None) => widening = true,
                 _ => {}
             },
+            Change::Tag { .. } | Change::Rank { .. } | Change::Drop { .. } => {}
         }
     }
     out.widening = widening;
@@ -389,7 +690,126 @@ fn column_of<'a>(m: &'a Matrix, target: &Target) -> Option<&'a Column> {
         Target::Actor(a) => m.actors.iter().find(|(x, _)| x == a).map(|(_, c)| c),
         Target::Members(g) => m.members.iter().find(|(x, _)| x == g).map(|(_, c)| c),
         Target::Conversation(_) => None,
+        Target::Tag(t) => m.label(t),
     }
+}
+
+/// Judge `changes` by what they do (ADR-134 D11, ADR-144 D5): each cell and
+/// setting as [`assess`] does, and, when tags or their rank change, every
+/// tagged actor resolved before and after.
+#[must_use]
+pub fn judge(
+    before: &Matrix,
+    after: &Matrix,
+    changes: &[Change],
+    name: &dyn Fn(&Target) -> String,
+) -> Assessment {
+    let named = |t: &Target| match t {
+        Target::Tag(tag) => {
+            let n = after.holders(tag).len().max(before.holders(tag).len());
+            format!("everyone tagged `{tag}` ({n} now)")
+        }
+        other => name(other),
+    };
+    let mut out = assess(before, changes, &named);
+    let tagging = changes
+        .iter()
+        .any(|c| c.is_tagging() || matches!(c.column(), Some(Target::Tag(_))));
+    if !tagging {
+        return out;
+    }
+    let mut actors: Vec<String> = Vec::new();
+    for m in [before, after] {
+        for (actor, column) in &m.actors {
+            if !column.tags.is_empty() && !actors.contains(actor) {
+                actors.push(actor.clone());
+            }
+        }
+    }
+    let people = people_diff(before, after, &actors, name);
+    out.widening |= people.widening;
+    for risk in people.risks {
+        if !out.risks.contains(&risk) {
+            out.risks.push(risk);
+        }
+    }
+    out
+}
+
+/// What `after` gives each of `actors` that `before` did not.
+fn people_diff(
+    before: &Matrix,
+    after: &Matrix,
+    actors: &[String],
+    name: &dyn Fn(&Target) -> String,
+) -> Assessment {
+    let same = |a: &str, b: &str| a == b;
+    let mut keys: Vec<String> = Vec::new();
+    for m in [before, after] {
+        let columns = std::iter::once(&m.visitors)
+            .chain(m.actors.iter().map(|(_, c)| c))
+            .chain(m.members.iter().map(|(_, c)| c))
+            .chain(m.mine.iter())
+            .chain(m.labels.iter().map(|(_, c)| c));
+        for column in columns {
+            for (key, _) in column.ordered() {
+                if !keys.contains(key) {
+                    keys.push(key.clone());
+                }
+            }
+        }
+    }
+    let now = Utc::now();
+    let mut out = Assessment::default();
+    for actor in actors {
+        let who = crate::security::matrix::Who {
+            actor,
+            conversation: None,
+            mine: false,
+            same_actor: &same,
+        };
+        let label = name(&Target::Actor(actor.clone()));
+        if after.has_owner_clearance(actor, false, &same)
+            && !before.has_owner_clearance(actor, false, &same)
+        {
+            out.widening = true;
+            out.risks.push(format!(
+                "{label} can now do everything you can on this peko: run commands on this \
+                 computer, read its conversations with you, and change the record of what it \
+                 did. Anyone who can talk to {label} can steer that."
+            ));
+        }
+        if before.budget(&who).is_some() && after.budget(&who).is_none() {
+            out.widening = true;
+        }
+        for (b, a) in [
+            (before.unlisted(&who), after.unlisted(&who)),
+            (before.unclear(&who), after.unclear(&who)),
+        ] {
+            out.widening |= a > b;
+        }
+        for key in &keys {
+            let kind = key
+                .split_once(':')
+                .filter(|(k, _)| !matches!(*k, "read" | "write" | "post" | "mcp"))
+                .map(|(k, _)| k.to_string());
+            let resolve = |m: &Matrix| {
+                m.cell(&who, key, kind.as_deref(), now)
+                    .map_or_else(|| m.unlisted(&who), |(c, _)| c)
+            };
+            let (was, now_cell) = (resolve(before), resolve(after));
+            if now_cell > was {
+                out.widening = true;
+                if let Some(what) = risk_of(key).filter(|_| now_cell.runs() && !was.runs()) {
+                    let line = format!("Anyone who can talk to {label} can now {what}.");
+                    if !out.risks.contains(&line) {
+                        out.risks.push(line);
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Check the values a change carries.
@@ -407,6 +827,9 @@ pub fn validate(changes: &[Change]) -> Result<(), String> {
                     ("cap", _) => return Err("`cap` is set on conversation:<channel>".into()),
                     (_, Target::Conversation(_)) => {
                         return Err("a conversation holds only `cap`".into())
+                    }
+                    (_, Target::Tag(tag)) if crate::security::matrix::check_label(tag).is_err() => {
+                        return Err(crate::security::matrix::check_label(tag).unwrap_err())
                     }
                     ("clearance", Target::Owner) => {
                         return Err("the owner already has everything".into())
@@ -441,9 +864,32 @@ pub fn validate(changes: &[Change]) -> Result<(), String> {
                     ));
                 }
             }
+            Change::Tag { actor, add, remove } => {
+                if add.is_empty() && remove.is_empty() {
+                    return Err("say which tags to `add` or `remove`".into());
+                }
+                if actor.trim().is_empty() || !actor.contains(':') {
+                    return Err(format!("`{actor}` is not an actor's address"));
+                }
+                for tag in add.iter().chain(remove) {
+                    crate::security::matrix::check_label(tag)?;
+                }
+            }
+            Change::Rank { tag, above, below } => {
+                if above.is_some() == below.is_some() {
+                    return Err("a tag moves either `above` or `below` another".into());
+                }
+                if tag == "owner" {
+                    return Err("the owner is above every tag and is not ranked".into());
+                }
+            }
+            Change::Drop { tag } => crate::security::matrix::check_label(tag)?,
             Change::Cell {
                 column, resource, ..
             } => {
+                if let Target::Tag(tag) = column {
+                    crate::security::matrix::check_label(tag)?;
+                }
                 if matches!(column, Target::Conversation(_)) {
                     return Err("a conversation holds only `cap`; cells go in a column".into());
                 }
@@ -471,6 +917,9 @@ pub enum PendingKind {
     Request,
     /// A hand edit of `ACCESS.toml` that widens someone's reach.
     HandEdit,
+    /// ADR-143 D12: a hook a run wrote, not loaded until the owner
+    /// confirms it. `text` is the hook's id.
+    Hook,
 }
 
 /// One card waiting for the owner.
@@ -494,6 +943,9 @@ pub struct Pending {
     /// For a hand edit: the edited text, applied on Confirm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// ADR-144 D6: the owner's words behind the change, kept for the log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
 }
 
 /// One applied change, for Undo.
@@ -507,6 +959,13 @@ pub struct Applied {
     pub after: String,
     #[serde(default)]
     pub undone: bool,
+    /// ADR-144 D6: the owner's words that led to it, when it came from
+    /// words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+    /// ADR-144 D6: `layer|resource` keys it set ([`Change::touched`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub touched: Vec<String>,
 }
 
 /// The local-state files for a peko whose sessions live in `sessions`.
@@ -583,6 +1042,22 @@ pub fn write(
     before: &str,
     after: &str,
 ) -> Result<String, String> {
+    write_with(workspace, log, by, summary, before, after, None, &[])
+}
+
+/// [`write`], keeping the owner's words and what the changes touched
+/// (ADR-144 D6).
+#[allow(clippy::too_many_arguments)]
+pub fn write_with(
+    workspace: &Path,
+    log: &Path,
+    by: &str,
+    summary: &str,
+    before: &str,
+    after: &str,
+    words: Option<&str>,
+    touched: &[String],
+) -> Result<String, String> {
     let file = workspace.join(ACCESS_FILE);
     let tmp = file.with_extension("toml.tmp");
     std::fs::write(&tmp, after).map_err(|e| e.to_string())?;
@@ -598,6 +1073,8 @@ pub fn write(
         before: before.to_string(),
         after: after.to_string(),
         undone: false,
+        words: words.map(str::to_string),
+        touched: touched.to_vec(),
     };
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -732,7 +1209,8 @@ pub fn owner_set(
         .map(|c| c.describe(&name))
         .collect::<Vec<_>>()
         .join("; ");
-    let assessment = assess(&access.matrix, changes, &name);
+    let after_matrix = Access::parse(&after)?.matrix;
+    let assessment = judge(&access.matrix, &after_matrix, changes, &name);
     if !assessment.risks.is_empty() && !confirm {
         return Ok(SetOutcome {
             applied: None,
@@ -741,13 +1219,16 @@ pub fn owner_set(
             needs_confirm: true,
         });
     }
-    let id = write(
+    let touched: Vec<String> = changes.iter().flat_map(Change::touched).collect();
+    let id = write_with(
         workspace,
         &local_file(sessions, LOG_FILE),
         "owner",
         &summary,
         &before,
         &after,
+        None,
+        &touched,
     )?;
     Ok(SetOutcome {
         applied: Some(id),
@@ -806,6 +1287,23 @@ pub fn reset_for_new_owner(text: &str) -> Result<(String, Vec<String>), String> 
                 }
             }
         }
+    }
+    // ADR-144 D10: labels are kept, without a clearance or an old-floor
+    // power, and each is named for the new owner.
+    let mut labels = Vec::new();
+    if let Some(tags) = doc.get_mut("tag").and_then(Item::as_table_mut) {
+        for (name, column) in tags.iter_mut() {
+            labels.push(name.to_string());
+            if let Some(column) = column.as_table_mut() {
+                strip(column, &format!("[tag.{name}]"));
+            }
+        }
+    }
+    if !labels.is_empty() {
+        reset.push(format!(
+            "kept tags (check who carries them): {}",
+            labels.join(", ")
+        ));
     }
     let updated = doc.to_string();
     Access::parse(&updated).map_err(|e| format!("the reset file would not be valid: {e}"))?;
@@ -875,6 +1373,7 @@ pub fn guarded_text(workspace: &Path, on_disk: String) -> String {
                 risks,
                 why: "the file was edited outside Peko".into(),
                 text: Some(last.clone()),
+                words: None,
             },
         );
     };
@@ -1177,6 +1676,7 @@ mod tests {
             risks: vec![],
             why: "w".into(),
             text: None,
+            words: None,
         };
         let a = hold(&path, card.clone()).unwrap();
         assert_eq!(hold(&path, card).unwrap(), a);
@@ -1204,5 +1704,136 @@ mod tests {
             "[visitors]\n"
         );
         assert!(undo(&ws, &log, None).is_err(), "nothing left to undo");
+    }
+
+    fn parsed(text: &str) -> Matrix {
+        Access::parse(text).unwrap().matrix
+    }
+
+    /// ADR-144 D5: tags, rank and drop rewrite the file as version 3 and
+    /// keep it valid; a new tag is made just above group members.
+    #[test]
+    fn tags_are_given_moved_and_dropped() {
+        let start = "version = 2\n# keep me\n[visitors.cells]\nFetch = \"allow\"\n";
+        let tagged = apply(
+            start,
+            &[
+                Change::Cell {
+                    column: Target::Tag("probation".into()),
+                    resource: "Fetch".into(),
+                    cell: Some(Cell::Deny),
+                    until: None,
+                },
+                Change::Tag {
+                    actor: "user:hub:ana".into(),
+                    add: vec!["customer".into(), "probation".into()],
+                    remove: vec![],
+                },
+            ],
+        )
+        .unwrap();
+        assert!(tagged.contains("# keep me") && tagged.contains("version = 3"));
+        let m = parsed(&tagged);
+        assert_eq!(
+            m.ranked(),
+            vec!["probation", "customer", "member", "mine", "visitor"]
+        );
+        assert_eq!(m.holders("customer"), vec!["user:hub:ana".to_string()]);
+        let moved = apply(
+            &tagged,
+            &[Change::Rank {
+                tag: "probation".into(),
+                above: None,
+                below: Some("visitor".into()),
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            parsed(&moved).ranked(),
+            vec!["customer", "member", "mine", "visitor", "probation"]
+        );
+        let dropped = apply(
+            &moved,
+            &[Change::Drop {
+                tag: "probation".into(),
+            }],
+        )
+        .unwrap();
+        let m = parsed(&dropped);
+        assert!(m.label("probation").is_none());
+        assert_eq!(
+            m.actor_column("user:hub:ana", &|a, b| a == b).unwrap().tags,
+            vec!["customer".to_string()]
+        );
+        assert!(!m.rank.iter().any(|t| t == "probation"));
+        for bad in [
+            Change::Tag {
+                actor: "user:hub:ana".into(),
+                add: vec!["owner".into()],
+                remove: vec![],
+            },
+            Change::Rank {
+                tag: "owner".into(),
+                above: Some("visitor".into()),
+                below: None,
+            },
+            Change::Rank {
+                tag: "a".into(),
+                above: None,
+                below: None,
+            },
+        ] {
+            assert!(validate(&[bad]).is_err());
+        }
+    }
+
+    /// ADR-144 D5: a tag change is judged by what it does to the people
+    /// who carry it: taking `probation` away gives Ana her Fetch back.
+    #[test]
+    fn tag_changes_are_judged_by_what_they_do_to_people() {
+        let text = r#"version = 3
+[tag.probation.cells]
+"Fetch" = "deny"
+[tag.team]
+[visitors.cells]
+"Fetch" = "allow"
+[actor."user:hub:ana"]
+tags = ["probation"]
+[actor."user:hub:bo"]
+tags = ["team"]
+[actor."user:hub:cy"]
+tags = ["team"]
+"#;
+        let before = parsed(text);
+        let untag = [Change::Tag {
+            actor: "user:hub:ana".into(),
+            add: vec![],
+            remove: vec!["probation".into()],
+        }];
+        let after = parsed(&apply(text, &untag).unwrap());
+        let a = judge(&before, &after, &untag, &name);
+        assert!(a.widening && a.risks.is_empty(), "{a:?}");
+        let tag_more = [Change::Tag {
+            actor: "user:hub:bo".into(),
+            add: vec!["probation".into()],
+            remove: vec![],
+        }];
+        let after = parsed(&apply(text, &tag_more).unwrap());
+        assert!(!judge(&before, &after, &tag_more, &name).widening);
+        // Owner clearance on a tag two people carry: one card, naming
+        // both and the count.
+        let clear = [Change::Setting {
+            column: Target::Tag("team".into()),
+            key: "clearance".into(),
+            value: Some("owner".into()),
+        }];
+        let after = parsed(&apply(text, &clear).unwrap());
+        let a = judge(&before, &after, &clear, &name);
+        assert!(a.widening, "{a:?}");
+        assert!(
+            a.risks.iter().any(|r| r.contains("tagged `team` (2 now)")),
+            "{a:?}"
+        );
+        assert!(a.risks.iter().any(|r| r.contains("user:hub:bo")), "{a:?}");
     }
 }

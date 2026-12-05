@@ -657,7 +657,6 @@ async fn task_domain_dispatch_preserves_session_ownership_and_audits_actions_onc
         .await;
     let dispatcher = crate::tools::dispatcher::ToolDispatcher::new(
         catalog.clone(),
-        Arc::new(crate::extensions::workspace_dispatcher::WorkspaceHookDispatcher::new()),
         Arc::new(
             crate::extensions::framework::transport::async_router::AsyncExecutionRouter::new(),
         ),
@@ -720,7 +719,6 @@ async fn task_domain_dispatch_preserves_session_ownership_and_audits_actions_onc
 #[tokio::test]
 async fn workflow_dispatch_preserves_hidden_depth_for_the_recursion_guard() {
     use crate::extensions::framework::transport::async_router::AsyncExecutionRouter;
-    use crate::extensions::workspace_dispatcher::WorkspaceHookDispatcher;
     use crate::tools::catalog::ToolCatalog;
     use crate::tools::dispatcher::ToolDispatcher;
     use crate::tools::metadata::ToolSource;
@@ -736,12 +734,7 @@ async fn workflow_dispatch_preserves_hidden_depth_for_the_recursion_guard() {
             ToolSource::BuiltIn,
         )
         .await;
-    let dispatcher = ToolDispatcher::new(
-        catalog,
-        Arc::new(WorkspaceHookDispatcher::new()),
-        Arc::new(AsyncExecutionRouter::new()),
-        None,
-    );
+    let dispatcher = ToolDispatcher::new(catalog, Arc::new(AsyncExecutionRouter::new()), None);
     let (display, _, success) = dispatcher
         .execute(
             ToolCallSpec::new(
@@ -918,7 +911,8 @@ async fn failed_calls_are_tool_errors() {
 #[test]
 fn every_tool_the_bundled_skills_name_is_a_builtin() {
     // Backticked CamelCase words that are markers, not tools.
-    const NOT_TOOLS: &[&str] = &["Retracted"];
+    // Hook points (ADR-143) are markers too.
+    const NOT_TOOLS: &[&str] = &["Retracted", "Incoming", "BeforeTurn", "AfterTurn"];
     let names: HashSet<String> = tools().iter().map(|tool| tool.name().to_string()).collect();
     let is_tool_like = |word: &str| {
         word.len() > 2

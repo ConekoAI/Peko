@@ -233,6 +233,8 @@ impl ToolHandler {
         let mut token_acting_for: Option<peko_tools_core::ActingFor> = None;
         // ADR-079: callbacks name the `Workflow` call that minted the token.
         let mut token_parent: Option<peko_tools_core::CallParent> = None;
+        // ADR-143 D10: a turn hook's calls fire no hooks.
+        let mut token_hook = false;
         if let Some(token) = run_token.as_deref() {
             let caller_principal = parse_session_key(&session_key).agent.to_string();
             let validated = self
@@ -244,6 +246,27 @@ impl ToolHandler {
                 });
             match validated {
                 Some(entry) => {
+                    // ADR-143 D4: a turn hook's token reaches only the tools
+                    // its bind lists.
+                    if let Some(tools) = &entry.tools {
+                        if !tools.iter().any(|t| t == &tool_name) {
+                            let response = ResponsePacket::Error {
+                                request_id,
+                                message: format!(
+                                    "ExecuteTool refused: hook `{}` may call only {}",
+                                    entry.hook.as_deref().unwrap_or("?"),
+                                    if tools.is_empty() {
+                                        "no tools".to_string()
+                                    } else {
+                                        tools.join(", ")
+                                    }
+                                ),
+                            };
+                            send_response(sink, response).await?;
+                            return Ok(());
+                        }
+                    }
+                    token_hook = entry.hook.is_some();
                     token_depth = Some(entry.workflow_depth);
                     token_caller_session_id = entry.caller_session_id;
                     token_acting_for = entry.acting_for;
@@ -329,17 +352,18 @@ impl ToolHandler {
         };
 
         let tool_runtime = self.host.tool_runtime();
-        let triplet = tool_runtime
-            .execute_tool_full_with_workspace(
-                &tool_name,
-                params,
-                &workspace,
-                Some(threaded_session_id),
-                attribution.principal_id,
-                attribution.principal_name,
-                acting_for,
-                token_parent,
-            )
+        let call = tool_runtime.execute_tool_full_with_workspace(
+            &tool_name,
+            params,
+            &workspace,
+            Some(threaded_session_id),
+            attribution.principal_id,
+            attribution.principal_name,
+            acting_for,
+            token_parent,
+        );
+        let triplet = crate::principal::turn_hooks::IN_HOOK
+            .scope(token_hook, call)
             .await;
 
         let response = match triplet {

@@ -278,7 +278,6 @@ impl ToolHarness {
         );
         let tooling = Arc::new(ToolingRuntime::new(
             Arc::new(crate::tools::catalog::ToolCatalog::new()),
-            Arc::new(crate::extensions::workspace_dispatcher::WorkspaceHookDispatcher::new()),
             Arc::new(crate::extensions::framework::core::config::ExtensionServices::new()),
             // Wired like the daemon: detached calls land in the shared
             // `_global` registry the Async surface searches.

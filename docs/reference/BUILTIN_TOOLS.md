@@ -524,12 +524,17 @@ Read and change the peko's access matrix (ADR-134), and stop the visitor a run a
 
 | Action | Parameters | Who | Notes |
 |---|---|---|---|
-| `show` | optional `actor` | any run: its own column; owner runs: any, or the whole matrix | the resolved column (tools, parts, MCP servers, paths, `unlisted`/`unclear`, a stop as `reach`); for the owner also stops, cards waiting and recent changes |
-| `set` | `changes`: `{column, resource, cell, until?}` or `{column, setting, value}` | runs acting for the owner themself | `column` is `owner`, `visitors`, `mine`, an actor's address, `members:<group>` or `conversation:<channel>`; `cell` is `allow`/`review`/`ask`/`propose`/`deny` or `default`; settings are `clearance` (owner/visitors), `unlisted`/`unclear` (ask/deny) and `cap` (least/driver, on a conversation) |
+| `show` | optional `actor`, `resource`, `tag` | any run: its own column; owner runs: any, or the whole matrix | the resolved column (tools, parts, MCP servers, paths, `unlisted`/`unclear`, a stop as `reach`); for the owner also tags and rank, stops, posts hooks held, cards waiting and recent changes. Owner runs: `actor` + `resource` is the runtime's trace (each layer, which decided, who set it, when, the owner's `words`; ADR-144 D6); `tag` is one tag's cells, holders and rank. A non-owner run never sees tag names |
+| `set` | `changes`: `{column, resource, cell, until?}` or `{column, setting, value}`; optional `words` | runs acting for the owner themself | `column` is `owner`, `visitors`, `mine`, an actor's address, `members:<group>`, `tag:<name>` (a new tag is made just above `member`) or `conversation:<channel>`; `cell` is `allow`/`review`/`ask`/`propose`/`deny` or `default`; settings are `clearance` (owner/visitors), `unlisted`/`unclear` (ask/deny) and `cap` (least/driver, on a conversation) |
+| `tag` | `actor`, `add`, `remove`, optional `words` | as `set` | gives or takes tags (ADR-144 D5); the result carries the rank |
+| `rank` | `tag`, `above` or `below`, optional `words` | as `set` | moves one tag; facts (`member`, `mine`, `visitor`) move too, `owner` never |
+| `drop` | `tag`, optional `words` | as `set` | deletes a tag from everyone |
 | `undo` | optional `id` | owner | restores the text before the change (newest when omitted) when the file has not changed since |
 | `request` | `resource`, `why` | runs whose column's `unlisted` or `unclear` is `ask` | a bare `access_request` card: Always adds the cell, Deny leaves it; one per actor and resource |
 | `stop` | `reason`, optional `for` | runs acting for a visitor, for that visitor only | as ADR-133: refused for the owner, an owner request, a group turn no member started, and outside a conversation; kept in `<local>/blocks.json`; a `visitor_block` card |
-| `lift` | `actor` | owner | ends a stop now |
+| `lift` | `actor`, or `post` | owner | ends a stop now; or lets a post an `Incoming` hook held through, delivered as though it had just arrived (ADR-143 D6) |
+
+`tag`, `rank`, `drop` and `set` on a tag are judged by what they do to people (ADR-144 D5): every tagged actor is resolved before and after, so taking a narrowing tag away is a widening, and a risk line names how many carry the tag.
 
 `set` writes `ACCESS.toml` itself (a version-1 file becomes version 2, comments kept) and logs the text before and after in `<local>/access_log.jsonl`. Two kinds of change wait for the owner as an `access_change` card instead (`<local>/access_pending.json`): one with a risk line ([access_edit.rs](../../peko-rs/core/src/security/access_edit.rs): owner clearance, an uncapped conversation, `Bash`/`Computer`/`Browser`/`Secret`/`Plan`/`Changes`, `Agent:as_owner`, `Channel:*`, `post:*`, writes), and a widening one made while the session's context holds words the owner did not write (others in the conversation, or a call to `Fetch`, `Browser`, `ChannelRead`, `Session`, `ToolLog`, `Contacts`, `Agent`, `Async`, `Workflow`, `Skill` or an MCP tool in the session). A runtime write keeps `<local>/access_last.toml`; a hand edit that widens someone's reach, or a file that does not parse, leaves that copy in force with a card. No file tool writes `ACCESS.toml` or these files, the owner's runs included.
 
@@ -729,8 +734,9 @@ Run a saved Python workflow from the principal’s workflows directory.
 | `path` | string | yes | — |
 | `args` | string[] | no | — |
 | `timeout_ms` | integer | no | — |
+| `input` | any | no | — |
 
-path must resolve to a .py file inside workflows/. timeout_ms is optional; omitted or zero means no limit. The run token is revoked when the run ends. The process receives runtime identity and can call tools through the workflow SDK. Nesting depth is injected internally from the run token and is absent from the public schema.
+`input` is written to the script's stdin (an object as JSON, a string as is), so a peko can try a hook's workflow on a sample payload (ADR-143 D12). The engine writes its bundled `peko_workflow` library to `<config>/runtime/python` and puts that first on the script's `PYTHONPATH`, so `from peko_workflow import tools; tools.call("ModelCall", …)` works without installing anything. path must resolve to a .py file inside workflows/. timeout_ms is optional; omitted or zero means no limit. The run token is revoked when the run ends. The process receives runtime identity and can call tools through the workflow SDK. Nesting depth is injected internally from the run token and is absent from the public schema.
 
 ## Session todos
 

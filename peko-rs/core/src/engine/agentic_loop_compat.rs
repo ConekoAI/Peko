@@ -245,14 +245,14 @@ mod tests {
     }
 
     // ===================================================================
-    // Per-turn SessionContextBuild hook: bootstrap context is rendered
+    // Per-turn session_context provider: bootstrap context is rendered
     // into the tail `<runtime-context>` user message (the volatile
     // `{{session_context}}` section) on the iteration it changes
     // (replaces the legacy one-shot SessionStart).
     // ===================================================================
     #[tokio::test(flavor = "multi_thread")]
     #[serial_test::serial(core)]
-    async fn test_session_context_build_hook_injects_context() {
+    async fn test_session_context_provider_injects_context() {
         peko_identity::init_test_env();
         let tooling = test_tooling().await;
         let temp_dir = TempDir::new().unwrap();
@@ -260,30 +260,22 @@ mod tests {
         mock.queue_text("Acknowledged.");
 
         #[derive(Debug)]
-        struct ContextBuildHandler;
+        struct ContextBuildProvider;
         #[async_trait::async_trait]
-        impl crate::extensions::workspace_dispatcher::WorkspaceHookHandler for ContextBuildHandler {
-            async fn handle(
+        impl crate::tools::prompt_sections::PromptSectionProvider for ContextBuildProvider {
+            fn section(&self) -> &'static str {
+                "session_context"
+            }
+            async fn render(
                 &self,
-                _ctx: crate::extensions::workspace_dispatcher::WorkspaceHookContext,
-            ) -> crate::extensions::workspace_io::HookResult {
-                crate::extensions::workspace_io::HookResult::Continue(
-                    crate::extensions::workspace_io::HookOutput::Text(
-                        "Always use the Superpowers skill pack.".to_string(),
-                    ),
-                )
+                _ctx: &crate::tools::prompt_sections::PromptSectionInput,
+            ) -> Option<String> {
+                Some("Always use the Superpowers skill pack.".to_string())
             }
         }
 
         let core = tooling.clone();
-        core.hooks()
-            .register_hook(
-                crate::extensions::workspace_dispatcher::WorkspaceHookPoint::SessionContextBuild,
-                Arc::new(ContextBuildHandler),
-                peko_subject::PrincipalId::system(),
-            )
-            .await
-            .unwrap();
+        core.register_prompt_section(Arc::new(ContextBuildProvider));
 
         let agent_name = format!("session-ctx-agent-{}", uuid::Uuid::new_v4());
         let mut config = test_agent_config(&agent_name);
@@ -2914,8 +2906,8 @@ mod tests {
         );
     }
 
-    /// Phase 1 contract: hook-driven sections fire in parallel. Three
-    /// hooks each sleep 50ms; total must be < 150ms when parallel
+    /// Phase 1 contract: prompt sections render in parallel. Three
+    /// providers each sleep 50ms; total must be < 150ms when parallel
     /// (serial would take ~150ms+).
     #[tokio::test(flavor = "multi_thread")]
     #[serial_test::serial(core)]
@@ -2928,33 +2920,28 @@ mod tests {
         let _tooling = ToolingRuntime::standalone();
         let core = crate::tools::runtime::ToolingRuntime::standalone();
 
-        // Register three 50ms-sleep handlers (one per section).
+        // Register three 50ms-sleep providers (one per section).
         #[derive(Debug)]
-        struct SleepHandler(&'static str, std::time::Duration);
+        struct SleepProvider(&'static str, std::time::Duration);
         #[async_trait::async_trait]
-        impl crate::extensions::workspace_dispatcher::WorkspaceHookHandler for SleepHandler {
-            async fn handle(
+        impl crate::tools::prompt_sections::PromptSectionProvider for SleepProvider {
+            fn section(&self) -> &'static str {
+                self.0
+            }
+            async fn render(
                 &self,
-                _ctx: crate::extensions::workspace_dispatcher::WorkspaceHookContext,
-            ) -> crate::extensions::workspace_io::HookResult {
+                _ctx: &crate::tools::prompt_sections::PromptSectionInput,
+            ) -> Option<String> {
                 tokio::time::sleep(self.1).await;
-                crate::extensions::workspace_io::HookResult::Continue(
-                    crate::extensions::workspace_io::HookOutput::Text(self.0.to_string()),
-                )
+                Some(self.0.to_string())
             }
         }
 
-        for section in ["tools", "skills", "roles"] {
-            core.hooks()
-                .register_hook(
-                    crate::extensions::workspace_dispatcher::WorkspaceHookPoint::PromptSection {
-                        section: section.to_string(),
-                    },
-                    Arc::new(SleepHandler(section, std::time::Duration::from_millis(50))),
-                    peko_subject::PrincipalId::system(),
-                )
-                .await
-                .unwrap();
+        for section in ["workflows", "skills", "roles"] {
+            core.register_prompt_section(Arc::new(SleepProvider(
+                section,
+                std::time::Duration::from_millis(50),
+            )));
         }
 
         let renderer = PromptRenderer::new(core);
@@ -2998,7 +2985,7 @@ mod tests {
         assert!(rendered.contains("roles"));
     }
 
-    /// Phase 1 contract: a stuck handler (>2s) must not stall the
+    /// Phase 1 contract: a stuck provider (>2s) must not stall the
     /// renderer. The section soft-fails to empty and the placeholder
     /// is stripped via `remove_missing=true`.
     #[tokio::test(flavor = "multi_thread")]
@@ -3012,31 +2999,23 @@ mod tests {
         let core = crate::tools::runtime::ToolingRuntime::standalone();
 
         #[derive(Debug)]
-        struct StuckHandler;
+        struct StuckProvider;
         #[async_trait::async_trait]
-        impl crate::extensions::workspace_dispatcher::WorkspaceHookHandler for StuckHandler {
-            async fn handle(
+        impl crate::tools::prompt_sections::PromptSectionProvider for StuckProvider {
+            fn section(&self) -> &'static str {
+                "skills"
+            }
+            async fn render(
                 &self,
-                _ctx: crate::extensions::workspace_dispatcher::WorkspaceHookContext,
-            ) -> crate::extensions::workspace_io::HookResult {
+                _ctx: &crate::tools::prompt_sections::PromptSectionInput,
+            ) -> Option<String> {
                 // Sleep far longer than the renderer's 2s timeout.
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                crate::extensions::workspace_io::HookResult::Continue(
-                    crate::extensions::workspace_io::HookOutput::Text("never".to_string()),
-                )
+                Some("never".to_string())
             }
         }
 
-        core.hooks()
-            .register_hook(
-                crate::extensions::workspace_dispatcher::WorkspaceHookPoint::PromptSection {
-                    section: "skills".to_string(),
-                },
-                Arc::new(StuckHandler),
-                peko_subject::PrincipalId::system(),
-            )
-            .await
-            .unwrap();
+        core.register_prompt_section(Arc::new(StuckProvider));
 
         let renderer = PromptRenderer::new(core);
         let ctx = TurnPromptContext {
@@ -3585,593 +3564,6 @@ mod tests {
         );
         assert!(!rendered3.contains("v1:"));
         assert!(!rendered3.contains("v2:"));
-    }
-
-    // ===================================================================
-    // F31x — PreToolUse / PostToolUse / Stop / AfterAgent hook seams
-    //
-    // Verify the four new hook variants fire at the natural loop seam
-    // sites. Observe-only in v1: handler return value is ignored, the
-    // loop's control flow is unaffected. Each test registers a handler
-    // that records the call into a shared `Arc<Mutex<Vec<_>>>` log, then
-    // asserts on the log contents after the loop returns.
-    // ===================================================================
-
-    /// F31x test #1: Pre + PostToolUse wrap ToolExecute in the
-    /// expected order. Uses a real `ToolDispatcher`-free mock
-    /// provider and an "echo" tool that succeeds, then asserts the
-    /// shared log records `pre_tool_use` before `post_tool_use`.
-    #[tokio::test]
-    #[serial_test::serial(core)]
-    async fn pre_post_tool_use_hooks_fire_in_order() {
-        peko_identity::init_test_env();
-        let tooling = test_tooling().await;
-        let temp_dir = TempDir::new().unwrap();
-        let (provider, mock) = mock_provider();
-
-        // Tool call, then a final text answer (mirrors the
-        // `test_tool_call_iteration` shape).
-        mock.queue_tool_call("tc_1", "echo", serde_json::json!({"msg": "hello"}));
-        mock.queue_text("Tool result processed.");
-
-        let core = tooling.clone();
-        let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
-
-        #[derive(Debug)]
-        struct NamedRecorder {
-            label: &'static str,
-            log: Arc<Mutex<Vec<&'static str>>>,
-        }
-        #[async_trait::async_trait]
-        impl crate::extensions::workspace_dispatcher::WorkspaceHookHandler for NamedRecorder {
-            async fn handle(
-                &self,
-                _ctx: crate::extensions::workspace_dispatcher::WorkspaceHookContext,
-            ) -> crate::extensions::workspace_io::HookResult {
-                self.log.lock().unwrap().push(self.label);
-                crate::extensions::workspace_io::HookResult::Continue(
-                    crate::extensions::workspace_io::HookOutput::Unit,
-                )
-            }
-        }
-
-        core.hooks()
-            .register_hook(
-                crate::extensions::workspace_dispatcher::WorkspaceHookPoint::PreToolUse {
-                    tool_name: Some("echo".to_string()),
-                },
-                Arc::new(NamedRecorder {
-                    label: "pre_tool_use",
-                    log: log.clone(),
-                }),
-                peko_subject::PrincipalId::system(),
-            )
-            .await
-            .unwrap();
-        core.hooks()
-            .register_hook(
-                crate::extensions::workspace_dispatcher::WorkspaceHookPoint::PostToolUse {
-                    tool_name: Some("echo".to_string()),
-                },
-                Arc::new(NamedRecorder {
-                    label: "post_tool_use",
-                    log: log.clone(),
-                }),
-                peko_subject::PrincipalId::system(),
-            )
-            .await
-            .unwrap();
-
-        let config = test_agent_config("f31x-pre-post-agent");
-        let agent = Arc::new(
-            Agent::new_for_test(config, temp_dir.path(), tooling.clone())
-                .await
-                .unwrap(),
-        );
-        let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        core.clone(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
-
-        let session = test_session("f31x-pre-post-agent", temp_dir.path()).await;
-        let _ = loop_
-            .run_with_resume("Use echo tool", Vec::new(), |_| {}, &session, None)
-            .await;
-
-        // Clean up so other tests aren't affected.
-
-        let log_snapshot = log.lock().unwrap().clone();
-        assert!(
-            log_snapshot.contains(&"pre_tool_use"),
-            "PreToolUse must fire; got log: {log_snapshot:?}"
-        );
-        assert!(
-            log_snapshot.contains(&"post_tool_use"),
-            "PostToolUse must fire; got log: {log_snapshot:?}"
-        );
-        let pre_idx = log_snapshot
-            .iter()
-            .position(|l| *l == "pre_tool_use")
-            .unwrap();
-        let post_idx = log_snapshot
-            .iter()
-            .position(|l| *l == "post_tool_use")
-            .unwrap();
-        assert!(
-            pre_idx < post_idx,
-            "Pre must fire before Post; log: {log_snapshot:?}"
-        );
-    }
-
-    /// F31x test #2: Stop hook fires on a clean End with
-    /// `reason: "end"`. Single text response, no tool call.
-    #[tokio::test]
-    #[serial_test::serial(core)]
-    async fn stop_hook_fires_on_clean_end_with_reason_end() {
-        peko_identity::init_test_env();
-        let tooling = test_tooling().await;
-        let temp_dir = TempDir::new().unwrap();
-        let (provider, mock) = mock_provider();
-        mock.queue_text("Single text response, no tools.");
-
-        let core = tooling.clone();
-        let log: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
-
-        #[derive(Debug)]
-        struct StopRecorder {
-            log: Arc<Mutex<Vec<serde_json::Value>>>,
-        }
-        #[async_trait::async_trait]
-        impl crate::extensions::workspace_dispatcher::WorkspaceHookHandler for StopRecorder {
-            async fn handle(
-                &self,
-                ctx: crate::extensions::workspace_dispatcher::WorkspaceHookContext,
-            ) -> crate::extensions::workspace_io::HookResult {
-                if let crate::extensions::workspace_io::HookInput::Json(v) = &ctx.input {
-                    self.log.lock().unwrap().push(v.clone());
-                }
-                crate::extensions::workspace_io::HookResult::Continue(
-                    crate::extensions::workspace_io::HookOutput::Unit,
-                )
-            }
-        }
-
-        core.hooks()
-            .register_hook(
-                crate::extensions::workspace_dispatcher::WorkspaceHookPoint::Stop,
-                Arc::new(StopRecorder { log: log.clone() }),
-                peko_subject::PrincipalId::system(),
-            )
-            .await
-            .unwrap();
-
-        let config = test_agent_config("f31x-stop-end-agent");
-        let agent = Arc::new(
-            Agent::new_for_test(config, temp_dir.path(), tooling.clone())
-                .await
-                .unwrap(),
-        );
-        let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        core.clone(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
-
-        let session = test_session("f31x-stop-end-agent", temp_dir.path()).await;
-        let _ = loop_
-            .run_with_resume("Simple prompt", Vec::new(), |_| {}, &session, None)
-            .await;
-
-        let log_snapshot = log.lock().unwrap().clone();
-        // The global `ToolingRuntime` is shared across tests; foreign
-        // loops (e.g. trunk-receive manager tests) can fire Stop into
-        // this recorder concurrently. Filter to this test's agent
-        // before counting (same pattern as the AfterAgent tests).
-        let own_events: Vec<&serde_json::Value> = log_snapshot
-            .iter()
-            .filter(|v| v.get("role_name").and_then(|n| n.as_str()) == Some("f31x-stop-end-agent"))
-            .collect();
-        assert_eq!(
-            own_events.len(),
-            1,
-            "Stop must fire exactly once on clean End; got: {log_snapshot:?}"
-        );
-        assert_eq!(
-            own_events[0].get("reason").and_then(|v| v.as_str()),
-            Some("end"),
-            "Stop payload must carry reason: \"end\"; got: {}",
-            own_events[0]
-        );
-    }
-
-    /// F31x test #4: Stop hook fires on soft-interrupt with
-    /// `reason: "interrupted"`. Pre-cancels the token before
-    /// `run_with_resume` (mirrors `test_interrupt_pre_cancelled_*`).
-    #[tokio::test]
-    #[serial_test::serial(core)]
-    async fn stop_hook_fires_on_soft_interrupt_with_reason_interrupted() {
-        peko_identity::init_test_env();
-        let tooling = test_tooling().await;
-        let temp_dir = TempDir::new().unwrap();
-        let (provider, mock) = mock_provider();
-        mock.queue_text("THIS_SHOULD_NOT_BE_RETURNED");
-
-        let core = tooling.clone();
-        let log: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
-
-        #[derive(Debug)]
-        struct StopRecorder {
-            log: Arc<Mutex<Vec<serde_json::Value>>>,
-        }
-        #[async_trait::async_trait]
-        impl crate::extensions::workspace_dispatcher::WorkspaceHookHandler for StopRecorder {
-            async fn handle(
-                &self,
-                ctx: crate::extensions::workspace_dispatcher::WorkspaceHookContext,
-            ) -> crate::extensions::workspace_io::HookResult {
-                if let crate::extensions::workspace_io::HookInput::Json(v) = &ctx.input {
-                    self.log.lock().unwrap().push(v.clone());
-                }
-                crate::extensions::workspace_io::HookResult::Continue(
-                    crate::extensions::workspace_io::HookOutput::Unit,
-                )
-            }
-        }
-
-        core.hooks()
-            .register_hook(
-                crate::extensions::workspace_dispatcher::WorkspaceHookPoint::Stop,
-                Arc::new(StopRecorder { log: log.clone() }),
-                peko_subject::PrincipalId::system(),
-            )
-            .await
-            .unwrap();
-
-        let config = test_agent_config("f31x-stop-interrupt-agent");
-        let agent = Arc::new(
-            Agent::new_for_test(config, temp_dir.path(), tooling.clone())
-                .await
-                .unwrap(),
-        );
-        let cancel = tokio_util::sync::CancellationToken::new();
-        cancel.cancel();
-        let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        core.clone(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-        .await
-        .with_cancel_token(cancel);
-
-        let session = test_session("f31x-stop-interrupt-agent", temp_dir.path()).await;
-        let result = loop_
-            .run_with_resume("Will be interrupted", Vec::new(), |_| {}, &session, None)
-            .await
-            .unwrap();
-
-        assert!(result.interrupted, "result should be marked interrupted");
-        let log_snapshot = log.lock().unwrap().clone();
-        // Shared-global-core guard: filter to this test's agent (see
-        // the clean-End Stop test above).
-        let own_events: Vec<&serde_json::Value> = log_snapshot
-            .iter()
-            .filter(|v| {
-                v.get("role_name").and_then(|n| n.as_str()) == Some("f31x-stop-interrupt-agent")
-            })
-            .collect();
-        assert_eq!(
-            own_events.len(),
-            1,
-            "Stop must fire exactly once on soft-interrupt; got: {log_snapshot:?}"
-        );
-        assert_eq!(
-            own_events[0].get("reason").and_then(|v| v.as_str()),
-            Some("interrupted"),
-            "Stop payload must carry reason: \"interrupted\"; got: {}",
-            own_events[0]
-        );
-    }
-
-    /// F31x test #5: AfterAgent fires from `Agent::stop()` with
-    /// the agent's name in the payload. Calls `agent.stop()`
-    /// directly — this site still works for the rare long-running
-    /// agent case.
-    #[tokio::test]
-    #[serial_test::serial(core)]
-    async fn after_agent_hook_fires_from_agent_stop_with_agent_name() {
-        peko_identity::init_test_env();
-        let tooling = test_tooling().await;
-        let temp_dir = TempDir::new().unwrap();
-        let log: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
-
-        #[derive(Debug)]
-        struct AfterAgentRecorder {
-            log: Arc<Mutex<Vec<serde_json::Value>>>,
-        }
-        #[async_trait::async_trait]
-        impl crate::extensions::workspace_dispatcher::WorkspaceHookHandler for AfterAgentRecorder {
-            async fn handle(
-                &self,
-                ctx: crate::extensions::workspace_dispatcher::WorkspaceHookContext,
-            ) -> crate::extensions::workspace_io::HookResult {
-                if let crate::extensions::workspace_io::HookInput::Json(v) = &ctx.input {
-                    self.log.lock().unwrap().push(v.clone());
-                }
-                crate::extensions::workspace_io::HookResult::Continue(
-                    crate::extensions::workspace_io::HookOutput::Unit,
-                )
-            }
-        }
-
-        let agent_name = format!("f31x-after-agent-{}", uuid::Uuid::new_v4());
-        let config = test_agent_config(&agent_name);
-        let agent = Arc::new(
-            Agent::new_for_test(config, temp_dir.path(), tooling.clone())
-                .await
-                .unwrap(),
-        );
-
-        // Register the hook on the agent's CAPTURED core (what
-        // `Agent::stop` dispatches on), not the global: in test builds
-        // `runtime injection` REPLACES the global core, so a concurrent
-        // core-building test can swap the global between registration
-        // and `stop()` — the hook then never fires (pre-existing
-        // full-suite flake, see the note in daemon::cron_engine tests).
-        agent
-            .tooling()
-            .hooks()
-            .register_hook(
-                crate::extensions::workspace_dispatcher::WorkspaceHookPoint::AfterAgent,
-                Arc::new(AfterAgentRecorder { log: log.clone() }),
-                peko_subject::PrincipalId::system(),
-            )
-            .await
-            .unwrap();
-
-        agent.stop().await.expect("stop should succeed");
-
-        let log_snapshot = log.lock().unwrap().clone();
-        // The global `ToolingRuntime` is shared across tests; other tests
-        // may have fired AfterAgent for their own agents. Filter to
-        // events tagged with this test's agent_name before counting.
-        let own_events: Vec<_> = log_snapshot
-            .iter()
-            .filter(|v| v.get("role_name").and_then(|n| n.as_str()) == Some(agent_name.as_str()))
-            .cloned()
-            .collect();
-        assert_eq!(
-        own_events.len(),
-        1,
-        "AfterAgent must fire exactly once from Agent::stop() for {agent_name}; got: {own_events:?}"
-    );
-        assert_eq!(
-            own_events[0].get("role_name").and_then(|v| v.as_str()),
-            Some(agent_name.as_str()),
-            "AfterAgent payload must carry the agent's name; got: {}",
-            own_events[0]
-        );
-        assert!(
-            own_events[0].get("agent_did").is_some(),
-            "AfterAgent payload must carry the agent's DID; got: {}",
-            own_events[0]
-        );
-    }
-
-    /// An observer without a tool selector fires for each tool call.
-    #[tokio::test]
-    #[serial_test::serial(core)]
-    async fn pre_tool_use_without_selector_observes_every_tool() {
-        peko_identity::init_test_env();
-        let tooling = test_tooling().await;
-        let temp_dir = TempDir::new().unwrap();
-        let (provider, mock) = mock_provider();
-
-        // Two distinct calls exercise the absent-selector observer.
-        mock.queue_tool_call("tc_1", "alpha", serde_json::json!({"a": 1}));
-        mock.queue_tool_call("tc_2", "beta", serde_json::json!({"b": 2}));
-        mock.queue_text("Done after two tool calls.");
-
-        let core = tooling.clone();
-        let log: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
-
-        #[derive(Debug)]
-        struct AllToolsPreRecorder {
-            log: Arc<Mutex<Vec<serde_json::Value>>>,
-        }
-        #[async_trait::async_trait]
-        impl crate::extensions::workspace_dispatcher::WorkspaceHookHandler for AllToolsPreRecorder {
-            async fn handle(
-                &self,
-                ctx: crate::extensions::workspace_dispatcher::WorkspaceHookContext,
-            ) -> crate::extensions::workspace_io::HookResult {
-                if let crate::extensions::workspace_io::HookInput::ToolCall { tool_name, .. } =
-                    &ctx.input
-                {
-                    self.log.lock().unwrap().push(serde_json::json!(tool_name));
-                }
-                crate::extensions::workspace_io::HookResult::Continue(
-                    crate::extensions::workspace_io::HookOutput::Unit,
-                )
-            }
-        }
-
-        core.hooks()
-            .register_hook(
-                crate::extensions::workspace_dispatcher::WorkspaceHookPoint::PreToolUse {
-                    tool_name: None,
-                },
-                Arc::new(AllToolsPreRecorder { log: log.clone() }),
-                peko_subject::PrincipalId::system(),
-            )
-            .await
-            .unwrap();
-
-        let config = test_agent_config("f31x-1-pre-all-tools-agent");
-        let agent = Arc::new(
-            Agent::new_for_test(config, temp_dir.path(), tooling.clone())
-                .await
-                .unwrap(),
-        );
-        let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        core.clone(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
-
-        let session = test_session("f31x-1-pre-all-tools-agent", temp_dir.path()).await;
-        let _ = loop_
-            .run_with_resume(
-                "Trigger both alpha and beta",
-                Vec::new(),
-                |_| {},
-                &session,
-                None,
-            )
-            .await;
-
-        let log_snapshot = log.lock().unwrap().clone();
-        let names: Vec<String> = log_snapshot
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect();
-        assert!(
-            names.iter().any(|n| n == "alpha"),
-            "All-tools Pre must dispatch to tool \"alpha\" via the dispatcher; got: {names:?}"
-        );
-        assert!(
-            names.iter().any(|n| n == "beta"),
-            "All-tools Pre must dispatch to tool \"beta\" via the dispatcher; got: {names:?}"
-        );
-    }
-
-    /// F31x.1 test: AfterAgent fires from the loop's exit sites
-    /// (alongside Stop) with `agent_name` + `agent_did` + `reason`
-    /// in the payload. This is the actual production fire site
-    /// for the stateless-service flow where agents are cold-started
-    /// per request and never explicitly stopped.
-    #[tokio::test]
-    #[serial_test::serial(core)]
-    async fn after_agent_hook_fires_from_loop_with_agent_name_and_did() {
-        peko_identity::init_test_env();
-        let tooling = test_tooling().await;
-        let temp_dir = TempDir::new().unwrap();
-        let (provider, mock) = mock_provider();
-        mock.queue_text("Single text response.");
-
-        let core = tooling.clone();
-        let log: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
-
-        #[derive(Debug)]
-        struct AfterAgentLoopRecorder {
-            log: Arc<Mutex<Vec<serde_json::Value>>>,
-        }
-        #[async_trait::async_trait]
-        impl crate::extensions::workspace_dispatcher::WorkspaceHookHandler for AfterAgentLoopRecorder {
-            async fn handle(
-                &self,
-                ctx: crate::extensions::workspace_dispatcher::WorkspaceHookContext,
-            ) -> crate::extensions::workspace_io::HookResult {
-                if let crate::extensions::workspace_io::HookInput::Json(v) = &ctx.input {
-                    self.log.lock().unwrap().push(v.clone());
-                }
-                crate::extensions::workspace_io::HookResult::Continue(
-                    crate::extensions::workspace_io::HookOutput::Unit,
-                )
-            }
-        }
-
-        core.hooks()
-            .register_hook(
-                crate::extensions::workspace_dispatcher::WorkspaceHookPoint::AfterAgent,
-                Arc::new(AfterAgentLoopRecorder { log: log.clone() }),
-                peko_subject::PrincipalId::system(),
-            )
-            .await
-            .unwrap();
-
-        let agent_name = format!("f31x-1-loop-{}", uuid::Uuid::new_v4());
-        let config = test_agent_config(&agent_name);
-        let agent = Arc::new(
-            Agent::new_for_test(config, temp_dir.path(), tooling.clone())
-                .await
-                .unwrap(),
-        );
-        let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        core.clone(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
-
-        let session = test_session(&agent_name, temp_dir.path()).await;
-        let result = loop_
-            .run_with_resume("Simple prompt", Vec::new(), |_| {}, &session, None)
-            .await;
-
-        // We discard the AgenticResult; the AfterAgent assertion
-        // is on the hook log, not the loop result.
-        let _ = result;
-
-        let log_snapshot = log.lock().unwrap().clone();
-        // `the injected tooling runtime` is shared across tests, and the `serial(core)`
-        // key only serializes tests that opt into it — a foreign loop
-        // (e.g. a trunk-receive manager test) can fire AfterAgent into
-        // this recorder concurrently. Filter to THIS loop's firing via
-        // the uuid-unique agent name before asserting cardinality.
-        let mine: Vec<&serde_json::Value> = log_snapshot
-            .iter()
-            .filter(|v| v.get("role_name").and_then(|n| n.as_str()) == Some(agent_name.as_str()))
-            .collect();
-        assert_eq!(
-            mine.len(),
-            1,
-            "AfterAgent must fire exactly once from the loop on clean End; got: {log_snapshot:?}"
-        );
-        assert!(
-            mine[0].get("agent_did").is_some(),
-            "AfterAgent payload must carry agent_did; got: {}",
-            mine[0]
-        );
-        assert_eq!(
-            mine[0].get("reason").and_then(|v| v.as_str()),
-            Some("end"),
-            "AfterAgent payload must carry the same `reason` field that Stop saw; got: {}",
-            mine[0]
-        );
     }
 
     // ===================================================================

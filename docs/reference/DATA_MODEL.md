@@ -457,10 +457,29 @@ registered to, while the computer is on their device list; the answer is
     budget again this period, from what they spent; kept in
     `{data_dir}/runtime/usage/allowances.json` until the period ends. Older
     engines refuse a file with `budget` in it.
+  - **Version 3: tags (ADR-144).** A file starting `version = 3` may also
+    hold `rank = ["<tag>", …]` (highest first; `member`, `mine`, `visitor` are
+    the facts, `owner` is above every tag and never listed), `[tag.<name>]`
+    columns (labels: lowercase letters, digits and `-`, at most 32, not a
+    fact's name; settings and `[tag.<name>.cells]` as any column) and
+    `tags = ["<name>", …]` on `[actor."<address>"]`. A label the rank leaves
+    out sits just above `member`; a new one made by `Access` is written into
+    `rank` there. Resolution walks the actor's own cells, then its tags in
+    rank order (`member` only in that group's turns, `mine` only for the
+    owner's other pekos); the first layer that sets the resource decides,
+    and the walk ends at the first layer setting `clearance` (below an
+    owner clearance the owner's column stands in). Settings come from the
+    highest layer that sets them. With no labels and no `rank`, this is the
+    version-2 order. `hook:<id>` cells (`allow` | `deny`) say whether a turn
+    hook runs for an actor (ADR-144 D8). Engines before version 3 refuse the
+    file. Importing under another owner keeps tags without `clearance` or a
+    risk-table power.
   - Beside the sessions (`<local>/`): `access_pending.json` (cards waiting:
-    `{id: "acc_…", kind: change|request|hand_edit, by, changes, summary,
-    risks, why}`), `access_log.jsonl` (applied changes with the text before
-    and after, for `undo`), and `access_last.toml` (the last copy the runtime
+    `{id: "acc_…", kind: change|request|hand_edit|hook, by, changes, summary,
+    risks, why, text?, words?}`; a `hook` card's `text` is the hook id),
+    `access_log.jsonl` (applied changes with the text before and after, for
+    `undo`, plus `words` (the owner's sentence) and `touched` (`layer|resource`
+    keys) for `Access show`'s explanation), and `access_last.toml` (the last copy the runtime
     accepted). A hand edit that widens someone's reach, or a file that does
     not parse, leaves `access_last.toml` in force and files a `hand_edit`
     card. No file tool writes any of these, or `ACCESS.toml`, for any run.
@@ -970,20 +989,34 @@ The tool funnel marks this structured result as a failure; no run or target
 session mutation is admitted. Cron records the failure using normal history
 and schedule handling. There is no automatic admission retry or queue.
 
-## Workspace hook manifests (ADR-066 P4)
+## Hook manifests (ADR-143)
 
-`<workspace>/hooks/<id>/hook.toml` supports six bind points:
-`PreToolUse`, `PostToolUse`, `Stop`, `AfterAgent`, `PromptSection`, and
-`SessionContextBuild`. For tool observers, omit `tool_name` to match all tools,
-or provide an exact name. Wildcard selectors are rejected with guidance to
-omit the field. `PromptSection` requires a nonempty `section` without control
-characters. Legacy `priority` is parsed as an unknown field and ignored.
-Hooks load by sorted directory name, then manifest bind order, and run only
-for their owning principal. Every handler has a two-second soft-fail budget.
-Commands receive principal/workspace/session/agent context through the
-`PEKO_*` environment variables; prompt output retains tail-message change /
-retraction semantics. Invalid binds reject the entire manifest; other hooks
-still load.
+`<workspace>/hooks/<id>/hook.toml` binds three points: `Incoming`,
+`BeforeTurn`, `AfterTurn`. A manifest runs `workflow = "<name>"`
+(`workflows/<name>.py`) or `command` (with `args`, relative to the hook's
+folder or on `PATH`); `env` adds variables; `tools` (the tools its run token
+may call, none by default), `for` (tags, ADR-144 D8), `timeout_secs`
+(defaults 30 / 30 / 120) and `on_error` (`allow` | `hold`, `Incoming` only)
+may be set at the top or per bind, and `section` names the `BeforeTurn`
+context section (default `before_turn`). Every hook gets one JSON object on
+stdin (`point`, `hook`, `kind`, `channel`, `session`, `acting_for`, `trust`,
+and `post` or `reason`/`error`/`iterations`/`usage`/`final_text`), the
+workflow runner's minimal environment plus `PEKO_HOOK_ID`, `PEKO_HOOK_POINT`,
+`PEKO_ACTING_FOR`, `PEKO_ACTING_FOR_TRUST`, and a run token minted with the
+stamp it acts for. An `Incoming` hook prints nothing or one object,
+`{"verdict": "allow" | "note" | "hold", "note"?, "reason"?}`. Beside the
+sessions: `held.json` (held posts `{id: "held_…", at, channel, post?, author,
+text, hook, reason, released}`, the newest 500), `hooks_pending.json` (`{id:
+digest}`, hooks written but waiting for Confirm; a hook whose manifest and
+workflow still hash to that digest is not loaded) and `hook_failures.json`
+(`{id: {at, error, count}}`). Hooks are read at each turn's edges.
+
+The six older points (`PreToolUse`, `PostToolUse`, `Stop`, `AfterAgent`,
+`PromptSection`, `SessionContextBuild`) are retired: a manifest naming one
+(or any unknown point) is refused whole and loads nothing; the write report
+and the engine log say what replaces it (`AfterTurn` for `Stop` /
+`AfterAgent`, `BeforeTurn` with `section` for the prompt points; tool-call
+hooks have no replacement).
 
 ## Runtime contract cleanup (ADR-066 P6)
 
@@ -4790,7 +4823,7 @@ guard cannot be spoofed from the wire.
 
 The extension manifest and id model was retired by ADR-066. Roles and skills
 are ordinary Markdown files; MCP servers use their workspace manifests; hooks
-use `hook.toml` with the six observer points documented above. `.peko` is a
+use `hook.toml` with the turn points documented above (ADR-143). `.peko` is a
 flat local snapshot, described in §6.
 
 ---

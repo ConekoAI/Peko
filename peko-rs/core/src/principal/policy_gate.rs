@@ -1185,6 +1185,11 @@ fn access_records(principal: &Principal) -> Vec<ApprovalRecord> {
                      Confirm keeps it; Deny goes back to the last copy."
                         .to_string()
                 }
+                access_edit::PendingKind::Hook => format!(
+                    "Your peko wrote a hook, held because {}. Confirm loads it; Deny leaves it \
+                     written but not loaded.",
+                    item.why
+                ),
             };
             for risk in &item.risks {
                 reason.push(' ');
@@ -1236,6 +1241,17 @@ fn decide_access(principal: &Principal, id: &str, decision: Decision) -> Result<
     let item = access_edit::take(&path, id).map_err(anyhow::Error::msg)?;
     let workspace = &principal.workspace_path;
     let before = access_edit::current_text(workspace);
+    // ADR-143 D12: a hook waits until the owner confirms it.
+    if item.kind == access_edit::PendingKind::Hook {
+        let hook = item.text.clone().unwrap_or_default();
+        if matches!(decision, Decision::Deny) {
+            return Ok(format!(
+                "Hook `{hook}` stays written but not loaded. Change it by hand, or tell your peko."
+            ));
+        }
+        crate::principal::turn_hooks::set_pending(&sessions, &hook, None);
+        return Ok(format!("Hook `{hook}` loads from the next turn."));
+    }
     if matches!(decision, Decision::Deny) {
         if item.kind == access_edit::PendingKind::HandEdit {
             if let Some(last) = &item.text {
@@ -1251,13 +1267,20 @@ fn decide_access(principal: &Principal, id: &str, decision: Decision) -> Result<
         }
         _ => access_edit::apply(&before, &item.changes).map_err(anyhow::Error::msg)?,
     };
-    let applied = access_edit::write(
+    let touched: Vec<String> = item
+        .changes
+        .iter()
+        .flat_map(access_edit::Change::touched)
+        .collect();
+    let applied = access_edit::write_with(
         workspace,
         &access_edit::local_file(&sessions, access_edit::LOG_FILE),
         "owner",
         &item.summary,
         &before,
         &after,
+        item.words.as_deref(),
+        &touched,
     )
     .map_err(anyhow::Error::msg)?;
     Ok(format!(

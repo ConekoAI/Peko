@@ -199,6 +199,9 @@ pub struct Column {
     pub whole: bool,
     /// What each actor this column covers may spend (ADR-141 D8).
     pub budget: Option<Budget>,
+    /// ADR-144 D1: the labels an actor's own column carries. Empty on every
+    /// other column.
+    pub tags: Vec<String>,
 }
 
 /// How a conversation caps its runs (D9).
@@ -227,6 +230,51 @@ pub struct Matrix {
     pub mine: Option<Column>,
     /// `(channel id, cap)`.
     pub conversations: Vec<(String, Cap)>,
+    /// ADR-144 D1: the labels the owner made, `(name, column)`, in file
+    /// order.
+    pub labels: Vec<(String, Column)>,
+    /// ADR-144 D3: the rank as written, highest first; empty when the file
+    /// has none. [`Matrix::ranked`] gives the full order.
+    pub rank: Vec<String>,
+}
+
+/// ADR-144 D2: the facts' names in a rank. `member` stands for every
+/// group's members, since a turn is in one group at most.
+pub const FACT_MEMBER: &str = "member";
+pub const FACT_MINE: &str = "mine";
+pub const FACT_VISITOR: &str = "visitor";
+/// Names no label may take.
+const RESERVED: &[&str] = &[
+    "owner",
+    FACT_MEMBER,
+    FACT_MINE,
+    FACT_VISITOR,
+    "visitors",
+    "members",
+    "everyone",
+    "runtime",
+];
+
+/// Whether `name` may be a label (ADR-144 D2): lowercase letters, digits
+/// and `-`, at most 32, not a fact's name.
+pub fn check_label(name: &str) -> Result<(), String> {
+    let ok_chars = !name.is_empty()
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !name.starts_with('-');
+    if !ok_chars {
+        return Err(format!(
+            "`{name}` is not a tag name: use lowercase letters, digits and `-` (at most 32)"
+        ));
+    }
+    if RESERVED.contains(&name) || name.starts_with("member") {
+        return Err(format!(
+            "`{name}` is a fact the runtime decides, not a tag you can make or give"
+        ));
+    }
+    Ok(())
 }
 
 /// Where a column came from, as `Access show` names it.
@@ -237,6 +285,8 @@ pub enum Selector {
     Members(String),
     Mine,
     Visitors,
+    /// ADR-144: a label.
+    Tag(String),
 }
 
 impl Selector {
@@ -248,6 +298,20 @@ impl Selector {
             Self::Members(c) => format!("[members.\"{c}\"]"),
             Self::Mine => "[mine]".into(),
             Self::Visitors => "[visitors]".into(),
+            Self::Tag(t) => format!("[tag.{t}]"),
+        }
+    }
+
+    /// The layer's name in a rank and in `Access show` (ADR-144 D6).
+    #[must_use]
+    pub fn layer(&self) -> String {
+        match self {
+            Self::Owner => "owner".into(),
+            Self::Actor(_) => "own cells".into(),
+            Self::Members(c) => format!("member:{c}"),
+            Self::Mine => FACT_MINE.into(),
+            Self::Visitors => FACT_VISITOR.into(),
+            Self::Tag(t) => t.clone(),
         }
     }
 }
@@ -278,6 +342,7 @@ const COLUMN_SETTINGS: &[&str] = &[
     "write",
     "cells",
     "budget",
+    "tags",
 ];
 
 impl Column {
@@ -311,39 +376,205 @@ impl Matrix {
             .map(|(_, column)| column)
     }
 
-    /// The columns that name `who`, most specific first (D6 step 2), each
-    /// followed by the column its `clearance` names (step 3). Owner
-    /// clearance is not a column here: such actors have owner trust, and
+    /// ADR-144 D3: every tag of this peko, highest first. The written rank
+    /// comes first; a label it leaves out goes just above `member`, under
+    /// the labels it names; a fact it leaves out keeps its default place.
+    /// With no rank and no labels this is ADR-134 D6's order.
+    #[must_use]
+    pub fn ranked(&self) -> Vec<String> {
+        let facts = [FACT_MEMBER, FACT_MINE, FACT_VISITOR];
+        let mut out: Vec<String> = Vec::new();
+        for name in &self.rank {
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        let at_member = |out: &Vec<String>| {
+            out.iter()
+                .position(|n| n == FACT_MEMBER)
+                .unwrap_or(out.len())
+        };
+        for (label, _) in &self.labels {
+            if !out.contains(label) {
+                let at = at_member(&out);
+                out.insert(at, label.clone());
+            }
+        }
+        for fact in facts {
+            if !out.iter().any(|n| n == fact) {
+                out.push(fact.to_string());
+            }
+        }
+        out
+    }
+
+    /// A label's column.
+    #[must_use]
+    pub fn label(&self, name: &str) -> Option<&Column> {
+        self.labels.iter().find(|(n, _)| n == name).map(|(_, c)| c)
+    }
+
+    /// The actors carrying `label`, by address as written.
+    #[must_use]
+    pub fn holders(&self, label: &str) -> Vec<String> {
+        self.actors
+            .iter()
+            .filter(|(_, c)| c.tags.iter().any(|t| t == label))
+            .map(|(a, _)| a.clone())
+            .collect()
+    }
+
+    /// The layers that name `who`, highest first (ADR-144 D4): their own
+    /// cells, then their tags in rank order. `member` counts only in that
+    /// group's turns, `mine` only for the owner's other pekos. Owner
+    /// clearance is not a layer here: such actors have owner trust, and
     /// only resolve through this chain when a conversation caps them.
     #[must_use]
     pub fn chain(&self, who: &Who<'_>) -> Vec<(Selector, &Column)> {
         let mut chain = Vec::new();
-        if let Some((address, column)) = self
+        let own = self
             .actors
             .iter()
-            .find(|(address, _)| address == who.actor || (who.same_actor)(address, who.actor))
-        {
+            .find(|(address, _)| address == who.actor || (who.same_actor)(address, who.actor));
+        if let Some((address, column)) = own {
             chain.push((Selector::Actor(address.clone()), column));
             if column.whole {
                 return chain;
             }
         }
-        if let Some(conversation) = who.conversation {
-            if let Some((channel, column)) = self
-                .members
-                .iter()
-                .find(|(channel, _)| channel == conversation)
-            {
-                chain.push((Selector::Members(channel.clone()), column));
+        let carries = |label: &str| own.is_some_and(|(_, c)| c.tags.iter().any(|t| t == label));
+        for name in self.ranked() {
+            match name.as_str() {
+                FACT_MEMBER => {
+                    if let Some(conversation) = who.conversation {
+                        if let Some((channel, column)) = self
+                            .members
+                            .iter()
+                            .find(|(channel, _)| channel == conversation)
+                        {
+                            chain.push((Selector::Members(channel.clone()), column));
+                        }
+                    }
+                }
+                FACT_MINE => {
+                    if who.mine {
+                        if let Some(column) = &self.mine {
+                            chain.push((Selector::Mine, column));
+                        }
+                    }
+                }
+                FACT_VISITOR => chain.push((Selector::Visitors, &self.visitors)),
+                label => {
+                    if carries(label) {
+                        if let Some(column) = self.label(label) {
+                            chain.push((Selector::Tag(label.to_string()), column));
+                        }
+                    }
+                }
             }
         }
-        if who.mine {
-            if let Some(column) = &self.mine {
-                chain.push((Selector::Mine, column));
-            }
-        }
-        chain.push((Selector::Visitors, &self.visitors));
         chain
+    }
+
+    /// ADR-144 D8: whether turn hook `id`, bound `for` these tags, runs
+    /// for `who`. The walk stops at the first layer that sets a
+    /// `hook:<id>` cell (allow runs, anything else skips) or is a tag `for`
+    /// names. With nothing matching, a hook with `for` does not run and
+    /// one without does. The owner has only `owner`: a deny cell there
+    /// skips it.
+    #[must_use]
+    pub fn hook_runs(
+        &self,
+        who: &Who<'_>,
+        actor_is_owner: bool,
+        id: &str,
+        for_: &[String],
+        now: DateTime<Utc>,
+    ) -> bool {
+        let key = format!("hook:{id}");
+        let named = |name: &str| for_.iter().any(|f| f == name);
+        if actor_is_owner {
+            if let Some(rule) = self
+                .owner
+                .cells
+                .get(&key)
+                .filter(|r| r.holds(now, who.conversation))
+            {
+                return rule.cell == Cell::Allow;
+            }
+            return for_.is_empty() || named("owner");
+        }
+        for (selector, column) in self.chain(who) {
+            if let Some(rule) = column
+                .cells
+                .get(&key)
+                .filter(|r| r.holds(now, who.conversation))
+            {
+                return rule.cell == Cell::Allow;
+            }
+            let tagged = match &selector {
+                Selector::Tag(t) => named(t),
+                Selector::Visitors => named(FACT_VISITOR) || named("visitors"),
+                Selector::Mine => named(FACT_MINE),
+                Selector::Members(c) => named(FACT_MEMBER) || named(&format!("member:{c}")),
+                Selector::Actor(a) => named(a),
+                Selector::Owner => false,
+            };
+            if tagged {
+                return true;
+            }
+        }
+        for_.is_empty()
+    }
+
+    /// ADR-144 D4 rule 5: the layers that resolve a cell, stopping after
+    /// the highest one that sets `clearance` (below it, the owner's column
+    /// stands in).
+    fn reading(&self, who: &Who<'_>) -> (Vec<(Selector, &Column)>, bool) {
+        let mut chain = self.chain(who);
+        if let Some(at) = chain.iter().position(|(_, c)| c.clearance.is_some()) {
+            let owner = chain[at].1.clearance == Some(Clearance::Owner);
+            chain.truncate(at + 1);
+            return (chain, owner);
+        }
+        (chain, false)
+    }
+
+    /// How `resource` resolves for `who`, layer by layer (ADR-144 D6): what
+    /// each layer sets, and which one decided. `None` in `sets` passes.
+    #[must_use]
+    pub fn trace(
+        &self,
+        who: &Who<'_>,
+        resource: &str,
+        kind: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Vec<TraceStep> {
+        let mut steps = Vec::new();
+        let mut decided = false;
+        for (selector, column) in self.chain(who) {
+            let sets = std::iter::once(resource)
+                .chain(kind)
+                .find_map(|key| {
+                    column
+                        .cells
+                        .get(key)
+                        .filter(|r| r.holds(now, who.conversation))
+                })
+                .map(|r| r.cell);
+            let decides = !decided && sets.is_some();
+            decided |= decides;
+            steps.push(TraceStep {
+                layer: selector,
+                sets,
+                decided: decides,
+                clearance: column.clearance.clone(),
+            });
+            if !decided && column.clearance.is_some() {
+                break;
+            }
+        }
+        steps
     }
 
     /// The cell `resource` resolves to for `who`, and the column that
@@ -397,8 +628,9 @@ impl Matrix {
             .unwrap_or(Cell::Deny)
     }
 
-    /// Whether `actor` has owner clearance (D6): its `[actor]` column, or
-    /// `[mine]` for the owner's other pekos, says `clearance = "owner"`.
+    /// Whether `actor` has owner clearance (ADR-134 D6, ADR-144 D4 rule
+    /// 6): the highest of its layers that sets `clearance` says `owner`.
+    /// A group's members never carry it.
     #[must_use]
     pub fn has_owner_clearance(
         &self,
@@ -406,13 +638,16 @@ impl Matrix {
         mine: bool,
         same_actor: &dyn Fn(&str, &str) -> bool,
     ) -> bool {
-        if let Some(column) = self.actor_column(actor, same_actor) {
-            return column.clearance == Some(Clearance::Owner);
-        }
-        mine && self
-            .mine
-            .as_ref()
-            .is_some_and(|column| column.clearance == Some(Clearance::Owner))
+        let who = Who {
+            actor,
+            conversation: None,
+            mine,
+            same_actor,
+        };
+        self.chain(&who)
+            .into_iter()
+            .find_map(|(_, column)| column.clearance.clone())
+            == Some(Clearance::Owner)
     }
 
     /// The cap a conversation sets (D9).
@@ -438,33 +673,46 @@ impl Matrix {
         kind: Option<&str>,
         now: DateTime<Utc>,
     ) -> Option<(Cell, Selector)> {
-        let column = if actor_is_owner {
-            Some((Selector::Owner, &self.owner))
-        } else {
-            if resource == "Access:set" {
-                return Some((Cell::Deny, Selector::Actor(who.actor.to_string())));
+        if actor_is_owner {
+            for key in std::iter::once(resource).chain(kind) {
+                if let Some(rule) = self.owner.cells.get(key) {
+                    if rule.holds(now, who.conversation) && !rule.cell.runs() {
+                        return Some((rule.cell, Selector::Owner));
+                    }
+                }
             }
-            self.actors
-                .iter()
-                .find(|(a, _)| a == who.actor || (who.same_actor)(a, who.actor))
-                .map(|(a, c)| (Selector::Actor(a.clone()), c))
-                .or_else(|| {
-                    self.mine
-                        .as_ref()
-                        .filter(|_| who.mine)
-                        .map(|c| (Selector::Mine, c))
-                })
-        }?;
-        let (selector, column) = column;
-        for key in std::iter::once(resource).chain(kind) {
-            if let Some(rule) = column.cells.get(key) {
-                if rule.holds(now, who.conversation) && !rule.cell.runs() {
-                    return Some((rule.cell, selector));
+            return None;
+        }
+        if resource == "Access:set" {
+            return Some((Cell::Deny, Selector::Actor(who.actor.to_string())));
+        }
+        // ADR-144 D4: the layers above the clearance, and the one that
+        // holds it, decide first; the owner's column stands in below.
+        let (layers, _) = self.reading(who);
+        for (selector, column) in layers {
+            for key in std::iter::once(resource).chain(kind) {
+                if let Some(rule) = column.cells.get(key) {
+                    if rule.holds(now, who.conversation) {
+                        return (!rule.cell.runs()).then_some((rule.cell, selector));
+                    }
                 }
             }
         }
         None
     }
+}
+
+/// One layer of a resolution, as `Access show` explains it (ADR-144 D6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceStep {
+    pub layer: Selector,
+    /// The cell this layer sets for the resource, if any.
+    pub sets: Option<Cell>,
+    /// Whether this layer decided.
+    pub decided: bool,
+    /// The clearance it sets, which ends the walk when nothing above set
+    /// the resource.
+    pub clearance: Option<Clearance>,
 }
 
 /// The resources one call touches, most specific first, with each one's
@@ -515,7 +763,8 @@ pub fn parse(
     let version = match doc.get("version") {
         None => 1,
         Some(toml::Value::Integer(2)) => 2,
-        Some(other) => return Err(format!("`version` must be 2, got {other}")),
+        Some(toml::Value::Integer(3)) => 3,
+        Some(other) => return Err(format!("`version` must be 2 or 3, got {other}")),
     };
     let allowed: &[&str] = if version == 1 {
         &["visitors", "contact"]
@@ -529,11 +778,16 @@ pub fn parse(
             "members",
             "mine",
             "conversation",
+            "tag",
+            "rank",
         ]
     };
     for key in doc.keys() {
         if !allowed.contains(&key.as_str()) {
             return Err(format!("unknown section `{key}`"));
+        }
+        if version == 2 && matches!(key.as_str(), "tag" | "rank") {
+            return Err(format!("`{key}` needs `version = 3` (tags, ADR-144)"));
         }
     }
     let mut matrix = Matrix {
@@ -606,6 +860,74 @@ pub fn parse(
             }
         }
         matrix.conversations.push((channel.clone(), cap));
+    }
+    // ADR-144: labels, their rank, and who carries them.
+    for (name, value) in table("tag").into_iter().flatten() {
+        let section = format!("[tag.{name}]");
+        check_label(name).map_err(|e| format!("{section}: {e}"))?;
+        let t = value
+            .as_table()
+            .ok_or_else(|| format!("{section} is not a table"))?;
+        matrix
+            .labels
+            .push((name.clone(), column(&section, t, 2, clean, own_base)?));
+    }
+    if let Some(rank) = doc.get("rank") {
+        let items = rank
+            .as_array()
+            .ok_or("`rank` is a list of tags, highest first")?;
+        for item in items {
+            let name = item
+                .as_str()
+                .ok_or("`rank` is a list of tags, highest first")?;
+            let known = matches!(name, FACT_MEMBER | FACT_MINE | FACT_VISITOR)
+                || matrix.labels.iter().any(|(n, _)| n == name);
+            if name == "owner" {
+                return Err("`rank`: the owner is above every tag and is not ranked".into());
+            }
+            if !known {
+                return Err(format!("`rank` names `{name}`, which is not a tag here"));
+            }
+            if matrix.rank.iter().any(|n| n == name) {
+                return Err(format!("`rank` names `{name}` twice"));
+            }
+            matrix.rank.push(name.to_string());
+        }
+    }
+    let sections = matrix
+        .labels
+        .iter()
+        .map(|(n, c)| (format!("[tag.{n}]"), c))
+        .chain(
+            matrix
+                .members
+                .iter()
+                .map(|(g, c)| (format!("[members.\"{g}\"]"), c)),
+        )
+        .chain(matrix.mine.iter().map(|c| ("[mine]".to_string(), c)))
+        .chain(std::iter::once((
+            "[visitors]".to_string(),
+            &matrix.visitors,
+        )))
+        .chain(std::iter::once(("[owner]".to_string(), &matrix.owner)));
+    for (section, column) in sections {
+        if !column.tags.is_empty() {
+            return Err(format!("{section}: only an actor carries `tags`"));
+        }
+    }
+    for (address, column) in &matrix.actors {
+        if !column.tags.is_empty() && matrix.version < 3 {
+            return Err(format!(
+                "[actor.\"{address}\"]: `tags` needs `version = 3` (ADR-144)"
+            ));
+        }
+        for tag in &column.tags {
+            if matrix.label(tag).is_none() {
+                return Err(format!(
+                    "[actor.\"{address}\"]: `{tag}` is not a tag here; make it with [tag.{tag}]"
+                ));
+            }
+        }
     }
     Ok(matrix)
 }
@@ -702,6 +1024,14 @@ fn column(
             .as_str()
             .ok_or_else(|| format!("{section}: `budget` is a string like \"1.50/day\""))?;
         col.budget = Some(Budget::parse(text).map_err(|e| format!("{section}: {e}"))?);
+    }
+    for tag in list("tags")? {
+        if version == 1 {
+            return Err(format!("{section}: `tags` needs `version = 3`"));
+        }
+        if !col.tags.contains(&tag) {
+            col.tags.push(tag);
+        }
     }
     if let Some(clearance) = t.get("clearance") {
         if version == 1 {
@@ -924,7 +1254,7 @@ cap = "driver"
             .cell(&who("user:hub:a", None), "Read", None, Utc::now())
             .is_none());
         for bad in [
-            "version = 3",
+            "version = 4",
             "version = 2\n[visitors]\nbogus = 1",
             "version = 2\n[members.\"g\"]\nclearance = \"owner\"",
             "version = 2\n[conversation.\"g\"]\ncap = \"all\"",
@@ -962,5 +1292,140 @@ cap = "driver"
             resource_keys("x", Some(("orders", "refund")), &serde_json::json!({}))[0],
             ("mcp:orders/refund".into(), Some("mcp:orders".into()))
         );
+    }
+
+    const V3: &str = r#"
+version = 3
+rank = ["lead", "probation", "customer", "member", "mine", "visitor"]
+[tag.lead]
+clearance = "owner"
+[tag.lead.cells]
+"Computer" = "deny"
+[tag.probation.cells]
+"Fetch" = "deny"
+[tag.customer]
+budget = "2/month"
+[tag.customer.cells]
+"Workflow:triage" = "allow"
+"Fetch" = "allow"
+[visitors]
+unlisted = "deny"
+[visitors.cells]
+"Read" = "allow"
+[actor."user:hub:ana"]
+tags = ["customer", "probation"]
+[actor."user:hub:bo"]
+tags = ["customer"]
+[actor."principal:hub:lead"]
+tags = ["lead"]
+[actor."principal:hub:lead".cells]
+"Bash" = "ask"
+"#;
+
+    /// ADR-144 D4: the highest tag that sets a cell decides it, and only
+    /// that cell; what it leaves alone falls through to the tags below.
+    #[test]
+    fn the_highest_tag_that_sets_a_cell_decides_it() {
+        let m = parse(V3, &clean, &own).unwrap();
+        let now = Utc::now();
+        let ana = who("user:hub:ana", None);
+        let bo = who("user:hub:bo", None);
+        assert_eq!(
+            m.cell(&ana, "Fetch", None, now),
+            Some((Cell::Deny, Selector::Tag("probation".into())))
+        );
+        assert_eq!(
+            m.cell(&bo, "Fetch", None, now),
+            Some((Cell::Allow, Selector::Tag("customer".into())))
+        );
+        // Probation names only Fetch: the triage workflow still comes from
+        // `customer`, and Read from visitors.
+        assert_eq!(
+            m.cell(&ana, "Workflow:triage", Some("Workflow"), now)
+                .unwrap()
+                .0,
+            Cell::Allow
+        );
+        assert_eq!(
+            m.cell(&ana, "Read", None, now).unwrap().1,
+            Selector::Visitors
+        );
+        assert_eq!(m.budget(&ana).unwrap().to_string(), "2.00/month");
+        // Moving probation under customer gives Ana her Fetch back.
+        let mut moved = m.clone();
+        moved.rank = vec!["lead".into(), "customer".into(), "probation".into()];
+        assert_eq!(moved.cell(&ana, "Fetch", None, now).unwrap().0, Cell::Allow);
+        let trace = m.trace(&ana, "Fetch", None, now);
+        assert_eq!(
+            trace
+                .iter()
+                .map(|s| (s.layer.layer(), s.sets, s.decided))
+                .collect::<Vec<_>>(),
+            vec![
+                ("own cells".into(), None, false),
+                ("probation".into(), Some(Cell::Deny), true),
+                ("customer".into(), Some(Cell::Allow), false),
+                ("visitor".into(), None, false),
+            ]
+        );
+    }
+
+    /// ADR-144 D4 rule 5: a tag's clearance makes its holder stand as the
+    /// owner, but the layers above it still decide the cells they set.
+    #[test]
+    fn a_tags_clearance_loses_to_higher_cells() {
+        let m = parse(V3, &clean, &own).unwrap();
+        let now = Utc::now();
+        let lead = who("principal:hub:lead", None);
+        assert!(m.has_owner_clearance("principal:hub:lead", false, &same));
+        assert!(!m.has_owner_clearance("user:hub:ana", false, &same));
+        assert_eq!(
+            m.owner_trust_denial(false, &lead, "Bash", None, now),
+            Some((Cell::Ask, Selector::Actor("principal:hub:lead".into())))
+        );
+        assert_eq!(
+            m.owner_trust_denial(false, &lead, "Computer", None, now),
+            Some((Cell::Deny, Selector::Tag("lead".into())))
+        );
+        // Nothing above the clearance names Fetch: the owner's column
+        // stands in, so nothing refuses it.
+        assert_eq!(m.owner_trust_denial(false, &lead, "Fetch", None, now), None);
+        let trace = m.trace(&lead, "Fetch", None, now);
+        assert_eq!(trace.len(), 2, "the walk ends at the clearance");
+    }
+
+    /// ADR-144 D3: with no rank written, labels sit above the facts in
+    /// file order, so a file with no labels resolves as ADR-134 D6 does.
+    #[test]
+    fn the_default_rank_keeps_the_old_order() {
+        let m = parse(V2, &clean, &own).unwrap();
+        assert_eq!(m.ranked(), vec!["member", "mine", "visitor"]);
+        let text = "version = 3\n[tag.b]\n[tag.a]\nrank = [\"visitor\"]\n";
+        // `rank` after a table belongs to it; write it at the top.
+        assert!(parse(text, &clean, &own).is_err());
+        let text = "version = 3\nrank = [\"visitor\", \"a\"]\n[tag.b]\n[tag.a]\n";
+        let m = parse(text, &clean, &own).unwrap();
+        assert_eq!(m.ranked(), vec!["visitor", "a", "b", "member", "mine"]);
+    }
+
+    #[test]
+    fn tags_are_checked_when_read() {
+        for (text, why) in [
+            ("version = 2\n[tag.a]\n", "tags need version 3"),
+            (
+                "version = 3\n[actor.\"user:hub:x\"]\ntags = [\"nope\"]\n",
+                "an unknown tag",
+            ),
+            ("version = 3\n[tag.owner]\n", "a fact's name"),
+            ("version = 3\n[tag.Customer]\n", "not lowercase"),
+            ("version = 3\nrank = [\"owner\"]\n", "the owner ranked"),
+            ("version = 3\nrank = [\"x\"]\n", "an unknown tag ranked"),
+            (
+                "version = 3\n[visitors]\ntags = [\"a\"]\n[tag.a]\n",
+                "tags on a fact",
+            ),
+        ] {
+            assert!(parse(text, &clean, &own).is_err(), "{why}");
+        }
     }
 }
