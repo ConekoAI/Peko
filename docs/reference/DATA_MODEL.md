@@ -454,8 +454,9 @@ registered to, while the computer is on their device list; the answer is
     owner said no) until the period starts again, the peko posts one line
     saying when it answers, and the owner gets a request (kind
     `visitor_budget`, id `apr_budget_…`): approve lets that actor spend the
-    budget again this period (held in memory). Older engines refuse a file
-    with `budget` in it.
+    budget again this period, from what they spent; kept in
+    `{data_dir}/runtime/usage/allowances.json` until the period ends. Older
+    engines refuse a file with `budget` in it.
   - Beside the sessions (`<local>/`): `access_pending.json` (cards waiting:
     `{id: "acc_…", kind: change|request|hand_edit, by, changes, summary,
     risks, why}`), `access_log.jsonl` (applied changes with the text before
