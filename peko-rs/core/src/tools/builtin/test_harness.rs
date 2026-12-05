@@ -180,7 +180,7 @@ pub(crate) fn builtin_tools(backends: &Backends, fakes: &Fakes) -> Vec<Arc<dyn T
         Arc::new(AgentTool::new(fakes.subagents.clone())),
         Arc::new(AgentCatalogTool::from_workspace(workspace.clone())),
         Arc::new(SkillTool::new(Arc::new(
-            crate::extensions::skill::WorkspaceSkillRuntime::new(workspace.join("skills")),
+            crate::extensions::skill::WorkspaceSkillRuntime::with_bundled(workspace.join("skills")),
         ))),
         Arc::new(mcp::McpTool::new(
             crate::extensions::mcp::service::PrincipalMcpRuntime::new(

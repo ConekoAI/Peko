@@ -92,6 +92,14 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A peko no longer holds your own access change after reading its
+  manual.** Reading the bundled `peko` manual counted as reading someone
+  else's words, so "let Ana use the preview workflow" waited for your
+  Confirm. A skill shipped with the engine no longer marks the
+  conversation. The `Access` tool also has its phrase examples back ("X is
+  your lead" is owner clearance), which Haiku otherwise wrote to memory
+  instead of changing access.
+
 - **A reply no longer ends in "NO_REPLY".** When a peko glued its
   stay-quiet marker to the end of its last sentence ("…ingredients.NO_REPLY"),
   the marker was posted and shown. It is now dropped wherever the reply is
