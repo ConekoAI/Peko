@@ -2616,6 +2616,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset 0.9.1",
 ]
 
 [[package]]
@@ -2920,7 +2921,7 @@ dependencies = [
  "jsonwebtoken",
  "keyring",
  "libc",
- "nix 0.26.4",
+ "nix 0.31.3",
  "objc2",
  "peko-auth",
  "peko-channel",
