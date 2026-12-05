@@ -216,13 +216,9 @@ fn rate_limit_class(credential: &super::packet::AuthCredential) -> Option<bool> 
 /// reject peers whose uid differs from the daemon's — the Docker /
 /// systemd local-socket posture.
 #[cfg(target_os = "linux")]
-fn enable_passcred<S: AsRawFd>(socket: &S) -> std::io::Result<()> {
-    nix::sys::socket::setsockopt(
-        socket.as_raw_fd(),
-        nix::sys::socket::sockopt::PassCred,
-        &true,
-    )
-    .map_err(std::io::Error::other)
+fn enable_passcred<S: std::os::fd::AsFd>(socket: &S) -> std::io::Result<()> {
+    nix::sys::socket::setsockopt(socket, nix::sys::socket::sockopt::PassCred, &true)
+        .map_err(std::io::Error::other)
 }
 
 /// ADR-058 D6 (Linux): receive one datagram together with its
@@ -247,10 +243,13 @@ async fn recv_from_same_uid(
                     MsgFlags::empty(),
                 )
                 .map_err(std::io::Error::from)?;
-                let uid = msg.cmsgs().find_map(|c| match c {
-                    ControlMessageOwned::ScmCredentials(cred) => Some(cred.uid()),
-                    _ => None,
-                });
+                let uid = msg
+                    .cmsgs()
+                    .map_err(std::io::Error::from)?
+                    .find_map(|c| match c {
+                        ControlMessageOwned::ScmCredentials(cred) => Some(cred.uid()),
+                        _ => None,
+                    });
                 let path = msg
                     .address
                     .as_ref()
