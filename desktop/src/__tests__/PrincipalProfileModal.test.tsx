@@ -71,7 +71,9 @@ vi.mock("../hooks/useSettings", () => ({
 }));
 
 const principalRegisterMock = vi.fn();
+const principalRenameMock = vi.fn();
 vi.mock("../lib/api", () => ({
+  principalRename: (...args: unknown[]) => principalRenameMock(...args),
   principalSetStatus: vi.fn(),
   principalMintInvite: vi.fn(),
   principalRevokeInvite: vi.fn(),
@@ -130,6 +132,7 @@ describe("PrincipalProfileModal", () => {
   beforeEach(() => {
     navigateMock.mockReset();
     principalRegisterMock.mockReset();
+    principalRenameMock.mockReset();
     principalState.data = undefined;
     principalState.isLoading = false;
     linkedAccountState.data = null;
@@ -153,6 +156,78 @@ describe("PrincipalProfileModal", () => {
     renderManage();
     expect(screen.queryByText(/\/peko\//)).toBeNull();
     shareLinkState.data = "https://pekohub.ai/peko/alice/helper";
+  });
+
+  // Runtime ADR-142 D7: the name people see is edited with the profile;
+  // the handle stays.
+  it("saves a display name with the profile, and shows the handle beside it", () => {
+    updateState.mutate.mockImplementation(
+      (_payload: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.(),
+    );
+    renderModal();
+    expect(screen.queryByTestId("peko-handle")).toBeNull();
+    fireEvent.click(screen.getByTitle("Edit"));
+    const field = screen.getByTestId("principal-name-input");
+    expect(field).toHaveValue("");
+    expect(field).toHaveAttribute("placeholder", "helper");
+    fireEvent.change(field, { target: { value: "  Helper Bot " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const payload = updateState.mutate.mock.calls[0][0] as { name: string; displayName?: string };
+    expect(payload).toMatchObject({ name: "helper", displayName: "Helper Bot" });
+    expect(principalRenameMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("titles a peko by its display name, and sends none when it is unchanged", () => {
+    updateState.mutate.mockImplementation(
+      (_payload: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.(),
+    );
+    renderModal({ ...LOCAL_PUBLIC, displayName: "Helper Bot" });
+    expect(screen.getByRole("heading", { name: "Helper Bot" })).toBeInTheDocument();
+    expect(screen.getByTestId("peko-handle")).toHaveTextContent("@helper");
+    fireEvent.click(screen.getByTitle("Edit"));
+    expect(screen.getByTestId("principal-name-input")).toHaveValue("Helper Bot");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      (updateState.mutate.mock.calls[0][0] as { displayName?: string }).displayName,
+    ).toBeUndefined();
+  });
+
+  // Runtime ADR-142: a new handle is in the danger zone, typed and confirmed.
+  it("changes the handle only from the danger zone, once the old one is typed", async () => {
+    principalRenameMock.mockResolvedValue({});
+    renderManage();
+    fireEvent.click(screen.getByTestId("change-handle"));
+    expect(screen.getByText(/the old address stops working/)).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("principal-handle-input"), { target: { value: "ada" } });
+    const confirm = screen.getByTestId("confirm-change-handle");
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByTestId("principal-handle-confirm"), { target: { value: "helpe" } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByTestId("principal-handle-confirm"), { target: { value: "helper" } });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith({ to: "/chat/$pekoName", params: { pekoName: "ada" } }),
+    );
+    expect(principalRenameMock).toHaveBeenCalledWith("helper", "ada");
+    expect(updateState.mutate).not.toHaveBeenCalled();
+  });
+
+  it("says why a handle can't change, and changes nothing", async () => {
+    renderManage();
+    fireEvent.click(screen.getByTestId("change-handle"));
+    fireEvent.change(screen.getByTestId("principal-handle-confirm"), { target: { value: "helper" } });
+    fireEvent.change(screen.getByTestId("principal-handle-input"), { target: { value: "not a handle" } });
+    fireEvent.click(screen.getByTestId("confirm-change-handle"));
+    expect(await screen.findByText("A handle is 1 to 64 letters, digits, - or _.")).toBeInTheDocument();
+    expect(principalRenameMock).not.toHaveBeenCalled();
+
+    principalRenameMock.mockRejectedValue("[busy] helper is working; rename it once it has finished");
+    fireEvent.change(screen.getByTestId("principal-handle-input"), { target: { value: "ada" } });
+    fireEvent.click(screen.getByTestId("confirm-change-handle"));
+    expect(await screen.findByText("It is working. Try again when it is done.")).toBeInTheDocument();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it("saves a registration change through principalRegister, not the config update", async () => {

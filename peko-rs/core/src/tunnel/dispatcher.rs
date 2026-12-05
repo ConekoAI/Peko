@@ -750,8 +750,22 @@ impl TunnelDispatcher {
     }
 
     /// Generate a stable instance ID from runtime DID and agent name.
-    fn instance_id(&self, agent_name: &str) -> String {
-        let name = format!("{}:{}", self.host.runtime_did(), agent_name);
+    /// ADR-142 D3: a renamed peko keeps the id it was first announced
+    /// with, made from the name in its instance key.
+    async fn instance_id(&self, agent_name: &str) -> String {
+        let key = match self.host.principal_manager().get_by_name(agent_name).await {
+            Some(principal) => principal.instance_key(),
+            None => None,
+        };
+        Self::instance_id_from(
+            &self.host.runtime_did(),
+            key.as_deref().unwrap_or(agent_name),
+        )
+    }
+
+    /// The instance id `runtime_did` gives the peko whose key is `key`.
+    fn instance_id_from(runtime_did: &str, key: &str) -> String {
+        let name = format!("{runtime_did}:{key}");
         uuid::Uuid::new_v5(&INSTANCE_ID_NAMESPACE, name.as_bytes()).to_string()
     }
 
@@ -797,7 +811,7 @@ impl TunnelDispatcher {
             let name = principal.name().await;
             let did = principal.did().await;
             let exposure: InstanceExposure = principal.exposure().await.into();
-            let instance_id = self.instance_id(&name);
+            let instance_id = self.instance_id(&name).await;
             let payload = InstanceAnnouncePayload {
                 registration_id: None,
                 local_id: principal.id.0.clone(),
@@ -858,7 +872,7 @@ impl TunnelDispatcher {
             if principal.exposure().await == peko_auth::Exposure::LocalOnly {
                 continue;
             }
-            ids.push(self.instance_id(&principal.name().await));
+            ids.push(self.instance_id(&principal.name().await).await);
         }
         handle.send(TunnelMessage::InstanceList {
             payload: super::protocol::InstanceListPayload { ids },
@@ -1001,7 +1015,7 @@ impl TunnelDispatcher {
         let name = principal.name().await;
         let did = principal.did().await;
         let exposure: InstanceExposure = principal.exposure().await.into();
-        let instance_id = self.instance_id(&name);
+        let instance_id = self.instance_id(&name).await;
         let payload = InstanceAnnouncePayload {
             registration_id,
             local_id: principal.id.0.clone(),
@@ -1086,7 +1100,7 @@ impl TunnelDispatcher {
         let now = at.to_rfc3339();
         for principal in principals {
             let name = principal.name().await;
-            let instance_id = self.instance_id(&name);
+            let instance_id = self.instance_id(&name).await;
             let status = self.get_instance_status(&name).await;
             // ADR-130: the owner's dashboard shows visitors' messages.
             let tally = crate::principal::visitors::path_for(&principal);
@@ -2429,7 +2443,7 @@ impl TunnelDispatcher {
         agent_name: &str,
         status: InstanceStatus,
     ) -> anyhow::Result<()> {
-        let instance_id = self.instance_id(agent_name);
+        let instance_id = self.instance_id(agent_name).await;
 
         // Update local state
         {
@@ -2469,7 +2483,7 @@ impl TunnelDispatcher {
 
     /// Get the current status of an instance.
     pub async fn get_instance_status(&self, agent_name: &str) -> InstanceStatus {
-        let instance_id = self.instance_id(agent_name);
+        let instance_id = self.instance_id(agent_name).await;
         let state = self.state.read().await;
         state
             .instance_state
@@ -2520,7 +2534,7 @@ impl TunnelDispatcher {
             .write()
             .await
             .instance_state
-            .remove(&self.instance_id(&name));
+            .remove(&self.instance_id(&name).await);
         let _ = self
             .host
             .observability()
@@ -2688,7 +2702,7 @@ impl TunnelDispatcher {
         };
         match handle.send(TunnelMessage::InstanceDeregister {
             payload: super::protocol::InstanceDeregisterPayload {
-                id: self.instance_id(name),
+                id: self.instance_id(name).await,
             },
         }) {
             Ok(()) => true,
@@ -2714,7 +2728,7 @@ impl TunnelDispatcher {
             if let Some(handle) = self.state.read().await.tunnel_handle.clone() {
                 handle.send(TunnelMessage::InstanceDeregister {
                     payload: super::protocol::InstanceDeregisterPayload {
-                        id: self.instance_id(name),
+                        id: self.instance_id(name).await,
                     },
                 })?;
             }
@@ -2811,7 +2825,7 @@ impl TunnelDispatcher {
         agent_name: &str,
         exposure: super::protocol::InstanceExposure,
     ) -> anyhow::Result<()> {
-        let instance_id = self.instance_id(agent_name);
+        let instance_id = self.instance_id(agent_name).await;
 
         // Update local state
         {
@@ -2840,7 +2854,7 @@ impl TunnelDispatcher {
         principal_name: &str,
         exposure: InstanceExposure,
     ) -> anyhow::Result<()> {
-        let instance_id = self.instance_id(principal_name);
+        let instance_id = self.instance_id(principal_name).await;
         let handle = {
             let state = self.state.read().await;
             state.tunnel_handle.clone()
@@ -2906,7 +2920,7 @@ impl TunnelDispatcher {
         if let Some(handle) = handle {
             for principal in principals {
                 let name = principal.name().await;
-                let instance_id = self.instance_id(&name);
+                let instance_id = self.instance_id(&name).await;
                 if instance_id == payload.instance_id {
                     let did = principal.did().await;
                     let status = self.get_instance_status(&name).await;
@@ -3731,7 +3745,7 @@ impl TunnelDispatcher {
             actor.hub_id.is_some() && principal.exposure().await != peko_auth::Exposure::LocalOnly,
             "Principal is local-only; register it before Hub access"
         );
-        let instance_id = self.instance_id(agent_name);
+        let instance_id = self.instance_id(agent_name).await;
 
         let state = self.state.read().await;
         let instance_state = match state.instance_state.get(&instance_id) {
@@ -4865,11 +4879,44 @@ mod tests {
         assert!(dispatcher.deregister_removed_principal("pip").await);
         match rx.try_recv().expect("a deregister") {
             TunnelMessage::InstanceDeregister { payload } => {
-                assert_eq!(payload.id, dispatcher.instance_id("pip"));
+                assert_eq!(payload.id, dispatcher.instance_id("pip").await);
             }
             other => panic!("Expected InstanceDeregister, got: {other:?}"),
         }
         assert!(rx.try_recv().is_err());
+    }
+
+    /// ADR-142 D3: a renamed peko is announced with the instance id it had,
+    /// so PekoHub updates its row's name instead of refusing a new one.
+    #[tokio::test]
+    async fn a_renamed_peko_keeps_its_instance_id() {
+        let app_state = Arc::new(create_test_app_state().await);
+        let principal = create_test_principal(
+            &app_state,
+            "pip",
+            ActorRef::User(peko_subject::Route::local("local")),
+            vec![],
+            peko_auth::Exposure::Private,
+        )
+        .await;
+        let manager = app_state.principal_manager();
+        manager
+            .update_config("pip", |c| {
+                c.set_boot_state(crate::principal::config::BootState::Organized)
+            })
+            .await
+            .unwrap();
+        drop(principal);
+        let dispatcher =
+            TunnelDispatcher::new(Arc::clone(&app_state) as Arc<dyn super::TunnelHost>);
+        let before = dispatcher.instance_id("pip").await;
+        manager.rename("pip", "squeak").await.unwrap();
+        assert_eq!(dispatcher.instance_id("squeak").await, before);
+        // A peko never renamed is made from its own name.
+        assert_eq!(
+            dispatcher.instance_id("other").await,
+            TunnelDispatcher::instance_id_from(&app_state.runtime_did(), "other")
+        );
     }
 
     #[tokio::test]
@@ -4951,7 +4998,7 @@ mod tests {
             state.tunnel_handle = Some(handle);
         }
 
-        let instance_id = dispatcher.instance_id("test-agent");
+        let instance_id = dispatcher.instance_id("test-agent").await;
         let payload = ExposureUpdatePayload {
             instance_id: instance_id.clone(),
             exposure: InstanceExposure::Public,
@@ -5004,7 +5051,7 @@ mod tests {
             .await
             .unwrap();
 
-        let instance_id = dispatcher.instance_id("my-agent");
+        let instance_id = dispatcher.instance_id("my-agent").await;
         let state = dispatcher.state.read().await;
         let entry = state.instance_state.get(&instance_id).unwrap();
         assert_eq!(entry.exposure, InstanceExposure::LocalOnly);
@@ -5016,7 +5063,7 @@ mod tests {
         let dispatcher = TunnelDispatcher::new(Arc::new(app_state));
 
         seed_registered(&dispatcher, "public-agent").await;
-        let instance_id = dispatcher.instance_id("public-agent");
+        let instance_id = dispatcher.instance_id("public-agent").await;
         {
             let mut state = dispatcher.state.write().await;
             state.instance_state.insert(
@@ -5045,7 +5092,7 @@ mod tests {
         let dispatcher = TunnelDispatcher::new(Arc::new(app_state));
 
         seed_registered(&dispatcher, "unexposed-agent").await;
-        let instance_id = dispatcher.instance_id("unexposed-agent");
+        let instance_id = dispatcher.instance_id("unexposed-agent").await;
         {
             let mut state = dispatcher.state.write().await;
             state.instance_state.insert(
@@ -5082,7 +5129,7 @@ mod tests {
             &[ActorRef::User("user-123".into())],
         )
         .await;
-        let instance_id = dispatcher.instance_id("private-agent");
+        let instance_id = dispatcher.instance_id("private-agent").await;
         {
             let mut state = dispatcher.state.write().await;
             state.instance_state.insert(
@@ -5117,7 +5164,7 @@ mod tests {
             &[ActorRef::User("user-123".into())],
         )
         .await;
-        let instance_id = dispatcher.instance_id("private-agent");
+        let instance_id = dispatcher.instance_id("private-agent").await;
         {
             let mut state = dispatcher.state.write().await;
             state.instance_state.insert(
@@ -5150,7 +5197,7 @@ mod tests {
             &[ActorRef::User("user-123".into())],
         )
         .await;
-        let instance_id = dispatcher.instance_id("private-agent");
+        let instance_id = dispatcher.instance_id("private-agent").await;
         {
             let mut state = dispatcher.state.write().await;
             state.instance_state.insert(
@@ -5193,7 +5240,7 @@ mod tests {
             ],
         )
         .await;
-        let instance_id = dispatcher.instance_id("private-agent");
+        let instance_id = dispatcher.instance_id("private-agent").await;
         {
             let mut state = dispatcher.state.write().await;
             state.instance_state.insert(
@@ -5280,7 +5327,7 @@ mod tests {
             .into(),
         );
         grant_chat(&dispatcher, "private-agent", &[peer_local]).await;
-        let instance_id = dispatcher.instance_id("private-agent");
+        let instance_id = dispatcher.instance_id("private-agent").await;
         dispatcher.state.write().await.instance_state.insert(
             instance_id,
             InstanceState {
@@ -5776,7 +5823,7 @@ mod tests {
         let dispatcher = TunnelDispatcher::new(Arc::new(app_state));
 
         seed_registered(&dispatcher, "unlisted-agent").await;
-        let instance_id = dispatcher.instance_id("unlisted-agent");
+        let instance_id = dispatcher.instance_id("unlisted-agent").await;
         {
             let mut state = dispatcher.state.write().await;
             state.instance_state.insert(
@@ -5951,8 +5998,8 @@ mod tests {
         let mut listed = payload.ids;
         listed.sort();
         let mut expected = vec![
-            dispatcher.instance_id("nova"),
-            dispatcher.instance_id("kit"),
+            dispatcher.instance_id("nova").await,
+            dispatcher.instance_id("kit").await,
         ];
         expected.sort();
         assert_eq!(listed, expected);
@@ -6054,7 +6101,7 @@ mod tests {
         })
         .await
         .expect("a heartbeat follows TunnelReady");
-        assert_eq!(beat.id, dispatcher.instance_id("beats"));
+        assert_eq!(beat.id, dispatcher.instance_id("beats").await);
         assert!(dispatcher.state.read().await.heartbeat_task.is_some());
 
         dispatcher

@@ -821,6 +821,13 @@
                 "null"
               ]
             },
+            "display_name": {
+              "description": "The name people see (`[identity] display_name`, ADR-142 D7);\n`\"\"` goes back to its handle. The peko is told when it changes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "exposure": {
               "type": [
                 "string",
@@ -879,6 +886,33 @@
             "type",
             "request_id",
             "name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Rename a peko (ADR-142): its folders, `peko.toml` and the name\nothers see; its ids, conversations and records stay. Only while it\nis idle. The owner, on this computer; answered with\n`principal_renamed`.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "new_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "principal_rename",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "name",
+            "new_name"
           ],
           "type": "object"
         },
@@ -7351,6 +7385,13 @@
         "did": {
           "$ref": "#/$defs/PrincipalDID"
         },
+        "display_name": {
+          "description": "The name people see (`[identity] display_name`, ADR-142 D7);\nabsent when it has none, and then its handle `name` is shown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "exposure": {
           "$ref": "#/$defs/Exposure"
         },
@@ -7998,6 +8039,13 @@
                 "null"
               ]
             },
+            "display_name": {
+              "description": "The name people see (`[identity] display_name`, ADR-142 D7);\n`\"\"` goes back to its handle. The peko is told when it changes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "exposure": {
               "type": [
                 "string",
@@ -8057,6 +8105,34 @@
             "type",
             "request_id",
             "name"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Rename a peko (ADR-142): its folders, `peko.toml` and the name\nothers see; its ids, conversations and records stay. Only while it\nis idle. The owner, on this computer; answered with\n`principal_renamed`.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "new_name": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "principal_rename",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "name",
+            "new_name"
           ],
           "type": "object",
           "x-stability": "stable"
@@ -13971,6 +14047,34 @@
           "required": [
             "type",
             "request_id",
+            "principal"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Result of `PrincipalRename` (ADR-142): the peko as it is now, and\nthe name it had.",
+          "properties": {
+            "old_name": {
+              "type": "string"
+            },
+            "principal": {
+              "$ref": "#/$defs/PrincipalSummary"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "principal_renamed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "old_name",
             "principal"
           ],
           "type": "object",

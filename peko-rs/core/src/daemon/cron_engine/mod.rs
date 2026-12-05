@@ -152,6 +152,12 @@ impl CronEngine {
     /// back to the disk scan in `PathResolver::lookup_principal_name`
     /// when the manager has not loaded the principal yet (cold start,
     /// test contexts).
+    /// ADR-142: the peko's folder moved (it was renamed): its scheduler
+    /// opens the schedule at the new path on next use.
+    pub async fn forget_principal(&self, principal_id: &PrincipalId) {
+        self.schedulers.lock().await.remove(principal_id);
+    }
+
     async fn scheduler_for(&self, principal_id: &PrincipalId) -> Result<Arc<CronScheduler>> {
         let mut map = self.schedulers.lock().await;
         if let Some(existing) = map.get(principal_id) {

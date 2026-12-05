@@ -167,7 +167,17 @@
     "quickStatus": "快速状态",
     "noModels": "没有已配置的模型。请先在“设置 → 模型”中添加一个。",
     "noneOption": "— 无 —",
-    "exposureConflict": "这个 peko 已经从另一台电脑登记——一个 peko 只能在一个地方在线。"
+    "exposureConflict": "这个 peko 已经从另一台电脑登记——一个 peko 只能在一个地方在线。",
+    "name": "名称",
+    "nameHint": "这是别人看到的名字。它的账号名仍是 @{{handle}}；名字变更时会告诉 {{handle}}。",
+    "changeHandle": "更改账号名",
+    "changeHandleEllipsis": "更改账号名…",
+    "changeHandleHint": "账号名 @{{handle}} 是它在 PekoHub 上的地址，也是人和 Peko 提及它时用的名字。",
+    "newHandle": "新账号名",
+    "handleWarning": "它的 PekoHub 页面会移到新账号名下，旧地址将无法访问。对 @{{handle}} 的提及将不再送达，其他电脑会在一小时内看到新账号名。它的对话、记忆和设置都会保留，也会告诉它。",
+    "handleConfirm": "输入 <strong>{{handle}}</strong> 以确认",
+    "handleInvalid": "账号名为 1 到 64 个字母、数字、- 或 _。",
+    "handleBusy": "它正在工作，请等它完成后再试。"
   },
   "setup": {
     "title": "{{name}} 正在自行准备",

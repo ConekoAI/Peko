@@ -252,12 +252,27 @@ pub enum RequestPacket {
         /// (`principal::config::validate_avatar`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         avatar: Option<String>,
+        /// The name people see (`[identity] display_name`, ADR-142 D7);
+        /// `""` goes back to its handle. The peko is told when it changes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_name: Option<String>,
     },
 
     /// Remove a Principal and delete its workspace/data. Requires
     /// `ManageSettings` permission on the principal.
     #[serde(rename = "principal_remove")]
     PrincipalRemove { request_id: u64, name: String },
+
+    /// Rename a peko (ADR-142): its folders, `peko.toml` and the name
+    /// others see; its ids, conversations and records stay. Only while it
+    /// is idle. The owner, on this computer; answered with
+    /// `principal_renamed`.
+    #[serde(rename = "principal_rename")]
+    PrincipalRename {
+        request_id: u64,
+        name: String,
+        new_name: String,
+    },
 
     /// ADR-137 D3: make `image` (standard base64 of a PNG, JPEG or WebP
     /// the owner picked, at most what one packet carries) the peko's own
@@ -1841,6 +1856,7 @@ impl RequestPacket {
             | Self::PrincipalReload { request_id, .. }
             | Self::PrincipalUpdate { request_id, .. }
             | Self::PrincipalRemove { request_id, .. }
+            | Self::PrincipalRename { request_id, .. }
             | Self::PrincipalAvatarSet { request_id, .. }
             | Self::AvatarPrepare { request_id, .. }
             | Self::AvatarGet { request_id, .. }
@@ -3061,6 +3077,15 @@ pub enum ResponsePacket {
     #[serde(rename = "principal_updated")]
     PrincipalUpdated {
         request_id: u64,
+        principal: crate::principal::PrincipalSummary,
+    },
+
+    /// Result of `PrincipalRename` (ADR-142): the peko as it is now, and
+    /// the name it had.
+    #[serde(rename = "principal_renamed")]
+    PrincipalRenamed {
+        request_id: u64,
+        old_name: String,
         principal: crate::principal::PrincipalSummary,
     },
 
@@ -4735,6 +4760,7 @@ impl ResponsePacket {
             | Self::PrincipalGet { request_id, .. }
             | Self::PrincipalCreated { request_id, .. }
             | Self::PrincipalUpdated { request_id, .. }
+            | Self::PrincipalRenamed { request_id, .. }
             | Self::PrincipalRemoved { request_id, .. }
             | Self::AvatarPicture { request_id, .. }
             | Self::PrincipalLoaded { request_id, .. }
@@ -4867,6 +4893,7 @@ impl ResponsePacket {
             Self::PrincipalGet { .. } => "PrincipalGet",
             Self::PrincipalCreated { .. } => "PrincipalCreated",
             Self::PrincipalUpdated { .. } => "PrincipalUpdated",
+            Self::PrincipalRenamed { .. } => "PrincipalRenamed",
             Self::PrincipalRemoved { .. } => "PrincipalRemoved",
             Self::AvatarPicture { .. } => "AvatarPicture",
             Self::PrincipalLoaded { .. } => "PrincipalLoaded",
@@ -5448,6 +5475,7 @@ mod tests {
                 local_id: "prin_fixture".into(),
                 hub_id: None,
                 name: "helper".to_string(),
+                display_name: None,
                 did: peko_subject::PrincipalDID("did:peko:local:helper".to_string()),
                 owner: peko_auth::ActorRef::User("alice".into()),
                 description: Some("test principal".to_string()),
@@ -5483,6 +5511,7 @@ mod tests {
                 local_id: "prin_fixture".into(),
                 hub_id: None,
                 name: "helper".to_string(),
+                display_name: None,
                 did: peko_subject::PrincipalDID("did:peko:local:helper".to_string()),
                 owner: peko_auth::ActorRef::User("alice".into()),
                 description: None,
@@ -5850,6 +5879,7 @@ mod tests {
             exposure: Some("public".to_string()),
             preferred_model_id: Some("claude-sonnet-4-5".to_string()),
             avatar: Some("🦊".to_string()),
+            display_name: Some("Alice".to_string()),
         };
         let bytes = req.to_bytes().unwrap();
         let json = std::str::from_utf8(&bytes).unwrap();
@@ -5867,8 +5897,10 @@ mod tests {
                 exposure,
                 preferred_model_id,
                 avatar,
+                display_name,
             } => {
                 assert_eq!(avatar.as_deref(), Some("🦊"));
+                assert_eq!(display_name.as_deref(), Some("Alice"));
                 assert_eq!(request_id, 304);
                 assert_eq!(name, "alice");
                 assert_eq!(description.as_deref(), Some("updated description"));
@@ -5889,6 +5921,7 @@ mod tests {
             exposure: None,
             preferred_model_id: None,
             avatar: None,
+            display_name: None,
         };
         let bytes = minimal.to_bytes().unwrap();
         let decoded = RequestPacket::from_bytes(&bytes).unwrap();
@@ -5901,8 +5934,10 @@ mod tests {
                 exposure,
                 preferred_model_id,
                 avatar,
+                display_name,
             } => {
                 assert!(avatar.is_none());
+                assert!(display_name.is_none());
                 assert_eq!(request_id, 305);
                 assert_eq!(name, "bob");
                 assert!(description.is_none());
@@ -5944,6 +5979,7 @@ mod tests {
                 local_id: "prin_fixture".into(),
                 hub_id: None,
                 name: "alice".to_string(),
+                display_name: None,
                 did: peko_subject::PrincipalDID("did:peko:local:alice".to_string()),
                 owner: peko_auth::ActorRef::User("alice".into()),
                 description: Some("updated".to_string()),
@@ -6002,6 +6038,7 @@ mod tests {
                 local_id: "prin_fixture".into(),
                 hub_id: None,
                 name: "alice".to_string(),
+                display_name: None,
                 did: peko_subject::PrincipalDID("did:peko:local:alice".to_string()),
                 owner: peko_auth::ActorRef::User("alice".into()),
                 description: Some("personal assistant".to_string()),
@@ -6530,6 +6567,7 @@ mod tests {
             exposure: None,
             preferred_model_id: None,
             avatar: None,
+            display_name: None,
         };
         assert_eq!(req_principal_update.request_id(), 3);
 
@@ -6560,6 +6598,7 @@ mod tests {
                 local_id: "prin_fixture".into(),
                 hub_id: None,
                 name: "helper".to_string(),
+                display_name: None,
                 did: peko_subject::PrincipalDID("did:peko:local:helper".to_string()),
                 owner: peko_auth::ActorRef::User("alice".into()),
                 description: None,

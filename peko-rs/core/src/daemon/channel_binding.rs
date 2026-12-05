@@ -1048,11 +1048,13 @@ impl GroupWakeResponder {
         {
             return true;
         }
-        if !peko_channel::mentions(text, &self.name) {
+        // ADR-142: the name as it is now (a rename updates the registry).
+        let name = me.name.clone().unwrap_or_else(|| self.name.clone());
+        if !peko_channel::mentions(text, &name) {
             return false;
         }
         match self.inner.port.participants(&self.inner.channel).await {
-            Ok(roster) => peko_channel::short_name_unambiguous(&roster, &self.name, &me.address),
+            Ok(roster) => peko_channel::short_name_unambiguous(&roster, &name, &me.address),
             Err(_) => false,
         }
     }
@@ -1439,8 +1441,8 @@ impl GroupWakeResponder {
         let roster = self.inner.port.participants(&self.inner.channel).await?;
         // Canonical mentions always identify one actor. Short names work only
         // when the complete principal roster is known and the name is unique.
-        let short_is_unique =
-            peko_channel::short_name_unambiguous(&roster, &self.name, &me.address);
+        let name = me.name.clone().unwrap_or_else(|| self.name.clone());
+        let short_is_unique = peko_channel::short_name_unambiguous(&roster, &name, &me.address);
         let input = Self::response_trigger(&me.address, &ctx.event)
             .or_else(|| {
                 me.hub_address()
@@ -1448,7 +1450,7 @@ impl GroupWakeResponder {
             })
             .or_else(|| {
                 short_is_unique
-                    .then(|| Self::response_trigger(&self.name, &ctx.event))
+                    .then(|| Self::response_trigger(&name, &ctx.event))
                     .flatten()
             });
         // ADR-128 D1: a person's post that addresses no one is still for
@@ -2059,6 +2061,9 @@ pub(crate) struct ChannelBindingSupervisor {
     /// (principal, channel) pairs that already have a live subscriber.
     /// Short critical sections only — a std Mutex is fine.
     spawned: std::sync::Mutex<HashSet<(PrincipalId, ChannelId)>>,
+    /// How to stop each live subscriber (ADR-142: a renamed peko's are
+    /// started again over its new folder).
+    running: std::sync::Mutex<HashMap<(PrincipalId, ChannelId), tokio::task::AbortHandle>>,
     /// Per-principal (turn driver, group resolver) bundles.
     drivers:
         tokio::sync::RwLock<HashMap<PrincipalId, (Arc<PeerTurnDriver>, Arc<GroupChildResolver>)>>,
@@ -2088,6 +2093,7 @@ impl ChannelBindingSupervisor {
             llm_resolver,
             observability,
             spawned: std::sync::Mutex::new(HashSet::new()),
+            running: std::sync::Mutex::new(HashMap::new()),
             drivers: tokio::sync::RwLock::new(HashMap::new()),
             streaming_runs: None,
             peer_nudge: Arc::default(),
@@ -2179,6 +2185,7 @@ impl ChannelBindingSupervisor {
             }
         }
 
+        let channel_key = channel.clone();
         let channel_dir = cursor_dir(&self.runtime_dir, &channel).await;
         // Resume from the persisted per-member cursors so a daemon
         // restart doesn't re-observe (and, for bound channels,
@@ -2209,7 +2216,51 @@ impl ChannelBindingSupervisor {
             cursors,
             SubscriptionConfig::default(),
         );
-        Some(sub.spawn())
+        let handle = sub.spawn();
+        self.running
+            .lock()
+            .expect("running mutex poisoned")
+            .insert((principal.id.clone(), channel_key), handle.abort_handle());
+        Some(handle)
+    }
+
+    /// ADR-142: the peko's folder moved (it was renamed). Its subscribers
+    /// and turn driver hold the old one: stop them, and start them again
+    /// for the peko as it is loaded now. Only while it is idle (the
+    /// rename checks), so no turn is cut short; cursors are saved per
+    /// channel, so nothing is read twice.
+    pub(crate) async fn restart_principal(self: &Arc<Self>, principal_id: &PrincipalId) {
+        let stopped: Vec<ChannelId> = {
+            let mut running = self.running.lock().expect("running mutex poisoned");
+            let keys: Vec<_> = running
+                .keys()
+                .filter(|(p, _)| p == principal_id)
+                .cloned()
+                .collect();
+            keys.into_iter()
+                .filter_map(|key| running.remove(&key).map(|handle| (key, handle)))
+                .map(|((_, channel), handle)| {
+                    handle.abort();
+                    channel
+                })
+                .collect()
+        };
+        self.spawned
+            .lock()
+            .expect("spawned mutex poisoned")
+            .retain(|(p, _)| p != principal_id);
+        self.drivers.write().await.remove(principal_id);
+        let Some(principal) = self.principal_manager.get(principal_id.clone()).await else {
+            return;
+        };
+        let channels = self
+            .port
+            .list_for_principal(principal_id)
+            .await
+            .unwrap_or(stopped);
+        for channel in channels {
+            let _ = self.spawn_one(Arc::clone(&principal), channel).await;
+        }
     }
 
     /// Read the channel's kind from `meta.json` and pick the responder.

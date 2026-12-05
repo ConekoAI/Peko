@@ -24,10 +24,12 @@ import {
   principalSetStatus,
   principalMintInvite,
   principalRegister,
+  principalRename,
   principalRevokeInvite,
   type LocalUserAccount,
   type MintedInvite,
 } from "../../lib/api";
+import { carryRenamedPeko, validPekoName } from "../../lib/renamePeko";
 import type { ModelSummary, PekoRegistration } from "../../types";
 import {
   X,
@@ -50,7 +52,7 @@ import RemotePekoProfile from "./RemotePekoProfile";
 import { IdentityCodeRow } from "../IdentityCode";
 import SharingPanel from "../peko/SharingPanel";
 import UsagePanel from "../peko/UsagePanel";
-import { pekoIdentity } from "../../lib/pekoIdentity";
+import { pekoIdentity, pekoTitle } from "../../lib/pekoIdentity";
 import AvatarPicker from "../peko/AvatarPicker";
 import BioField from "../peko/BioField";
 import type { CroppedPicture } from "../peko/AvatarCropper";
@@ -201,6 +203,14 @@ function LocalPekoProfile({
     if (confirmingRemove) dangerRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [confirmingRemove]);
   const [description, setDescription] = useState("");
+  // Runtime ADR-142 D7: the name people see, edited with the profile.
+  const [displayName, setDisplayName] = useState("");
+  // Runtime ADR-142: a new handle, from the danger zone, typed and confirmed.
+  const [changingHandle, setChangingHandle] = useState(false);
+  const [newHandle, setNewHandle] = useState("");
+  const [handleTyped, setHandleTyped] = useState("");
+  const [handleError, setHandleError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const [avatar, setAvatar] = useState("");
   // A picture of the owner's own, cropped here, set on Save (runtime ADR-137).
   const [upload, setUpload] = useState<CroppedPicture | null>(null);
@@ -340,6 +350,7 @@ function LocalPekoProfile({
   function fillForm() {
     if (!principal) return;
     setDescription(principal.description ?? "");
+    setDisplayName(principal.displayName ?? "");
     setAvatar(principal.avatar ?? "");
     setUpload(null);
     const quick = principal.status || liveStatus?.status || "";
@@ -360,11 +371,17 @@ function LocalPekoProfile({
   const isOwner = !!principal && !isRemote && isLocalUser(principal.owner, linkedAccount?.id);
   const showManage = managing && isOwner;
 
-  function handleSave() {
+  async function handleSave() {
     if (!principal) return;
     setRegisterError(null);
+    const name = principalName;
     const payload = {
-      name: principalName,
+      name,
+      // Sent only when changed; "" goes back to the handle.
+      displayName:
+        !isRemote && displayName.trim() !== (principal.displayName ?? "").trim()
+          ? displayName.trim()
+          : undefined,
       // Sent only when changed; "" clears it.
       description:
         description.trim() !== (principal.description ?? "").trim()
@@ -384,7 +401,7 @@ function LocalPekoProfile({
       onSuccess: async () => {
         if (upload) {
           try {
-            await pictureMut.mutateAsync({ name: principalName, image: upload.image });
+            await pictureMut.mutateAsync({ name, image: upload.image });
             setUpload(null);
           } catch {
             // Shown with the other errors.
@@ -395,7 +412,7 @@ function LocalPekoProfile({
           setRegistering(true);
           try {
             await principalRegister({
-              name: principalName,
+              name,
               registration: exposure as PekoRegistration,
               runtimeId: principal.runtimeId,
             });
@@ -410,6 +427,39 @@ function LocalPekoProfile({
         setIsEditing(false);
       },
     });
+  }
+
+  /**
+   * Runtime ADR-142: a new handle moves the peko's folders and its
+   * PekoHub address. The engine refuses while it works; the chat opens
+   * under the new handle.
+   */
+  async function handleChangeHandle() {
+    if (!principal) return;
+    const wanted = newHandle.trim();
+    if (!validPekoName(wanted)) {
+      setHandleError(t("peko.profile.handleInvalid"));
+      return;
+    }
+    setHandleError(null);
+    setRenaming(true);
+    try {
+      await principalRename(principal.name, wanted);
+    } catch (err) {
+      const text = String(err);
+      setHandleError(
+        text.includes("[busy]")
+          ? t("peko.profile.handleBusy")
+          : text.replace(/^(Error:\s*)?\[[a-z_]+\]\s*/, ""),
+      );
+      return;
+    } finally {
+      setRenaming(false);
+    }
+    carryRenamedPeko(principal.name, wanted);
+    void qc.invalidateQueries({ queryKey: ["principals"] });
+    onClose();
+    void navigate({ to: "/chat/$pekoName", params: { pekoName: wanted } });
   }
 
   // PR #9: status is a single-action edit (no other fields to bundle).
@@ -547,8 +597,13 @@ function LocalPekoProfile({
             ) : principal ? (
               <div>
                 <h2 className="text-lg font-semibold text-fg">
-                  {principal.name}
+                  {pekoTitle(principal)}
                 </h2>
+                {pekoTitle(principal) !== principal.name && (
+                  <p className="text-xs text-fg-muted" data-testid="peko-handle">
+                    @{principal.name}
+                  </p>
+                )}
                 {principal.description && !isEditing && !showManage && (
                   <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-xs text-fg-muted">
                     {principal.description}
@@ -879,6 +934,93 @@ function LocalPekoProfile({
                 >
                   {t("peko.profile.dangerZone")}
                 </h3>
+                {changingHandle ? (
+                  <div className="mt-2 space-y-2" data-testid="change-handle-form">
+                    <p className="text-xs text-fg">
+                      {t("peko.profile.handleWarning", { handle: principal.name })}
+                    </p>
+                    <div>
+                      <label htmlFor="peko-new-handle" className="field-label mb-1 block">
+                        {t("peko.profile.newHandle")}
+                      </label>
+                      <input
+                        id="peko-new-handle"
+                        value={newHandle}
+                        onChange={(e) => setNewHandle(e.target.value)}
+                        className="input"
+                        spellCheck={false}
+                        autoComplete="off"
+                        data-testid="principal-handle-input"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="peko-handle-confirm" className="field-label mb-1 block">
+                        <Trans
+                          i18nKey="peko.profile.handleConfirm"
+                          values={{ handle: principal.name }}
+                          components={{ strong: <strong /> }}
+                        />
+                      </label>
+                      <input
+                        id="peko-handle-confirm"
+                        value={handleTyped}
+                        onChange={(e) => setHandleTyped(e.target.value)}
+                        className="input"
+                        spellCheck={false}
+                        autoComplete="off"
+                        data-testid="principal-handle-confirm"
+                      />
+                    </div>
+                    {handleError && (
+                      <p className="note-danger px-2.5 py-1.5 text-2xs">{handleError}</p>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        onClick={() => {
+                          setChangingHandle(false);
+                          setHandleError(null);
+                        }}
+                        disabled={renaming}
+                        className="btn-secondary btn-sm"
+                      >
+                        {t("common.cancel")}
+                      </button>
+                      <button
+                        onClick={() => void handleChangeHandle()}
+                        disabled={
+                          renaming ||
+                          handleTyped !== principal.name ||
+                          newHandle.trim() === "" ||
+                          newHandle.trim() === principal.name
+                        }
+                        data-testid="confirm-change-handle"
+                        className="btn-danger-solid btn-sm"
+                      >
+                        {renaming && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {t("peko.profile.changeHandle")}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-1 flex items-center justify-between gap-3">
+                    <p className="text-xs text-fg-muted">
+                      {t("peko.profile.changeHandleHint", { handle: principal.name })}
+                    </p>
+                    <button
+                      onClick={() => {
+                        setNewHandle(principal.name);
+                        setHandleTyped("");
+                        setHandleError(null);
+                        setChangingHandle(true);
+                      }}
+                      className="btn-danger btn-sm shrink-0 border border-danger/30"
+                      data-testid="change-handle"
+                    >
+                      {t("peko.profile.changeHandleEllipsis")}
+                    </button>
+                  </div>
+                )}
+                <div className="my-3 border-t border-danger/20" />
                 {confirmingRemove ? (
                   <div className="mt-2">
                     <p className="text-xs text-fg">
@@ -957,6 +1099,26 @@ function LocalPekoProfile({
                     uploaded={upload?.dataUrl ?? currentPicture ?? undefined}
                     onUpload={setUpload}
                   />
+                </div>
+              )}
+              {!isRemote && (
+                <div>
+                  <label htmlFor="principal-name" className="field-label mb-1.5 block">
+                    {t("peko.profile.name")}
+                  </label>
+                  <input
+                    id="principal-name"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder={principal.name}
+                    maxLength={64}
+                    className="input"
+                    autoComplete="off"
+                    data-testid="principal-name-input"
+                  />
+                  <p className="field-hint mt-1">
+                    {t("peko.profile.nameHint", { handle: principal.name })}
+                  </p>
                 </div>
               )}
               <div>
@@ -1120,7 +1282,7 @@ function LocalPekoProfile({
                 {t("common.cancel")}
               </button>
               <button
-                onClick={handleSave}
+                onClick={() => void handleSave()}
                 disabled={updateMut.isPending || pictureMut.isPending || registering}
                 className="btn-primary"
               >

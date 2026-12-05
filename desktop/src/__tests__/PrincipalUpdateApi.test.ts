@@ -19,8 +19,8 @@ describe("principalUpdate wire shape", () => {
     mockedInvoke.mockResolvedValue({});
   });
 
-  it("nests the fields under `req`, avatar included", async () => {
-    await principalUpdate({ name: "alice", description: "helper", avatar: "🦊" });
+  it("nests the fields under `req`, avatar and display name included", async () => {
+    await principalUpdate({ name: "alice", description: "helper", avatar: "🦊", displayName: "Alice" });
     expect(mockedInvoke).toHaveBeenCalledWith("principal_update", {
       req: {
         name: "alice",
@@ -29,6 +29,7 @@ describe("principalUpdate wire shape", () => {
         exposure: null,
         preferredModelId: null,
         avatar: "🦊",
+        displayName: "Alice",
         runtimeId: null,
       },
     });

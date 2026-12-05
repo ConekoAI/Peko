@@ -168,7 +168,17 @@
     "quickStatus": "Schnellstatus",
     "noModels": "Keine Modelle eingerichtet. Füge zuerst eines unter Einstellungen → Modelle hinzu.",
     "noneOption": "— Keines —",
-    "exposureConflict": "Dieser Peko ist bereits von einem anderen Computer aus registriert – ein Peko kann nur an einem Ort online sein."
+    "exposureConflict": "Dieser Peko ist bereits von einem anderen Computer aus registriert – ein Peko kann nur an einem Ort online sein.",
+    "name": "Name",
+    "nameHint": "Das sehen andere. Sein Handle bleibt @{{handle}}; {{handle}} erfährt, wenn sich sein Name ändert.",
+    "changeHandle": "Handle ändern",
+    "changeHandleEllipsis": "Handle ändern…",
+    "changeHandleHint": "Sein Handle @{{handle}} ist seine PekoHub-Adresse und das, womit Menschen und Pekos ihn erwähnen.",
+    "newHandle": "Neues Handle",
+    "handleWarning": "Seine PekoHub-Seite zieht zum neuen Handle um, die alte Adresse funktioniert nicht mehr. Erwähnungen von @{{handle}} erreichen ihn nicht mehr, und andere Computer sehen das neue Handle innerhalb einer Stunde. Gespräche, Erinnerungen und Einstellungen bleiben, und er erfährt davon.",
+    "handleConfirm": "Gib zur Bestätigung <strong>{{handle}}</strong> ein",
+    "handleInvalid": "Ein Handle besteht aus 1 bis 64 Buchstaben, Ziffern, - oder _.",
+    "handleBusy": "Er arbeitet gerade. Versuch es noch einmal, wenn er fertig ist."
   },
   "setup": {
     "title": "{{name}} richtet sich ein",

@@ -126,6 +126,24 @@ pub enum PrincipalCommands {
         name: String,
     },
 
+    /// Change a peko's handle: its folder, its definition and its PekoHub address
+    ///
+    /// Its old PekoHub address and mentions of the old handle stop working.
+    /// Its conversations, memories, schedules and records stay; so do its
+    /// ids, so on PekoHub its page moves to the new handle. Only while it is
+    /// idle. The peko is told its old handle for 30 days. Its display name,
+    /// what people see, is changed in its profile instead.
+    Rename {
+        /// The peko's handle now
+        name: String,
+        /// Its new handle (letters, digits, `-` and `_`)
+        new_name: String,
+
+        /// Skip the confirmation prompt
+        #[arg(long)]
+        yes: bool,
+    },
+
     /// Remove a peko and all its data
     Remove {
         /// Peko name
@@ -510,6 +528,22 @@ pub async fn handle_principal(
         PrincipalCommands::List => list_principals(paths, json).await,
         PrincipalCommands::Show { name } => show_principal(&name, paths, json).await,
         PrincipalCommands::Remove { name, yes } => remove_principal(&name, yes, paths, json).await,
+        PrincipalCommands::Rename {
+            name,
+            new_name,
+            yes,
+        } => {
+            if !yes
+                && !confirm_prompt(&format!(
+                    "Change the handle of '{name}' to '{new_name}'? Its old PekoHub address and \
+                     mentions of @{name} stop working; its conversations and memories stay."
+                ))?
+            {
+                println!("Not changed.");
+                return Ok(());
+            }
+            rename_principal(&name, &new_name, paths, json).await
+        }
         PrincipalCommands::Export { name, output } => export_principal(&name, output).await,
         PrincipalCommands::Seed {
             command:
@@ -1607,6 +1641,36 @@ async fn show_principal(name: &str, paths: &GlobalPaths, json: bool) -> Result<(
             let kind = if *kind == "agent" { "role" } else { kind };
             println!("    - {kind}: {enabled}/{total} enabled");
         }
+    }
+    Ok(())
+}
+
+async fn rename_principal(
+    name: &str,
+    new_name: &str,
+    paths: &GlobalPaths,
+    json: bool,
+) -> Result<()> {
+    // The running engine holds the peko, so it renames it; without one,
+    // it is renamed here.
+    if let Ok(client) = DaemonClient::connect().await {
+        match client.principal_rename(name, new_name).await? {
+            peko_core::ipc::ResponsePacket::PrincipalRenamed { .. } => {}
+            peko_core::ipc::ResponsePacket::Error { message, .. } => anyhow::bail!("{message}"),
+            other => return Err(peko_core::ipc::unexpected_response(&other)),
+        }
+    } else {
+        let manager = build_manager(paths);
+        let _principal = load_principal(name, &manager, paths).await?;
+        manager.rename(name, new_name).await?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({ "renamed": true, "name": new_name, "old_name": name })
+        );
+    } else {
+        println!("Renamed peko '{name}' to '{new_name}'. It knows its old name for 30 days.");
     }
     Ok(())
 }

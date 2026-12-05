@@ -1319,13 +1319,37 @@ impl TunnelChannelPort {
             }
             // Signed as this computer: PekoHub answers for its account,
             // so the owner's private pekos resolve too.
-            if ctx
+            let Ok(answer) = ctx
                 .directory
                 .resolve_by_hub_id_for_user(&hub_id, None)
                 .await
-                .is_ok()
-            {
-                answered += 1;
+            else {
+                continue;
+            };
+            answered += 1;
+            // ADR-142 D4: a peko renamed on its own computer is called by
+            // its new name here too. Only for the same peko (same key).
+            let renamed = answer
+                .name
+                .as_deref()
+                .filter(|name| !name.is_empty() && actor.name.as_deref() != Some(*name));
+            if let Some(name) = renamed {
+                if answer.identity_key == actor.identity_key && !answer.agent_did.is_empty() {
+                    if let Err(e) = self
+                        .local
+                        .register_actor(
+                            &ActorRef::Principal(peko_subject::Route::hub(hub_id.clone())),
+                            Some(&hub_id),
+                            Some(&answer.agent_did),
+                            Some(&answer.identity_key),
+                            Some(name),
+                            actor.registration,
+                        )
+                        .await
+                    {
+                        tracing::warn!(hub_id = %hub_id, "a peko's new name wasn't recorded: {e}");
+                    }
+                }
             }
         }
         answered

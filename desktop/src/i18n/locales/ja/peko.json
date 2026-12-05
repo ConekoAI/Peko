@@ -167,7 +167,17 @@
     "quickStatus": "クイックステータス",
     "noModels": "設定済みのモデルがありません。先に「設定 → モデル」で追加してください。",
     "noneOption": "— なし —",
-    "exposureConflict": "この peko はすでに別のコンピューターから登録されています。peko がオンラインになれるのは 1 か所だけです。"
+    "exposureConflict": "この peko はすでに別のコンピューターから登録されています。peko がオンラインになれるのは 1 か所だけです。",
+    "name": "名前",
+    "nameHint": "ほかの人に見える名前です。ハンドルは @{{handle}} のまま変わらず、名前が変わると {{handle}} に伝えられます。",
+    "changeHandle": "ハンドルを変更",
+    "changeHandleEllipsis": "ハンドルを変更…",
+    "changeHandleHint": "ハンドル @{{handle}} は PekoHub のアドレスであり、人やペコがメンションに使う名前です。",
+    "newHandle": "新しいハンドル",
+    "handleWarning": "PekoHub のページは新しいハンドルに移り、古いアドレスは使えなくなります。@{{handle}} へのメンションは届かなくなり、ほかのコンピュータには 1 時間以内に新しいハンドルが表示されます。会話・記憶・設定はそのまま残り、ペコにも伝えられます。",
+    "handleConfirm": "確認のため <strong>{{handle}}</strong> と入力してください",
+    "handleInvalid": "ハンドルは英字・数字・- と _ で 1〜64 文字です。",
+    "handleBusy": "作業中です。終わってからもう一度お試しください。"
   },
   "setup": {
     "title": "{{name}} が準備中です",

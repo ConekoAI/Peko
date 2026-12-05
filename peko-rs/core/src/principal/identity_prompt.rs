@@ -116,6 +116,9 @@ impl crate::tools::prompt_sections::PromptSectionProvider for WorkspaceIdentityP
 /// is ignored, so a partial or unrelated `peko.toml` still parses.
 #[derive(Debug, Deserialize)]
 struct IdentityIntentConfig {
+    /// Its handle (ADR-142 D7), named beside a display name of its own.
+    #[serde(default)]
+    name: String,
     #[serde(default)]
     identity: PrincipalIdentityConfig,
     #[serde(default)]
@@ -131,8 +134,11 @@ fn render_identity_section(toml_content: &str) -> Option<String> {
 
     if let Some(display_name) = config.identity.display_name.as_deref() {
         let display_name = display_name.trim();
-        if !display_name.is_empty() {
+        let handle = config.name.trim();
+        if !display_name.is_empty() && (handle.is_empty() || handle == display_name) {
             lines.push(format!("name: {display_name}"));
+        } else if !display_name.is_empty() {
+            lines.push(format!("name: {display_name} (handle `{handle}`)"));
         }
     }
     if let Some(description) = config.identity.description.as_deref() {
@@ -209,7 +215,10 @@ preferences = [" terse answers "]
             .await
             .expect("expected identity section text");
 
-        assert!(text.contains("name: Peko Test"), "got: {text}");
+        assert!(
+            text.contains("name: Peko Test (handle `peko-test`)"),
+            "got: {text}"
+        );
         assert!(
             text.contains("bio (`[identity] description` in peko.toml): A test principal"),
             "got: {text}"

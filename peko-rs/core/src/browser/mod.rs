@@ -409,6 +409,20 @@ impl BrowserDesk {
         Ok(browser)
     }
 
+    /// ADR-142: the peko's folder moved (it was renamed): stop its
+    /// browser and forget its profile path; the next use opens the
+    /// profile in the new folder.
+    pub async fn forget(&self, principal_id: &str) {
+        let peko = self
+            .pekos
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(principal_id);
+        if let Some(peko) = peko {
+            self.stop(&peko).await;
+        }
+    }
+
     /// Stop the peko's browser. Returns whether one was running.
     pub async fn stop(&self, peko: &PekoBrowser) -> bool {
         let stopped = peko.browser.lock().await.take().is_some();
