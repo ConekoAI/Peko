@@ -330,6 +330,9 @@ async fn process_response_stream(
     // Questions asked with the answer (ADR-114), shown the same way.
     let mut asked: Option<peko_protocol::channel::Ask> = None;
     let mut streamed = String::new();
+    // How much of `streamed` is on screen (a possible quiet marker at its
+    // end is held back).
+    let mut printed = 0usize;
     while let Some(packet) = next_or_stop(
         &mut stream,
         &ctrl_c_signal,
@@ -346,7 +349,14 @@ async fn process_response_stream(
             | ResponsePacket::Text { chunk: content, .. } => {
                 streamed.push_str(&content);
                 if has_started_line {
-                    print!("{}", content);
+                    // A marker glued to the end of the reply posts nothing
+                    // of itself: hold back a tail that may be its start.
+                    let safe = streamed.len()
+                        - peko_core::principal::quiet_reply::trailing_marker_prefix(&streamed);
+                    if safe > printed {
+                        print!("{}", &streamed[printed..safe]);
+                        printed = safe;
+                    }
                 } else {
                     // A turn that only reacted, or has nothing to say,
                     // ends in `NO_REPLY` and posts nothing (ADR-126): hold
@@ -354,7 +364,10 @@ async fn process_response_stream(
                     if peko_core::principal::quiet_reply::may_be_marker(&streamed) {
                         continue;
                     }
-                    print!("\n{}: {}", args.principal, streamed);
+                    let safe = streamed.len()
+                        - peko_core::principal::quiet_reply::trailing_marker_prefix(&streamed);
+                    print!("\n{}: {}", args.principal, &streamed[..safe]);
+                    printed = safe;
                     has_started_line = true;
                 }
                 std::io::stdout().flush()?;
@@ -384,6 +397,17 @@ async fn process_response_stream(
                         has_started_line = true;
                     }
                 } else {
+                    // What was held back as a possible marker: print it
+                    // unless the reply as posted ends before it.
+                    let posted = peko_core::principal::quiet_reply::postable(&streamed, false)
+                        .unwrap_or_default();
+                    // `posted` is `streamed` trimmed: find where it ends.
+                    let start = streamed.len() - streamed.trim_start().len();
+                    let end = start + posted.len();
+                    if end > printed && streamed.is_char_boundary(printed) {
+                        print!("{}", &streamed[printed..end]);
+                        std::io::stdout().flush()?;
+                    }
                     // The runtime may correct what streamed (an invite
                     // link the model garbled): show the links as sent.
                     for link in links_not_streamed(&content, &streamed) {

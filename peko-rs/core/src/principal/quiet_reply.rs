@@ -8,7 +8,9 @@
 //!
 //! - A reply of just [`NO_REPLY`] posts nothing. The conversation role and
 //!   the approval-pending tool result tell the peko when to use it. The
-//!   marker on a last line of its own is dropped, and the rest is posted.
+//!   marker on a last line of its own, or glued to the end of the last
+//!   sentence ("…ingredients.NO_REPLY", seen live with Haiku), is dropped,
+//!   and the rest is posted.
 //! - In a group, a short reply with no question that only says it needs
 //!   no answer, or has nothing to add, posts nothing either. This guard
 //!   catches the peko that forgets the marker.
@@ -54,6 +56,7 @@ pub fn postable(reply: &str, group: bool) -> Option<&str> {
             text = body.trim_end();
         }
     }
+    text = strip_trailing_marker(text);
     if text.is_empty() || is_marker(text) {
         return None;
     }
@@ -74,6 +77,43 @@ pub fn may_be_marker(text: &str) -> bool {
     NO_REPLY.starts_with(&core)
 }
 
+/// `text` without a marker glued to its end. Only the marker in capitals,
+/// after something that is not part of a word, so `MY_NO_REPLY` or a
+/// lowercase `no_reply` in code stays.
+fn strip_trailing_marker(text: &str) -> &str {
+    let decorated = |c: char| matches!(c, '`' | '*' | '.' | '"' | '\'' | ')' | '(');
+    let core = text.trim_end_matches(|c: char| decorated(c) || c.is_whitespace());
+    let Some(before) = core.strip_suffix(NO_REPLY) else {
+        return text;
+    };
+    let before = before.trim_end_matches(['`', '*', '(', '"', '\'']);
+    match before.chars().last() {
+        Some(c) if c.is_alphanumeric() || c == '_' => text,
+        _ => before.trim_end(),
+    }
+}
+
+/// How much of the end of a reply still streaming may be the start of a
+/// marker glued to it, so a client holds those bytes back. 0 when none.
+#[must_use]
+pub fn trailing_marker_prefix(text: &str) -> usize {
+    for n in (1..=NO_REPLY.len()).rev() {
+        if text.len() < n || !text.is_char_boundary(text.len() - n) {
+            continue;
+        }
+        let (head, tail) = text.split_at(text.len() - n);
+        if NO_REPLY.starts_with(tail)
+            && head
+                .chars()
+                .last()
+                .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+        {
+            return n;
+        }
+    }
+    0
+}
+
 fn is_marker(line: &str) -> bool {
     line.trim()
         .trim_matches(|c: char| matches!(c, '`' | '*' | '_' | '.' | '"' | '\'' | '(' | ')'))
@@ -92,6 +132,28 @@ fn only_says_nothing(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_marker_glued_to_the_last_sentence_is_dropped() {
+        for (reply, posted) in [
+            (
+                "I've passed it to the owner.NO_REPLY",
+                Some("I've passed it to the owner."),
+            ),
+            ("Done. NO_REPLY", Some("Done.")),
+            ("Done. `NO_REPLY`", Some("Done.")),
+            ("Done.\n\n**NO_REPLY**", Some("Done.")),
+            ("Set MY_NO_REPLY", Some("Set MY_NO_REPLY")),
+            ("use no_reply here", Some("use no_reply here")),
+            ("NO_REPLY", None),
+        ] {
+            assert_eq!(postable(reply, false), posted, "{reply}");
+        }
+        assert_eq!(trailing_marker_prefix("ingredients.NO_RE"), 5);
+        assert_eq!(trailing_marker_prefix("ingredients.N"), 1);
+        assert_eq!(trailing_marker_prefix("Nice"), 0);
+        assert_eq!(trailing_marker_prefix("MY_NO"), 0);
+    }
 
     #[test]
     fn a_streaming_start_may_be_the_marker() {

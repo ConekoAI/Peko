@@ -92,6 +92,15 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A reply no longer ends in "NO_REPLY".** When a peko glued its
+  stay-quiet marker to the end of its last sentence ("…ingredients.NO_REPLY"),
+  the marker was posted and shown. It is now dropped wherever the reply is
+  posted, sent to an app, or printed by `peko send`.
+- **Narrowing someone's access applies at once, even beside a change that
+  waits for you.** A request that both narrowed one thing and widened
+  another used to wait for your Confirm as a whole; the narrowing part now
+  takes effect immediately and only the widening part waits.
+
 - **`peko remove` while the engine runs removes the peko from the engine
   too.** The command removed the peko's folders itself, so the running
   engine still held it: `peko create` with the same name said it already

@@ -353,6 +353,64 @@ impl AccessTool {
         } else {
             None
         };
+        if (!assessment.risks.is_empty() || mark.is_some()) && changes.len() > 1 {
+            // ADR-134 D10: narrowing applies at once. A set that mixes it
+            // with a change that waits applies the narrowing ones now and
+            // holds only the rest (live, Haiku: "Ana's on probation, no
+            // fetching" waited behind an unrelated grant).
+            let (now, wait): (Vec<Change>, Vec<Change>) =
+                changes.iter().cloned().partition(|change| {
+                    let one = std::slice::from_ref(change);
+                    access_edit::apply(&before, one)
+                        .ok()
+                        .and_then(|text| Access::parse(&text).ok())
+                        .is_some_and(|alone| {
+                            let judged =
+                                access_edit::judge(&access.matrix, &alone.matrix, one, &name);
+                            !judged.widening && judged.risks.is_empty()
+                        })
+                });
+            if !now.is_empty() && !wait.is_empty() {
+                let applied = access_edit::apply(&before, &now)
+                    .map_err(|e| anyhow::anyhow!("{label}: {e}"))?;
+                let applied_summary = now
+                    .iter()
+                    .map(|c| c.describe(&name))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let touched: Vec<String> = now.iter().flat_map(Change::touched).collect();
+                let id = access_edit::write_with(
+                    &self.workspace,
+                    &self.log_path(),
+                    &ctx.acting_for().actor,
+                    &applied_summary,
+                    &before,
+                    &applied,
+                    words.as_deref(),
+                    &touched,
+                )
+                .map_err(|e| anyhow::anyhow!("{label}: {e}"))?;
+                let mut rest = Box::pin(self.commit(label, wait, params, ctx)).await?;
+                if let Some(object) = rest.as_object_mut() {
+                    object.insert(
+                        "applied_now".into(),
+                        json!({"id": id, "summary": applied_summary}),
+                    );
+                    let note = object
+                        .get("note")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    object.insert(
+                        "note".into(),
+                        json!(format!(
+                            "Applied now, since it only narrows: {applied_summary}. {note}"
+                        )),
+                    );
+                }
+                return Ok(rest);
+            }
+        }
         if !assessment.risks.is_empty() || mark.is_some() {
             let why = match (&mark, assessment.risks.is_empty()) {
                 (Some(mark), _) => format!("it widens someone's reach and {mark}"),
@@ -1402,5 +1460,40 @@ mod tests {
             )
             .await;
         assert_eq!(out.value["cell"], "allow", "{}", out.value);
+    }
+
+    /// ADR-134 D10: narrowing applies at once, even beside a change that
+    /// waits for Confirm in the same `set`.
+    #[tokio::test]
+    async fn a_narrowing_change_does_not_wait_behind_a_held_one() {
+        let h = ToolHarness::new().await;
+        let mut http = Caller::default();
+        http.acting_for.origin_actor = Some("http".into());
+        let out = h
+            .call_as(
+                &http,
+                "Access",
+                json!({"action": "set", "changes": [
+                    {"column": "tag:probation", "resource": "Fetch", "cell": "deny"},
+                    {"column": "tag:customer", "resource": "Workflow:triage", "cell": "allow"}
+                ]}),
+            )
+            .await;
+        assert!(out.success, "{}", out.display);
+        assert!(out.value["held"].is_string(), "{}", out.display);
+        assert!(
+            out.value["applied_now"]["id"].is_string(),
+            "{}",
+            out.display
+        );
+        let text = std::fs::read_to_string(h.workspace().join("ACCESS.toml")).unwrap();
+        assert!(
+            text.contains("[tag.probation.cells]") && text.contains("deny"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Workflow:triage"),
+            "the grant still waits: {text}"
+        );
     }
 }
