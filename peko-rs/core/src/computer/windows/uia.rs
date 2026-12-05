@@ -257,7 +257,7 @@ fn has<T: windows::core::Interface>(
 }
 
 fn bstr(b: windows::core::Result<BSTR>) -> String {
-    b.map(|s| s.to_string()).unwrap_or_default()
+    b.map(|s| s.display().to_string()).unwrap_or_default()
 }
 
 /// One node from its cached properties.
@@ -601,7 +601,7 @@ impl WindowsPlatform {
             unsafe { el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
                 .ok()
                 .and_then(|p| unsafe { p.CurrentValue() }.ok())
-                .map(|b| b.to_string())
+                .map(|b| b.display().to_string())
         };
         let checked =
             unsafe { el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) }
