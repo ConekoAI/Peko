@@ -304,6 +304,20 @@ impl Principal {
         self.config.read().await.name.clone()
     }
 
+    /// The name people see (ADR-142 D7), when it has one of its own: its
+    /// `[identity] display_name`, trimmed; `None` shows its handle.
+    pub async fn display_name(&self) -> Option<String> {
+        self.config
+            .read()
+            .await
+            .identity
+            .display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+    }
+
     /// The exposure level for this Principal.
     pub async fn exposure(&self) -> peko_auth::Exposure {
         self.config.read().await.exposure

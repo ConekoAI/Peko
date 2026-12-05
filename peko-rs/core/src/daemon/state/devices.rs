@@ -341,8 +341,9 @@ impl AppState {
     async fn display_name(&self, address: &str) -> String {
         match ActorRef::from_str(address) {
             Ok(actor) => {
+                // ADR-142 D7: a peko by the name it shows.
                 let info = self.channel_port.actor_info(&actor).await;
-                info.name.unwrap_or(info.address)
+                info.display_name.or(info.name).unwrap_or(info.address)
             }
             Err(_) => address.to_string(),
         }
@@ -425,12 +426,16 @@ impl AppState {
                         .find(|m| *m != own);
                     if let Some(peer) = peer {
                         let info = self.channel_port.actor_info(&peer).await;
-                        row["name"] =
-                            json!(info.name.clone().unwrap_or_else(|| info.address.clone()));
+                        row["name"] = json!(info
+                            .display_name
+                            .clone()
+                            .or_else(|| info.name.clone())
+                            .unwrap_or_else(|| info.address.clone()));
                         row["peer"] = json!({
                             "address": info.address,
                             "kind": info.kind,
                             "name": info.name,
+                            "display_name": info.display_name,
                         });
                     }
                 }

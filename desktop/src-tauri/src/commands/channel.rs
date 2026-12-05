@@ -386,6 +386,8 @@ pub struct ChannelPerson {
     /// A person's PekoHub handle (runtime ADR-124): unique, where names
     /// repeat.
     pub handle: Option<String>,
+    /// A peko's display name (runtime ADR-142 D7); its handle is `name`.
+    pub display_name: Option<String>,
     /// This computer's person.
     pub you: bool,
     /// Hosted on this computer.
@@ -634,6 +636,7 @@ fn project_channel_info_envelope(value: &serde_json::Value) -> Result<ChannelInf
                     kind: opt("kind").unwrap_or_default(),
                     name: opt("name"),
                     handle: opt("handle"),
+                    display_name: opt("display_name"),
                     you: flag("you"),
                     here: flag("here"),
                 })
@@ -1349,6 +1352,7 @@ mod tests {
                 kind: "principal".into(),
                 name: Some("ada".into()),
                 handle: None,
+                display_name: None,
                 you: false,
                 here: false,
             }

@@ -73,7 +73,7 @@ const REMY = {
   hubUrl: "http://localhost:3000",
   owner: "tester",
   principalName: "remy",
-  displayName: "Remy",
+  displayName: "remy",
   exposure: "public",
   status: "online",
   runtimeId: "hub:http://localhost:3000",
@@ -228,6 +228,7 @@ describe("PrincipalSidebar", () => {
     const kit = {
       ...REMY,
       principalName: "kit",
+      displayName: "kit",
       owner: "maya",
       hubId: "h-kit",
       fromAccount: true,
@@ -255,6 +256,13 @@ describe("PrincipalSidebar", () => {
     expect(toggle).toHaveTextContent("Not seen for 3+ days (1)");
     fireEvent.click(toggle);
     expect(kitRows()).toHaveLength(1);
+  });
+
+  // Runtime ADR-142 D7: a peko elsewhere is listed by the name it shows.
+  it("lists a remote peko by its display name", () => {
+    remoteList.data = [{ ...REMY, displayName: "Remy the Reader" }];
+    render(<PrincipalSidebar />);
+    expect(screen.getByRole("button", { name: /Remy the Reader/ })).toBeInTheDocument();
   });
 
   it("opens a remote peko's chat and profile on its hub runtime", () => {

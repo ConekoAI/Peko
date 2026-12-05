@@ -6,7 +6,7 @@ import {
   usePrincipals,
   type PrincipalSummary,
 } from "./usePrincipals";
-import { pekoIdentity, type PekoIdentity } from "../lib/pekoIdentity";
+import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
 import { shownAddress } from "../lib/format";
 import { t } from "../i18n";
 
@@ -58,7 +58,7 @@ export function resolveActor(
   const peko =
     pekos.find((p) => p.localId && p.localId === id) ?? pekos.find((p) => p.name === id);
   if (peko) {
-    return { label: peko.name, peko: pekoIdentity(peko), isYou: false };
+    return { label: pekoTitle(peko), peko: pekoIdentity(peko), isYou: false };
   }
   return { label: shownAddress(actor.replace(/^user:(hub:)?/, "")), peko: null, isYou: false };
 }

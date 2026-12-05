@@ -47,7 +47,10 @@ export default function RemotePekoProfile({
   onRemoved?: () => void;
 }) {
   const { t } = useTranslation();
-  const { record, status, identity, description } = useRemotePeko(runtimeId, principalName);
+  const { record, status, identity, description, title } = useRemotePeko(
+    runtimeId,
+    principalName,
+  );
   const removeMut = useRemotePrincipalRemove();
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -100,7 +103,12 @@ export default function RemotePekoProfile({
           <div className="flex min-w-0 items-center gap-3">
             <PekoAvatar peko={identity} size="lg" />
             <div className="min-w-0">
-              <h2 className="truncate text-lg font-semibold text-fg">{principalName}</h2>
+              <h2 className="truncate text-lg font-semibold text-fg">{title}</h2>
+              {title !== principalName && (
+                <p className="truncate text-xs text-fg-muted" data-testid="peko-handle">
+                  @{principalName}
+                </p>
+              )}
               {description && (
                 <p className="mt-0.5 line-clamp-2 text-xs text-fg-muted">{description}</p>
               )}

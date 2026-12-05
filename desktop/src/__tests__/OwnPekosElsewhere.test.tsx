@@ -159,6 +159,7 @@ describe("a remote peko's status", () => {
       avatar: "🦊",
       description: "notes",
       localId: "prin_nova",
+      displayName: null,
     });
     expect(listOwnMock).toHaveBeenCalledWith(HUB, "tok");
     expect(publicProfileMock).not.toHaveBeenCalled();

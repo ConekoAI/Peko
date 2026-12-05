@@ -1548,6 +1548,11 @@ impl ChannelSendTool {
                 },
             )
             .await?;
+        // ADR-142 D7: the name it shows, beside its handle.
+        let _ = cross_runtime
+            .channel_port
+            .set_display_name(&subject, resolution.display_name.as_deref())
+            .await;
         let target_principal_did = resolution.agent_did.as_str();
         if resolution.runtime_id != cross_runtime.caller_runtime_id {
             anyhow::ensure!(

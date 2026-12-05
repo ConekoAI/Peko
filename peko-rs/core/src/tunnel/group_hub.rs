@@ -618,6 +618,11 @@ impl TunnelChannelPort {
             {
                 warn!(%channel, "the joining peko's name is not recorded: {e}");
             }
+            // ADR-142 D7: and the name it shows.
+            let _ = self
+                .local
+                .set_display_name(&peko, resolved.display_name.as_deref())
+                .await;
         }
         self.sync_group_roster(ctx, channel).await
     }

@@ -2055,7 +2055,7 @@ impl RequestHandler for PrincipalHandler {
                         .and_then(crate::principal::avatar::hash_in)
                         .is_none()
                 );
-                let avatar_changed = avatar.is_some();
+                let avatar_changed = avatar.is_some() || display_name.is_some();
                 let model_changed = preferred_model_id.is_some();
                 match host
                     .principal_manager()
@@ -2110,11 +2110,12 @@ impl RequestHandler for PrincipalHandler {
                             let _ = dispatcher
                                 .set_instance_exposure(&name, exposure_opt.into())
                                 .await;
-                            // Hub shows the avatar with the profile; an
-                            // unregistered peko announces nothing.
+                            // Hub shows the avatar and the display name with
+                            // the profile; an unregistered peko announces
+                            // nothing.
                             if avatar_changed {
                                 if let Err(e) = dispatcher.announce_single_instance(&name).await {
-                                    warn!(principal = %name, "re-announce after avatar change failed: {e}");
+                                    warn!(principal = %name, "re-announce after a profile change failed: {e}");
                                 }
                             }
                         }

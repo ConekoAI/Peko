@@ -124,6 +124,18 @@ pub trait ChannelPort: Send + Sync + 'static {
         Ok(Vec::new())
     }
 
+    /// Set a known peko's display name (ADR-142 D7); `None` forgets it,
+    /// and its handle is shown. Returns whether anything changed. A port
+    /// that keeps no actors changes nothing.
+    async fn set_display_name(
+        &self,
+        subject: &ActorRef,
+        display_name: Option<&str>,
+    ) -> Result<bool> {
+        let _ = (subject, display_name);
+        Ok(false)
+    }
+
     async fn resolve_actor(&self, reference: &str) -> Result<ActorInfo> {
         let subject: ActorRef = reference
             .parse()
@@ -907,6 +919,10 @@ pub struct ActorInfo {
     /// two people of one name. Their display name is `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
+    /// A peko's display name (ADR-142 D7): what people see. Its handle,
+    /// unique and used in mentions and addresses, is `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
 }
 
 impl ActorInfo {
@@ -932,6 +948,7 @@ impl ActorInfo {
             address,
             name: name.map(str::to_owned),
             handle: None,
+            display_name: None,
         }
     }
     pub(crate) fn bind_hub_id(&mut self, hub_id: Option<&str>) -> Result<()> {

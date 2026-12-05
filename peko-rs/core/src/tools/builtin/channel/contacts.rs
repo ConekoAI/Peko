@@ -306,6 +306,10 @@ impl ContactsTool {
                 || actor["handle"]
                     .as_str()
                     .is_some_and(|h| h.eq_ignore_ascii_case(name))
+                // ADR-142 D7: a peko by the name it shows.
+                || actor["display_name"]
+                    .as_str()
+                    .is_some_and(|d| d.eq_ignore_ascii_case(name))
                 || actor["hub_id"].as_str() == Some(name)
                 || actor["local_id"].as_str() == Some(name)
         };

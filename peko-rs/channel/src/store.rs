@@ -90,6 +90,7 @@ impl ActorRecord {
         let mut info = ActorInfo::from_subject(&subject, self.info.name.as_deref());
         info.registration = self.info.registration;
         info.handle = self.info.handle.clone();
+        info.display_name = self.info.display_name.clone();
         self.info = info;
     }
 
@@ -4795,6 +4796,41 @@ impl ChannelPort for ChannelStore {
         *self.actors.lock().expect("actor registry mutex") = actor_index(records);
         Ok(answer)
     }
+    async fn set_display_name(
+        &self,
+        subject: &ActorRef,
+        display_name: Option<&str>,
+    ) -> Result<bool> {
+        let display_name = display_name
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        let path = self.cfg.runtime_dir.join("actors.json");
+        if !path.exists() {
+            return Ok(false);
+        }
+        let _lock = FileLock::acquire(&path, CHANNEL_LOCK_TIMEOUT_MS)
+            .await
+            .map_err(|e| ChannelError::Adapter(e.to_string()))?;
+        let mut records = load_actors(&path)?;
+        let reference = subject.to_string();
+        let address = subject.canonical_address();
+        let Some(record) = records.iter_mut().find(|r| {
+            r.info.kind == "principal"
+                && (r.info.address == address || r.aliases().contains(&reference))
+        }) else {
+            return Ok(false);
+        };
+        if record.info.display_name == display_name {
+            return Ok(false);
+        }
+        record.info.display_name = display_name;
+        let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        fs::write(&temp, serde_json::to_vec_pretty(&records)?).await?;
+        fs::rename(temp, &path).await?;
+        *self.actors.lock().expect("actor registry mutex") = actor_index(records);
+        Ok(true)
+    }
     fn key_of(&self, subject: &ActorRef) -> peko_subject::ActorKey {
         // Re-read so writers in other processes are seen; a transiently
         // unreadable registry falls back to the last good index.
@@ -5548,6 +5584,73 @@ mod tests {
             runtime_id: runtime.to_string(),
             principal_id: principal.to_string(),
         }
+    }
+
+    /// ADR-142 D7: a peko's display name is kept beside its handle, a new
+    /// registration keeps it, and it goes when cleared.
+    #[tokio::test]
+    async fn a_pekos_display_name_is_kept_beside_its_handle() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = ChannelStore::new(ChannelConfig {
+            runtime_dir: temp.path().into(),
+            shared_dir: None,
+        });
+        let ada: ActorRef = "principal:hub:ada-hub".parse().unwrap();
+        assert!(
+            !store.set_display_name(&ada, Some("Ada")).await.unwrap(),
+            "unknown"
+        );
+        store
+            .register_actor(
+                &ada,
+                Some("ada-hub"),
+                None,
+                Some("ada-key"),
+                Some("ada"),
+                Registration::Public,
+            )
+            .await
+            .unwrap();
+        assert!(store
+            .set_display_name(&ada, Some("  Ada Lovelace "))
+            .await
+            .unwrap());
+        assert!(!store
+            .set_display_name(&ada, Some("Ada Lovelace"))
+            .await
+            .unwrap());
+        store
+            .register_actor(
+                &ada,
+                Some("ada-hub"),
+                None,
+                Some("ada-key"),
+                Some("ada"),
+                Registration::Public,
+            )
+            .await
+            .unwrap();
+        let info = store.actor_info(&ada).await;
+        assert_eq!(
+            (info.name.as_deref(), info.display_name.as_deref()),
+            (Some("ada"), Some("Ada Lovelace"))
+        );
+        assert!(store.set_display_name(&ada, Some("")).await.unwrap());
+        assert_eq!(store.actor_info(&ada).await.display_name, None);
+        // A person has none.
+        let maya: ActorRef = "user:hub:maya-hub".parse().unwrap();
+        store
+            .register_actor(
+                &maya,
+                Some("maya-hub"),
+                None,
+                None,
+                Some("Maya"),
+                Registration::Registered,
+            )
+            .await
+            .unwrap();
+        assert!(!store.set_display_name(&maya, Some("M")).await.unwrap());
     }
 
     /// ADR-124: people's names and handles follow what PekoHub says now;

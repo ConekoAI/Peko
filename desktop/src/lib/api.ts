@@ -1319,6 +1319,8 @@ export interface RemotePekoProfile {
   avatar: string | null;
   description: string | null;
   localId: string | null;
+  /** The name it shows (runtime ADR-142 D7), when it has one. */
+  displayName?: string | null;
 }
 
 /**
@@ -1380,6 +1382,7 @@ export async function remotePrincipalAdopt(
       description: peko.description,
       fromAccount: true,
       runtimeName: peko.runtimeName ?? null,
+      displayName: peko.displayName ?? null,
     },
   });
 }
@@ -2246,6 +2249,8 @@ export interface AccessiblePrincipal {
   ownerName: string;
   /** Mapped from the wire's `pekoName` field. */
   principalName: string;
+  /** The name it shows (runtime ADR-142 D7), when it has one. */
+  displayName?: string | null;
   publicName: string;
   status: string;
   avatar: string | null;
@@ -2272,6 +2277,7 @@ interface AccessiblePekoWire {
   ownerName?: unknown;
   pekoName?: unknown;
   publicName?: unknown;
+  displayName?: unknown;
   status?: unknown;
   avatar?: unknown;
   localId?: unknown;
@@ -2307,6 +2313,7 @@ export async function pekohubListAccessiblePekos(
     ownerName: String(w.ownerName ?? ""),
     principalName: String(w.pekoName ?? ""),
     publicName: String(w.publicName ?? w.pekoName ?? ""),
+    displayName: textOrNull(w.displayName),
     status: String(w.status ?? "offline"),
     avatar: textOrNull(w.avatar),
     localId: textOrNull(w.localId),
@@ -2810,6 +2817,8 @@ export interface ChannelPerson {
   name: string | null;
   /** A person's PekoHub handle (runtime ADR-124): unique, where names repeat. */
   handle?: string | null;
+  /** A peko's display name (runtime ADR-142 D7); its handle is `name`. */
+  displayName?: string | null;
   /** This computer's person. */
   you: boolean;
   /** Hosted on this computer. */

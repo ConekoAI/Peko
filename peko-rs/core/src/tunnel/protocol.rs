@@ -156,6 +156,12 @@ pub struct InstanceAnnouncePayload {
     /// none, so clearing it reaches Hub; a Hub that predates the field
     /// ignores it.
     pub avatar: Option<String>,
+    /// The name people see (`[identity] display_name`, ADR-142 D7); the
+    /// handle is `name`. Always sent, `null` when none, so clearing it
+    /// reaches Hub; a Hub that predates the field ignores it, and Hub keeps
+    /// what it has when a runtime that predates it sends none.
+    #[serde(default)]
+    pub display_name: Option<String>,
     // B5 cleanup: `runtime_direct_endpoint` and `transport_preference`
     // were retired — direct cross-runtime transport was removed (all
     // cross-runtime traffic flows through the tunnel relay, not a
@@ -1479,6 +1485,7 @@ mod tests {
                 capabilities: Some(vec!["c1".to_string()]),
                 metadata: Some(metadata),
                 avatar: None,
+                display_name: None,
                 // B5: `runtime_direct_endpoint` and `transport_preference`
                 // fields dropped from payload.
             },
@@ -1537,6 +1544,7 @@ mod tests {
                 capabilities: None,
                 metadata: None,
                 avatar: None,
+                display_name: None,
                 // B5: `runtime_direct_endpoint` field dropped from payload.
             },
         };
@@ -1581,6 +1589,7 @@ mod tests {
                 capabilities: None,
                 metadata: None,
                 avatar: None,
+                display_name: None,
                 // B5: `runtime_direct_endpoint` field dropped from payload.
             },
         };
@@ -1625,9 +1634,11 @@ mod tests {
                     capabilities: None,
                     metadata: None,
                     avatar: avatar.map(str::to_string),
+                    display_name: Some("Remy".to_string()),
                 },
             };
             let json: serde_json::Value = serde_json::from_slice(&msg.to_bytes().unwrap()).unwrap();
+            assert_eq!(json["payload"]["displayName"], "Remy");
             json["payload"]["avatar"].clone()
         };
         assert_eq!(announce(Some("🦊")), serde_json::json!("🦊"));
@@ -1659,6 +1670,7 @@ mod tests {
                 capabilities: None,
                 metadata: None,
                 avatar: None,
+                display_name: None,
             },
         };
         let bytes = msg.to_bytes().unwrap();
@@ -1695,6 +1707,7 @@ mod tests {
                 capabilities: None,
                 metadata: None,
                 avatar: None,
+                display_name: None,
             },
         };
         let json = String::from_utf8(msg.to_bytes().unwrap()).unwrap();
@@ -1730,6 +1743,7 @@ mod tests {
                 capabilities: None,
                 metadata: None,
                 avatar: None,
+                display_name: None,
                 // B5: `runtime_direct_endpoint` field dropped from payload.
             },
         };

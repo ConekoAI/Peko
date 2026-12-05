@@ -325,6 +325,7 @@ fn samples() -> Vec<TunnelMessage> {
                 capabilities: Some(vec!["chat".into()]),
                 metadata: Some(serde_json::Map::new()),
                 avatar: Some("🦉".into()),
+                display_name: Some("Ada".into()),
             },
         },
         TunnelMessage::InstanceHeartbeat {

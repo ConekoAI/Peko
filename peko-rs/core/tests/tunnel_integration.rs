@@ -254,6 +254,7 @@ async fn register_test_principal(
             capabilities: Some(vec!["chat".into()]),
             metadata: None,
             avatar: None,
+            display_name: None,
         },
     };
     write

@@ -70,6 +70,8 @@ export function useRemotePeko(runtimeId: string | undefined, name: string) {
     status,
     identity,
     description: profile?.description ?? record?.description ?? null,
+    /** What it is called on screen (runtime ADR-142 D7): its display name, else its handle. */
+    title: profile?.displayName?.trim() || record?.displayName?.trim() || name,
   };
 }
 

@@ -72,6 +72,10 @@ pub struct AgentResolution {
     /// person with one. ADR-098 D1 checks `@owner/name` against it.
     #[serde(default)]
     pub owner_handle: Option<String>,
+    /// The peko's display name (ADR-142 D7); its handle is `name`. Absent
+    /// from Hubs that predate it.
+    #[serde(default)]
+    pub display_name: Option<String>,
     /// Visibility of the target instance. Drives the local-side check
     /// before issuing the outbound a2a (an unexposed agent shouldn't
     /// be addressable even if the directory leaks it).
@@ -689,6 +693,7 @@ mod tests {
             agent_did: "did:peko:agent:target-keyhash".to_string(),
             owner_principal: ActorRef::User("alice".into()),
             owner_handle: None,
+            display_name: None,
             exposure: ResolvedExposure::Public,
         }
     }

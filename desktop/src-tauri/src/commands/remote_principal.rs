@@ -49,7 +49,10 @@ impl RemotePrincipalSummary {
             hub_url: r.hub_url.clone(),
             owner: r.owner.clone(),
             principal_name: r.principal_name.clone(),
-            display_name: r.principal_name.clone(),
+            display_name: r
+                .display_name
+                .clone()
+                .unwrap_or_else(|| r.principal_name.clone()),
             description: r.description.clone(),
             exposure: r.exposure.clone(),
             status: r.status.clone(),
@@ -257,6 +260,8 @@ pub async fn remote_principal_add(
         status: resolved.status.clone(),
         added_at_unix_ms,
         invite_token: resolved.invite_token.clone(),
+        display_name: (resolved.display_name != resolved.principal_name)
+            .then(|| resolved.display_name.clone()),
         ..Default::default()
     };
     remote_principals::update(|records| {
@@ -327,6 +332,9 @@ pub struct RemotePrincipalAdoptRequest {
     /// The computer it runs on, as PekoHub names it.
     #[serde(default)]
     pub runtime_name: Option<String>,
+    /// The name it shows (runtime ADR-142 D7), when it has one.
+    #[serde(default)]
+    pub display_name: Option<String>,
 }
 
 /// The saved records after adopting `req`: a record with its Hub ID (or
@@ -366,6 +374,7 @@ fn adopt_into(
             .runtime_name
             .filter(|n| !n.trim().is_empty())
             .or_else(|| previous_runtime_name.clone()),
+        display_name: req.display_name.filter(|n| !n.trim().is_empty()),
     };
     records.push(record.clone());
     (records, record)
@@ -476,6 +485,7 @@ fn dm_record(
         avatar: text("avatar"),
         local_id: text("localId"),
         description: text("description"),
+        display_name: text("displayName"),
         ..Default::default()
     })
 }
@@ -606,6 +616,8 @@ pub struct RemotePekoProfile {
     pub description: Option<String>,
     /// Its id on its own runtime: the app keys a peko's accent on it.
     pub local_id: Option<String>,
+    /// The name it shows (runtime ADR-142 D7), when it has one.
+    pub display_name: Option<String>,
 }
 
 /// A `by-hub-id` answer as a profile.
@@ -626,6 +638,7 @@ fn project_profile(payload: &serde_json::Value) -> Option<RemotePekoProfile> {
         avatar: text("avatar"),
         description: text("description"),
         local_id: text("localId"),
+        display_name: text("displayName"),
     })
 }
 
@@ -688,6 +701,7 @@ mod tests {
             description: Some(" ".into()),
             from_account: false,
             runtime_name: None,
+            display_name: Some("Nova Star".into()),
         }
     }
 
@@ -824,6 +838,16 @@ mod tests {
         assert!(record.from_account);
         let (_, again) = adopt_into(vec![record], adopt("nova", "hub-1"), 2);
         assert!(again.from_account);
+        // Runtime ADR-142 D7: listed by the name it shows.
+        assert_eq!(again.display_name.as_deref(), Some("Nova Star"));
+        let summary = RemotePrincipalSummary::from_record(&again);
+        assert_eq!(
+            (
+                summary.display_name.as_str(),
+                summary.principal_name.as_str()
+            ),
+            ("Nova Star", "nova")
+        );
     }
 
     #[test]
@@ -834,6 +858,7 @@ mod tests {
                 "avatar": "🦊",
                 "description": "",
                 "localId": "prin_1",
+                "displayName": "Owl",
             }
         });
         assert_eq!(
@@ -843,6 +868,7 @@ mod tests {
                 avatar: Some("🦊".into()),
                 description: None,
                 local_id: Some("prin_1".into()),
+                display_name: Some("Owl".into()),
             })
         );
         // A hub that predates avatars sends none.

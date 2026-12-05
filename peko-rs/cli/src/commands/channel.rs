@@ -1548,6 +1548,11 @@ fn people_lines(people: &[peko_core::ipc::packet::ChannelPerson]) -> Vec<String>
                 Some(handle) => format!("{name} @{handle}"),
                 None => name,
             };
+            // ADR-142 D7: a peko by the name it shows, its handle beside it.
+            let name = match &p.display_name {
+                Some(shown) if p.name.is_some() => format!("{shown} @{name}"),
+                _ => name,
+            };
             let place = if p.here || p.you { "" } else { ", elsewhere" };
             format!("{name}  {address}  ({what}{place})")
         })
@@ -1669,6 +1674,7 @@ mod response_tests {
                 kind: kind.into(),
                 name: name.map(str::to_string),
                 handle: None,
+                display_name: None,
                 you,
                 here,
             };

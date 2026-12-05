@@ -41,7 +41,13 @@ export interface PrincipalStatus {
    * id on that runtime (so its accent matches what its owner sees).
    * Absent for local pekos and for hubs that don't send them.
    */
-  profile?: { avatar: string | null; description: string | null; localId: string | null };
+  profile?: {
+    avatar: string | null;
+    description: string | null;
+    localId: string | null;
+    /** The name it shows (runtime ADR-142 D7), when it has one. */
+    displayName?: string | null;
+  };
 }
 
 const LOCAL_POLL_MS = 10_000;
@@ -154,6 +160,7 @@ async function fetchRemoteStatus(
         avatar: mine.avatar,
         description: mine.description,
         localId: mine.localId,
+        displayName: mine.displayName ?? null,
       },
     };
   }
@@ -175,6 +182,7 @@ async function fetchRemoteStatus(
         avatar: live.avatar ?? null,
         description: live.description ?? null,
         localId: live.localId ?? null,
+        displayName: live.displayName ?? null,
       },
     };
   } catch {

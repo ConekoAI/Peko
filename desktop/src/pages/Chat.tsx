@@ -906,7 +906,7 @@ export default function Chat() {
   );
   const pekoFace = remotePeko ? remote.identity : localFace;
   const localPeko = principals?.find((p) => p.name === selectedPrincipal);
-  const pekoShownAs = !remotePeko && localPeko ? pekoTitle(localPeko) : undefined;
+  const pekoShownAs = remotePeko ? remote.title : localPeko ? pekoTitle(localPeko) : undefined;
 
   const sendMut = usePrincipalSend();
   const callerSubject = useCallerSubject();

@@ -482,6 +482,7 @@ impl ChannelHandler {
                         kind: info.kind.clone(),
                         name: None,
                         handle: None,
+                        display_name: None,
                         you,
                         here,
                     });
@@ -493,6 +494,9 @@ impl ChannelHandler {
             }
             if person.handle.is_none() {
                 person.handle = handle;
+            }
+            if person.display_name.is_none() && info.kind == "principal" {
+                person.display_name = info.display_name.clone();
             }
             person.here |= here;
             for alias in aliases {

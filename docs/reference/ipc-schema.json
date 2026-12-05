@@ -48,6 +48,13 @@
         "address": {
           "type": "string"
         },
+        "display_name": {
+          "description": "A peko's display name (ADR-142 D7): what people see. Its handle,\nunique and used in mentions and addresses, is `name`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "handle": {
           "description": "A person's PekoHub handle (ADR-124): unique, so it tells apart\ntwo people of one name. Their display name is `name`.",
           "type": [
@@ -5402,6 +5409,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "display_name": {
+          "description": "A peko's display name, when it has one (ADR-142 D7); its handle is\n`name`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "handle": {
           "description": "A person's PekoHub handle, when known (ADR-124): unique, where\nnames may repeat.",
