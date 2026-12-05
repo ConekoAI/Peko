@@ -39,7 +39,9 @@ tracing = "0.1"
 [dev-dependencies]
 tempfile = "3.10"
 tokio = { version = "1.35", features = ["macros", "rt-multi-thread"] }
-rsa = "0.9"
+rsa = "0.10"
+# rsa 0.10 takes a rand_core 0.10 RNG; getrandom's is that.
+getrandom = { version = "0.4", features = ["sys_rng"] }
 
 [features]
 # ADR-121 D6: derive JSON Schemas for the IPC wire types.
