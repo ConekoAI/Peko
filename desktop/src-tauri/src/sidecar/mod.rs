@@ -193,6 +193,9 @@ struct Inner {
     /// (state transitions to a real spawn). Stored so `stop()` can
     /// drop it without leaking a thread.
     liveness_handle: Option<tauri::async_runtime::JoinHandle<()>>,
+    /// How many times a process this supervisor spawned has exited.
+    /// `stop_and_wait` watches it to know the process is really gone.
+    exits: u64,
 }
 
 impl Supervisor {
@@ -214,6 +217,7 @@ impl Supervisor {
                 adopted_pid: None,
                 adopted_lockfile: None,
                 liveness_handle: None,
+                exits: 0,
             })),
             app_handle,
         }
@@ -601,6 +605,30 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Stop the engine and wait until its process has exited, so its
+    /// binary can be replaced: `stop()` only asks for the kill, and
+    /// Windows keeps the file locked until the process is gone. `false`
+    /// when it was still there after `timeout`. An adopted engine isn't
+    /// ours to stop and isn't waited for.
+    pub async fn stop_and_wait(&self, timeout: Duration) -> bool {
+        let (had_child, exits) = {
+            let g = self.inner.lock().unwrap();
+            (g.child.is_some(), g.exits)
+        };
+        let _ = self.stop();
+        if !had_child {
+            return true;
+        }
+        let deadline = Instant::now() + timeout;
+        while self.inner.lock().unwrap().exits == exits {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        true
+    }
+
     /// Restart: stop + start. Sync — mirrors `start()`. For adopted
     /// engines the `stop()` is a no-op (no kill), and `start()`
     /// re-probes; if the foreign daemon died in between, the
@@ -810,6 +838,7 @@ async fn handle_terminated(inner: &Arc<Mutex<Inner>>, app: &AppHandle, payload: 
     }
     let action = {
         let mut g = inner.lock().unwrap();
+        g.exits += 1;
         push_log_inner(&mut g, format!("[supervisor] {msg}"));
 
         let was_running = matches!(g.state, EngineState::Running { .. } | EngineState::Starting);
@@ -1290,6 +1319,7 @@ mod tests {
             adopted_pid: None,
             adopted_lockfile: None,
             liveness_handle: None,
+            exits: 0,
         };
         for i in 0..(LOG_RING_CAPACITY + 50) {
             push_log_inner(&mut g, format!("line {i}"));
