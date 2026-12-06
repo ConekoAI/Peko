@@ -16,8 +16,12 @@
 //! the new version. The install is per-user, so it needs no admin prompt.
 //!
 //! The engine is stopped first because the update replaces its binary,
-//! which Windows won't do while it runs. An engine this app only watches
-//! (one started from the command line) is left running.
+//! which Windows won't do while it runs, and the installer starts only
+//! once its process has exited: a quiet install that finds the file still
+//! locked skips it, and the new app then runs the old engine. An engine
+//! this app only watches (one started from the command line) is left
+//! running; the installer stops one that runs from the app's own folder
+//! (`installer/hooks.nsh`).
 //!
 //! A Linux install from a `.deb` or `.rpm` can't replace itself: the
 //! package manager owns those files. There the app only says a newer
@@ -26,6 +30,10 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
+
+/// How long the update waits for the engine to exit before installing
+/// anyway. It is usually gone within a moment of being killed.
+const ENGINE_EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What the app knows about a newer version of itself.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -130,7 +138,9 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         .try_state::<std::sync::Arc<crate::sidecar::Supervisor>>()
         .map(|s| s.inner().clone());
     if let Some(supervisor) = &supervisor {
-        let _ = supervisor.stop();
+        if !supervisor.stop_and_wait(ENGINE_EXIT_TIMEOUT).await {
+            tracing::warn!("the engine hadn't exited when the update began installing");
+        }
     }
     if let Err(e) = update.install(bytes) {
         // Nothing was replaced: bring the engine back.

@@ -4,6 +4,15 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An in-app update on Windows replaces the engine too.** The app asked
+  its engine to stop and started the installer at once; when the engine
+  hadn't quite exited, the quiet install left its file in place, and the
+  new app ran the old engine and said it was too old. The app now waits
+  for the engine to exit, and the installer closes an engine still running
+  from the app's folder before copying.
+
 ## [0.11.0] - 2026-12-06
 
 ### Added
