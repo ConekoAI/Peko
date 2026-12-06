@@ -487,3 +487,43 @@ async fn frames_from_a_computer_not_on_the_list_are_dropped() {
     p.host.on_offer(&did_of(&stranger), &offer).await;
     assert!(p.host.offers_heard().is_empty());
 }
+
+#[tokio::test]
+async fn a_computer_that_does_not_answer_is_offline_and_nothing_runs_here() {
+    let p = pair(false);
+    p.lend(&["Read"], &[]).await;
+    p.host
+        .use_machine(ADA, "run_1", "", "Mac mini")
+        .await
+        .unwrap();
+    // The lending computer goes away: its frames no longer arrive.
+    let to = p.host.route(Some("run_1"), "Read").unwrap();
+    let gone = Attachment {
+        runtime: to.runtime.clone(),
+        name: to.name.clone(),
+    };
+    // The host's frames are taken but never delivered (PekoHub drops a
+    // frame to a runtime that is not connected).
+    let (tx, _nowhere) = mpsc::channel(8);
+    *p.host.tunnel.write().await = Some(TunnelHandle::new(tx));
+    let refusal = p
+        .host
+        .call(
+            &gone,
+            ADA,
+            "run_1",
+            "Read",
+            json!({"file_path": "a.txt"}),
+            &Pair::owner(),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.reason, "offline");
+    assert!(
+        refusal.message.contains("did not answer"),
+        "{}",
+        refusal.message
+    );
+    assert!(p.lender_env.seen.lock().unwrap().is_empty());
+}

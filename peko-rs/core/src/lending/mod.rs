@@ -188,6 +188,26 @@ impl LendingService {
         out
     }
 
+    /// Ask the account's computers this one has not heard from (one that
+    /// joined the device list since, or came online).
+    pub(crate) async fn ask_unheard(&self) {
+        let Some(own) = self.env.own_computers().await else {
+            return;
+        };
+        let known: Vec<String> = self
+            .known
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        for (id, _) in own {
+            if id != self.me && !known.contains(&id) {
+                self.ask_offers(Some(&id)).await;
+            }
+        }
+    }
+
     /// Find the peko `peko` (a name or a key), on the computer `on` (a
     /// name or id) when given.
     ///
@@ -199,7 +219,24 @@ impl LendingService {
         peko: &str,
         on: Option<&str>,
     ) -> Result<(String, String, String), String> {
-        let all = self.account_pekos().await;
+        let mut all = self.account_pekos().await;
+        if !all
+            .iter()
+            .any(|(key, name, ..)| key == peko || name.eq_ignore_ascii_case(peko))
+        {
+            // Not heard of yet: ask the account's computers, and wait a little.
+            self.ask_offers(None).await;
+            for _ in 0..10 {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                all = self.account_pekos().await;
+                if all
+                    .iter()
+                    .any(|(key, name, ..)| key == peko || name.eq_ignore_ascii_case(peko))
+                {
+                    break;
+                }
+            }
+        }
         let matches: Vec<_> = all
             .iter()
             .filter(|(key, name, host, host_name)| {

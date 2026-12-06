@@ -22,7 +22,14 @@ pub const ROUTED_TOOLS: &[&str] = &["Read", "Write", "Edit", "Glob", "Grep", "Ba
 
 /// A lending computer sends its offer this often (`lender::OFFER_EVERY`);
 /// one not heard from for this long counts as offline.
-pub const OFFER_FRESH: Duration = Duration::from_secs(150);
+pub const OFFER_FRESH: Duration = Duration::from_secs(75);
+/// A lending computer acknowledges a call at once with a fresh offer; one
+/// that does not within this long is taken to be offline (D9).
+const ACK_WAIT: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(10)
+};
 /// How long `use` waits for a computer that has not offered yet.
 const ASK_WAIT: Duration = if cfg!(test) {
     Duration::from_millis(300)
@@ -436,6 +443,7 @@ impl LendingService {
         );
         let (tx, mut rx) = oneshot::channel();
         lock(&self.host.waiting).insert(call_id.clone(), tx);
+        let sent_at = Instant::now();
         let sent = self
             .send(TunnelMessage::TunnelToolCall {
                 request_id: call_id.clone(),
@@ -464,7 +472,19 @@ impl LendingService {
                     return Err(Refusal::new("stopped", format!("stopped; {} was told to stop it", to.name)));
                 }
                 _ = watch.tick() => {
-                    if !self.offer_for(&to.runtime).is_some_and(|o| fresh(o.at)) {
+                    let heard = self.offer_for(&to.runtime).map(|o| o.at.0);
+                    if sent_at.elapsed() >= ACK_WAIT && !heard.is_some_and(|at| at >= sent_at) {
+                        lock(&self.host.waiting).remove(&call_id);
+                        return Err(Refusal::new(
+                            "offline",
+                            format!(
+                                "{} did not answer; it is probably offline. If it comes back \
+                                 soon, the call may still run there.",
+                                to.name
+                            ),
+                        ));
+                    }
+                    if !heard.is_some_and(|at| at.elapsed() < OFFER_FRESH) {
                         lock(&self.host.waiting).remove(&call_id);
                         return Err(Refusal::new(
                             "lost",

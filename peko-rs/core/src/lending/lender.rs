@@ -20,7 +20,7 @@ use crate::tunnel::TunnelMessage;
 
 /// Offers go to every host lent to this often, so each keeps knowing the
 /// computer is there (`host::OFFER_FRESH`).
-pub const OFFER_EVERY: Duration = Duration::from_mins(1);
+pub const OFFER_EVERY: Duration = Duration::from_secs(30);
 /// A call's answer is kept this long for a repeat of it (D7 "run once").
 const ANSWER_KEPT: Duration = Duration::from_mins(10);
 /// How long an `ask` call waits for the person here.
@@ -323,6 +323,7 @@ impl LendingService {
                 tick.tick().await;
                 if me.tunnel.read().await.is_some() {
                     me.send_offers().await;
+                    me.ask_unheard().await;
                 }
             }
         });
@@ -349,19 +350,7 @@ impl LendingService {
             }
         };
         self.remember(source, &ask.name, ask.hosted);
-        let lending = self.file.read();
-        let pekos = lending
-            .peko
-            .iter()
-            .filter(|(_, lent)| lent.host == source)
-            .map(|(peko, lent)| OfferedTo {
-                peko: peko.clone(),
-                tools: lent.tools.clone(),
-                roots: lent.roots.clone(),
-                ask: lent.ask.clone(),
-            })
-            .collect();
-        self.send_offer(source, pekos).await;
+        self.ack(source).await;
     }
 
     /// Another of the owner's computers takes something back.
@@ -381,6 +370,22 @@ impl LendingService {
             }
             Err(e) => tracing::warn!(source, "lending withdrawal failed verification: {e}"),
         }
+    }
+
+    async fn ack(&self, host: &str) {
+        let lending = self.file.read();
+        let pekos = lending
+            .peko
+            .iter()
+            .filter(|(_, lent)| lent.host == host)
+            .map(|(peko, lent)| OfferedTo {
+                peko: peko.clone(),
+                tools: lent.tools.clone(),
+                roots: lent.roots.clone(),
+                ask: lent.ask.clone(),
+            })
+            .collect();
+        self.send_offer(host, pekos).await;
     }
 
     /// A host stops a call.
@@ -431,6 +436,9 @@ impl LendingService {
             self.send_result(source, &call.call_id, compact).await;
             return;
         }
+        // The acknowledgement: a fresh offer tells the host this computer
+        // has the call (D9: a host that hears nothing says offline).
+        self.ack(source).await;
         let me = Arc::clone(self);
         let source = source.to_string();
         tokio::spawn(async move {
@@ -516,7 +524,7 @@ impl LendingService {
                     Err(message) => self.refuse(&call, "not_lent", message),
                     Ok(()) => {
                         let allowed = if lent.ask.iter().any(|t| t == &call.tool) {
-                            self.wait_for_person(&call, &params).await
+                            self.wait_for_person(&call, &lent.name, &params).await
                         } else {
                             true
                         };
@@ -544,14 +552,18 @@ impl LendingService {
         result
     }
 
-    async fn wait_for_person(&self, call: &CallStatement, params: &Value) -> bool {
+    async fn wait_for_person(&self, call: &CallStatement, name: &str, params: &Value) -> bool {
         let (tx, rx) = oneshot::channel();
         lock(&self.lender.waiting).insert(
             call.call_id.clone(),
             (
                 WaitingCall {
                     call_id: call.call_id.clone(),
-                    peko: call.peko.clone(),
+                    peko: if name.is_empty() {
+                        call.peko.clone()
+                    } else {
+                        name.to_string()
+                    },
                     host: call.runtime_id.clone(),
                     tool: call.tool.clone(),
                     params: trimmed(params),

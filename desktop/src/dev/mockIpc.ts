@@ -426,9 +426,32 @@ let lending = {
   computer: "Mac mini",
   id: "did:key:z6MkMacMini",
   lent: [] as { peko: string; name: string; host: string; tools: string[]; roots: string[]; ask: string[] }[],
-  waiting: [] as { call_id: string; peko: string; host: string; tool: string; params: unknown; since: string }[],
-  recent: [] as { call_id: string; peko: string; host: string; tool: string; at: string; state: string }[],
-  lent_to_mine: [] as {
+  waiting: [
+    {
+      call_id: "lc_demo",
+      peko: "ada",
+      host: "did:key:z6MkServer",
+      tool: "Bash",
+      params: { command: "npm test", cwd: "/Users/you/code/shop" },
+      since: new Date().toISOString(),
+    },
+  ] as { call_id: string; peko: string; host: string; tool: string; params: unknown; since: string }[],
+  recent: [
+    { call_id: "lc_1", peko: "did:key:z6MkAda", host: "did:key:z6MkServer", tool: "Read", at: new Date().toISOString(), state: "ok" },
+  ] as { call_id: string; peko: string; host: string; tool: string; at: string; state: string }[],
+  lent_to_mine: [
+    {
+      computer: "Windows PC",
+      computer_id: "did:key:z6MkWindows",
+      system: "Windows",
+      online: true,
+      peko: "kit",
+      peko_key: "did:key:z6MkKit",
+      tools: ["Read", "Grep", "Computer"],
+      roots: ["C:\\Users\\you\\Documents"],
+      ask: [],
+    },
+  ] as {
     computer: string;
     computer_id: string;
     system: string;
