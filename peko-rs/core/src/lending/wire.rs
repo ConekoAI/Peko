@@ -18,6 +18,7 @@ pub const CANCEL_VERSION: &str = "peko-lent-cancel/1";
 pub const OFFER_VERSION: &str = "peko-lending-offer/1";
 pub const ASK_VERSION: &str = "peko-lending-ask/1";
 pub const WITHDRAW_VERSION: &str = "peko-lending-withdraw/1";
+pub const RECEIPT_VERSION: &str = "peko-lending-receipt/1";
 
 /// A statement older than this is not believed. A call the router asks
 /// again after a path change (ADR-125 D6) keeps its first `iat`, so the
@@ -168,11 +169,39 @@ pub struct WithdrawStatement {
     pub v: String,
     pub runtime_id: String,
     pub recipient: String,
+    /// Named again in the lending computer's receipt, which is the only
+    /// word that it was applied.
+    pub id: String,
     #[serde(flatten)]
     pub withdrawal: super::settings::Withdrawal,
     pub iat: i64,
 }
 statement!(WithdrawStatement, WITHDRAW_VERSION);
+
+/// What a receipt answers.
+pub const RECEIPT_CALL: &str = "call";
+pub const RECEIPT_WITHDRAW: &str = "withdraw";
+
+/// "I have it", lending computer → the computer that sent a call or a
+/// withdrawal (`tunnel_lending_receipt`). For a call it says the call
+/// arrived and will be answered; for a withdrawal, that it was applied
+/// (`ok`) or could not be (`message`). Only a receipt naming that call or
+/// withdrawal counts: an offer does not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReceiptStatement {
+    pub v: String,
+    pub runtime_id: String,
+    pub recipient: String,
+    /// [`RECEIPT_CALL`] or [`RECEIPT_WITHDRAW`].
+    pub of: String,
+    /// The call's or the withdrawal's id.
+    pub id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub iat: i64,
+}
+statement!(ReceiptStatement, RECEIPT_VERSION);
 
 /// Sign `statement` with `key`.
 #[must_use]

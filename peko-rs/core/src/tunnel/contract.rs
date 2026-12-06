@@ -88,6 +88,7 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::TunnelLendingOffer { .. } => "tunnel_lending_offer",
         TunnelMessage::TunnelLendingAsk { .. } => "tunnel_lending_ask",
         TunnelMessage::TunnelLendingWithdraw { .. } => "tunnel_lending_withdraw",
+        TunnelMessage::TunnelLendingReceipt { .. } => "tunnel_lending_receipt",
         TunnelMessage::TunnelDeviceRequest { .. } => "tunnel_device_request",
         TunnelMessage::TunnelDeviceResponse { .. } => "tunnel_device_response",
         TunnelMessage::TunnelDeviceEvent { .. } => "tunnel_device_event",
@@ -172,6 +173,7 @@ const ALL_VARIANTS: &[&str] = &[
     "tunnel_lending_offer",
     "tunnel_lending_ask",
     "tunnel_lending_withdraw",
+    "tunnel_lending_receipt",
     "tunnel_device_request",
     "tunnel_device_response",
     "tunnel_device_event",
@@ -781,6 +783,12 @@ fn samples() -> Vec<TunnelMessage> {
             request_id: "lend-6".into(),
             source_runtime_id: RUNTIME_A.into(),
             recipient_runtime_id: RUNTIME_B.into(),
+            statement: "runtime-signed-statement".into(),
+        },
+        TunnelMessage::TunnelLendingReceipt {
+            request_id: "lend-6".into(),
+            source_runtime_id: RUNTIME_B.into(),
+            recipient_runtime_id: RUNTIME_A.into(),
             statement: "runtime-signed-statement".into(),
         },
         TunnelMessage::TunnelDeviceRequest {

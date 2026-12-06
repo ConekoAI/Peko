@@ -775,6 +775,7 @@ impl TunnelClient {
             | TunnelMessage::TunnelLendingOffer { .. }
             | TunnelMessage::TunnelLendingAsk { .. }
             | TunnelMessage::TunnelLendingWithdraw { .. }
+            | TunnelMessage::TunnelLendingReceipt { .. }
             | TunnelMessage::TunnelDeviceRequest { .. }
             | TunnelMessage::TunnelDeviceResponse { .. }
             | TunnelMessage::TunnelDeviceEvent { .. }

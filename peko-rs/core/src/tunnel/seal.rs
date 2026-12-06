@@ -95,6 +95,7 @@ pub const SEALED_TYPES: &[&str] = &[
     "tunnel_lending_offer",
     "tunnel_lending_ask",
     "tunnel_lending_withdraw",
+    "tunnel_lending_receipt",
     "tunnel_read_mark",
     "tunnel_group_invitation",
     "tunnel_group_join",

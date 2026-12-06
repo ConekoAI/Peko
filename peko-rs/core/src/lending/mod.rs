@@ -145,6 +145,25 @@ impl LendingService {
             .unwrap_or_else(|| self.name.clone())
     }
 
+    /// Another of the owner's computers' name, as the list or it gives it.
+    async fn computer_name(&self, runtime: &str) -> String {
+        let listed = self
+            .env
+            .own_computers()
+            .await
+            .and_then(|list| list.into_iter().find(|(id, _)| id == runtime))
+            .and_then(|(_, name)| name);
+        listed
+            .or_else(|| {
+                self.known
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(runtime)
+                    .map(|k| k.name.clone())
+            })
+            .unwrap_or_else(|| runtime.to_string())
+    }
+
     async fn hosted(&self) -> Vec<wire::HostedPeko> {
         self.env
             .hosted_pekos()
@@ -302,7 +321,8 @@ pub struct RecentCall {
     pub host: String,
     pub tool: String,
     pub at: chrono::DateTime<chrono::Utc>,
-    /// `running`, `waiting`, `ok`, `error`, `refused`, `stopped`.
+    /// `running`, `waiting`, `ok`, `error`, `refused`, `stopped`,
+    /// `withdrawn` (taken back while it waited or ran).
     pub state: String,
 }
 

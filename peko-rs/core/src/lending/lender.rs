@@ -12,8 +12,8 @@ use tokio::sync::{oneshot, watch};
 
 use super::settings::{Lending, Lent, Withdrawal};
 use super::wire::{
-    self, AskStatement, CallStatement, CancelStatement, OfferStatement, OfferedTo, ResultStatement,
-    WithdrawStatement,
+    self, AskStatement, CallStatement, CancelStatement, OfferStatement, OfferedTo,
+    ReceiptStatement, ResultStatement, WithdrawStatement,
 };
 use super::{push_recent, LendingService, Map, RecentCall};
 use crate::tunnel::TunnelMessage;
@@ -44,15 +44,74 @@ pub struct WaitingCall {
     pub since: chrono::DateTime<chrono::Utc>,
 }
 
+/// What the person here (or a withdrawal) decided about a waiting call.
+enum Decision {
+    Allow,
+    Refuse,
+    /// Lending changed so the call is no longer lent; why.
+    Withdrawn(String),
+}
+
+/// A call held for the person here.
+struct Waiting {
+    shown: WaitingCall,
+    /// The peko's key.
+    peko: String,
+    /// Its checked parameters (paths absolute).
+    params: Value,
+    decide: oneshot::Sender<Decision>,
+}
+
+/// A call running here.
+struct Running {
+    peko: String,
+    host: String,
+    tool: String,
+    /// Its checked parameters (paths absolute).
+    params: Value,
+    stop: watch::Sender<bool>,
+    /// Set when a withdrawal stopped it: why.
+    withdrawn: Option<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct LenderState {
     answered: Map<String, Answer>,
-    running: Map<String, watch::Sender<bool>>,
-    waiting: Map<String, (WaitingCall, oneshot::Sender<bool>)>,
+    running: Map<String, Running>,
+    waiting: Map<String, Waiting>,
     pub(super) recent: std::sync::Mutex<VecDeque<RecentCall>>,
     /// Hosts sent a non-empty offer, so a host lent nothing any more is
     /// told so once.
     offered: std::sync::Mutex<HashSet<String>>,
+    /// Held while `lending.toml` changes and the calls it no longer lends
+    /// are stopped, and while a call is checked and starts: a call either
+    /// starts before a withdrawal (which then stops it) or is checked
+    /// against it.
+    gate: std::sync::Mutex<()>,
+}
+
+/// One step of a call through the lending computer.
+enum Step {
+    Refused(ResultStatement),
+    Ask(oneshot::Receiver<Decision>),
+    Run(Lent, Value, watch::Receiver<bool>),
+}
+
+/// Whether `lending` lends `tool` with `params` to `peko` hosted on
+/// `host`: the lent share and the checked parameters, or why not.
+fn admitted(
+    lending: &Lending,
+    host: &str,
+    peko: &str,
+    tool: &str,
+    params: &Value,
+) -> Result<(Lent, Value), String> {
+    let Some(lent) = lending.peko.get(peko).filter(|l| l.host == host) else {
+        return Err("this computer lends nothing to you any more".into());
+    };
+    let mut params = params.clone();
+    check_call(lent, tool, &mut params)?;
+    Ok((lent.clone(), params))
 }
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -200,63 +259,147 @@ impl LendingService {
         if lent.host == self.me {
             return Err("that peko lives on this computer; it uses its tools here already".into());
         }
-        let lending = self.file.lend(peko, lent)?;
+        // Lending again may lend less: what it no longer lends stops.
+        let lending = {
+            let _gate = lock(&self.lender.gate);
+            let lending = self.file.lend(peko, lent)?;
+            self.stop_what_is_not_lent(&lending);
+            lending
+        };
         self.send_offers().await;
         Ok(lending)
     }
 
-    /// Take back what `withdrawal` names, and tell the hosts.
+    /// Take back what `withdrawal` names, stop the calls waiting or
+    /// running that it no longer lends, and tell the hosts.
     ///
     /// # Errors
     ///
     /// The file cannot be written.
     pub async fn withdraw(&self, withdrawal: &Withdrawal) -> Result<Lending, String> {
-        let lending = self.file.withdraw(withdrawal)?;
-        // A call waiting for the person or running for a peko no longer
-        // lent stops.
-        let lent: HashSet<String> = lending.peko.keys().cloned().collect();
-        let gone: Vec<String> = lock(&self.lender.waiting)
-            .iter()
-            .filter(|(_, (w, _))| !lent.contains(&w.peko))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in gone {
-            if let Some((_, decide)) = lock(&self.lender.waiting).remove(&id) {
-                let _ = decide.send(false);
-            }
-        }
+        let lending = {
+            let _gate = lock(&self.lender.gate);
+            let lending = self.file.withdraw(withdrawal)?;
+            self.stop_what_is_not_lent(&lending);
+            lending
+        };
         self.send_offers().await;
         Ok(lending)
     }
 
+    /// Stop every call waiting or running here that `lending` no longer
+    /// lends (its peko, its tool, or its folder taken back). Called with
+    /// the gate held.
+    fn stop_what_is_not_lent(&self, lending: &Lending) {
+        let mut waiting = lock(&self.lender.waiting);
+        let gone: Vec<(String, String)> = waiting
+            .iter()
+            .filter_map(|(id, w)| {
+                admitted(lending, &w.shown.host, &w.peko, &w.shown.tool, &w.params)
+                    .err()
+                    .map(|why| (id.clone(), why))
+            })
+            .collect();
+        for (id, why) in gone {
+            if let Some(w) = waiting.remove(&id) {
+                let _ = w.decide.send(Decision::Withdrawn(why));
+            }
+        }
+        drop(waiting);
+        for r in lock(&self.lender.running).values_mut() {
+            if r.withdrawn.is_some() {
+                continue;
+            }
+            if let Err(why) = admitted(lending, &r.host, &r.peko, &r.tool, &r.params) {
+                r.withdrawn = Some(why);
+                let _ = r.stop.send(true);
+            }
+        }
+    }
+
     /// Ask another of the owner's computers to take something back
-    /// (`tunnel_lending_withdraw`).
+    /// (`tunnel_lending_withdraw`), and wait until it says it did.
     ///
     /// # Errors
     ///
-    /// It is not one of the owner's computers, or this one is not
-    /// connected.
+    /// It is not one of the owner's computers, this one is not
+    /// connected, it could not apply it, or it did not confirm in time
+    /// (then nothing is known to have changed there).
     pub async fn withdraw_on(&self, computer: &str, withdrawal: Withdrawal) -> Result<(), String> {
         if !self.is_own_computer(computer).await {
             return Err(format!("{computer} is not one of your other computers"));
         }
+        let name = self.computer_name(computer).await;
+        let id = Self::request_id();
         let statement = wire::sign(
             &self.key,
             &WithdrawStatement {
                 v: wire::WITHDRAW_VERSION.into(),
                 runtime_id: self.me.clone(),
                 recipient: computer.to_string(),
+                id: id.clone(),
                 withdrawal,
                 iat: chrono::Utc::now().timestamp(),
             },
         );
+        let receipt = self.expect_receipt(computer, wire::RECEIPT_WITHDRAW, &id);
         self.send(TunnelMessage::TunnelLendingWithdraw {
-            request_id: Self::request_id(),
+            request_id: id.clone(),
             source_runtime_id: self.me.clone(),
             recipient_runtime_id: computer.to_string(),
             statement,
         })
         .await
+        .inspect_err(|_| self.forget_receipt(wire::RECEIPT_WITHDRAW, &id))?;
+        match tokio::time::timeout(super::host::RECEIPT_WAIT, receipt).await {
+            Ok(Ok(r)) if r.ok => Ok(()),
+            Ok(Ok(r)) => Err(format!(
+                "{name} could not take it back: {}",
+                r.message.as_deref().unwrap_or("no reason given")
+            )),
+            _ => {
+                self.forget_receipt(wire::RECEIPT_WITHDRAW, &id);
+                Err(format!(
+                    "{name} did not confirm it took this back: it may be offline. Nothing is \
+                     known to have changed there; try again when it is online, or take it back \
+                     on {name} itself."
+                ))
+            }
+        }
+    }
+
+    /// Tell `to` this computer has the call or applied the withdrawal
+    /// `id` (`tunnel_lending_receipt`).
+    async fn send_receipt(
+        &self,
+        to: &str,
+        request_id: &str,
+        of: &str,
+        id: &str,
+        ok: bool,
+        message: Option<String>,
+    ) {
+        let statement = wire::sign(
+            &self.key,
+            &ReceiptStatement {
+                v: wire::RECEIPT_VERSION.into(),
+                runtime_id: self.me.clone(),
+                recipient: to.to_string(),
+                of: of.into(),
+                id: id.to_string(),
+                ok,
+                message,
+                iat: chrono::Utc::now().timestamp(),
+            },
+        );
+        let _ = self
+            .send(TunnelMessage::TunnelLendingReceipt {
+                request_id: request_id.to_string(),
+                source_runtime_id: self.me.clone(),
+                recipient_runtime_id: to.to_string(),
+                statement,
+            })
+            .await;
     }
 
     /// Tell each host what this computer lends its pekos; a host lent
@@ -353,23 +496,33 @@ impl LendingService {
         self.ack(source).await;
     }
 
-    /// Another of the owner's computers takes something back.
+    /// Another of the owner's computers takes something back. The
+    /// receipt goes only once it is applied: written to `lending.toml`,
+    /// and the calls it no longer lends stopped.
     pub async fn on_withdraw(&self, source: &str, statement: &str) {
         if !self.is_own_computer(source).await {
             return;
         }
-        match wire::verify::<WithdrawStatement>(statement, source, &self.me) {
-            Ok(w) => {
-                tracing::info!(
-                    source,
-                    "lending withdrawn from another of the owner's computers"
-                );
-                if let Err(e) = self.withdraw(&w.withdrawal).await {
-                    tracing::warn!("could not withdraw lending: {e}");
-                }
+        let w = match wire::verify::<WithdrawStatement>(statement, source, &self.me) {
+            Ok(w) => w,
+            Err(e) => {
+                tracing::warn!(source, "lending withdrawal failed verification: {e}");
+                return;
             }
-            Err(e) => tracing::warn!(source, "lending withdrawal failed verification: {e}"),
-        }
+        };
+        tracing::info!(
+            source,
+            "lending withdrawn from another of the owner's computers"
+        );
+        let (ok, message) = match self.withdraw(&w.withdrawal).await {
+            Ok(_) => (true, None),
+            Err(e) => {
+                tracing::warn!("could not withdraw lending: {e}");
+                (false, Some(e))
+            }
+        };
+        self.send_receipt(source, &w.id, wire::RECEIPT_WITHDRAW, &w.id, ok, message)
+            .await;
     }
 
     async fn ack(&self, host: &str) {
@@ -393,11 +546,11 @@ impl LendingService {
         let Ok(cancel) = wire::verify::<CancelStatement>(statement, source, &self.me) else {
             return;
         };
-        if let Some(stop) = lock(&self.lender.running).get(&cancel.call_id) {
-            let _ = stop.send(true);
+        if let Some(r) = lock(&self.lender.running).get(&cancel.call_id) {
+            let _ = r.stop.send(true);
         }
-        if let Some((_, decide)) = lock(&self.lender.waiting).remove(&cancel.call_id) {
-            let _ = decide.send(false);
+        if let Some(w) = lock(&self.lender.waiting).remove(&cancel.call_id) {
+            let _ = w.decide.send(Decision::Refuse);
         }
     }
 
@@ -424,21 +577,30 @@ impl LendingService {
                 Answer::Done(_, at) => at.elapsed() < ANSWER_KEPT,
             });
             match answered.get(&call.call_id) {
-                Some(Answer::Running) => return,
-                Some(Answer::Done(compact, _)) => Some(compact.clone()),
+                Some(Answer::Running) => Some(None),
+                Some(Answer::Done(compact, _)) => Some(Some(compact.clone())),
                 None => {
                     answered.insert(call.call_id.clone(), Answer::Running);
                     None
                 }
             }
         };
-        if let Some(compact) = repeat {
-            self.send_result(source, &call.call_id, compact).await;
-            return;
+        match repeat {
+            // Asked again while it runs: its receipt was perhaps lost.
+            Some(None) => {
+                self.receipt_for_call(source, &call.call_id).await;
+                return;
+            }
+            Some(Some(compact)) => {
+                self.send_result(source, &call.call_id, compact).await;
+                return;
+            }
+            None => {}
         }
-        // The acknowledgement: a fresh offer tells the host this computer
-        // has the call (D9: a host that hears nothing says offline).
-        self.ack(source).await;
+        // The receipt names this call: the host hears it has arrived (D9:
+        // a host that hears no receipt says offline). An offer would not
+        // do; it comes every 30 seconds whatever happens to the call.
+        self.receipt_for_call(source, &call.call_id).await;
         let me = Arc::clone(self);
         let source = source.to_string();
         tokio::spawn(async move {
@@ -450,6 +612,20 @@ impl LendingService {
             );
             me.send_result(&source, &call.call_id, compact).await;
         });
+    }
+
+    async fn receipt_for_call(&self, host: &str, call_id: &str) {
+        // Its own request id: the call stays the router's request until
+        // its result comes (ADR-125 D6).
+        self.send_receipt(
+            host,
+            &Self::request_id(),
+            wire::RECEIPT_CALL,
+            call_id,
+            true,
+            None,
+        )
+        .await;
     }
 
     async fn send_result(&self, host: &str, call_id: &str, statement: String) {
@@ -505,44 +681,9 @@ impl LendingService {
 
     async fn run_call(&self, source: &str, call: CallStatement) -> ResultStatement {
         let started = Instant::now();
-        let lending = self.file.read();
-        let lent = lending.peko.get(&call.peko).filter(|l| l.host == source);
-        let result = match lent {
-            None => self.refuse(
-                &call,
-                "not_lent",
-                "this computer lends nothing to you any more".into(),
-            ),
-            Some(_) if !call.owner => self.refuse(
-                &call,
-                "refused",
-                "only work done for the owner uses another computer".into(),
-            ),
-            Some(lent) => {
-                let mut params = call.params.clone();
-                match check_call(lent, &call.tool, &mut params) {
-                    Err(message) => self.refuse(&call, "not_lent", message),
-                    Ok(()) => {
-                        let allowed = if lent.ask.iter().any(|t| t == &call.tool) {
-                            self.wait_for_person(&call, &lent.name, &params).await
-                        } else {
-                            true
-                        };
-                        if allowed {
-                            self.run_allowed(&call, lent, params).await
-                        } else {
-                            self.refuse(
-                                &call,
-                                "denied",
-                                "the owner did not allow this call on this computer".into(),
-                            )
-                        }
-                    }
-                }
-            }
-        };
+        let result = self.decide_and_run(source, &call).await;
         let state = match (&result.refused, result.success) {
-            (Some(r), _) if r == "stopped" => "stopped",
+            (Some(r), _) if r == "stopped" || r == "withdrawn" => r.as_str(),
             (Some(_), _) => "refused",
             (None, true) => "ok",
             (None, false) => "error",
@@ -552,30 +693,110 @@ impl LendingService {
         result
     }
 
-    async fn wait_for_person(&self, call: &CallStatement, name: &str, params: &Value) -> bool {
-        let (tx, rx) = oneshot::channel();
-        lock(&self.lender.waiting).insert(
-            call.call_id.clone(),
-            (
-                WaitingCall {
-                    call_id: call.call_id.clone(),
-                    peko: if name.is_empty() {
-                        call.peko.clone()
-                    } else {
-                        name.to_string()
+    /// Check the call against `lending.toml` as it is now and, under the
+    /// same lock, hold it for the person (`ask`, unless `asked`) or mark
+    /// it running.
+    fn admit(&self, source: &str, call: &CallStatement, asked: bool) -> Step {
+        let _gate = lock(&self.lender.gate);
+        let lending = self.file.read();
+        let (lent, params) = match admitted(&lending, source, &call.peko, &call.tool, &call.params)
+        {
+            Ok(found) => found,
+            // Checked before, and taken back while it waited.
+            Err(why) if asked => {
+                return Step::Refused(self.refuse(
+                    call,
+                    "withdrawn",
+                    format!("this computer took this back before the call ran: {why}"),
+                ))
+            }
+            Err(why) => return Step::Refused(self.refuse(call, "not_lent", why)),
+        };
+        if !call.owner {
+            return Step::Refused(self.refuse(
+                call,
+                "refused",
+                "only work done for the owner uses another computer".into(),
+            ));
+        }
+        if !asked && lent.ask.iter().any(|t| t == &call.tool) {
+            let (tx, rx) = oneshot::channel();
+            lock(&self.lender.waiting).insert(
+                call.call_id.clone(),
+                Waiting {
+                    shown: WaitingCall {
+                        call_id: call.call_id.clone(),
+                        peko: if lent.name.is_empty() {
+                            call.peko.clone()
+                        } else {
+                            lent.name.clone()
+                        },
+                        host: call.runtime_id.clone(),
+                        tool: call.tool.clone(),
+                        params: trimmed(&params),
+                        since: chrono::Utc::now(),
                     },
-                    host: call.runtime_id.clone(),
-                    tool: call.tool.clone(),
-                    params: trimmed(params),
-                    since: chrono::Utc::now(),
+                    peko: call.peko.clone(),
+                    params,
+                    decide: tx,
                 },
-                tx,
-            ),
+            );
+            return Step::Ask(rx);
+        }
+        let (stop, abort) = watch::channel(false);
+        lock(&self.lender.running).insert(
+            call.call_id.clone(),
+            Running {
+                peko: call.peko.clone(),
+                host: source.to_string(),
+                tool: call.tool.clone(),
+                params: params.clone(),
+                stop,
+                withdrawn: None,
+            },
         );
-        self.note(call, "waiting");
-        let decided = tokio::time::timeout(ASK_WAIT, rx).await;
-        lock(&self.lender.waiting).remove(&call.call_id);
-        matches!(decided, Ok(Ok(true)))
+        Step::Run(lent, params, abort)
+    }
+
+    async fn decide_and_run(&self, source: &str, call: &CallStatement) -> ResultStatement {
+        let mut step = self.admit(source, call, false);
+        if let Step::Ask(rx) = step {
+            self.note(call, "waiting");
+            let decided = tokio::time::timeout(ASK_WAIT, rx).await;
+            lock(&self.lender.waiting).remove(&call.call_id);
+            match decided {
+                Ok(Ok(Decision::Allow)) => {}
+                Ok(Ok(Decision::Withdrawn(why))) => {
+                    return self.refuse(
+                        call,
+                        "withdrawn",
+                        format!("this computer took this back before the call ran: {why}"),
+                    )
+                }
+                _ => {
+                    return self.refuse(
+                        call,
+                        "denied",
+                        "the owner did not allow this call on this computer".into(),
+                    )
+                }
+            }
+            // Minutes may have passed: the sender must still be one of
+            // the owner's computers, and the call still lent.
+            if !self.is_own_computer(source).await {
+                return self.refuse(
+                    call,
+                    "refused",
+                    "the computer that sent this call is no longer one of your owner's".into(),
+                );
+            }
+            step = self.admit(source, call, true);
+        }
+        match step {
+            Step::Refused(result) => result,
+            Step::Run(lent, params, abort) => self.run_allowed(call, &lent, params, abort).await,
+            Step::Ask(_) => unreachable!("a call is held for the person once"),
+        }
     }
 
     /// The person here allows or refuses a waiting call.
@@ -585,8 +806,12 @@ impl LendingService {
     /// No call with that id waits.
     pub fn decide(&self, call_id: &str, allow: bool) -> Result<(), String> {
         match lock(&self.lender.waiting).remove(call_id) {
-            Some((_, decide)) => {
-                let _ = decide.send(allow);
+            Some(w) => {
+                let _ = w.decide.send(if allow {
+                    Decision::Allow
+                } else {
+                    Decision::Refuse
+                });
                 Ok(())
             }
             None => Err(format!("no call {call_id} is waiting")),
@@ -598,9 +823,8 @@ impl LendingService {
         call: &CallStatement,
         lent: &Lent,
         params: Value,
+        abort: watch::Receiver<bool>,
     ) -> ResultStatement {
-        let (stop, abort) = watch::channel(false);
-        lock(&self.lender.running).insert(call.call_id.clone(), stop);
         self.note(call, "running");
         let name = if lent.name.is_empty() {
             call.peko.clone()
@@ -625,7 +849,18 @@ impl LendingService {
         spec.workspace = lent.roots.first().cloned();
         spec.abort_signal = Some(abort.clone());
         let (text, json, success) = self.env.run_here(spec).await;
-        lock(&self.lender.running).remove(&call.call_id);
+        let withdrawn = lock(&self.lender.running)
+            .remove(&call.call_id)
+            .and_then(|r| r.withdrawn);
+        if let Some(why) = withdrawn {
+            return self.refuse(
+                call,
+                "withdrawn",
+                format!(
+                    "this computer took this back while the call ran, so it was stopped: {why}"
+                ),
+            );
+        }
         if *abort.borrow() {
             return self.refuse(
                 call,
@@ -702,7 +937,7 @@ impl LendingService {
         }
         let waiting: Vec<WaitingCall> = lock(&self.lender.waiting)
             .values()
-            .map(|(w, _)| w.clone())
+            .map(|w| w.shown.clone())
             .collect();
         let recent: Vec<RecentCall> = lock(&self.lender.recent).iter().cloned().collect();
         json!({

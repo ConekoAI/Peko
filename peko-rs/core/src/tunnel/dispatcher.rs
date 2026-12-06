@@ -2154,6 +2154,15 @@ impl TunnelDispatcher {
                     lending.on_withdraw(&source_runtime_id, &statement).await;
                 }
             }
+            TunnelMessage::TunnelLendingReceipt {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                if let Some(lending) = crate::lending::service() {
+                    lending.on_receipt(&source_runtime_id, &statement).await;
+                }
+            }
             _ => {
                 debug!("Ignoring tunnel message: {:?}", msg);
             }

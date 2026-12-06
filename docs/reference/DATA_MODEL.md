@@ -1666,19 +1666,24 @@ most 15 minutes old:
 | `tunnel_tool_call` | host → lending | `peko-lent-call/1`: `call_id, peko, run, tool, params, acting_for, owner, iat` |
 | `tunnel_tool_result` | lending → host | `peko-lent-result/1`: `call_id, success, text, json, refused?, iat` (at most 4 MiB) |
 | `tunnel_tool_cancel` | host → lending | `peko-lent-cancel/1`: `call_id, iat` |
-| `tunnel_lending_offer` | lending → host | `peko-lending-offer/1`: `name, system, pekos: [{peko, tools, roots, ask}], hosted: [{peko, name}], iat`; every minute while lending, and in answer to an ask |
+| `tunnel_lending_offer` | lending → host | `peko-lending-offer/1`: `name, system, pekos: [{peko, tools, roots, ask}], hosted: [{peko, name}], iat`; every 30 s while lending, and in answer to an ask; never a call's receipt |
 | `tunnel_lending_ask` | any → any of the account's | `peko-lending-ask/1`: `name, hosted, iat`; at connect, and for `Machines use` of a computer not heard from |
-| `tunnel_lending_withdraw` | any → lending | `peko-lending-withdraw/1`: `peko?, tools?, roots?, iat`; only narrows |
+| `tunnel_lending_withdraw` | any → lending | `peko-lending-withdraw/1`: `id, peko?, tools?, roots?, iat`; only narrows; the frame's `requestId` is `id` |
+| `tunnel_lending_receipt` | lending → host or withdrawer | `peko-lending-receipt/1`: `of` (`call` / `withdraw`), `id`, `ok, message?, iat`; for a call at once (and again when it is asked again), for a withdrawal only once applied (its `requestId` is the withdrawal's) |
 
 IPC, local callers, each answered with `lending_result {body}` (all
 `internal`): `lending_list {log?}`, `lending_set {peko, on?, tools, roots,
 ask}` (the person at this computer only: `caller.is_terminal()`),
-`lending_withdraw {computer?, peko?, tools?, roots?}`, `lending_decide
-{call_id, allow}` (terminal only). `body`: `{computer, id, lent: [{peko,
-name, host, tools, roots, ask}], waiting: [{call_id, peko, host, tool,
-params, since}], recent: [{call_id, peko, host, tool, at, state}],
-lent_to_mine: [{computer, computer_id, system, online, peko, peko_key,
-tools, roots, ask}], pekos: [{peko, name, host, host_name}], file, log?}`.
+`lending_withdraw {computer?, peko?, tools?, roots?}` (with `computer`,
+answered only after that computer's `ok` receipt, an error otherwise),
+`lending_decide {call_id, allow}` (terminal only). `body`: `{computer, id,
+lent: [{peko, name, host, tools, roots, ask}], waiting: [{call_id, peko,
+host, tool, params, since}], recent: [{call_id, peko, host, tool, at,
+state}], lent_to_mine: [{computer, computer_id, system, online, peko,
+peko_key, tools, roots, ask}], pekos: [{peko, name, host, host_name}],
+file, log?}`. A recent call's `state` is `running`, `waiting`, `ok`,
+`error`, `refused`, `stopped` or `withdrawn` (taken back while it waited
+or ran).
 
 ### 3.1c Turn changes (ADR-117)
 

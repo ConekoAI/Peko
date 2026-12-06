@@ -16,7 +16,7 @@ use crate::tunnel::{TunnelHandle, TunnelMessage};
 const ADA: &str = "did:key:z6MkAda";
 
 struct FakeEnv {
-    computers: Vec<(String, Option<String>)>,
+    computers: Mutex<Vec<(String, Option<String>)>>,
     hosted: Vec<(String, String)>,
     /// What `run_here` saw, and whether it should wait for the abort.
     seen: Mutex<Vec<peko_engine::tooling::ToolCallSpec>>,
@@ -26,7 +26,7 @@ struct FakeEnv {
 #[async_trait]
 impl LendingEnv for FakeEnv {
     async fn own_computers(&self) -> Option<Vec<(String, Option<String>)>> {
-        Some(self.computers.clone())
+        Some(self.computers.lock().unwrap().clone())
     }
     async fn hosted_peko(&self, peko: &str) -> Option<String> {
         self.hosted
@@ -91,10 +91,21 @@ fn service(
     (svc, rx)
 }
 
-/// Deliver what `from` sends to `to`, as the tunnel dispatcher does.
-fn pump(mut rx: mpsc::Receiver<TunnelMessage>, to: Arc<LendingService>) {
+/// Which frames a fake tunnel loses on the way.
+type Lose = fn(&TunnelMessage) -> bool;
+
+fn lose_nothing(_: &TunnelMessage) -> bool {
+    false
+}
+
+/// Deliver what `from` sends to `to`, as the tunnel dispatcher does,
+/// losing the frames `lose` names.
+fn pump(mut rx: mpsc::Receiver<TunnelMessage>, to: Arc<LendingService>, lose: Lose) {
     tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
+            if lose(&msg) {
+                continue;
+            }
             let to = Arc::clone(&to);
             tokio::spawn(async move {
                 match msg {
@@ -128,6 +139,11 @@ fn pump(mut rx: mpsc::Receiver<TunnelMessage>, to: Arc<LendingService>) {
                         statement,
                         ..
                     } => to.on_withdraw(&s, &statement).await,
+                    TunnelMessage::TunnelLendingReceipt {
+                        source_runtime_id: s,
+                        statement,
+                        ..
+                    } => to.on_receipt(&s, &statement).await,
                     other => panic!("unexpected frame {other:?}"),
                 }
             });
@@ -136,6 +152,12 @@ fn pump(mut rx: mpsc::Receiver<TunnelMessage>, to: Arc<LendingService>) {
 }
 
 fn pair(hang: bool) -> Pair {
+    pair_losing(hang, lose_nothing)
+}
+
+/// A pair whose frames from the host to the lending computer are lost
+/// when `lose` says so.
+fn pair_losing(hang: bool, lose: Lose) -> Pair {
     let host_key = SigningKey::from_bytes(&[7; 32]);
     let lender_key = SigningKey::from_bytes(&[8; 32]);
     let computers = vec![
@@ -147,13 +169,13 @@ fn pair(hang: bool) -> Pair {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("a.txt"), "hi").unwrap();
     let host_env = Arc::new(FakeEnv {
-        computers: computers.clone(),
+        computers: Mutex::new(computers.clone()),
         hosted: vec![(ADA.into(), "ada".into())],
         seen: Mutex::default(),
         hang: false,
     });
     let lender_env = Arc::new(FakeEnv {
-        computers,
+        computers: Mutex::new(computers),
         hosted: vec![],
         seen: Mutex::default(),
         hang,
@@ -165,8 +187,8 @@ fn pair(hang: bool) -> Pair {
         &dir.path().join("lender"),
         Arc::clone(&lender_env),
     );
-    pump(host_rx, Arc::clone(&lender));
-    pump(lender_rx, Arc::clone(&host));
+    pump(host_rx, Arc::clone(&lender), lose);
+    pump(lender_rx, Arc::clone(&host), lose_nothing);
     Pair {
         host,
         lender,
@@ -216,6 +238,29 @@ impl Pair {
         self.host
             .call(&to, ADA, "run_1", tool, params, &Self::owner(), None)
             .await
+    }
+
+    /// Send a call in the background.
+    fn spawn_call(
+        &self,
+        tool: &'static str,
+        params: Value,
+    ) -> tokio::task::JoinHandle<Result<wire::ResultStatement, host::Refusal>> {
+        let host = Arc::clone(&self.host);
+        let to = host.route(Some("run_1"), tool).expect("attached");
+        tokio::spawn(async move {
+            host.call(&to, ADA, "run_1", tool, params, &Pair::owner(), None)
+                .await
+        })
+    }
+
+    async fn waiting_ids(&self) -> Vec<String> {
+        self.lender.status().await["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["call_id"].as_str().unwrap().to_string())
+            .collect()
     }
 }
 
@@ -525,5 +570,203 @@ async fn a_computer_that_does_not_answer_is_offline_and_nothing_runs_here() {
         "{}",
         refusal.message
     );
+    assert!(p.lender_env.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_withdrawal_stops_the_calls_it_takes_back_and_no_others() {
+    let p = pair(true);
+    p.lend(&["Read", "Bash"], &["Bash"]).await;
+    p.host
+        .use_machine(ADA, "run_1", "", "Mac mini")
+        .await
+        .unwrap();
+    // `Bash` waits for the person there; `Read` runs (and hangs).
+    let bash = p.spawn_call("Bash", json!({"command": "ls"}));
+    let read = p.spawn_call("Read", json!({"file_path": "a.txt"}));
+    settle().await;
+    assert_eq!(p.waiting_ids().await.len(), 1);
+    assert_eq!(p.lender_env.seen.lock().unwrap().len(), 1);
+
+    // Taking back `Bash` refuses the waiting call; `Read` runs on.
+    p.lender
+        .withdraw(&Withdrawal {
+            peko: Some(ADA.into()),
+            tools: Some(vec!["Bash".into()]),
+            roots: None,
+        })
+        .await
+        .unwrap();
+    let answer = bash.await.unwrap().unwrap();
+    assert_eq!(answer.refused.as_deref(), Some("withdrawn"));
+    assert!(
+        answer.text.contains("before the call ran"),
+        "{}",
+        answer.text
+    );
+    assert!(p.waiting_ids().await.is_empty());
+    settle().await;
+    assert!(!read.is_finished());
+
+    // Taking back the folder stops the running `Read`.
+    p.lender
+        .withdraw(&Withdrawal {
+            peko: Some(ADA.into()),
+            tools: None,
+            roots: Some(vec![p.root.to_string_lossy().into_owned()]),
+        })
+        .await
+        .unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(2), read)
+        .await
+        .expect("the running call stops")
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer.refused.as_deref(), Some("withdrawn"));
+    assert!(
+        answer.text.contains("while the call ran"),
+        "{}",
+        answer.text
+    );
+    // Only `Read` ever reached the tool here.
+    let seen = p.lender_env.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].tool_name, "Read");
+    drop(seen);
+    let outcomes: Vec<Value> = p
+        .lender
+        .log(10)
+        .iter()
+        .map(|l| l["outcome"].clone())
+        .collect();
+    assert_eq!(outcomes, vec![json!("withdrawn"), json!("withdrawn")]);
+}
+
+#[tokio::test]
+async fn an_allowed_call_is_checked_again_before_it_runs() {
+    let p = pair(false);
+    p.lend(&["Read"], &["Read"]).await;
+    p.host
+        .use_machine(ADA, "run_1", "", "Mac mini")
+        .await
+        .unwrap();
+
+    // `lending.toml` narrowed while the call waited, by hand (no sweep):
+    // allowing it then runs nothing.
+    let call = p.spawn_call("Read", json!({"file_path": "a.txt"}));
+    settle().await;
+    let id = p.waiting_ids().await.remove(0);
+    p.lender
+        .file()
+        .withdraw(&Withdrawal {
+            peko: Some(ADA.into()),
+            tools: Some(vec!["Read".into()]),
+            roots: None,
+        })
+        .unwrap();
+    p.lender.decide(&id, true).unwrap();
+    let answer = call.await.unwrap().unwrap();
+    assert_eq!(answer.refused.as_deref(), Some("withdrawn"));
+    assert!(p.lender_env.seen.lock().unwrap().is_empty());
+
+    // The host left the account's device list while the call waited.
+    p.lend(&["Read"], &["Read"]).await;
+    let call = p.spawn_call("Read", json!({"file_path": "a.txt"}));
+    settle().await;
+    let id = p.waiting_ids().await.remove(0);
+    let host_id = p.host.me().to_string();
+    p.lender_env
+        .computers
+        .lock()
+        .unwrap()
+        .retain(|(id, _)| *id != host_id);
+    p.lender.decide(&id, true).unwrap();
+    let answer = call.await.unwrap().unwrap();
+    assert_eq!(answer.refused.as_deref(), Some("refused"));
+    assert!(answer.text.contains("no longer"), "{}", answer.text);
+    assert!(p.lender_env.seen.lock().unwrap().is_empty());
+}
+
+fn is_withdraw(m: &TunnelMessage) -> bool {
+    matches!(m, TunnelMessage::TunnelLendingWithdraw { .. })
+}
+
+#[tokio::test]
+async fn a_withdrawal_elsewhere_is_confirmed_only_once_applied_there() {
+    let p = pair(false);
+    p.lend(&["Read"], &[]).await;
+    // Confirmed: by the time `withdraw_on` returns, the file there is
+    // already written (no waiting for it).
+    p.host
+        .withdraw_on(p.lender.me(), Withdrawal::default())
+        .await
+        .unwrap();
+    assert!(p.lender.file().read().peko.is_empty());
+
+    // Lost on the way: not confirmed, and nothing changed there.
+    let p = pair_losing(false, is_withdraw);
+    p.lend(&["Read"], &[]).await;
+    let err = p
+        .host
+        .withdraw_on(p.lender.me(), Withdrawal::default())
+        .await
+        .unwrap_err();
+    assert!(err.contains("did not confirm"), "{err}");
+    assert!(err.contains("Mac mini"), "{err}");
+    assert_eq!(p.lender.file().read().peko.len(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_withdrawal_that_cannot_be_written_there_is_not_confirmed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let p = pair(false);
+    p.lend(&["Read"], &[]).await;
+    let dir = p.lender.file().path().parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(dir.join("probe"), "x").is_ok() {
+        // Running as root: the folder cannot be made unwritable.
+        return;
+    }
+    let err = p
+        .host
+        .withdraw_on(p.lender.me(), Withdrawal::default())
+        .await
+        .unwrap_err();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(err.contains("could not take it back"), "{err}");
+    assert_eq!(p.lender.file().read().peko.len(), 1);
+}
+
+fn is_call(m: &TunnelMessage) -> bool {
+    matches!(m, TunnelMessage::TunnelToolCall { .. })
+}
+
+#[tokio::test]
+async fn an_offer_does_not_stand_in_for_a_calls_receipt() {
+    // The lending computer is there and keeps offering, but the call
+    // never reaches it.
+    let p = pair_losing(false, is_call);
+    p.lend(&["Read"], &[]).await;
+    p.host
+        .use_machine(ADA, "run_1", "", "Mac mini")
+        .await
+        .unwrap();
+    let lender = Arc::clone(&p.lender);
+    let heartbeat = tokio::spawn(async move {
+        loop {
+            lender.send_offers().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    let refusal = tokio::time::timeout(
+        Duration::from_secs(3),
+        p.call("Read", json!({"file_path": "a.txt"})),
+    )
+    .await
+    .expect("the host gives up instead of waiting on offers")
+    .unwrap_err();
+    heartbeat.abort();
+    assert_eq!(refusal.reason, "offline");
     assert!(p.lender_env.seen.lock().unwrap().is_empty());
 }

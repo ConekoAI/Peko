@@ -1005,6 +1005,20 @@ pub enum TunnelMessage {
         statement: String,
     },
 
+    /// ADR-145: the lending computer has a call, or applied a withdrawal
+    /// (`ReceiptStatement`). `statement` is the source runtime's compact
+    /// JWS over it. A withdrawal's receipt carries that withdrawal's
+    /// `request_id`. Sealed; PekoHub relays it only between two runtimes on
+    /// the same account. An older runtime does not know the type and
+    /// ignores it.
+    #[serde(rename = "tunnel_lending_receipt", rename_all = "camelCase")]
+    TunnelLendingReceipt {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
     /// ADR-108 D3: one device verb for the runtime `runtime_id`, from a
     /// phone on the account's device list (ADR-111 D5). PekoHub relays it
     /// only from a phone signed in to the account that runtime is

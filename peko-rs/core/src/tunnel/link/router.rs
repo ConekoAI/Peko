@@ -69,6 +69,7 @@ const ANSWERS: &[(&str, &str)] = &[
     ("tunnel_peko_browser_request", "tunnel_peko_browser"),
     ("tunnel_avatar_get", "tunnel_avatar"),
     ("tunnel_tool_call", "tunnel_tool_result"),
+    ("tunnel_lending_withdraw", "tunnel_lending_receipt"),
 ];
 
 fn is_answer_type(ty: &str) -> bool {
@@ -114,6 +115,11 @@ fn request_route(msg: &TunnelMessage) -> Option<(&str, &str)> {
             ..
         }
         | TunnelMessage::TunnelToolCall {
+            request_id,
+            recipient_runtime_id,
+            ..
+        }
+        | TunnelMessage::TunnelLendingWithdraw {
             request_id,
             recipient_runtime_id,
             ..

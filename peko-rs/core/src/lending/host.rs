@@ -11,7 +11,8 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 
 use super::wire::{
-    self, AskStatement, CallStatement, CancelStatement, OfferStatement, ResultStatement,
+    self, AskStatement, CallStatement, CancelStatement, OfferStatement, ReceiptStatement,
+    ResultStatement,
 };
 use super::{Heard, LendingService, Map};
 use crate::tunnel::TunnelMessage;
@@ -23,9 +24,10 @@ pub const ROUTED_TOOLS: &[&str] = &["Read", "Write", "Edit", "Glob", "Grep", "Ba
 /// A lending computer sends its offer this often (`lender::OFFER_EVERY`);
 /// one not heard from for this long counts as offline.
 pub const OFFER_FRESH: Duration = Duration::from_secs(75);
-/// A lending computer acknowledges a call at once with a fresh offer; one
-/// that does not within this long is taken to be offline (D9).
-const ACK_WAIT: Duration = if cfg!(test) {
+/// A lending computer sends a receipt naming a call, or a withdrawal it
+/// applied, at once; one that does not within this long is taken to be
+/// offline (D9).
+pub const RECEIPT_WAIT: Duration = if cfg!(test) {
     Duration::from_millis(500)
 } else {
     Duration::from_secs(10)
@@ -111,6 +113,8 @@ pub(crate) struct HostState {
     used_elsewhere: std::sync::Mutex<HashSet<String>>,
     waiting: Map<String, oneshot::Sender<ResultStatement>>,
     asked: Map<String, Vec<oneshot::Sender<()>>>,
+    /// Receipts waited for, by `(computer, of, id)`.
+    receipts: Map<(String, String, String), oneshot::Sender<ReceiptStatement>>,
 }
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -443,6 +447,7 @@ impl LendingService {
         );
         let (tx, mut rx) = oneshot::channel();
         lock(&self.host.waiting).insert(call_id.clone(), tx);
+        let mut receipt = Some(self.expect_receipt(&to.runtime, wire::RECEIPT_CALL, &call_id));
         let sent_at = Instant::now();
         let sent = self
             .send(TunnelMessage::TunnelToolCall {
@@ -454,6 +459,7 @@ impl LendingService {
             .await;
         if let Err(e) = sent {
             lock(&self.host.waiting).remove(&call_id);
+            self.forget_receipt(wire::RECEIPT_CALL, &call_id);
             return Err(Refusal::new(
                 "offline",
                 format!("{}: {e}; nothing was run.", to.name),
@@ -461,21 +467,26 @@ impl LendingService {
         }
         let mut watch = tokio::time::interval(WATCH_EVERY);
         watch.tick().await;
-        loop {
+        let mut received = false;
+        let result = loop {
             tokio::select! {
                 answer = &mut rx => {
-                    return answer.map_err(|_| Refusal::new("lost", format!("lost touch with {}", to.name)));
+                    break answer.map_err(|_| Refusal::new("lost", format!("lost touch with {}", to.name)));
+                }
+                // Only a receipt naming this call says it arrived.
+                Ok(_) = async { receipt.as_mut().expect("guarded").await }, if receipt.is_some() => {
+                    receipt = None;
+                    received = true;
                 }
                 () = aborted(abort.as_mut()) => {
                     lock(&self.host.waiting).remove(&call_id);
                     self.cancel(to, &call_id).await;
-                    return Err(Refusal::new("stopped", format!("stopped; {} was told to stop it", to.name)));
+                    break Err(Refusal::new("stopped", format!("stopped; {} was told to stop it", to.name)));
                 }
                 _ = watch.tick() => {
-                    let heard = self.offer_for(&to.runtime).map(|o| o.at.0);
-                    if sent_at.elapsed() >= ACK_WAIT && !heard.is_some_and(|at| at >= sent_at) {
+                    if !received && sent_at.elapsed() >= RECEIPT_WAIT {
                         lock(&self.host.waiting).remove(&call_id);
-                        return Err(Refusal::new(
+                        break Err(Refusal::new(
                             "offline",
                             format!(
                                 "{} did not answer; it is probably offline. If it comes back \
@@ -484,9 +495,12 @@ impl LendingService {
                             ),
                         ));
                     }
+                    // While it runs, the offers every 30 seconds say the
+                    // computer is still there.
+                    let heard = self.offer_for(&to.runtime).map(|o| o.at.0);
                     if !heard.is_some_and(|at| at.elapsed() < OFFER_FRESH) {
                         lock(&self.host.waiting).remove(&call_id);
-                        return Err(Refusal::new(
+                        break Err(Refusal::new(
                             "lost",
                             format!(
                                 "lost touch with {} while the call ran; it may have finished \
@@ -497,6 +511,46 @@ impl LendingService {
                     }
                 }
             }
+        };
+        self.forget_receipt(wire::RECEIPT_CALL, &call_id);
+        result
+    }
+
+    /// Wait for `from`'s receipt for `id`.
+    pub(crate) fn expect_receipt(
+        &self,
+        from: &str,
+        of: &str,
+        id: &str,
+    ) -> oneshot::Receiver<ReceiptStatement> {
+        let (tx, rx) = oneshot::channel();
+        lock(&self.host.receipts).insert((from.to_string(), of.to_string(), id.to_string()), tx);
+        rx
+    }
+
+    pub(crate) fn forget_receipt(&self, of: &str, id: &str) {
+        lock(&self.host.receipts).retain(|(_, o, i), _| !(o == of && i == id));
+    }
+
+    /// A lending computer has a call, or applied a withdrawal. Believed
+    /// only from the computer it was sent to.
+    pub async fn on_receipt(&self, source: &str, statement: &str) {
+        let receipt: ReceiptStatement = match wire::verify(statement, source, &self.me) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(source, "lending receipt failed verification: {e}");
+                return;
+            }
+        };
+        if let Some(offer) = lock(&self.host.offers).get_mut(source) {
+            offer.at = Heard(Instant::now());
+        }
+        let key = (source.to_string(), receipt.of.clone(), receipt.id.clone());
+        match lock(&self.host.receipts).remove(&key) {
+            Some(waiter) => {
+                let _ = waiter.send(receipt);
+            }
+            None => tracing::debug!(id = %receipt.id, "unrequested lending receipt dropped"),
         }
     }
 
