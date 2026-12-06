@@ -91,5 +91,32 @@
       "restartHint": "屏幕录制在 Peko 重启后生效。",
       "unavailable": "这台电脑上不可用：{{why}}"
     }
+  },
+  "lending": {
+    "title": "把这台电脑借给 peko",
+    "hint": "你另一台电脑上的 peko 可以留在那里，读写你在这里选择的文件夹中的文件、运行命令并使用屏幕。",
+    "waiting": "{{peko}} 想在这台电脑上使用 {{tool}}",
+    "allow": "允许",
+    "refuse": "拒绝",
+    "lentLine": "可在 {{folders}} 中使用 {{tools}}",
+    "noFolder": "无文件夹",
+    "asksBefore": "在 {{tools}} 前询问你",
+    "stop": "停止出借",
+    "noPekos": "还不知道你其他电脑上的 peko。它们连接后会告诉这台电脑。",
+    "peko": "Peko",
+    "choosePeko": "选择 peko",
+    "pekoOn": "{{computer}} 上的 {{peko}}",
+    "tools": "工具",
+    "folders": "文件夹",
+    "remove": "移除",
+    "addFolder": "添加文件夹",
+    "bashWarning": "借出 Bash 后，peko 可以在这台电脑上运行你能运行的任何东西，而不只是这些文件夹里。",
+    "askBash": "每条命令前在这里问我",
+    "lend": "出借",
+    "recent": "最近的调用",
+    "recentLine": "{{tool}}：{{state}}，{{at}}",
+    "lentToMine": "借给这里 peko 的",
+    "toMineLine": "{{computer}} 借给 {{peko}}：{{tools}}",
+    "offline": "（离线）"
   }
 }

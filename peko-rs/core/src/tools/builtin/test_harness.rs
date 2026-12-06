@@ -212,6 +212,7 @@ pub(crate) fn builtin_tools(backends: &Backends, fakes: &Fakes) -> Vec<Arc<dyn T
         Arc::new(crate::tools::builtin::SecretTool::new()),
         Arc::new(crate::tools::builtin::BrowserTool::new()),
         Arc::new(crate::tools::builtin::ComputerTool::new()),
+        Arc::new(crate::tools::builtin::MachinesTool::new()),
         Arc::new(channel::contacts::ContactsTool::new(
             backends.channels.clone(),
             Weak::new(),
@@ -631,6 +632,13 @@ mod tests {
                 "Computer",
                 json!({"action":"click", "frame": 1, "x": 1, "y": 1}),
                 "needs `window`",
+            ),
+            // Without an engine there is no lending service (ADR-145; the
+            // service is covered in `lending::tests`).
+            (
+                "Machines",
+                json!({"action":"list"}),
+                "cannot be used from here",
             ),
         ];
 

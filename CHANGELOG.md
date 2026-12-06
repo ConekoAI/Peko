@@ -4,6 +4,34 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **A peko uses tools on your other computers (ADR-145).** Keep a peko on
+  an always-on server and let it work on your Mac or Windows PC: read and
+  change files in folders you choose there, run commands, use the screen.
+  It stays on its own computer, with its memory and workspace; nothing of
+  it is copied. You lend tools from the computer that lends them, with
+  `peko computer lend <peko> --tools Read,Grep,Bash --root ~/code` or a new
+  *Lend this computer to a peko* card in Peko Desktop's Settings; only the
+  person at that computer can lend more, and any of your computers can
+  take it back (the card's **Stop lending**, `peko computer lend --off`).
+  A tool can ask you at that computer before each call (`--ask Bash`,
+  `peko computer allow|refuse`). The peko uses a new built-in, `Machines`:
+  `list` shows your computers and what each lends it, and `use` sends the
+  rest of its turn's `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` and
+  `Computer` calls there; each result from another computer starts with
+  `[on <name>]`, and nothing falls back to the host when that computer is
+  offline. Owner runs only; only computers on your account's device list;
+  everything between them is signed and sealed, through a direct link or
+  PekoHub. Calls run there are recorded there (`peko computer lent --log`).
+  New IPC requests `lending_list`, `lending_set`, `lending_withdraw`,
+  `lending_decide`; six new tunnel frame types (`tunnel_tool_call`,
+  `tunnel_tool_result`, `tunnel_tool_cancel`, `tunnel_lending_offer`,
+  `tunnel_lending_ask`, `tunnel_lending_withdraw`), relayed by PekoHub only
+  within one account; new files `<runtime>/lending.toml` and
+  `<runtime>/lent/`. An older engine or PekoHub never lends. Needs a minor
+  version bump.
+
 ## [0.10.0] - 2026-12-05
 
 ### Added

@@ -32,6 +32,7 @@ import BlockedPeople from "../components/BlockedPeople";
 import YourNameSetting from "../components/YourNameSetting";
 import KeepAwakeSetting from "../components/KeepAwakeSetting";
 import ComputerSetting from "../components/ComputerSetting";
+import LendingSetting from "../components/LendingSetting";
 import PrivacySettings from "../components/PrivacySettings";
 import AccountDevices from "../components/AccountDevices";
 import NetworkSetting from "../components/NetworkSetting";
@@ -129,6 +130,7 @@ function GeneralSection() {
       </div>
       <KeepAwakeSetting className={CARD} />
       <ComputerSetting className={CARD} />
+      <LendingSetting className={CARD} />
       <AccountDevices className={CARD} />
       <NetworkSetting className={CARD} />
       <BlockedPeople className={CARD} />

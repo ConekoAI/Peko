@@ -422,6 +422,25 @@ const setupMode =
   typeof location !== "undefined" ? new URLSearchParams(location.search).get("setup") : null;
 let setupHeld = setupMode === "fresh" || setupMode === "missing";
 let setupHome = setupMode === "missing" ? "/Volumes/T7/Peko" : "/Users/you/.peko";
+let lending = {
+  computer: "Mac mini",
+  id: "did:key:z6MkMacMini",
+  lent: [] as { peko: string; name: string; host: string; tools: string[]; roots: string[]; ask: string[] }[],
+  waiting: [] as { call_id: string; peko: string; host: string; tool: string; params: unknown; since: string }[],
+  recent: [] as { call_id: string; peko: string; host: string; tool: string; at: string; state: string }[],
+  lent_to_mine: [] as {
+    computer: string;
+    computer_id: string;
+    system: string;
+    online: boolean;
+    peko: string;
+    peko_key: string;
+    tools: string[];
+    roots: string[];
+    ask: string[];
+  }[],
+  pekos: [{ peko: "did:key:z6MkAda", name: "ada", host: "did:key:z6MkServer", host_name: "Server" }],
+};
 const PICKS = ["/Users/you/Documents", "/Volumes/T7", "/Users/you/Library/Mobile Documents/com~apple~CloudDocs/Peko", "/usr/local"];
 let pickIndex = 0;
 /** A fresh setup starts with no pekos, so the first-peko steps show. */
@@ -468,6 +487,29 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return null;
     case "plugin:dialog|open":
       return PICKS[pickIndex++ % PICKS.length];
+    case "lending_list":
+      return lending;
+    case "lending_set": {
+      const pick = lending.pekos.find((p) => p.peko === args.peko || p.name === args.peko);
+      if (pick) {
+        lending = {
+          ...lending,
+          lent: [
+            ...lending.lent.filter((l) => l.peko !== pick.peko),
+            { peko: pick.peko, name: pick.name, host: pick.host, tools: args.tools as string[], roots: args.roots as string[], ask: args.askTools as string[] },
+          ],
+        };
+      }
+      return lending;
+    }
+    case "lending_withdraw":
+      lending = args.computer
+        ? { ...lending, lent_to_mine: lending.lent_to_mine.filter((m) => m.computer_id !== args.computer) }
+        : { ...lending, lent: lending.lent.filter((l) => args.peko && l.peko !== args.peko) };
+      return lending;
+    case "lending_decide":
+      lending = { ...lending, waiting: lending.waiting.filter((w) => w.call_id !== args.callId) };
+      return lending;
     case "network_status":
       return network;
     case "network_settings_set": {

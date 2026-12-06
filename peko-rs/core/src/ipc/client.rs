@@ -363,6 +363,69 @@ impl DaemonClient {
             .await
     }
 
+    /// What this computer lends the owner's pekos (ADR-145 D11); with
+    /// `log`, that many lines of the record of lent calls.
+    pub async fn lending_list(&self, log: Option<u32>) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        self.device_request(RequestPacket::LendingList { request_id, log })
+            .await
+    }
+
+    /// Lend tools on this computer to one of the owner's pekos (ADR-145 D3).
+    pub async fn lending_set(
+        &self,
+        peko: String,
+        on: Option<String>,
+        tools: Vec<String>,
+        roots: Vec<String>,
+        ask: Vec<String>,
+    ) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        self.device_request(RequestPacket::LendingSet {
+            request_id,
+            peko,
+            on,
+            tools,
+            roots,
+            ask,
+        })
+        .await
+    }
+
+    /// Take lending back, here or on `computer` (ADR-145 D3).
+    pub async fn lending_withdraw(
+        &self,
+        computer: Option<String>,
+        peko: Option<String>,
+        tools: Option<Vec<String>>,
+        roots: Option<Vec<String>>,
+    ) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        self.device_request(RequestPacket::LendingWithdraw {
+            request_id,
+            computer,
+            peko,
+            tools,
+            roots,
+        })
+        .await
+    }
+
+    /// Allow or refuse a lent call waiting for the person here (ADR-145 D3).
+    pub async fn lending_decide(
+        &self,
+        call_id: String,
+        allow: bool,
+    ) -> anyhow::Result<ResponsePacket> {
+        let request_id = self.next_id();
+        self.device_request(RequestPacket::LendingDecide {
+            request_id,
+            call_id,
+            allow,
+        })
+        .await
+    }
+
     /// How this computer connects, and the path to each computer
     /// (ADR-125 D9).
     pub async fn network_status(&self) -> anyhow::Result<ResponsePacket> {

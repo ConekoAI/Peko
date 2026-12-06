@@ -233,6 +233,8 @@ pub mod principal;
 pub mod browser;
 // ADR-123: a peko uses its owner's computer (`Computer`).
 pub mod computer;
+/// ADR-145: a peko uses tools on its owner's other computers.
+pub mod lending;
 
 // [kept] ADR-141: the record of every model call this computer's
 // pekos make, and the reports read from it.

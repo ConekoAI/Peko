@@ -4481,6 +4481,158 @@
           "type": "object"
         },
         {
+          "description": "ADR-145 D11: what this computer lends to the owner's pekos, calls\nwaiting for the person here, recent lent calls, what other\ncomputers lend the pekos here, and the account's pekos this one\nmay lend to. With `log`, that many lines of the record of lent\ncalls. Local callers only. Answered with `LendingResult`.",
+          "properties": {
+            "log": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "lending_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-145 D3: lend tools on this computer to one of the owner's\npekos on another computer (`peko`: its name or key; `on`: that\ncomputer, when the name is not enough), replacing what it was lent.\nNo `tools` takes everything back. The person at this computer\nonly: refused to an HTTP key, a phone and another computer.\nAnswered with `LendingResult`.",
+          "properties": {
+            "ask": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "on": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "peko": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "roots": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "tools": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "lending_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "peko"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-145 D3: take lending back. On this computer, or with\n`computer`, on another of the owner's computers (sent there). No\n`peko`: every peko; no `tools` and no `roots`: everything. Never\nwidens. Local callers only. Answered with `LendingResult`.",
+          "properties": {
+            "computer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "peko": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "roots": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "tools": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "lending_withdraw",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-145 D3: the person here allows or refuses a lent call waiting\nfor them (`ask`). The person at this computer only. Answered with\n`LendingResult`.",
+          "properties": {
+            "allow": {
+              "type": "boolean"
+            },
+            "call_id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "lending_decide",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "call_id",
+            "allow"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-125 D9: how this computer connects to its other computers and\npeople's, and the path to each (`direct`, `relay`, `waiting`,\n`offline`). Local callers only. Answered with `NetworkStatusResult`.",
           "properties": {
             "request_id": {
@@ -11832,6 +11984,162 @@
           "x-stability": "stable"
         },
         {
+          "description": "ADR-145 D11: what this computer lends to the owner's pekos, calls\nwaiting for the person here, recent lent calls, what other\ncomputers lend the pekos here, and the account's pekos this one\nmay lend to. With `log`, that many lines of the record of lent\ncalls. Local callers only. Answered with `LendingResult`.",
+          "properties": {
+            "log": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "lending_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-145 D3: lend tools on this computer to one of the owner's\npekos on another computer (`peko`: its name or key; `on`: that\ncomputer, when the name is not enough), replacing what it was lent.\nNo `tools` takes everything back. The person at this computer\nonly: refused to an HTTP key, a phone and another computer.\nAnswered with `LendingResult`.",
+          "properties": {
+            "ask": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "on": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "peko": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "roots": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "tools": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "lending_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "peko"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-145 D3: take lending back. On this computer, or with\n`computer`, on another of the owner's computers (sent there). No\n`peko`: every peko; no `tools` and no `roots`: everything. Never\nwidens. Local callers only. Answered with `LendingResult`.",
+          "properties": {
+            "computer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "peko": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "roots": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "tools": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "lending_withdraw",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-145 D3: the person here allows or refuses a lent call waiting\nfor them (`ask`). The person at this computer only. Answered with\n`LendingResult`.",
+          "properties": {
+            "allow": {
+              "type": "boolean"
+            },
+            "call_id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "lending_decide",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "call_id",
+            "allow"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "ADR-125 D9: how this computer connects to its other computers and\npeople's, and the path to each (`direct`, `relay`, `waiting`,\n`offline`). Local callers only. Answered with `NetworkStatusResult`.",
           "properties": {
             "request_id": {
@@ -13539,6 +13847,28 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "Response to the `lending_*` requests (ADR-145 D11): `computer`,\n`id`, `lent` (`[{peko, name, host, tools, roots, ask}]`),\n`waiting`, `recent`, `lent_to_mine`, `pekos` (the account's pekos\non other computers), `file`, and `log` when asked for.",
+          "properties": {
+            "body": true,
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "lending_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "body"
+          ],
+          "type": "object",
+          "x-stability": "internal"
         },
         {
           "description": "Response to `NetworkStatus` and `NetworkSettingsSet` (ADR-125 D9).",

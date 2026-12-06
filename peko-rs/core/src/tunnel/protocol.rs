@@ -939,6 +939,72 @@ pub enum TunnelMessage {
         statement: String,
     },
 
+    /// ADR-145: one call host → lending computer (`lending::wire::CallStatement`). `statement` is the source runtime's compact JWS
+    /// over it. Sealed; PekoHub relays it only between two runtimes on the
+    /// same account. An older runtime does not know the type and ignores it.
+    #[serde(rename = "tunnel_tool_call", rename_all = "camelCase")]
+    TunnelToolCall {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
+    /// ADR-145: its answer, lending computer → host (`ResultStatement`). `statement` is the source runtime's compact JWS
+    /// over it. Sealed; PekoHub relays it only between two runtimes on the
+    /// same account. An older runtime does not know the type and ignores it.
+    #[serde(rename = "tunnel_tool_result", rename_all = "camelCase")]
+    TunnelToolResult {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
+    /// ADR-145: stop a call, host → lending computer (`CancelStatement`). `statement` is the source runtime's compact JWS
+    /// over it. Sealed; PekoHub relays it only between two runtimes on the
+    /// same account. An older runtime does not know the type and ignores it.
+    #[serde(rename = "tunnel_tool_cancel", rename_all = "camelCase")]
+    TunnelToolCancel {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
+    /// ADR-145: what a computer lends the pekos one host hosts (`OfferStatement`). `statement` is the source runtime's compact JWS
+    /// over it. Sealed; PekoHub relays it only between two runtimes on the
+    /// same account. An older runtime does not know the type and ignores it.
+    #[serde(rename = "tunnel_lending_offer", rename_all = "camelCase")]
+    TunnelLendingOffer {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
+    /// ADR-145: a host asks what it is lent (`AskStatement`). `statement` is the source runtime's compact JWS
+    /// over it. Sealed; PekoHub relays it only between two runtimes on the
+    /// same account. An older runtime does not know the type and ignores it.
+    #[serde(rename = "tunnel_lending_ask", rename_all = "camelCase")]
+    TunnelLendingAsk {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
+    /// ADR-145: take lending back, from any of the owner's computers (`WithdrawStatement`). `statement` is the source runtime's compact JWS
+    /// over it. Sealed; PekoHub relays it only between two runtimes on the
+    /// same account. An older runtime does not know the type and ignores it.
+    #[serde(rename = "tunnel_lending_withdraw", rename_all = "camelCase")]
+    TunnelLendingWithdraw {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
     /// ADR-108 D3: one device verb for the runtime `runtime_id`, from a
     /// phone on the account's device list (ADR-111 D5). PekoHub relays it
     /// only from a phone signed in to the account that runtime is

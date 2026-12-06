@@ -1284,6 +1284,15 @@ impl TunnelDispatcher {
                 heartbeat_interval_secs,
             } => {
                 self.mark_ready(heartbeat_interval_secs).await;
+                // ADR-145 D4: tell hosts what is lent here, and ask the
+                // account's computers what they lend the pekos here.
+                if let Some(lending) = crate::lending::service() {
+                    tokio::spawn(async move {
+                        // The device list arrives just after ready.
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        lending.on_connected().await;
+                    });
+                }
                 // Resend channel envelopes the recipient has not confirmed.
                 let port = self.host.tunnel_channel_port();
                 let manager = self.host.principal_manager();
@@ -2088,6 +2097,62 @@ impl TunnelDispatcher {
                     .tunnel_channel_port()
                     .on_activity(&source_runtime_id, &statement)
                     .await;
+            }
+            // ADR-145: tools lent between the owner's computers. The
+            // service checks the sender is on the account's device list.
+            TunnelMessage::TunnelToolCall {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                if let Some(lending) = crate::lending::service() {
+                    lending.on_call(&source_runtime_id, &statement).await;
+                }
+            }
+            TunnelMessage::TunnelToolResult {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                if let Some(lending) = crate::lending::service() {
+                    lending.on_result(&source_runtime_id, &statement).await;
+                }
+            }
+            TunnelMessage::TunnelToolCancel {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                if let Some(lending) = crate::lending::service() {
+                    lending.on_cancel(&source_runtime_id, &statement).await;
+                }
+            }
+            TunnelMessage::TunnelLendingOffer {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                if let Some(lending) = crate::lending::service() {
+                    lending.on_offer(&source_runtime_id, &statement).await;
+                }
+            }
+            TunnelMessage::TunnelLendingAsk {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                if let Some(lending) = crate::lending::service() {
+                    lending.on_ask(&source_runtime_id, &statement).await;
+                }
+            }
+            TunnelMessage::TunnelLendingWithdraw {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                if let Some(lending) = crate::lending::service() {
+                    lending.on_withdraw(&source_runtime_id, &statement).await;
+                }
             }
             _ => {
                 debug!("Ignoring tunnel message: {:?}", msg);

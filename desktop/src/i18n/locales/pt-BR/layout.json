@@ -93,5 +93,32 @@
       "restartHint": "A Gravação de Tela vale depois que o Peko reinicia.",
       "unavailable": "Indisponível neste computador: {{why}}"
     }
+  },
+  "lending": {
+    "title": "Emprestar este computador a um peko",
+    "hint": "Um peko em outro dos seus computadores pode ler e alterar arquivos nas pastas escolhidas aqui, executar comandos e usar a tela, enquanto vive lá.",
+    "waiting": "{{peko}} quer usar {{tool}} neste computador",
+    "allow": "Permitir",
+    "refuse": "Recusar",
+    "lentLine": "pode usar {{tools}} em {{folders}}",
+    "noFolder": "nenhuma pasta",
+    "asksBefore": "Pergunta a você antes de {{tools}}",
+    "stop": "Parar de emprestar",
+    "noPekos": "Nenhum peko dos seus outros computadores é conhecido ainda. Eles avisam este ao se conectar.",
+    "peko": "Peko",
+    "choosePeko": "Escolha um peko",
+    "pekoOn": "{{peko}} em {{computer}}",
+    "tools": "Ferramentas",
+    "folders": "Pastas",
+    "remove": "Remover",
+    "addFolder": "Adicionar pasta",
+    "bashWarning": "Com Bash, o peko pode executar tudo o que você pode neste computador, não só nestas pastas.",
+    "askBash": "Perguntar aqui antes de cada comando",
+    "lend": "Emprestar",
+    "recent": "Chamadas recentes",
+    "recentLine": "{{tool}}: {{state}}, {{at}}",
+    "lentToMine": "Emprestado aos pekos daqui",
+    "toMineLine": "{{computer}} empresta {{tools}} a {{peko}}",
+    "offline": "(offline)"
   }
 }

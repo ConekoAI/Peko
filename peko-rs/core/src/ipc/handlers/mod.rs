@@ -29,6 +29,7 @@ pub(crate) mod channel;
 pub(crate) mod credential;
 pub(crate) mod device;
 pub(crate) mod instance;
+pub(crate) mod lending;
 pub(crate) mod network;
 pub(crate) mod plan_sign_in;
 pub(crate) mod principal;
@@ -49,6 +50,7 @@ use channel::ChannelHandler;
 use credential::CredentialHandler;
 use device::DeviceHandler;
 use instance::InstanceHandler;
+use lending::LendingHandler;
 use network::NetworkHandler;
 use plan_sign_in::PlanSignInHandler;
 use principal::PrincipalHandler;
@@ -130,7 +132,7 @@ impl RequestDispatcher {
         peer: &PeerAddr,
     ) -> anyhow::Result<()> {
         let host = Arc::new(state);
-        let handlers: [Arc<dyn RequestHandler>; 19] = [
+        let handlers: [Arc<dyn RequestHandler>; 20] = [
             Arc::new(SystemHandler::new(host.clone())),
             Arc::new(AuthHandler::new(host.clone())),
             Arc::new(ToolHandler::new(host.clone())),
@@ -164,6 +166,8 @@ impl RequestDispatcher {
             Arc::new(DeviceHandler::new(host.clone())),
             // ADR-125: how this computer connects to other computers.
             Arc::new(NetworkHandler::new(host.clone())),
+            // ADR-145: tools this computer lends the owner's pekos.
+            Arc::new(LendingHandler),
             // ADR-046: the `audit` IPC query handler reads from
             // the daemon's in-memory ring buffer. The CLI falls
             // back to direct JSONL reads for cross-session

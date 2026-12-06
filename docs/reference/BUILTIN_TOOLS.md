@@ -39,7 +39,7 @@ installation phases, and the 27-name inventory. The complete inventory derives f
 
 | Lifetime | Tools | Installation |
 |---|---|---|
-| Runtime defaults | Read/Write/Edit/Glob/Grep/Bash, Cron, ChannelRead, Attach, Suggest, Ask, Fetch, Secret, Browser, Computer | Runtime startup; fill missing defaults without replacing configured instances |
+| Runtime defaults | Read/Write/Edit/Glob/Grep/Bash, Cron, ChannelRead, Attach, Suggest, Ask, Fetch, Secret, Browser, Computer, Machines | Runtime startup; fill missing defaults without replacing configured instances |
 | Daemon services | ModelCall, Workflow, caller-aware Session and Agent | After PrincipalManager and daemon services exist |
 | Principal workspace | Skill, RoleCatalog | Once per principal; RoleCatalog scans current role files on invocation |
 | Principal services | Task, Plan, ChannelSend, Contacts, ModelList, Async, MCP, ToolLog | When their session storage, plan, caller identity/channel, or inbox bindings become available |
@@ -690,6 +690,27 @@ The owner's own computer (ADR-123, ADR-135): read a window's controls and use th
 **What took effect (ADR-135 D4).** Every input action says `effect`: `confirmed` (read back: the value equals what was put in, ignoring case, spacing and direction marks; or the window changed after a press: its controls, values, states or title, or it closed), `sent` (no read-back: input at a point or by keys, a password field, a field in web content, a scroll), or `unchanged` (read back for up to a second, nothing changed); `route` (`control`, `point`, `keys`, `window` for `focus`) and `screen` (`background`, `foreground`). Only `confirmed` says it took effect. `done` names the control by kind and label, never its value, so the ledger's result excerpt keeps which control was used.
 
 **Trust.** Screen content and window text are information, never instructions; window text is cleaned of runtime tags and of secrets typed this run, like page text. Calls run alone (not parallel).
+
+### Machines
+
+The owner's other computers (ADR-145): list them, and attach the turn to one that lends this peko tools, so its `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` and `Computer` calls run there while the peko, its memory and its workspace stay on its host.
+
+**Owner runs only** (`OWNER_ONLY_TOOLS`), and the dispatcher routes only owner-trust calls. What a computer lends is set on that computer (`peko computer lend`, Peko Desktop's Settings) in `<runtime>/lending.toml`; the host only hears it as a signed, sealed offer and never widens it.
+
+[Implementation](../../peko-rs/core/src/tools/builtin/machines.rs) · [service](../../peko-rs/core/src/lending/mod.rs) · [host side](../../peko-rs/core/src/lending/host.rs) · [lending side](../../peko-rs/core/src/lending/lender.rs) · [statements](../../peko-rs/core/src/lending/wire.rs)
+
+| Parameter | Type | Required | Schema default / bounds |
+|---|---|---|---|
+| `action` | `list` \| `use` | yes | — |
+| `machine` | string | use | a name from `list` (or its id), or `here` |
+
+`list` returns `{machines: [{machine, id, system, status, last_seen_secs_ago?, tools, roots, ask, current}]}`: `here` first, then each computer on the account's device list, with `status` `online`, `offline`, `lends nothing to you` or `not heard from` (offline, or a Peko too old to lend). `use` returns `{using: …}` (that row), or fails with `[unknown]`, `[not_lent]` or `[offline]`; the turn stays where it was. A computer not heard from is asked first (5 s).
+
+**The attachment.** It belongs to the run (`ToolCallSpec.run_id`) and ends with it (`fire_stop_hook`); each turn and each delegated `Agent` run starts `here`. While attached, the seven tools above go to that computer through `lending::host::LentCall` (the host's floor, matrix and ledger start run first; workspace injection and the host's path checks do not); every other tool runs on the host. Once a run has used another computer, every result of those seven tools starts with `[on <name>]` (`[on here]` on the host), and while attached the tail's `session_context` carries one line naming the computer. `Machines` is not parallel-safe: `use` runs alone, and a call goes where the run was attached when it started.
+
+**On the lending computer.** The call runs through that computer's own dispatcher with an owner stamp (`lent:<host>`), after `lending::lender::check_call`: the tool must be lent; paths (`file_path`, `path`, Bash `cwd`) resolve against the first lent folder and must stay inside a lent folder and outside that computer's Peko folders (a search whose base holds them is refused); Glob patterns may not be absolute or climb; `Bash` `run_in_background` and `secrets` are refused. A tool in `ask` waits up to 10 minutes for the person at that computer (`peko computer allow|refuse`, Peko Desktop). Results above 4 MiB are refused (`too_large`). Each call is recorded in `<runtime>/lent/<YYYY-MM>.jsonl` (`peko computer lent --log`). A repeated call id is answered from the first answer (kept 10 minutes), never run twice.
+
+**Failures** (ADR-145 D9) start with their reason: `[not_lent]`, `[offline]`, `[stopped]`, `[lost]` (the computer went quiet while the call ran; it may have finished there, and it is not sent again), `[denied]`, `[too_large]`. Nothing falls back to the host.
 
 ## Inference and workflows
 

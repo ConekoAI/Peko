@@ -93,5 +93,32 @@
       "restartHint": "La grabación de pantalla se aplica cuando Peko se reinicia.",
       "unavailable": "No disponible en este ordenador: {{why}}"
     }
+  },
+  "lending": {
+    "title": "Prestar este ordenador a un peko",
+    "hint": "Un peko de otro de tus ordenadores puede leer y cambiar archivos en las carpetas que elijas aquí, ejecutar comandos y usar la pantalla, mientras vive allí.",
+    "waiting": "{{peko}} quiere usar {{tool}} en este ordenador",
+    "allow": "Permitir",
+    "refuse": "Rechazar",
+    "lentLine": "puede usar {{tools}} en {{folders}}",
+    "noFolder": "ninguna carpeta",
+    "asksBefore": "Te pregunta antes de {{tools}}",
+    "stop": "Dejar de prestar",
+    "noPekos": "Aún no se conoce ningún peko de tus otros ordenadores. Avisan a este cuando se conectan.",
+    "peko": "Peko",
+    "choosePeko": "Elige un peko",
+    "pekoOn": "{{peko}} en {{computer}}",
+    "tools": "Herramientas",
+    "folders": "Carpetas",
+    "remove": "Quitar",
+    "addFolder": "Añadir carpeta",
+    "bashWarning": "Con Bash, el peko puede ejecutar todo lo que tú puedes en este ordenador, no solo en estas carpetas.",
+    "askBash": "Preguntarme aquí antes de cada comando",
+    "lend": "Prestar",
+    "recent": "Llamadas recientes",
+    "recentLine": "{{tool}}: {{state}}, {{at}}",
+    "lentToMine": "Prestado a los pekos de aquí",
+    "toMineLine": "{{computer}} presta {{tools}} a {{peko}}",
+    "offline": "(sin conexión)"
   }
 }

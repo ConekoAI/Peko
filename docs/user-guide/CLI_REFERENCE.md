@@ -1815,6 +1815,10 @@ Commands:
   setup     Ask for the permissions pekos need to see the screen and use it (macOS: Screen Recording and Accessibility)
   continue  Let a peko your mouse or keyboard paused go on
   stop      Stop the peko using the screen
+  lend      Lend tools on this computer to one of your pekos on another of your computers. A peko with `Bash` can run anything you can here, not only in the folders you lend
+  lent      What this computer lends, calls waiting for you, and what your other computers lend the pekos here
+  allow     Let a lent call waiting for you run
+  refuse    Refuse a lent call waiting for you
   help      Print this message or the help of the given subcommand(s)
 
 ```
@@ -1852,6 +1856,59 @@ Usage: peko computer continue [OPTIONS]
 Stop the peko using the screen
 
 Usage: peko computer stop [OPTIONS]
+
+```
+
+### `peko computer lend`
+
+```text
+Lend tools on this computer to one of your pekos on another of your computers. A peko with `Bash` can run anything you can here, not only in the folders you lend
+
+Usage: peko computer lend [OPTIONS] <PEKO>
+
+Arguments:
+  <PEKO>  The peko, by name
+
+Options:
+      --on <ON>                  The computer it lives on, when the name is not enough
+      --tools <TOOLS>            Tools to lend: Read, Glob, Grep, Write, Edit, Bash, Computer (comma-separated)
+      --root <ROOTS>             A folder its file tools and Bash work in (repeat for more)
+      --ask <ASK>                Tools whose every call waits for you here (comma-separated)
+      --off                      Take back everything lent to this peko
+```
+
+### `peko computer lent`
+
+```text
+What this computer lends, calls waiting for you, and what your other computers lend the pekos here
+
+Usage: peko computer lent [OPTIONS]
+
+Options:
+      --log                      Show the record of calls run here for pekos elsewhere
+```
+
+### `peko computer allow`
+
+```text
+Let a lent call waiting for you run
+
+Usage: peko computer allow [OPTIONS] <CALL>
+
+Arguments:
+  <CALL>  The call, from `peko computer lent`
+
+```
+
+### `peko computer refuse`
+
+```text
+Refuse a lent call waiting for you
+
+Usage: peko computer refuse [OPTIONS] <CALL>
+
+Arguments:
+  <CALL>  The call, from `peko computer lent`
 
 ```
 

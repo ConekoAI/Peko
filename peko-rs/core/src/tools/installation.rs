@@ -56,7 +56,7 @@ builtin_manifest! {
     RUNTIME_TOOL_NAMES: Runtime, Runtime, false => [
         "Bash", "Read", "Write", "Edit", "Glob", "Grep",
         "Cron", "ChannelRead", "Attach", "Suggest", "Ask", "Fetch", "Secret", "Browser",
-        "Computer"
+        "Computer", "Machines"
     ];
     DAEMON_TOOL_NAMES: Runtime, Daemon, false => ["ModelCall", "Workflow"];
     DAEMON_CALLER_TOOL_NAMES: Runtime, Daemon, true => ["Session", "Agent"];
@@ -157,6 +157,8 @@ pub async fn install_runtime(
         Arc::new(crate::tools::builtin::BrowserTool::new()),
         // ADR-123 — the owner's own computer: its screen, pointer and keys.
         Arc::new(crate::tools::builtin::ComputerTool::new()),
+        // ADR-145 — the owner's other computers, which may lend tools.
+        Arc::new(crate::tools::builtin::MachinesTool::new()),
     ];
 
     install_defaults(

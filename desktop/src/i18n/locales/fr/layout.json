@@ -93,5 +93,32 @@
       "restartHint": "L’enregistrement de l’écran prend effet après le redémarrage de Peko.",
       "unavailable": "Indisponible sur cet ordinateur : {{why}}"
     }
+  },
+  "lending": {
+    "title": "Prêter cet ordinateur à un peko",
+    "hint": "Un peko sur un autre de vos ordinateurs peut lire et modifier les fichiers des dossiers choisis ici, lancer des commandes et utiliser l’écran, tout en restant là-bas.",
+    "waiting": "{{peko}} veut utiliser {{tool}} sur cet ordinateur",
+    "allow": "Autoriser",
+    "refuse": "Refuser",
+    "lentLine": "peut utiliser {{tools}} dans {{folders}}",
+    "noFolder": "aucun dossier",
+    "asksBefore": "Vous demande avant {{tools}}",
+    "stop": "Ne plus prêter",
+    "noPekos": "Aucun peko de vos autres ordinateurs n’est encore connu. Ils se signalent à celui-ci en se connectant.",
+    "peko": "Peko",
+    "choosePeko": "Choisir un peko",
+    "pekoOn": "{{peko}} sur {{computer}}",
+    "tools": "Outils",
+    "folders": "Dossiers",
+    "remove": "Retirer",
+    "addFolder": "Ajouter un dossier",
+    "bashWarning": "Avec Bash, le peko peut lancer tout ce que vous pouvez sur cet ordinateur, pas seulement dans ces dossiers.",
+    "askBash": "Me demander ici avant chaque commande",
+    "lend": "Prêter",
+    "recent": "Appels récents",
+    "recentLine": "{{tool}} : {{state}}, {{at}}",
+    "lentToMine": "Prêté aux pekos d’ici",
+    "toMineLine": "{{computer}} prête {{tools}} à {{peko}}",
+    "offline": "(hors ligne)"
   }
 }

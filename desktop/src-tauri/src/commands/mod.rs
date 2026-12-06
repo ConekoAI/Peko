@@ -6,6 +6,7 @@ pub mod device;
 pub mod engine;
 pub mod export;
 pub mod hub_http;
+pub mod lending;
 pub mod model_admin;
 pub mod network;
 pub mod oauth_callback;
@@ -90,6 +91,10 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         network::network_status,
         network::network_settings_set,
         network::network_link_retry,
+        lending::lending_list,
+        lending::lending_set,
+        lending::lending_withdraw,
+        lending::lending_decide,
         device::device_add,
         device::device_join,
         device::device_remove,

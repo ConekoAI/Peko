@@ -641,6 +641,9 @@ async fn install_principal_tool_bag(
             crate::principal::channel_digest::ChannelDigestSessionContextHandler,
         ));
 
+        // ADR-145 D5: which of the owner's computers the turn uses.
+        core.register_prompt_section(Arc::new(crate::lending::host::MachineNotePromptHandler));
+
         // ADR-101 D3: a group turn reads its board before it speaks.
         core.register_prompt_section(Arc::new(
             crate::principal::board_prompt::BoardSessionContextHandler,

@@ -91,5 +91,32 @@
       "restartHint": "画面収録は Peko の再起動後に有効になります。",
       "unavailable": "このコンピュータでは使えません：{{why}}"
     }
+  },
+  "lending": {
+    "title": "このコンピュータを peko に貸す",
+    "hint": "ほかのコンピュータにいる peko が、そこにいたまま、ここで選んだフォルダのファイルを読み書きし、コマンドを実行し、画面を使えます。",
+    "waiting": "{{peko}} がこのコンピュータで {{tool}} を使おうとしています",
+    "allow": "許可",
+    "refuse": "拒否",
+    "lentLine": "{{folders}} で {{tools}} を使えます",
+    "noFolder": "フォルダなし",
+    "asksBefore": "{{tools}} の前に確認します",
+    "stop": "貸すのをやめる",
+    "noPekos": "ほかのコンピュータの peko はまだわかりません。接続するとこのコンピュータに知らせます。",
+    "peko": "Peko",
+    "choosePeko": "peko を選ぶ",
+    "pekoOn": "{{computer}} の {{peko}}",
+    "tools": "ツール",
+    "folders": "フォルダ",
+    "remove": "削除",
+    "addFolder": "フォルダを追加",
+    "bashWarning": "Bash を貸すと、peko はこれらのフォルダに限らず、あなたがこのコンピュータでできることを何でも実行できます。",
+    "askBash": "コマンドごとにここで確認する",
+    "lend": "貸す",
+    "recent": "最近の呼び出し",
+    "recentLine": "{{tool}}: {{state}}、{{at}}",
+    "lentToMine": "ここの peko に貸されているもの",
+    "toMineLine": "{{computer}} が {{peko}} に {{tools}} を貸しています",
+    "offline": "（オフライン）"
   }
 }
