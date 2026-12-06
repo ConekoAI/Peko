@@ -12,6 +12,7 @@ pub(crate) mod config_drift;
 pub(crate) mod continuations;
 pub(crate) mod cron_engine;
 pub(crate) mod cron_runtime;
+pub(crate) mod lending;
 pub(crate) mod scheduled;
 pub(crate) mod state;
 
@@ -195,6 +196,8 @@ impl Daemon {
         )
         .await
         .map_err(|e| anyhow::anyhow!("Failed to create AppState: {e}"))?;
+        // ADR-145: tools lent between the owner's computers.
+        crate::daemon::lending::install(&app_state);
 
         // ADR-121 D4: the HTTP door's refusals stop the engine before
         // anything listens.

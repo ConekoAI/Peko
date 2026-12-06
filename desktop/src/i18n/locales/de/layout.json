@@ -92,5 +92,32 @@
       "restartHint": "Die Bildschirmaufnahme gilt nach einem Neustart von Peko.",
       "unavailable": "Auf diesem Computer nicht verfügbar: {{why}}"
     }
+  },
+  "lending": {
+    "title": "Diesen Computer einem Peko leihen",
+    "hint": "Ein Peko auf einem deiner anderen Computer kann Dateien in den hier gewählten Ordnern lesen und ändern, Befehle ausführen und den Bildschirm nutzen, während es dort lebt.",
+    "waiting": "{{peko}} möchte {{tool}} auf diesem Computer nutzen",
+    "allow": "Erlauben",
+    "refuse": "Ablehnen",
+    "lentLine": "darf {{tools}} in {{folders}} nutzen",
+    "noFolder": "keinem Ordner",
+    "asksBefore": "Fragt dich vor {{tools}}",
+    "stop": "Nicht mehr leihen",
+    "noPekos": "Noch ist kein Peko auf deinen anderen Computern bekannt. Sie melden sich hier, sobald sie sich verbinden.",
+    "peko": "Peko",
+    "choosePeko": "Peko wählen",
+    "pekoOn": "{{peko}} auf {{computer}}",
+    "tools": "Werkzeuge",
+    "folders": "Ordner",
+    "remove": "Entfernen",
+    "addFolder": "Ordner hinzufügen",
+    "bashWarning": "Mit Bash kann das Peko alles auf diesem Computer ausführen, was du kannst, nicht nur in diesen Ordnern.",
+    "askBash": "Mich hier vor jedem Befehl fragen",
+    "lend": "Leihen",
+    "recent": "Letzte Aufrufe",
+    "recentLine": "{{tool}}: {{state}}, {{at}}",
+    "lentToMine": "Den Pekos hier geliehen",
+    "toMineLine": "{{computer}} leiht {{peko}} {{tools}}",
+    "offline": "(offline)"
   }
 }

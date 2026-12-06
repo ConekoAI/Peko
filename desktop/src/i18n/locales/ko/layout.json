@@ -91,5 +91,32 @@
       "restartHint": "화면 기록은 Peko를 다시 시작한 뒤에 적용됩니다.",
       "unavailable": "이 컴퓨터에서는 사용할 수 없습니다: {{why}}"
     }
+  },
+  "lending": {
+    "title": "이 컴퓨터를 peko에게 빌려주기",
+    "hint": "다른 컴퓨터에 있는 peko가 그곳에 머문 채로, 여기서 고른 폴더의 파일을 읽고 바꾸고, 명령을 실행하고, 화면을 쓸 수 있습니다.",
+    "waiting": "{{peko}}이(가) 이 컴퓨터에서 {{tool}}을(를) 쓰려고 합니다",
+    "allow": "허용",
+    "refuse": "거절",
+    "lentLine": "{{folders}}에서 {{tools}} 사용 가능",
+    "noFolder": "폴더 없음",
+    "asksBefore": "{{tools}} 전에 물어봅니다",
+    "stop": "빌려주기 중단",
+    "noPekos": "다른 컴퓨터의 peko를 아직 모릅니다. 연결되면 이 컴퓨터에 알려 줍니다.",
+    "peko": "Peko",
+    "choosePeko": "peko 선택",
+    "pekoOn": "{{computer}}의 {{peko}}",
+    "tools": "도구",
+    "folders": "폴더",
+    "remove": "제거",
+    "addFolder": "폴더 추가",
+    "bashWarning": "Bash를 빌려주면 peko는 이 폴더뿐 아니라 이 컴퓨터에서 당신이 할 수 있는 모든 것을 실행할 수 있습니다.",
+    "askBash": "명령마다 여기서 물어보기",
+    "lend": "빌려주기",
+    "recent": "최근 호출",
+    "recentLine": "{{tool}}: {{state}}, {{at}}",
+    "lentToMine": "여기 peko에게 빌려준 것",
+    "toMineLine": "{{computer}}이(가) {{peko}}에게 {{tools}}을(를) 빌려줌",
+    "offline": "(오프라인)"
   }
 }

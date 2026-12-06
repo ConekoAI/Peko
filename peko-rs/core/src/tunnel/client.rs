@@ -769,6 +769,13 @@ impl TunnelClient {
             | TunnelMessage::TunnelPekoBrowser { .. }
             | TunnelMessage::TunnelDirectAddresses { .. }
             | TunnelMessage::TunnelChannelActivity { .. }
+            | TunnelMessage::TunnelToolCall { .. }
+            | TunnelMessage::TunnelToolResult { .. }
+            | TunnelMessage::TunnelToolCancel { .. }
+            | TunnelMessage::TunnelLendingOffer { .. }
+            | TunnelMessage::TunnelLendingAsk { .. }
+            | TunnelMessage::TunnelLendingWithdraw { .. }
+            | TunnelMessage::TunnelLendingReceipt { .. }
             | TunnelMessage::TunnelDeviceRequest { .. }
             | TunnelMessage::TunnelDeviceResponse { .. }
             | TunnelMessage::TunnelDeviceEvent { .. }

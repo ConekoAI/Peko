@@ -2689,6 +2689,106 @@ export interface NetworkChange {
   directPeers?: string[];
 }
 
+// ─── Lending tools to pekos on other computers (runtime ADR-145) ──
+
+/** A peko this computer lends tools to. */
+export interface LentEntry {
+  peko: string;
+  name: string;
+  host: string;
+  tools: string[];
+  roots: string[];
+  ask: string[];
+}
+
+/** A lent call waiting for the person here. */
+export interface WaitingLentCall {
+  call_id: string;
+  peko: string;
+  host: string;
+  tool: string;
+  params: unknown;
+  since: string;
+}
+
+/** A call run here for a peko elsewhere. */
+export interface RecentLentCall {
+  call_id: string;
+  peko: string;
+  host: string;
+  tool: string;
+  at: string;
+  state: string;
+}
+
+/** What another computer lends a peko hosted here. */
+export interface LentToMine {
+  computer: string;
+  computer_id: string;
+  system: string;
+  online: boolean;
+  peko: string;
+  peko_key: string;
+  tools: string[];
+  roots: string[];
+  ask: string[];
+}
+
+/** One of the account's pekos on another computer. */
+export interface AccountPeko {
+  peko: string;
+  name: string;
+  host: string;
+  host_name: string;
+}
+
+export interface Lending {
+  computer: string;
+  id: string;
+  lent: LentEntry[];
+  waiting: WaitingLentCall[];
+  recent: RecentLentCall[];
+  lent_to_mine: LentToMine[];
+  pekos: AccountPeko[];
+}
+
+/** The tools a computer may lend, in the order shown. */
+export const LENDABLE_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "Computer"] as const;
+
+export async function lendingList(): Promise<Lending> {
+  return invoke<Lending>("lending_list", { log: null });
+}
+
+/** Lend tools on this computer to one of your pekos on another computer. */
+export async function lendingSet(args: {
+  peko: string;
+  on?: string;
+  tools: string[];
+  roots: string[];
+  ask: string[];
+}): Promise<Lending> {
+  return invoke<Lending>("lending_set", {
+    peko: args.peko,
+    on: args.on ?? null,
+    tools: args.tools,
+    roots: args.roots,
+    askTools: args.ask,
+  });
+}
+
+/** Take lending back: here, or on `computer` (another of yours). */
+export async function lendingWithdraw(args: { computer?: string; peko?: string }): Promise<Lending> {
+  return invoke<Lending>("lending_withdraw", {
+    computer: args.computer ?? null,
+    peko: args.peko ?? null,
+  });
+}
+
+/** Allow or refuse a lent call waiting for you here. */
+export async function lendingDecide(callId: string, allow: boolean): Promise<Lending> {
+  return invoke<Lending>("lending_decide", { callId, allow });
+}
+
 /** How this computer connects to your other computers (runtime ADR-125). */
 export async function networkStatus(): Promise<NetworkStatus> {
   return invoke<NetworkStatus>("network_status");

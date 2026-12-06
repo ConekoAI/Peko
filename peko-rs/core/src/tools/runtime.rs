@@ -467,6 +467,8 @@ impl EngineHooks for ToolingRuntime {
         // ADR-123 D2: a run that ends lets go of the computer.
         if let Some(run_id) = payload.get("run_id").and_then(serde_json::Value::as_str) {
             crate::computer::run_ended(run_id);
+            // ADR-145 D5: the computer a run used is forgotten with it.
+            crate::lending::run_ended(run_id);
         }
     }
 

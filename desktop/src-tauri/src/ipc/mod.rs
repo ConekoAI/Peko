@@ -2163,6 +2163,76 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    async fn lending_request(&self, mut req: serde_json::Value) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        if let Some(map) = req.as_object_mut() {
+            map.retain(|_, v| !v.is_null());
+        }
+        self.request_response(req).await
+    }
+
+    /// What this computer lends the owner's pekos (runtime ADR-145 D11).
+    /// Answered with `lending_result`.
+    pub async fn lending_list(&self, log: Option<u32>) -> Result<serde_json::Value> {
+        let req = serde_json::json!({
+            "type": "lending_list",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "log": log,
+        });
+        self.lending_request(req).await
+    }
+
+    /// Lend tools here to one of the owner's pekos (runtime ADR-145 D3).
+    pub async fn lending_set(
+        &self,
+        peko: &str,
+        on: Option<&str>,
+        tools: &[String],
+        roots: &[String],
+        ask: &[String],
+    ) -> Result<serde_json::Value> {
+        let req = serde_json::json!({
+            "type": "lending_set",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "peko": peko,
+            "on": on,
+            "tools": tools,
+            "roots": roots,
+            "ask": ask,
+        });
+        self.lending_request(req).await
+    }
+
+    /// Take lending back, here or on `computer` (runtime ADR-145 D3).
+    pub async fn lending_withdraw(
+        &self,
+        computer: Option<&str>,
+        peko: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        let req = serde_json::json!({
+            "type": "lending_withdraw",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "computer": computer,
+            "peko": peko,
+        });
+        self.lending_request(req).await
+    }
+
+    /// Allow or refuse a lent call waiting here (runtime ADR-145 D3).
+    pub async fn lending_decide(&self, call_id: &str, allow: bool) -> Result<serde_json::Value> {
+        let req = serde_json::json!({
+            "type": "lending_decide",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "call_id": call_id,
+            "allow": allow,
+        });
+        self.lending_request(req).await
+    }
+
     pub async fn network_status(&self) -> Result<serde_json::Value> {
         ensure_daemon().await?;
         let req = serde_json::json!({

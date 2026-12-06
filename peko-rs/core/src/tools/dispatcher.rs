@@ -987,6 +987,49 @@ impl ToolDispatcher {
             }
         }
 
+        // ADR-145 D5, D6: a run attached to another of the owner's
+        // computers sends its file, `Bash` and `Computer` calls there.
+        // Only owner runs reach another computer; the computer it uses
+        // checks paths against what it lends (D8).
+        let lent_to = crate::lending::service().and_then(|service| {
+            service
+                .route(call.run_id.as_deref(), &tool_name)
+                .map(|to| (service, to))
+        });
+        if lent_to.is_some() && !stamp.is_owner() {
+            let reason = "another computer is used only for work done for the owner";
+            self.emit_floor_denial(call, &stamp, reason).await;
+            let text = format!("Error: {reason}");
+            return Ok(Dispatched::refused(text, Outcome::FloorDenied));
+        }
+        let routed = lent_to.as_ref().map(|(_, to)| to.clone());
+        let tool: Arc<dyn peko_tools_core::Tool> = match &lent_to {
+            Some((service, to)) => {
+                let Some(peko) = (match caller_principal {
+                    Some(id) => service.peko_key(id).await,
+                    None => None,
+                }) else {
+                    let text = "Error: this peko has no key, so it cannot use another computer"
+                        .to_string();
+                    return Ok(Dispatched::refused(text, Outcome::Error));
+                };
+                let name = crate::lending::ROUTED_TOOLS
+                    .iter()
+                    .find(|t| **t == tool_name)
+                    .copied()
+                    .unwrap_or("Read");
+                Arc::new(crate::lending::host::LentCall {
+                    service: Arc::clone(service),
+                    to: to.clone(),
+                    peko,
+                    run: call.run_id.clone().unwrap_or_default(),
+                    tool: name,
+                    stamp: stamp.clone(),
+                })
+            }
+            None => tool,
+        };
+
         // A principal's runs work in its own folder: without an explicit
         // workspace on the call, relative paths and the default directory
         // of the file tools and Bash are the principal workspace, not the
@@ -1007,7 +1050,9 @@ impl ToolDispatcher {
         if let Some(obj) = params.as_object_mut() {
             obj.remove(crate::tools::builtin::fs::VISITOR_SCOPE_PARAM);
         }
-        apply_workspace_injection(&mut params, &tool_name, call_workspace.as_deref());
+        if routed.is_none() {
+            apply_workspace_injection(&mut params, &tool_name, call_workspace.as_deref());
+        }
         let workspace = principal_workspace;
         if !stamp.is_owner() {
             // The file tools default to a runtime-wide directory; a
@@ -1160,8 +1205,12 @@ impl ToolDispatcher {
         // reviewer never sees the conversation and cannot tell why a
         // shared file is being read.
         let mut listed_file_call = false;
-        if let Some((target, write)) = crate::security::floor::file_tool_target(&tool_name, &params)
-        {
+        let file_target = if routed.is_none() {
+            crate::security::floor::file_tool_target(&tool_name, &params)
+        } else {
+            None
+        };
+        if let Some((target, write)) = file_target {
             if !stamp.is_owner()
                 && tool_name == "Glob"
                 && params["pattern"]
@@ -1471,7 +1520,14 @@ impl ToolDispatcher {
                 outcome: Outcome::Cancelled,
             });
         }
-        let (text, json, success) = settle(&tool_name, &metadata.source, &result);
+        let (mut text, json, success) = settle(&tool_name, &metadata.source, &result);
+        // ADR-145 D5: once a run used another computer, each result of
+        // the tools that follow it says where it ran.
+        if let Some(note) =
+            crate::lending::host::result_note(call.run_id.as_deref(), &tool_name, routed.as_ref())
+        {
+            text = format!("{note}\n{text}");
+        }
         let outcome =
             if call.background_progress.is_none() && ledger::detached_task_id(&json).is_some() {
                 Outcome::Detached

@@ -595,6 +595,7 @@ mod tests {
                 "access",
                 "browser",
                 "changing-yourself",
+                "computers",
                 "groups",
                 "hooks",
                 "how-you-work",

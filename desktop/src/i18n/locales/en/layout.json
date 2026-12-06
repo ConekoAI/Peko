@@ -92,5 +92,32 @@
       "restartHint": "Screen Recording takes effect after Peko restarts.",
       "unavailable": "Not available on this computer: {{why}}"
     }
+  },
+  "lending": {
+    "title": "Lend this computer to a peko",
+    "hint": "A peko on another of your computers can read and change files in the folders you choose here, run commands and use the screen, while it lives there.",
+    "waiting": "{{peko}} wants to use {{tool}} on this computer",
+    "allow": "Allow",
+    "refuse": "Refuse",
+    "lentLine": "may use {{tools}} in {{folders}}",
+    "noFolder": "no folder",
+    "asksBefore": "Asks you before {{tools}}",
+    "stop": "Stop lending",
+    "noPekos": "No peko on your other computers is known yet. They tell this one when they connect.",
+    "peko": "Peko",
+    "choosePeko": "Choose a peko",
+    "pekoOn": "{{peko}} on {{computer}}",
+    "tools": "Tools",
+    "folders": "Folders",
+    "remove": "Remove",
+    "addFolder": "Add folder",
+    "bashWarning": "With Bash, the peko can run anything you can on this computer, not only in these folders.",
+    "askBash": "Ask me here before each command",
+    "lend": "Lend",
+    "recent": "Recent calls",
+    "recentLine": "{{tool}}: {{state}}, {{at}}",
+    "lentToMine": "Lent to the pekos here",
+    "toMineLine": "{{computer}} lends {{peko}} {{tools}}",
+    "offline": "(offline)"
   }
 }

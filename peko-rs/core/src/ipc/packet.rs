@@ -1702,6 +1702,65 @@ pub enum RequestPacket {
     #[serde(rename = "device_list")]
     DeviceList { request_id: u64 },
 
+    /// ADR-145 D11: what this computer lends to the owner's pekos, calls
+    /// waiting for the person here, recent lent calls, what other
+    /// computers lend the pekos here, and the account's pekos this one
+    /// may lend to. With `log`, that many lines of the record of lent
+    /// calls. Local callers only. Answered with `LendingResult`.
+    #[serde(rename = "lending_list")]
+    LendingList {
+        request_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        log: Option<u32>,
+    },
+
+    /// ADR-145 D3: lend tools on this computer to one of the owner's
+    /// pekos on another computer (`peko`: its name or key; `on`: that
+    /// computer, when the name is not enough), replacing what it was lent.
+    /// No `tools` takes everything back. The person at this computer
+    /// only: refused to an HTTP key, a phone and another computer.
+    /// Answered with `LendingResult`.
+    #[serde(rename = "lending_set")]
+    LendingSet {
+        request_id: u64,
+        peko: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<String>,
+        #[serde(default)]
+        tools: Vec<String>,
+        #[serde(default)]
+        roots: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ask: Vec<String>,
+    },
+
+    /// ADR-145 D3: take lending back. On this computer, or with
+    /// `computer`, on another of the owner's computers (sent there). No
+    /// `peko`: every peko; no `tools` and no `roots`: everything. Never
+    /// widens. Local callers only. Answered with `LendingResult`.
+    #[serde(rename = "lending_withdraw")]
+    LendingWithdraw {
+        request_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peko: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tools: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        roots: Option<Vec<String>>,
+    },
+
+    /// ADR-145 D3: the person here allows or refuses a lent call waiting
+    /// for them (`ask`). The person at this computer only. Answered with
+    /// `LendingResult`.
+    #[serde(rename = "lending_decide")]
+    LendingDecide {
+        request_id: u64,
+        call_id: String,
+        allow: bool,
+    },
+
     /// ADR-125 D9: how this computer connects to its other computers and
     /// people's, and the path to each (`direct`, `relay`, `waiting`,
     /// `offline`). Local callers only. Answered with `NetworkStatusResult`.
@@ -1989,6 +2048,10 @@ impl RequestPacket {
             | Self::DeviceJoin { request_id, .. }
             | Self::DeviceList { request_id }
             | Self::NetworkStatus { request_id }
+            | Self::LendingList { request_id, .. }
+            | Self::LendingSet { request_id, .. }
+            | Self::LendingWithdraw { request_id, .. }
+            | Self::LendingDecide { request_id, .. }
             | Self::NetworkSettingsSet { request_id, .. }
             | Self::NetworkLinkRetry { request_id, .. }
             | Self::IdentityCode { request_id, .. }
@@ -2903,6 +2966,16 @@ pub enum ResponsePacket {
         request_id: u64,
         #[serde(flatten)]
         view: DevicesView,
+    },
+
+    /// Response to the `lending_*` requests (ADR-145 D11): `computer`,
+    /// `id`, `lent` (`[{peko, name, host, tools, roots, ask}]`),
+    /// `waiting`, `recent`, `lent_to_mine`, `pekos` (the account's pekos
+    /// on other computers), `file`, and `log` when asked for.
+    #[serde(rename = "lending_result")]
+    LendingResult {
+        request_id: u64,
+        body: serde_json::Value,
     },
 
     /// Response to `NetworkStatus` and `NetworkSettingsSet` (ADR-125 D9).
@@ -4874,6 +4947,7 @@ impl ResponsePacket {
             | Self::DeviceCodeShown { request_id, .. }
             | Self::DeviceListResult { request_id, .. }
             | Self::NetworkStatusResult { request_id, .. }
+            | Self::LendingResult { request_id, .. }
             | Self::IdentityCodeResult { request_id, .. }
             | Self::ChannelReadMarked { request_id, .. }
             | Self::ChannelReadStateResult { request_id, .. }
@@ -5007,6 +5081,7 @@ impl ResponsePacket {
             Self::DeviceCodeShown { .. } => "DeviceCodeShown",
             Self::DeviceListResult { .. } => "DeviceListResult",
             Self::NetworkStatusResult { .. } => "NetworkStatusResult",
+            Self::LendingResult { .. } => "LendingResult",
             Self::IdentityCodeResult { .. } => "IdentityCodeResult",
             Self::ChannelReadMarked { .. } => "ChannelReadMarked",
             Self::ChannelReadStateResult { .. } => "ChannelReadStateResult",

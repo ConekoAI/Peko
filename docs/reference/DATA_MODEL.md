@@ -1627,6 +1627,64 @@ Stop (`computer.stop`, `{session_id}`). The ledger's `params` for
 `Computer` `type` keep `"text": "[N characters]"`, never the text, and a
 typed secret as `"secret_name": "NAME"`.
 
+### 3.1f Tools lent between the owner's computers (ADR-145)
+
+`<runtime>/lending.toml` (mode 0600), on the computer that lends; written
+by `lending_set` / `lending_withdraw` (and `peko computer lend`), read on
+every call, so a hand edit counts at once:
+
+```toml
+[peko."did:key:z6Mk…"]          # one of the owner's pekos, by its key
+name = "ada"                    # its name when lent; display only
+host = "did:key:z6Mk…"          # the runtime that hosts it
+tools = ["Read", "Grep", "Bash"] # of Read, Glob, Grep, Write, Edit, Bash, Computer
+roots = ["/Users/me/code"]      # absolute; required unless only Computer is lent
+ask = ["Bash"]                  # optional: calls that wait for the person here
+```
+
+`<runtime>/lent/<YYYY-MM>.jsonl` (mode 0600): one line per call run here
+for a peko elsewhere, `{at, call_id, host, peko, acting_for, tool, params,
+outcome, ms}`; strings over 200 characters are cut and parameters named
+like secrets are `[redacted]`. `outcome` is `ok`, `error`, `not_lent`,
+`refused`, `denied`, `stopped` or `too_large`.
+
+In memory only: on the host, the offers heard (per lending computer) and
+each run's attachment (`Machines use`, forgotten when the run ends); on the
+lending computer, calls waiting for the person (`ask`, 10 minutes) and
+each call's answer, kept 10 minutes so a repeated `call_id` is answered
+again without running twice.
+
+Tunnel frames, each `{type, requestId, sourceRuntimeId,
+recipientRuntimeId, statement}` sealed (ADR-110) and relayed by PekoHub
+only between two runtimes of one account; `statement` is the sender's
+compact JWS over the struct in `lending::wire`, believed only from a
+computer on the account's device list, addressed to this one, and at
+most 15 minutes old:
+
+| Type | Direction | Statement (`v`) |
+|---|---|---|
+| `tunnel_tool_call` | host → lending | `peko-lent-call/1`: `call_id, peko, run, tool, params, acting_for, owner, iat` |
+| `tunnel_tool_result` | lending → host | `peko-lent-result/1`: `call_id, success, text, json, refused?, iat` (at most 4 MiB) |
+| `tunnel_tool_cancel` | host → lending | `peko-lent-cancel/1`: `call_id, iat` |
+| `tunnel_lending_offer` | lending → host | `peko-lending-offer/1`: `name, system, pekos: [{peko, tools, roots, ask}], hosted: [{peko, name}], iat`; every 30 s while lending, and in answer to an ask; never a call's receipt |
+| `tunnel_lending_ask` | any → any of the account's | `peko-lending-ask/1`: `name, hosted, iat`; at connect, and for `Machines use` of a computer not heard from |
+| `tunnel_lending_withdraw` | any → lending | `peko-lending-withdraw/1`: `id, peko?, tools?, roots?, iat`; only narrows; the frame's `requestId` is `id` |
+| `tunnel_lending_receipt` | lending → host or withdrawer | `peko-lending-receipt/1`: `of` (`call` / `withdraw`), `id`, `ok, message?, iat`; for a call at once (and again when it is asked again), for a withdrawal only once applied (its `requestId` is the withdrawal's) |
+
+IPC, local callers, each answered with `lending_result {body}` (all
+`internal`): `lending_list {log?}`, `lending_set {peko, on?, tools, roots,
+ask}` (the person at this computer only: `caller.is_terminal()`),
+`lending_withdraw {computer?, peko?, tools?, roots?}` (with `computer`,
+answered only after that computer's `ok` receipt, an error otherwise),
+`lending_decide {call_id, allow}` (terminal only). `body`: `{computer, id,
+lent: [{peko, name, host, tools, roots, ask}], waiting: [{call_id, peko,
+host, tool, params, since}], recent: [{call_id, peko, host, tool, at,
+state}], lent_to_mine: [{computer, computer_id, system, online, peko,
+peko_key, tools, roots, ask}], pekos: [{peko, name, host, host_name}],
+file, log?}`. A recent call's `state` is `running`, `waiting`, `ok`,
+`error`, `refused`, `stopped` or `withdrawn` (taken back while it waited
+or ran).
+
 ### 3.1c Turn changes (ADR-117)
 
 Per principal, beside the ledger in the local tier, `<local>/changes/`:

@@ -249,6 +249,19 @@ impl DeviceSync {
         .await;
     }
 
+    /// The computers on this computer's own account's list, with their
+    /// names there (ADR-145 D2); `None` when it is not signed in or has
+    /// no list yet.
+    pub async fn own_computers(&self) -> Option<Vec<(String, Option<String>)>> {
+        let own = self.own().await?;
+        let list = self.lists().list(&own)?;
+        Some(
+            list.computers()
+                .map(|d| (d.id.clone(), d.name.clone()))
+                .collect(),
+        )
+    }
+
     /// Whether a computer may speak for this computer's own account
     /// (ADR-111 D5, replacing ADR-109's approvals): it must be on the list.
     /// A post from one that is not is remembered, so the computer is asked

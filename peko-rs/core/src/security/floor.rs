@@ -20,7 +20,9 @@ use super::access::{Grant, Reach, Unreached};
 /// `Changes` undoes the owner's files (ADR-117). `Browser` is signed in
 /// as the owner (ADR-119); `Computer` acts in the owner's own signed-in
 /// apps (ADR-123).
-pub const OWNER_ONLY_TOOLS: &[&str] = &["Plan", "Bash", "Secret", "Changes", "Browser", "Computer"];
+pub const OWNER_ONLY_TOOLS: &[&str] = &[
+    "Plan", "Bash", "Secret", "Changes", "Browser", "Computer", "Machines",
+];
 
 /// `Channel` actions only the owner decides: `create` / `invite` change
 /// who can reach the principal and whom it can reach (ADR-082 D6);

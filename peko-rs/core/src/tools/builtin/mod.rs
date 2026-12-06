@@ -23,6 +23,7 @@ mod schema_tests;
 #[cfg(test)]
 pub(crate) mod test_harness;
 
+pub mod machines;
 pub mod model_call;
 pub mod model_list;
 pub mod role_catalog;
@@ -39,6 +40,7 @@ pub use channel::{AskTool, AttachTool, ChannelReadTool, ChannelSendTool, Suggest
 pub use computer::ComputerTool;
 pub use fetch::{FetchTool, FETCH_TOOL_NAME};
 pub use fs::{EditTool, GlobTool, GrepTool, ReadTool, WriteTool};
+pub use machines::{MachinesTool, MACHINES_TOOL_NAME};
 pub use messaging::{
     AgentTool, SharedSubagentRuntime, SpawnAuditEvent, SpawnRequest, SubagentRuntime,
 };
