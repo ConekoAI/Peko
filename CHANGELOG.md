@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-07
+
 ### Added
 
 - **A peko on your own website (ADR-146).** Run a peko on a server and put
@@ -34,6 +36,16 @@ All notable changes to Peko.
   the model, creates the first peko and puts Caddy in front with a
   certificate. See *On your website* in `RUN_ON_A_SERVER.md`.
 
+### Changed
+
+- **`ACCESS.toml`'s `[visitors]` takes four more settings** (`origins`,
+  `greeting`, `budget_all`, `new_visitors`). An older engine refuses a
+  file that has them.
+- **The connection to PekoHub keeps trying.** After 50 failed attempts the
+  engine said it was degraded and stopped until it was restarted. It still
+  says so, and now tries again every five minutes, so a server comes back
+  when PekoHub or its network does.
+
 ### Fixed
 
 - **Reply review no longer answers for a turn that had nothing more to
@@ -54,19 +66,6 @@ All notable changes to Peko.
 - **The manual's page on serving visitors** kept visitors from writing
   their own conversation's notes, did not name which tools to deny, and
   said nothing about writing a policy the reply reviewer can apply.
-
-### Changed
-
-- **`ACCESS.toml`'s `[visitors]` takes four more settings** (`origins`,
-  `greeting`, `budget_all`, `new_visitors`). An older engine refuses a
-  file that has them.
-- **The connection to PekoHub keeps trying.** After 50 failed attempts the
-  engine said it was degraded and stopped until it was restarted. It still
-  says so, and now tries again every five minutes, so a server comes back
-  when PekoHub or its network does.
-
-### Fixed
-
 - **An in-app update on Windows replaces the engine too.** The app asked
   its engine to stop and started the installer at once; when the engine
   hadn't quite exited, the quiet install left its file in place, and the
