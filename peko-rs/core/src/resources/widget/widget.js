@@ -18,12 +18,12 @@
   var lang = (document.documentElement.lang || navigator.language || "en").slice(0, 2);
 
   var TEXT = {
-    en: { open: "Chat", title: "Chat", ai: "You are talking to an AI assistant.", placeholder: "Write a message", send: "Send", busy: "We are busy right now. Please try again later.", failed: "That could not be sent. Please try again.", thinking: "is thinking", working: "is working", writing: "is writing", offline: "Reconnecting…", close: "Close" },
-    ja: { open: "チャット", title: "チャット", ai: "AIアシスタントが対応しています。", placeholder: "メッセージを入力", send: "送信", busy: "ただいま混み合っています。しばらくしてからもう一度お試しください。", failed: "送信できませんでした。もう一度お試しください。", thinking: "考え中", working: "作業中", writing: "入力中", offline: "再接続中…", close: "閉じる" },
-    zh: { open: "聊天", title: "聊天", ai: "您正在与 AI 助手对话。", placeholder: "输入消息", send: "发送", busy: "当前繁忙，请稍后再试。", failed: "发送失败，请重试。", thinking: "正在思考", working: "正在处理", writing: "正在输入", offline: "正在重新连接…", close: "关闭" },
-    es: { open: "Chat", title: "Chat", ai: "Estás hablando con un asistente de IA.", placeholder: "Escribe un mensaje", send: "Enviar", busy: "Ahora estamos ocupados. Inténtalo más tarde.", failed: "No se pudo enviar. Inténtalo de nuevo.", thinking: "está pensando", working: "está trabajando", writing: "está escribiendo", offline: "Reconectando…", close: "Cerrar" },
-    fr: { open: "Discuter", title: "Discussion", ai: "Vous parlez à un assistant IA.", placeholder: "Écrivez un message", send: "Envoyer", busy: "Nous sommes occupés. Réessayez plus tard.", failed: "L'envoi a échoué. Réessayez.", thinking: "réfléchit", working: "travaille", writing: "écrit", offline: "Reconnexion…", close: "Fermer" },
-    de: { open: "Chat", title: "Chat", ai: "Sie sprechen mit einem KI-Assistenten.", placeholder: "Nachricht schreiben", send: "Senden", busy: "Wir sind gerade ausgelastet. Bitte später erneut versuchen.", failed: "Senden fehlgeschlagen. Bitte erneut versuchen.", thinking: "denkt nach", working: "arbeitet", writing: "schreibt", offline: "Verbindung wird wiederhergestellt…", close: "Schließen" }
+    en: { later: "I can't answer right now. I'll reply here as soon as I can.", again: "Something went wrong. Please try again.", open: "Chat", title: "Chat", ai: "You are talking to an AI assistant.", placeholder: "Write a message", send: "Send", busy: "We are busy right now. Please try again later.", failed: "That could not be sent. Please try again.", thinking: "is thinking", working: "is working", writing: "is writing", offline: "Reconnecting…", close: "Close" },
+    ja: { later: "ただいまお答えできません。対応でき次第こちらに返信します。", again: "問題が発生しました。もう一度お試しください。", open: "チャット", title: "チャット", ai: "AIアシスタントが対応しています。", placeholder: "メッセージを入力", send: "送信", busy: "ただいま混み合っています。しばらくしてからもう一度お試しください。", failed: "送信できませんでした。もう一度お試しください。", thinking: "考え中", working: "作業中", writing: "入力中", offline: "再接続中…", close: "閉じる" },
+    zh: { later: "暂时无法回复，稍后会在这里答复您。", again: "出了点问题，请重试。", open: "聊天", title: "聊天", ai: "您正在与 AI 助手对话。", placeholder: "输入消息", send: "发送", busy: "当前繁忙，请稍后再试。", failed: "发送失败，请重试。", thinking: "正在思考", working: "正在处理", writing: "正在输入", offline: "正在重新连接…", close: "关闭" },
+    es: { later: "Ahora no puedo responder. Contestaré aquí en cuanto pueda.", again: "Algo salió mal. Inténtalo de nuevo.", open: "Chat", title: "Chat", ai: "Estás hablando con un asistente de IA.", placeholder: "Escribe un mensaje", send: "Enviar", busy: "Ahora estamos ocupados. Inténtalo más tarde.", failed: "No se pudo enviar. Inténtalo de nuevo.", thinking: "está pensando", working: "está trabajando", writing: "está escribiendo", offline: "Reconectando…", close: "Cerrar" },
+    fr: { later: "Je ne peux pas répondre pour le moment. Je répondrai ici dès que possible.", again: "Un problème est survenu. Réessayez.", open: "Discuter", title: "Discussion", ai: "Vous parlez à un assistant IA.", placeholder: "Écrivez un message", send: "Envoyer", busy: "Nous sommes occupés. Réessayez plus tard.", failed: "L'envoi a échoué. Réessayez.", thinking: "réfléchit", working: "travaille", writing: "écrit", offline: "Reconnexion…", close: "Fermer" },
+    de: { later: "Ich kann gerade nicht antworten. Ich melde mich hier, sobald es geht.", again: "Etwas ist schiefgelaufen. Bitte erneut versuchen.", open: "Chat", title: "Chat", ai: "Sie sprechen mit einem KI-Assistenten.", placeholder: "Nachricht schreiben", send: "Senden", busy: "Wir sind gerade ausgelastet. Bitte später erneut versuchen.", failed: "Senden fehlgeschlagen. Bitte erneut versuchen.", thinking: "denkt nach", working: "arbeitet", writing: "schreibt", offline: "Verbindung wird wiederhergestellt…", close: "Schließen" }
   };
   var t = TEXT[lang] || TEXT.en;
 
@@ -204,6 +204,7 @@
     try { value = JSON.parse(data); } catch (e) { return; }
     if (event === "post") draw(value);
     else if (event === "activity") status.textContent = value.phase && t[value.phase] ? state.name + " " + t[value.phase] : "";
+    else if (event === "failed") note(value.retrying ? t.later : t.again);
   }
 
   function send(text) {

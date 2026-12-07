@@ -69,6 +69,19 @@ pub trait PeerMessenger: Send + Sync {
         source: MessageSource,
         caller_label: Option<&str>,
     ) -> Result<bool>;
+
+    /// Put `said` into the record of the peko's own conversation with
+    /// `target` as something the peko said there, and nowhere else:
+    /// nothing is posted. For what the peko wrote to that person from
+    /// another of its conversations, so the next turn there finds it in
+    /// the conversation's own history as its own earlier message. (A
+    /// note in the person's voice saying "you were told to say this"
+    /// reads like an attempt to steer the peko, and a careful model does
+    /// not believe it.) `Ok(false)` when there is no such conversation yet.
+    async fn remember(&self, principal_id: &str, target: &ActorRef, said: &str) -> Result<bool> {
+        let _ = (principal_id, target, said);
+        Ok(false)
+    }
 }
 
 /// Production [`PeerMessenger`] over the loaded principal set.
@@ -85,6 +98,36 @@ impl PrincipalPeerMessenger {
 
 #[async_trait::async_trait]
 impl PeerMessenger for PrincipalPeerMessenger {
+    async fn remember(&self, principal_id: &str, target: &ActorRef, said: &str) -> Result<bool> {
+        let principal = crate::daemon::cron_engine::resolve_principal(
+            &self.principal_manager,
+            &peko_subject::PrincipalId(principal_id.to_string()),
+        )
+        .await
+        .ok_or_else(|| anyhow::anyhow!("Principal '{principal_id}' not loaded"))?;
+        let mut session_manager = peko_session::manager::SessionManager::new()
+            .with_sessions_dir_internal(principal.memory.sessions_dir().clone());
+        let metas = session_manager.list_all_sessions(false).await?;
+        let port = self
+            .principal_manager
+            .channel_port()
+            .ok_or_else(|| anyhow::anyhow!("Channel store unavailable"))?;
+        let target = port.actor_info(target).await.subject();
+        let Some(child) =
+            crate::principal::peer_children::find_dm_child(&metas, &principal.id, &target, &port)
+                .await
+        else {
+            return Ok(false);
+        };
+        match session_manager.open_session(&child).await? {
+            Some(handle) => {
+                handle.add_assistant(said, None, None).await?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
     async fn deliver_note(
         &self,
         principal_id: &str,

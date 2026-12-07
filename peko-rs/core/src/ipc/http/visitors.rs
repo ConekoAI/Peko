@@ -70,6 +70,8 @@ const SEND_REFUSAL_WAIT: Duration = Duration::from_secs(3);
 /// How often an event stream looks at who is answering, and says it is
 /// still there.
 const EVENTS_TICK: Duration = Duration::from_secs(1);
+/// Ticks between looks for a failed turn, while a reply is owed.
+const FAILURE_LOOK_TICKS: u32 = 2;
 /// Ticks between the comments that keep a quiet stream open.
 const KEEPALIVE_TICKS: u32 = 15;
 
@@ -1019,6 +1021,41 @@ fn sse(event: &str, data: &serde_json::Value) -> Bytes {
     Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
 }
 
+/// The conversation's channel, and its last run's failure when that run
+/// failed (ADR-089 D5). `None` while the visitor has no conversation yet.
+async fn look(
+    host: &Arc<dyn VisitorHost>,
+    peko: &OpenPeko,
+    me: &ActorRef,
+) -> Option<(String, Option<crate::ipc::packet::RunFailureInfo>)> {
+    let (tx, mut rx) = mpsc::channel(super::SINK_DEPTH);
+    let request = RequestPacket::PrincipalLog {
+        request_id: 1,
+        name: peko.name.clone(),
+        peer: Some(me.clone()),
+        limit: Some(1),
+        since_secs: None,
+        cursor: None,
+        query: None,
+        author: None,
+    };
+    let host = Arc::clone(host);
+    let task = tokio::spawn(async move { host.call(request, HttpSink { tx }).await });
+    let mut found = None;
+    while let Some(packet) = rx.recv().await {
+        if let Ok(ResponsePacket::PrincipalLog {
+            channel: Some(channel),
+            run_failure,
+            ..
+        }) = serde_json::from_slice::<ResponsePacket>(&packet)
+        {
+            found = Some((channel.as_str().to_string(), run_failure));
+        }
+    }
+    let _ = task.await;
+    found
+}
+
 /// Feed one visitor's event stream until their page goes away: what is
 /// posted in the conversation (first what they missed since `after`),
 /// and who is answering.
@@ -1037,33 +1074,9 @@ async fn run_events(
     // A conversation exists from the visitor's first message. Until then
     // there is nothing to follow; keep the stream open and look again.
     let channel = loop {
-        let probe = {
-            let (tx, mut rx) = mpsc::channel(super::SINK_DEPTH);
-            let request = RequestPacket::PrincipalLog {
-                request_id: 1,
-                name: peko.name.clone(),
-                peer: Some(me.clone()),
-                limit: Some(1),
-                since_secs: None,
-                cursor: None,
-                query: None,
-                author: None,
-            };
-            let host = Arc::clone(&host);
-            let task = tokio::spawn(async move { host.call(request, HttpSink { tx }).await });
-            let mut found = None;
-            while let Some(packet) = rx.recv().await {
-                if let Ok(ResponsePacket::PrincipalLog { channel, .. }) =
-                    serde_json::from_slice::<ResponsePacket>(&packet)
-                {
-                    found = channel;
-                }
-            }
-            let _ = task.await;
-            found
-        };
+        let probe = look(&host, &peko, &me).await.map(|(channel, _)| channel);
         if let Some(channel) = probe {
-            break channel.as_str().to_string();
+            break channel;
         }
         for _ in 0..2 {
             tick.tick().await;
@@ -1093,6 +1106,10 @@ async fn run_events(
     let mut caught_up = after.is_none();
     let mut held: Vec<Bytes> = Vec::new();
     let mut phase: Option<String> = None;
+    // The failure the page was last told of, by when it happened.
+    let mut told: Option<String> = None;
+    // Whether the conversation's last post is the visitor's.
+    let mut awaiting = false;
     loop {
         tokio::select! {
             packet = posts.recv() => {
@@ -1102,6 +1119,9 @@ async fn run_events(
                 else {
                     continue;
                 };
+                // The visitor wrote last: a reply is owed, and a failure
+                // would leave them waiting.
+                awaiting = message.sender.canonical_address() == me.canonical_address();
                 let event = sse("post", &shown(&message, &me));
                 if caught_up {
                     if out.send(event).await.is_err() {
@@ -1142,6 +1162,26 @@ async fn run_events(
                     let event = sse("activity", &serde_json::json!({ "phase": phase }));
                     if out.send(event).await.is_err() {
                         break;
+                    }
+                }
+                // A turn that ended by failing posts nothing (ADR-089), so
+                // the page would wait for a reply that is not coming. While
+                // a reply is owed and no turn is running, look whether the
+                // last one failed. The page is told that much and no more:
+                // not what failed, only whether the peko will try again by
+                // itself. A turn can fail faster than this stream sees it
+                // start, so this does not wait for the status to change.
+                if awaiting && phase.is_none() && ticks % FAILURE_LOOK_TICKS == 0 {
+                    let failure = look(&host, &peko, &me).await.and_then(|(_, f)| f);
+                    if let Some(failure) = failure.filter(|f| told.as_ref() != Some(&f.at)) {
+                        told = Some(failure.at.clone());
+                        let event = sse(
+                            "failed",
+                            &serde_json::json!({ "retrying": failure.next_attempt_at.is_some() }),
+                        );
+                        if out.send(event).await.is_err() {
+                            break;
+                        }
                     }
                 }
                 ticks += 1;

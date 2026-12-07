@@ -4,6 +4,49 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **A visitor's page is told when a turn failed.** The visitor door's event
+  stream sends `failed` with whether the peko will try again by itself, and
+  nothing about why. The widget shows a line for it.
+- **`ChannelSend` takes `to: "owner"`.** A role or a note no longer needs
+  the owner's address. (A peko that wrote one into its own role got it
+  wrong, and its notes to its owner failed.)
+- **What a peko wrote to someone from another conversation is in their
+  conversation too.** An owner's answer passed on to a customer is part of
+  that customer's conversation as the peko's own earlier message, and the
+  next turn there is told it was said on the owner's word.
+
+### Changed
+
+- **A withheld reply goes back to the peko once.** With reply review on, a
+  reply the reviewer refuses is returned with the reason and written again
+  before anything is said in its place. Only a second refusal gives the
+  fixed line.
+- **The reply reviewer is shown what the owner already had said** to that
+  person in that conversation, so repeating the owner's decision is not
+  refused.
+- **When to write to the owner is the owner's to say.** A visitor's turn is
+  told to follow what its role or notes say about that (at once, only
+  certain kinds, in a brief later, never), with a default only where the
+  owner said nothing. The manual's page on serving visitors says the same
+  and no longer fixes it.
+- **A person left with no reply is asked about once.** A turn for someone
+  other than the owner that wrote them nothing is asked whether that was
+  meant; saying nothing again stands.
+
+### Fixed
+
+- **A reply posted with `ChannelSend` and no `to` was judged as a call to
+  somewhere else.** It was sent to the tool-call reviewer, which refused
+  ordinary answers under a strict policy, so the customer got only the
+  closing line. A post in the turn's own conversation is its reply: it is
+  reviewed as replies are when the owner has replies reviewed, and not
+  otherwise.
+- **A closing remark that only says there is nothing to add is not posted**
+  in a direct conversation when the turn already wrote to the person, as in
+  groups.
+
 ## [0.12.0] - 2026-12-07
 
 ### Added

@@ -836,7 +836,7 @@ async fn digest_pass(
         if fresh.is_empty() {
             continue;
         }
-        bound.push(render_channel_block(channel.as_str(), &fresh));
+        bound.push(render_channel_block(channel.as_str(), &fresh, &own_authors));
     }
 
     let mut sections = Vec::new();
@@ -1244,18 +1244,36 @@ fn strictly_after(id: &str, mark: &str) -> bool {
 fn render_channel_block(
     channel: &str,
     worthy: &[&(peko_channel::port::TaskId, ChannelEvent)],
+    own_authors: &[&str],
 ) -> String {
     let mut out = format!("- #{channel}: {} new message(s)\n", worthy.len());
     for (_, ev) in worthy.iter().take(DIGEST_MAX_PREVIEWS_PER_CHANNEL) {
         if let ChannelEvent::Posted {
-            author, text, via, ..
+            author,
+            text,
+            via,
+            acted_for,
+            ..
         } = ev
         {
-            // `[via <path>]` when the post carries an agent
-            // attribution, else the raw author (`[user:bob]`).
-            let prefix = match via.as_deref() {
-                Some(path) => format!("via {path}"),
-                None => author.clone(),
+            // A post this peko wrote itself, from another of its
+            // conversations, says so: it is something already said here
+            // (an owner's answer passed on, say), not news from someone
+            // else. Otherwise `[via <path>]` when the post carries an
+            // agent attribution, else the raw author (`[user:bob]`).
+            let own = own_authors.contains(&author.as_str());
+            // Written while acting for the owner, it is the owner's word
+            // (ADR-134 D9 marks such posts): a decision passed on, which
+            // a later turn here may rely on and repeat.
+            let for_owner = own && acted_for.as_deref() == Some("owner");
+            let prefix = match (via.as_deref(), own) {
+                (_, true) if for_owner => {
+                    "you already told them this here, on your owner's word; it stands".to_string()
+                }
+                (Some(path), true) => format!("you already wrote this here, from {path}"),
+                (None, true) => "you already wrote this here".to_string(),
+                (Some(path), false) => format!("via {path}"),
+                (None, false) => author.clone(),
             };
             out.push_str(&format!("  - [{prefix}] \"{}\"\n", truncate_preview(text)));
         }
@@ -1599,7 +1617,11 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("1 new message(s)"), "{text}");
-        assert!(text.contains("[via /user-b]"), "{text}");
+        // Its own post from another conversation is named as its own.
+        assert!(
+            text.contains("[you already wrote this here, from /user-b]"),
+            "{text}"
+        );
         assert!(
             text.contains("status update from the other agent"),
             "{text}"

@@ -30,6 +30,10 @@ struct FakeHost {
     /// The conversation's posts, as the engine's log has them.
     log: StdMutex<Vec<PrincipalLogMessage>>,
     phase: StdMutex<Option<String>>,
+    /// The conversation's last run failed, as the engine reports it.
+    failure: StdMutex<Option<crate::ipc::packet::RunFailureInfo>>,
+    /// The watch sends no live reply: the visitor's post stays the last.
+    no_reply: StdMutex<bool>,
 }
 
 impl FakeHost {
@@ -105,6 +109,7 @@ impl VisitorHost for FakeHost {
             }
             RequestPacket::PrincipalLog { name, peer, .. } => {
                 let messages = self.log.lock().unwrap().clone();
+                let run_failure = self.failure.lock().unwrap().clone();
                 if messages.is_empty() {
                     return send_response(
                         &sink,
@@ -125,7 +130,7 @@ impl VisitorHost for FakeHost {
                         messages,
                         next_cursor: None,
                         has_more: false,
-                        run_failure: None,
+                        run_failure,
                         channel: peko_protocol::channel::ChannelId::parse(&format!(
                             "dm_{}",
                             "a".repeat(64)
@@ -147,21 +152,24 @@ impl VisitorHost for FakeHost {
                     )
                     .await?;
                 }
-                // One live post, then stay open as a watch does.
-                let mut live = PrincipalLogMessage::new(
-                    ActorRef::Principal(peko_subject::Route::local("p_desk")),
-                    "A live reply",
-                    None,
-                );
-                live.msg_id = Some("msg_live".into());
-                send_response(
-                    &sink,
-                    ResponsePacket::PrincipalLogAppended {
-                        request_id,
-                        message: live,
-                    },
-                )
-                .await?;
+                let answered = !*self.no_reply.lock().unwrap();
+                if answered {
+                    // One live post, then stay open as a watch does.
+                    let mut live = PrincipalLogMessage::new(
+                        ActorRef::Principal(peko_subject::Route::local("p_desk")),
+                        "A live reply",
+                        None,
+                    );
+                    live.msg_id = Some("msg_live".into());
+                    send_response(
+                        &sink,
+                        ResponsePacket::PrincipalLogAppended {
+                            request_id,
+                            message: live,
+                        },
+                    )
+                    .await?;
+                }
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 Ok(())
             }
@@ -793,4 +801,50 @@ async fn events_resume_after_the_last_post_the_page_has() {
     assert!(seen.contains("event: post"), "{seen}");
     assert!(seen.find("msg_2").unwrap() < seen.find("msg_live").unwrap());
     assert!(seen.contains(r#"{"phase":"thinking"}"#), "{seen}");
+}
+
+/// A turn that fails posts nothing, so the page is told it failed: whether
+/// the peko will try again by itself, and nothing about why.
+#[tokio::test]
+async fn a_failed_turn_is_told_to_the_page_without_its_reason() {
+    let run = door().await;
+    let (token, visitor) = open_session(&run).await;
+    run.host
+        .post(visitor_actor(&visitor), "Do you have rye?", "msg_1", 1);
+    *run.host.no_reply.lock().unwrap() = true;
+    *run.host.phase.lock().unwrap() = Some("thinking".into());
+    let mut response = client()
+        .get(format!("{}/v1/visitor/events", run.base))
+        .header("Origin", ORIGIN_OK)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    let mut seen = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut failed = false;
+    while !seen.contains("event: failed") {
+        let chunk = tokio::time::timeout_at(deadline, response.chunk())
+            .await
+            .expect("a failed event in time")
+            .unwrap()
+            .expect("the stream stays open");
+        seen.push_str(&String::from_utf8_lossy(&chunk));
+        if !failed && seen.contains(r#"{"phase":"thinking"}"#) {
+            // The turn ends by failing.
+            failed = true;
+            *run.host.failure.lock().unwrap() = Some(crate::ipc::packet::RunFailureInfo {
+                at: "2026-12-07T10:00:00Z".into(),
+                kind: "provider_unreachable".into(),
+                message: "upstream sk-secret refused".into(),
+                next_attempt_at: Some("2026-12-07T10:05:00Z".into()),
+            });
+            *run.host.phase.lock().unwrap() = None;
+        }
+    }
+    assert!(seen.contains(r#"{"retrying":true}"#), "{seen}");
+    assert!(
+        !seen.contains("sk-secret") && !seen.contains("provider_unreachable"),
+        "{seen}"
+    );
 }
