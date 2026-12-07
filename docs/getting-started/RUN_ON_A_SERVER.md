@@ -311,14 +311,24 @@ gets the certificate and passes only the visitor door on.
    docker compose -f docker/compose.yml --env-file docker/.env up -d
    ```
 
-4. **Join the server to your account**, so you can talk to the peko from
-   Peko Desktop or your phone. On a computer you already use, get a code
-   (`peko device add`, or adding a device in Peko Desktop's settings),
-   then give it to the server:
+4. **Link the server to your PekoHub account**, so you can talk to the
+   peko from Peko Desktop or your phone. Sign the server in (it shows a
+   code to approve on the PekoHub website):
+
+   ```bash
+   docker compose -f docker/compose.yml exec peko peko auth login
+   ```
+
+   Then add it to your account's devices. On a computer you already use,
+   get a code (`peko device add`, or adding a device in Peko Desktop's
+   settings) and give it to the server:
 
    ```bash
    docker compose -f docker/compose.yml exec peko peko device join <code>
    ```
+
+   Signing in alone is not enough: your other devices speak to the server
+   as you only once it is on your account's device list.
 
 From here you do not need the server's command line. Tell the peko, in
 your own words, what its job is and which website it is for:

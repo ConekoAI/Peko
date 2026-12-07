@@ -23,6 +23,8 @@ WORKDIR /src
 # does not rebuild the binaries.
 COPY Cargo.toml Cargo.lock ./
 COPY peko-rs peko-rs
+# The engine builds its request schema in (`ipc/schema.rs`).
+COPY docs/reference/ipc-schema.json docs/reference/ipc-schema.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p peko-cli -p peko-daemon \

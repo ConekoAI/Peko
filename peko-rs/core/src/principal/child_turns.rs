@@ -1434,10 +1434,20 @@ impl PeerChildTurns {
             }
         };
         if let (true, Some(gate)) = (review_reply, gate) {
-            if let crate::security::judge::Verdict::Deny(reason) = gate
-                .review_reply(&reviewed_stamp, &self.principal_id.0, &outcome.final_text)
-                .await
-            {
+            // What the reviewer reads is what would be posted. A turn that
+            // already said what it had to say ends with the no-reply
+            // marker: nothing is posted, so there is nothing to review,
+            // and a refusal line must not be posted in its place.
+            let to_post = crate::principal::quiet_reply::postable(&outcome.final_text, in_group)
+                .map(str::to_string);
+            let verdict = match &to_post {
+                Some(text) => {
+                    gate.review_reply(&reviewed_stamp, &self.principal_id.0, text)
+                        .await
+                }
+                None => crate::security::judge::Verdict::Allow,
+            };
+            if let crate::security::judge::Verdict::Deny(reason) = verdict {
                 tracing::info!(
                     actor = %reviewed_stamp.actor,
                     "reply withheld by the owner's policy: {reason}"

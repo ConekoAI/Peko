@@ -387,6 +387,58 @@ async fn an_unknown_peko_and_an_unlisted_page_read_the_same() {
     assert_eq!(bare.status(), 404);
 }
 
+/// An answer is readable only by a page some peko lists: a refusal to
+/// any other page carries no CORS header.
+#[tokio::test]
+async fn a_refusal_does_not_echo_an_unlisted_origin() {
+    let run = door().await;
+    let response = client()
+        .post(format!("{}/v1/visitor/session", run.base))
+        .header("Origin", "https://evil.example")
+        .json(&serde_json::json!({ "peko": "desk" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
+}
+
+/// A visitor may hold a few event streams open, not any number.
+#[tokio::test]
+async fn a_visitor_has_a_bounded_number_of_open_streams() {
+    let run = door().await;
+    let (token, visitor) = open_session(&run).await;
+    run.host.post(visitor_actor(&visitor), "hello", "msg_1", 1);
+    let open = |token: String| {
+        let base = run.base.clone();
+        async move {
+            client()
+                .get(format!("{base}/v1/visitor/events"))
+                .header("Origin", ORIGIN_OK)
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    let mut held = Vec::new();
+    for _ in 0..MAX_STREAMS_PER_VISITOR {
+        let response = open(token.clone()).await;
+        assert_eq!(response.status(), 200);
+        held.push(response);
+    }
+    let over = open(token.clone()).await;
+    assert_eq!(over.status(), 429);
+    let body: serde_json::Value = over.json().await.unwrap();
+    assert_eq!(body["limit"], "streams");
+    // Another visitor is not held by this one's streams.
+    let (other, _) = open_session(&run).await;
+    assert_eq!(open(other).await.status(), 200);
+}
+
 #[tokio::test]
 async fn a_preflight_is_answered_only_for_a_listed_page() {
     let run = door().await;
