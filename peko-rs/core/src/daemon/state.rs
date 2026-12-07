@@ -1909,7 +1909,7 @@ impl AppState {
     ///
     /// Priority order (most-severe first):
     /// 1. `Connected` — tunnel is up
-    /// 2. `Degraded`   — reconnect-attempt cap was hit; client stopped
+    /// 2. `Degraded`   — reconnect-attempt cap was hit; it tries again every five minutes
     /// 3. `Disconnected` — at least one connect attempt has failed
     /// 4. `Disabled`    — never started (no credential / no attempts)
     pub async fn tunnel_health(&self) -> TunnelHealth {

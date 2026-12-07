@@ -16,17 +16,17 @@ You need Docker and a model API key.
 Each release is published as `ghcr.io/conekoai/peko`, for amd64 and arm64:
 
 ```bash
-docker pull ghcr.io/conekoai/peko:0.3
+docker pull ghcr.io/conekoai/peko:0.11
 ```
 
-Tags: the exact version (`0.3.1`), the version line (`0.3`, which follows
-its newest patch) and `latest`. `docker run --rm ghcr.io/conekoai/peko:0.3
+Tags: the exact version (`0.11.0`), the version line (`0.11`, which follows
+its newest patch) and `latest`. `docker run --rm ghcr.io/conekoai/peko:0.11
 version` prints the version.
 
 To build it yourself instead, from a checkout of this repository:
 
 ```bash
-docker build -t ghcr.io/conekoai/peko:0.3 .
+docker build -t ghcr.io/conekoai/peko:0.11 .
 ```
 
 The first build compiles the runtime and takes a while (about 15 minutes on
@@ -39,7 +39,7 @@ docker run -d --name peko \
   -v peko-data:/data \
   -e PEKO_MASTER_PASSPHRASE='choose-a-long-passphrase' \
   --restart unless-stopped \
-  ghcr.io/conekoai/peko:0.3
+  ghcr.io/conekoai/peko:0.11
 ```
 
 - **`/data`** holds everything: pekos, conversations, keys. Keep it on a
@@ -267,7 +267,7 @@ runtime's volume, with no passphrase and no network between the two:
 
 ```bash
 docker run --rm --volumes-from peko --entrypoint peko \
-  ghcr.io/conekoai/peko:0.3 send desk --as 'visitor:+15550100' "Hello"
+  ghcr.io/conekoai/peko:0.11 send desk --as 'visitor:+15550100' "Hello"
 ```
 
 Build it on this image (or copy `/opt/peko/bin/peko` into yours), mount
@@ -279,6 +279,124 @@ a key gives a service the same reach without the volume.
 Only the peko's owner can send as a visitor: anyone holding an `owner`
 key, or who can run `docker exec` on the container. The runtime records
 that you vouched for the sender; it does not check who they are.
+
+## On your website
+
+A peko can serve the visitors of your own website: a chat on the page,
+with no account and nothing to install for them, and without making the
+peko public on PekoHub. The engine has a second door for this, the
+**visitor door**. It is separate from the HTTP of step 5, needs no key,
+and can only open or continue one conversation between one visitor and
+one peko.
+
+You need a server with ports 80 and 443 open, and a name for it.
+
+### The whole setup, with Docker Compose
+
+[`docker/compose.yml`](../../docker/compose.yml) starts the engine, sets up
+the first peko, and puts [Caddy](https://caddyserver.com) in front, which
+gets the certificate and passes only the visitor door on.
+
+1. **Point a name at the server.** At your domain's registrar, add an `A`
+   record for a name such as `desk.example.com` with the server's address.
+   It is not your website's own address; a name under it is the usual
+   choice.
+2. **Fill in the settings.** Copy `docker/.env.example` to `docker/.env`
+   and fill in the passphrase, that name (`PEKO_WEB_HOST`), and the model
+   (`PEKO_MODEL_PROVIDER`, `PEKO_MODEL`, `PEKO_MODEL_KEY`;
+   `peko model providers` lists provider ids).
+3. **Start it.**
+
+   ```bash
+   docker compose -f docker/compose.yml --env-file docker/.env up -d
+   ```
+
+4. **Join the server to your account**, so you can talk to the peko from
+   Peko Desktop or your phone. On a computer you already use, get a code
+   (`peko device add`, or adding a device in Peko Desktop's settings),
+   then give it to the server:
+
+   ```bash
+   docker compose -f docker/compose.yml exec peko peko device join <code>
+   ```
+
+From here you do not need the server's command line. Tell the peko, in
+your own words, what its job is and which website it is for:
+
+> You are the front desk for my bakery at https://bakery.example. Answer
+> from this price list, never promise delivery dates, and tell me when
+> someone wants a refund.
+
+It writes what visitors may know, sets what they reach and spend, and asks
+you to confirm opening itself to that website. Then it gives you one line
+to paste into your site (most site builders have a "custom code" or
+"embed" box):
+
+```html
+<script src="https://desk.example.com/v1/widget.js" data-peko="desk" async></script>
+```
+
+### What the visitor door does
+
+| Route | Does |
+|---|---|
+| `POST /v1/visitor/session` | Body `{"peko": "desk", "name": "Maya"}` (`name` optional). Answers a `token`, the peko's shown name and its greeting. Sent with an earlier token, it renews that visitor. |
+| `POST /v1/visitor/messages` | Body `{"text": "…"}`, with `Authorization: Bearer <token>`. `202` once the message is in the conversation. |
+| `GET /v1/visitor/events?after=<message id>` | `text/event-stream`: `post` for each message in the conversation (first what was posted after `after`), `activity` for who is answering. |
+| `GET /v1/visitor/history?limit=<n>&before=<cursor>` | Earlier messages; `before` is the `before` of the previous answer. |
+| `GET /v1/widget.js` | The chat widget. |
+
+- Every request but the widget must carry the `Origin` of a website the
+  peko lists. A peko that does not exist, one that lists no website, and
+  one that does not list the page's website all answer `404` alike.
+- The token is kept by the page (the widget uses the browser's local
+  storage) and is good for 90 days, renewed on each visit. Same token,
+  same conversation: a visitor who comes back finds their conversation.
+- No route of step 5 exists on this door, and no key opens it.
+
+To use your own chat instead of the widget, call these routes from your
+page.
+
+### Limits
+
+The door faces the internet, and every reply is your money. A peko on a
+website has limits even when you set none; change them by telling the
+peko, or with `Access` settings on `visitors`:
+
+| Setting | Default | Counts |
+|---|---|---|
+| `budget_all` | `5.00/day` and `10M tokens/day` | What all visitors together may spend on models. |
+| `new_visitors` | `300` a day | New people who may start a conversation. |
+| `budget` | `0.50/day` and `1M tokens/day` for a website visitor | What each visitor may spend. |
+
+A budget is in dollars (`5/day`) or in tokens (`10M tokens/day`). Dollars
+count only what the model's price says: a model added without a price is
+bounded by the token numbers alone, so set your own in tokens for such a
+model. With none set, both defaults hold and the first one reached stops
+the visitors.
+
+When one is reached, visitors are told the peko is busy, nothing is sent
+to a model, and you get a request to allow as much again (`peko approvals
+<peko>`, or the card in Peko Desktop or on your phone).
+
+The door also counts each address across all pekos: 10 new conversations
+an hour and 40 messages a minute by default (`[network]
+visitor_new_per_hour`, `visitor_messages_per_minute`).
+
+### Without Compose
+
+The settings behind it, in `runtime.toml`:
+
+```toml
+[network]
+visitors = "0.0.0.0:11437"                # the visitor door
+visitor_hosts = ["desk.example.com"]      # the names it answers to
+visitor_proxies = ["172.16.0.0/12"]       # whose X-Forwarded-For is believed
+```
+
+The engine does not speak TLS. Put a proxy that does in front, pass it
+only `/v1/visitor/*` and `/v1/widget.js`, and do not buffer the event
+stream. Never publish the port of step 5.
 
 ## 6. Requests that need you
 
@@ -299,10 +417,17 @@ Pull the new image, then replace the container. The data stays in the
 volume.
 
 ```bash
-docker pull ghcr.io/conekoai/peko:0.3
+docker pull ghcr.io/conekoai/peko:0.11
 docker stop peko && docker rm peko
 # run the same `docker run` as in step 2
 ```
+
+With Compose: `docker compose -f docker/compose.yml --env-file docker/.env
+pull`, then `up -d` again.
+
+`peko update` replaces the program on a computer where Peko is installed
+directly; it does not restart a running engine, and it is not how a
+container is updated.
 
 ## What the container does and does not protect
 

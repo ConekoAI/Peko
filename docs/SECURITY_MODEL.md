@@ -103,8 +103,20 @@ content:
   to each other to check that PekoHub introduced the right one. A changed key
   waits for your approval.
 
-The engine itself has no web server. The CLI and the desktop app reach it
-over a local socket only your user can open.
+The CLI and the desktop app reach the engine over a local socket only your
+user can open. It listens on the network only when you turn that on, and
+then through two separate doors:
+
+- **For a service of yours** (off by default): HTTP that carries the same
+  requests the desktop app sends, to a caller with an API key. It has no
+  TLS, refuses web pages, and is meant for the private network between
+  your service and the engine. Do not publish it.
+- **For your website's visitors** (off by default): a second listener with
+  five routes that can only open or continue one conversation between one
+  visitor and one peko, and read it back. It answers only pages of the
+  websites a peko lists, a visitor is under the same rules as any visitor,
+  and a peko on it has spending and visitor limits even when you set none.
+  It has no TLS of its own: a proxy in front provides it.
 
 ## Where it stops
 

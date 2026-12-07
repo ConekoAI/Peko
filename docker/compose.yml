@@ -1,0 +1,58 @@
+# A peko on a server, reachable from your website (ADR-146).
+#
+#   cp docker/.env.example docker/.env     # fill it in
+#   docker compose -f docker/compose.yml --env-file docker/.env up -d
+#
+# Three services:
+#   peko   the engine. Nothing of it is published: the owner door (if you
+#          turn it on) and the visitor door stay inside this network.
+#   setup  runs once: adds the model and creates the first peko.
+#   caddy  the only thing on the internet. It gets a certificate for
+#          PEKO_WEB_HOST and passes requests to the visitor door only.
+#
+# See docs/getting-started/RUN_ON_A_SERVER.md, "On your website".
+services:
+  peko:
+    image: ghcr.io/conekoai/peko:${PEKO_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      PEKO_MASTER_PASSPHRASE: ${PEKO_MASTER_PASSPHRASE:?set PEKO_MASTER_PASSPHRASE in .env}
+      PEKO_WEB_HOST: ${PEKO_WEB_HOST:?set PEKO_WEB_HOST in .env, e.g. desk.example.com}
+    volumes:
+      - peko-data:/data
+
+  setup:
+    image: ghcr.io/conekoai/peko:${PEKO_VERSION:-latest}
+    depends_on:
+      - peko
+    restart: "no"
+    entrypoint: ["peko-first-run"]
+    environment:
+      PEKO_MASTER_PASSPHRASE: ${PEKO_MASTER_PASSPHRASE}
+      PEKO_NAME: ${PEKO_NAME:-desk}
+      PEKO_MODEL_PROVIDER: ${PEKO_MODEL_PROVIDER:-}
+      PEKO_MODEL: ${PEKO_MODEL:-}
+      PEKO_MODEL_KEY: ${PEKO_MODEL_KEY:-}
+      PEKO_SEED: ${PEKO_SEED:-}
+    volumes:
+      - peko-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - peko
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      PEKO_WEB_HOST: ${PEKO_WEB_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  peko-data:
+  caddy-data:
+  caddy-config:

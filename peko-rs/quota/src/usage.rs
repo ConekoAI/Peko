@@ -74,11 +74,12 @@ impl UsageAttribution {
 /// run until `resets_at`, unless the owner allows more. The text keeps
 /// the "(resets at …)" the waiting logic reads when only it survives.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
-#[error("visitor budget spent: {actor} may spend ${usd:.2} {per} (resets at {resets_at})")]
+#[error("visitor budget spent: {actor} may spend {amount} {per} (resets at {resets_at})")]
 pub struct BudgetSpent {
     /// The actor the run acts for.
     pub actor: String,
-    pub usd: f64,
+    /// The budget's amount as people read it: `$1.50`, `2M tokens`.
+    pub amount: String,
     /// `a day`, `a week` or `a month`.
     pub per: String,
     pub resets_at: chrono::DateTime<chrono::Utc>,

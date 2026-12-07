@@ -205,6 +205,9 @@ impl Daemon {
             app_state.network_config(),
             &app_state.auth_config(),
         )?;
+        // ADR-146 D1: the visitor door's refusals too.
+        let visitor_door =
+            crate::ipc::http::visitors::VisitorDoorConfig::from_config(app_state.network_config())?;
         // ADR-121 D5: uploads no send used do not outlive the engine.
         crate::ipc::uploads::clear(&crate::ipc::uploads::default_dir());
 
@@ -344,6 +347,13 @@ impl Daemon {
         });
         // ADR-121: the HTTP door, when `[network] http` turns it on.
         let _http_door = crate::ipc::http::start_for(&app_state, http_door).await?;
+        // ADR-146: the visitor door, when `[network] visitors` turns it on.
+        let _visitor_door = crate::ipc::http::visitors::start_for(
+            &app_state,
+            visitor_door,
+            &self.config.config_dir.join("runtime"),
+        )
+        .await?;
 
         // Write our own PID file so stop commands can find us even if
         // the parent is gone.

@@ -943,6 +943,9 @@ const WAKE_LIMIT_REQUEST: &str = "peko.wake_limit";
 const VISITOR_BLOCK_REQUEST: &str = "peko.visitor_block";
 /// The pseudo-tool of a visitor whose budget is spent (ADR-141 D8).
 const VISITOR_BUDGET_REQUEST: &str = "peko.visitor_budget";
+/// The pseudo-tool of a limit of the visitor door that was reached
+/// (ADR-146 D5).
+const VISITOR_LIMIT_REQUEST: &str = "peko.visitor_limit";
 /// Ids of visitor-budget requests start with this.
 pub const BUDGET_REQUEST_ID_PREFIX: &str = "apr_budget_";
 
@@ -983,7 +986,7 @@ fn budget_records(manager: &PrincipalManager, principal: &Principal) -> Vec<Appr
             let budget = budget_of(manager, principal, &actor, first.conversation.as_deref());
             let amount = budget.map_or_else(
                 || "its budget".to_string(),
-                |b| format!("${:.2} a {}", b.usd(), b.per.as_str()),
+                |b| b.words(),
             );
             let until = first.next_attempt_at;
             let reason = format!(
@@ -1049,6 +1052,87 @@ fn budget_of(
     .budget()
 }
 
+/// The limits of the visitor door that `principal`'s website visitors
+/// reached and its owner has not answered (ADR-146 D5), one request per
+/// limit: approving allows as much again until the period ends.
+fn web_limit_records(principal: &Principal) -> Vec<ApprovalRecord> {
+    use crate::principal::web_visitors::{self, Limit};
+    let now = Utc::now();
+    web_visitors::pending(&principal.id.0, now)
+        .into_iter()
+        .map(|reached| {
+            let reason = match reached.limit {
+                Limit::Budget => format!(
+                    "Your website's visitors together reached what they may spend through your \
+                     peko ({}). New messages from the website wait until {}. Approve to let them \
+                     spend as much again now; deny and they wait. Change it for good by telling \
+                     your peko (`budget_all`).",
+                    reached.amount,
+                    reached.until.format("%Y-%m-%d %H:%M UTC")
+                ),
+                Limit::NewVisitors => format!(
+                    "Your website reached its limit of new visitors ({}). People who have not \
+                     written before wait until {}. Approve to let as many again in today; deny \
+                     and they wait. Change it for good by telling your peko (`new_visitors`).",
+                    reached.amount,
+                    reached.until.format("%Y-%m-%d %H:%M UTC")
+                ),
+            };
+            let call = GatedCall {
+                principal_id: principal.id.0.clone(),
+                principal_name: None,
+                session_id: None,
+                agent_id: None,
+                workspace: None,
+                stamp: ActingFor {
+                    origin_actor: None,
+                    actor: "runtime".into(),
+                    name: Some("Peko".into()),
+                    trust: peko_tools_core::Trust::Owner,
+                    compartment: peko_tools_core::Compartment::Internal,
+                    origin: Origin::Runtime,
+                    owner_request: false,
+                },
+                tool_name: VISITOR_LIMIT_REQUEST.to_string(),
+                params: serde_json::json!({
+                    "limit": reached.limit.as_str(),
+                    "amount": reached.amount,
+                    "until": reached.until.to_rfc3339(),
+                }),
+                call_id: None,
+            };
+            ApprovalRecord {
+                id: web_visitors::request_id(reached.limit),
+                digest: call.digest(),
+                call,
+                reason,
+                created_at: reached.since,
+                expires_at: reached.until,
+                status: ApprovalStatus::Pending,
+                grant: None,
+            }
+        })
+        .collect()
+}
+
+/// The owner's decision on a reached limit of the visitor door.
+fn decide_web_limit(
+    manager: &PrincipalManager,
+    principal: &Principal,
+    id: &str,
+    decision: Decision,
+) -> Result<String> {
+    crate::principal::web_visitors::decide(
+        manager.usage_log(),
+        &principal.id.0,
+        &principal.workspace_path,
+        id,
+        matches!(decision, Decision::Approve { .. }),
+        Utc::now(),
+    )
+    .map_err(|e| anyhow::anyhow!(e))
+}
+
 /// The owner's decision on a visitor's spent budget (ADR-141 D8).
 fn decide_budget(
     manager: &PrincipalManager,
@@ -1083,8 +1167,8 @@ fn decide_budget(
                 .allow_more(&principal.id.0, &actor, budget, now);
             principal.parking.budget_allowed(&sessions, now);
             format!(
-                "{actor} may spend ${:.2} more this {}; their conversation continues.",
-                budget.usd(),
+                "{actor} may spend {} more this {}; their conversation continues.",
+                budget.amount_words(),
                 budget.per.as_str()
             )
         }
@@ -1421,6 +1505,7 @@ pub async fn pending_requests_for_owner(
     out.extend(wake_limit_records(principal));
     out.extend(stop_records(principal));
     out.extend(budget_records(manager, principal));
+    out.extend(web_limit_records(principal));
     out.extend(access_records(principal));
     out.sort_by_key(|r| r.created_at);
     let Some(account) = manager.local_account().await else {
@@ -1873,6 +1958,22 @@ pub fn request_summary(record: &ApprovalRecord) -> String {
                 params["amount"].as_str().unwrap_or("its budget"),
             );
         }
+        VISITOR_LIMIT_REQUEST => {
+            let params = &record.call.params;
+            return if params["limit"] == "new_visitors" {
+                format!(
+                    "Your website reached its limit of new visitors ({}). Let as many again in \
+                     today?",
+                    params["amount"].as_str().unwrap_or("its limit"),
+                )
+            } else {
+                format!(
+                    "Your website's visitors together reached what they may spend through this \
+                     peko ({}). Let them spend as much again now?",
+                    params["amount"].as_str().unwrap_or("its budget"),
+                )
+            };
+        }
         ACCESS_REQUEST => {
             return record.call.params["summary"]
                 .as_str()
@@ -1927,6 +2028,7 @@ pub fn request_kind(record: &ApprovalRecord) -> Option<String> {
         WAKE_LIMIT_REQUEST => return Some("wake_limit".into()),
         VISITOR_BLOCK_REQUEST => return Some("visitor_block".into()),
         VISITOR_BUDGET_REQUEST => return Some("visitor_budget".into()),
+        VISITOR_LIMIT_REQUEST => return Some("visitor_limit".into()),
         ACCESS_REQUEST => {
             return Some(
                 if record.call.params["kind"] == "request" {
@@ -1975,6 +2077,9 @@ pub async fn decide_request_via(
     }
     if id.starts_with(BUDGET_REQUEST_ID_PREFIX) {
         return decide_budget(manager, principal, id, decision);
+    }
+    if id.starts_with(crate::principal::web_visitors::REQUEST_ID_PREFIX) {
+        return decide_web_limit(manager, principal, id, decision);
     }
     if id.starts_with(crate::security::access_edit::REQUEST_ID_PREFIX) {
         return decide_access(principal, id, decision);

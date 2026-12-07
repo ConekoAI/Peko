@@ -603,6 +603,7 @@ mod tests {
                 "operating-peko",
                 "schedules",
                 "seeds",
+                "serving-visitors",
                 "standing"
             ])
         );

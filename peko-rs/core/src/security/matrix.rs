@@ -128,56 +128,154 @@ impl BudgetPeriod {
     }
 }
 
+/// What a budget is counted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BudgetAmount {
+    /// US dollars, kept in cents. Counts what the usage record prices, so
+    /// it bounds nothing on a model that has no price.
+    Usd { cents: u64 },
+    /// Tokens, in and out together. Counts on any model.
+    Tokens(u64),
+}
+
 /// What the actors a column covers may spend through this peko, each of
-/// them, per period (ADR-141 D8): `budget = "1.50/day"`. Kept in cents.
+/// them, per period (ADR-141 D8): `budget = "1.50/day"` in dollars, or
+/// `budget = "2M tokens/day"` in tokens (ADR-146 D5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Budget {
-    pub cents: u64,
+    pub amount: BudgetAmount,
     pub per: BudgetPeriod,
 }
 
 impl Budget {
-    /// Read `1.50/day`, `$5/week`, `20/month`.
+    /// A budget in dollars.
+    #[must_use]
+    pub const fn usd_cents(cents: u64, per: BudgetPeriod) -> Self {
+        Self {
+            amount: BudgetAmount::Usd { cents },
+            per,
+        }
+    }
+
+    /// Read `1.50/day`, `$5/week`, `20/month` (dollars), or `2M/day`,
+    /// `500k tokens/week`, `250000 tokens/month` (tokens). A bare number is
+    /// dollars; tokens are named, or carry `k` or `M`.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let wrong =
-            || format!("a budget is dollars per day, week or month, like 1.50/day (not `{text}`)");
+        let wrong = || {
+            format!(
+                "a budget is dollars or tokens per day, week or month, like 1.50/day or \
+                 2M tokens/day (not `{text}`)"
+            )
+        };
         let (amount, per) = text.trim().split_once('/').ok_or_else(wrong)?;
-        let usd: f64 = amount
-            .trim()
-            .trim_start_matches('$')
-            .parse()
-            .map_err(|_| wrong())?;
         let per = match per.trim() {
             "day" => BudgetPeriod::Day,
             "week" => BudgetPeriod::Week,
             "month" => BudgetPeriod::Month,
             _ => return Err(wrong()),
         };
+        let amount = amount.trim().to_ascii_lowercase();
+        let named = ["tokens", "token", "tok"]
+            .iter()
+            .find_map(|word| amount.strip_suffix(word))
+            .map(str::trim);
+        let number = named.unwrap_or(&amount);
+        let (digits, scale) = match number.chars().last() {
+            Some('k') => (&number[..number.len() - 1], Some(1e3)),
+            Some('m') => (&number[..number.len() - 1], Some(1e6)),
+            Some('b') => (&number[..number.len() - 1], Some(1e9)),
+            _ => (number, None),
+        };
+        if named.is_some() || scale.is_some() {
+            let count: f64 = digits
+                .trim()
+                .replace(['_', ','], "")
+                .parse()
+                .map_err(|_| wrong())?;
+            let tokens = (count * scale.unwrap_or(1.0)).round();
+            if !(1.0..1e15).contains(&tokens) {
+                return Err(format!("a budget is at least 1 token (not `{text}`)"));
+            }
+            return Ok(Self {
+                amount: BudgetAmount::Tokens(tokens as u64),
+                per,
+            });
+        }
+        let usd: f64 = amount
+            .trim_start_matches('$')
+            .parse()
+            .map_err(|_| wrong())?;
         let cents = (usd * 100.0).round();
         if !(1.0..1e12).contains(&cents) {
             return Err(format!("a budget is at least $0.01 (not `{text}`)"));
         }
-        Ok(Self {
-            cents: cents as u64,
-            per,
-        })
+        Ok(Self::usd_cents(cents as u64, per))
     }
 
+    /// Whether it is counted in tokens.
     #[must_use]
-    pub fn usd(self) -> f64 {
-        self.cents as f64 / 100.0
+    pub fn in_tokens(self) -> bool {
+        matches!(self.amount, BudgetAmount::Tokens(_))
+    }
+
+    /// The limit as a number of its own unit: dollars, or tokens.
+    #[must_use]
+    pub fn limit(self) -> f64 {
+        match self.amount {
+            BudgetAmount::Usd { cents } => cents as f64 / 100.0,
+            BudgetAmount::Tokens(tokens) => tokens as f64,
+        }
+    }
+
+    /// The amount as people read it: `$5.00`, `2M tokens`.
+    #[must_use]
+    pub fn amount_words(self) -> String {
+        match self.amount {
+            BudgetAmount::Usd { cents } => format!("${}.{:02}", cents / 100, cents % 100),
+            BudgetAmount::Tokens(tokens) => format!("{} tokens", short_count(tokens)),
+        }
+    }
+
+    /// `$5.00 a day`, `2M tokens a week`.
+    #[must_use]
+    pub fn words(self) -> String {
+        format!("{} a {}", self.amount_words(), self.per.as_str())
+    }
+}
+
+/// A token count as the file and people write it: `2M`, `500k`, or the
+/// digits when it is not a round number of either.
+fn short_count(tokens: u64) -> String {
+    if tokens >= 1_000_000 && tokens % 100_000 == 0 {
+        let tenths = tokens / 100_000;
+        if tenths % 10 == 0 {
+            format!("{}M", tenths / 10)
+        } else {
+            format!("{}.{}M", tenths / 10, tenths % 10)
+        }
+    } else if tokens >= 1_000 && tokens % 1_000 == 0 {
+        format!("{}k", tokens / 1_000)
+    } else {
+        tokens.to_string()
     }
 }
 
 impl std::fmt::Display for Budget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}.{:02}/{}",
-            self.cents / 100,
-            self.cents % 100,
-            self.per.as_str()
-        )
+        match self.amount {
+            BudgetAmount::Usd { cents } => {
+                write!(
+                    f,
+                    "{}.{:02}/{}",
+                    cents / 100,
+                    cents % 100,
+                    self.per.as_str()
+                )
+            }
+            BudgetAmount::Tokens(tokens) => {
+                write!(f, "{} tokens/{}", short_count(tokens), self.per.as_str())
+            }
+        }
     }
 }
 
@@ -202,6 +300,77 @@ pub struct Column {
     /// ADR-144 D1: the labels an actor's own column carries. Empty on every
     /// other column.
     pub tags: Vec<String>,
+    /// ADR-146 D2: the websites whose visitors reach this peko through the
+    /// visitor door, as origins (`https://bakery.example`). Only
+    /// `[visitors]` holds them; empty keeps the peko off the door.
+    pub origins: Vec<String>,
+    /// ADR-146 D2: what the widget says before the visitor writes.
+    pub greeting: Option<String>,
+    /// ADR-146 D5: what all visitors together may spend, per period.
+    pub budget_all: Option<Budget>,
+    /// ADR-146 D5: how many new web visitors a day may start a
+    /// conversation.
+    pub new_visitors: Option<u32>,
+}
+
+/// What a peko on the visitor door may spend for all visitors together
+/// when its model has no price and its owner set no budget: a dollar
+/// default would count nothing there.
+pub const DEFAULT_BUDGET_ALL_TOKENS: Budget = Budget {
+    amount: BudgetAmount::Tokens(10_000_000),
+    per: BudgetPeriod::Day,
+};
+/// See [`DEFAULT_BUDGET_ALL_TOKENS`]: each web visitor's own.
+pub const DEFAULT_WEB_VISITOR_BUDGET_TOKENS: Budget = Budget {
+    amount: BudgetAmount::Tokens(1_000_000),
+    per: BudgetPeriod::Day,
+};
+
+/// ADR-146 D5: the limits a peko on the visitor door has when its owner
+/// set none. They exist because the door faces the internet and every
+/// call is the owner's money; the owner changes them in words.
+pub const DEFAULT_BUDGET_ALL: Budget = Budget::usd_cents(500, BudgetPeriod::Day);
+/// See [`DEFAULT_BUDGET_ALL`]: each web visitor's own budget.
+pub const DEFAULT_WEB_VISITOR_BUDGET: Budget = Budget::usd_cents(50, BudgetPeriod::Day);
+/// See [`DEFAULT_BUDGET_ALL`]: new web visitors a day.
+pub const DEFAULT_NEW_VISITORS: u32 = 300;
+
+/// The longest greeting a widget shows.
+pub const GREETING_MAX: usize = 300;
+
+/// An origin as the browser sends it: `scheme://host[:port]`, lowercase,
+/// nothing after. `http` only for this computer's own names, so a page
+/// served over TLS is the rule.
+pub fn check_origin(text: &str) -> Result<String, String> {
+    let origin = text.trim().trim_end_matches('/').to_ascii_lowercase();
+    let wrong =
+        || format!("an origin is a website's address like https://bakery.example (not `{text}`)");
+    let (scheme, host) = origin.split_once("://").ok_or_else(wrong)?;
+    let name = host.rsplit_once(':').map_or(host, |(name, port)| {
+        if port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() {
+            name
+        } else {
+            host
+        }
+    });
+    let plain = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && !name.starts_with('.')
+        && !name.ends_with('.');
+    if !plain {
+        return Err(wrong());
+    }
+    let local = name == "localhost" || name == "127.0.0.1" || name.ends_with(".localhost");
+    match scheme {
+        "https" => Ok(origin),
+        "http" if local => Ok(origin),
+        "http" => Err(format!(
+            "`{text}` is not served over https; only https websites (and http://localhost) may be listed"
+        )),
+        _ => Err(wrong()),
+    }
 }
 
 /// How a conversation caps its runs (D9).
@@ -343,7 +512,14 @@ const COLUMN_SETTINGS: &[&str] = &[
     "cells",
     "budget",
     "tags",
+    "origins",
+    "greeting",
+    "budget_all",
+    "new_visitors",
 ];
+
+/// ADR-146: the settings only `[visitors]` holds.
+pub const WEB_SETTINGS: &[&str] = &["origins", "greeting", "budget_all", "new_visitors"];
 
 impl Column {
     /// Set `resource`'s cell, keeping the file's order.
@@ -932,6 +1108,25 @@ pub fn parse(
     Ok(matrix)
 }
 
+/// `new_visitors`: a count a day, as a number or as text (`300`,
+/// `300/day`), since a setting set in words arrives as text.
+pub fn parse_new_visitors_text(text: &str) -> Result<u32, String> {
+    let count = text.trim().trim_end_matches("/day").trim();
+    count
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| format!("`new_visitors` is how many a day, like 300 (not `{text}`)"))
+}
+
+fn parse_new_visitors(value: &toml::Value) -> Result<u32, String> {
+    match value {
+        toml::Value::Integer(n) => parse_new_visitors_text(&n.to_string()),
+        toml::Value::String(s) => parse_new_visitors_text(s),
+        _ => Err("`new_visitors` is how many a day, like 300".into()),
+    }
+}
+
 fn column(
     section: &str,
     t: &toml::Table,
@@ -1024,6 +1219,42 @@ fn column(
             .as_str()
             .ok_or_else(|| format!("{section}: `budget` is a string like \"1.50/day\""))?;
         col.budget = Some(Budget::parse(text).map_err(|e| format!("{section}: {e}"))?);
+    }
+    for key in WEB_SETTINGS {
+        if !t.contains_key(*key) {
+            continue;
+        }
+        if section != "[visitors]" {
+            return Err(format!("{section}: `{key}` is set on [visitors]"));
+        }
+        if version == 1 {
+            return Err(format!("{section}: `{key}` needs `version = 2`"));
+        }
+    }
+    for origin in list("origins")? {
+        let origin = check_origin(&origin).map_err(|e| format!("{section}: {e}"))?;
+        if !col.origins.contains(&origin) {
+            col.origins.push(origin);
+        }
+    }
+    if let Some(greeting) = t.get("greeting") {
+        let greeting = greeting
+            .as_str()
+            .map(str::trim)
+            .filter(|g| g.chars().count() <= GREETING_MAX)
+            .ok_or_else(|| {
+                format!("{section}: `greeting` is text of at most {GREETING_MAX} characters")
+            })?;
+        col.greeting = (!greeting.is_empty()).then(|| greeting.to_string());
+    }
+    if let Some(budget) = t.get("budget_all") {
+        let text = budget
+            .as_str()
+            .ok_or_else(|| format!("{section}: `budget_all` is a string like \"5.00/day\""))?;
+        col.budget_all = Some(Budget::parse(text).map_err(|e| format!("{section}: {e}"))?);
+    }
+    if let Some(count) = t.get("new_visitors") {
+        col.new_visitors = Some(parse_new_visitors(count).map_err(|e| format!("{section}: {e}"))?);
     }
     for tag in list("tags")? {
         if version == 1 {

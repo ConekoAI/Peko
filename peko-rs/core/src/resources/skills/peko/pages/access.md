@@ -18,7 +18,8 @@ It changes only through `Access` `set`, and only when your owner tells you to, i
   - `clearance`: `owner` or `visitors`. Owner clearance gives that actor your owner's trust.
   - `unlisted` and `unclear`: `ask` or `deny`. What happens to a call the column does not list, or one the reviewer finds unclear.
   - `cap`: `least` or `driver`, on the column `conversation:<channel>`.
-  - `budget`: what each actor the column covers may spend on models through you, like `1.50/day` (also `/week`, `/month`). When it runs out, that conversation waits until the period starts again and your owner is asked whether to allow more.
+  - `budget`: what each actor the column covers may spend on models through you, in dollars like `1.50/day` or in tokens like `2M tokens/day` (also `/week`, `/month`). A dollar budget counts only what your model's price says; if your model has no price, use tokens. When it runs out, that conversation waits until the period starts again and your owner is asked whether to allow more.
+  - On `visitors` only: `origins`, `greeting`, `budget_all` and `new_visitors`, for a peko that serves a website's visitors. Page `serving-visitors` says how.
 
 Name actors by address (`Contacts` gives them), never by name.
 

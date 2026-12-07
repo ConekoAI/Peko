@@ -221,14 +221,33 @@ impl Change {
                 ),
                 ("budget", Some(value)) => match crate::security::matrix::Budget::parse(value) {
                     Ok(b) => format!(
-                        "{}: each may spend ${:.2} a {} on models through this peko",
+                        "{}: each may spend {} on models through this peko",
                         name(column),
-                        b.usd(),
-                        b.per.as_str()
+                        b.words()
                     ),
                     Err(_) => format!("{}: `budget` = `{value}`", name(column)),
                 },
                 ("budget", None) => format!("{}: no budget", name(column)),
+                ("origins", Some(value)) => format!(
+                    "Anyone who opens {} can talk to this peko, without an account",
+                    origins_of(value).join(" or ")
+                ),
+                ("origins", None) => "This peko is no longer on any website".to_string(),
+                ("budget_all", Some(value)) => {
+                    match crate::security::matrix::Budget::parse(value) {
+                        Ok(b) => format!(
+                            "All visitors together may spend {} on models through this peko",
+                            b.words()
+                        ),
+                        Err(_) => format!("`budget_all` = `{value}`"),
+                    }
+                }
+                ("budget_all", None) => {
+                    "All visitors together: back to the default budget".to_string()
+                }
+                ("new_visitors", Some(value)) => {
+                    format!("At most {value} new website visitors a day")
+                }
                 (key, Some(value)) => format!("{}: `{key}` = `{value}`", name(column)),
                 (key, None) => format!("{}: `{key}` removed", name(column)),
             },
@@ -381,6 +400,22 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
                 }
             }
             Change::Setting { key, value, .. } => match value {
+                // ADR-146 D2: the file holds origins as a list.
+                Some(value) if key == "origins" => {
+                    let mut list = toml_edit::Array::new();
+                    for origin in origins_of(value) {
+                        list.push(origin);
+                    }
+                    if list.is_empty() {
+                        table.remove(key);
+                    } else {
+                        table.insert(key, toml_edit::value(list));
+                    }
+                }
+                Some(value) if key == "new_visitors" => {
+                    let count = crate::security::matrix::parse_new_visitors_text(value)?;
+                    table.insert(key, toml_edit::value(i64::from(count)));
+                }
                 Some(value) => {
                     table.insert(key, toml_edit::value(value.as_str()));
                 }
@@ -670,6 +705,23 @@ pub fn assess(before: &Matrix, changes: &[Change], name: &dyn Fn(&Target) -> Str
                 }
                 // ADR-141 D8: no budget lets them spend without a stop.
                 ("budget", None) => widening = true,
+                // ADR-146 D2: a website not listed before opens this peko
+                // to whoever opens that site.
+                ("origins", Some(value)) => {
+                    let had = &before.visitors.origins;
+                    let new: Vec<String> = origins_of(value)
+                        .into_iter()
+                        .filter(|o| !had.contains(o))
+                        .collect();
+                    if !new.is_empty() {
+                        widening = true;
+                        risk(format!(
+                            "Anyone on the internet who opens {} can talk to this peko, with what \
+                             visitors reach here, and every reply is your money up to the budgets.",
+                            new.join(" or ")
+                        ));
+                    }
+                }
                 _ => {}
             },
             Change::Tag { .. } | Change::Rank { .. } | Change::Drop { .. } => {}
@@ -812,6 +864,26 @@ fn people_diff(
     out
 }
 
+/// The origins a setting's value names: separated by spaces or commas, as
+/// a person or a peko writes several, each cleaned as the file keeps it.
+pub fn origins_of(value: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in value.split(|c: char| c.is_whitespace() || c == ',') {
+        let part = part
+            .trim()
+            .trim_matches(|c| c == '"' || c == '[' || c == ']');
+        if part.is_empty() {
+            continue;
+        }
+        let origin = crate::security::matrix::check_origin(part)
+            .unwrap_or_else(|_| part.to_ascii_lowercase());
+        if !out.contains(&origin) {
+            out.push(origin);
+        }
+    }
+    out
+}
+
 /// Check the values a change carries.
 pub fn validate(changes: &[Change]) -> Result<(), String> {
     if changes.is_empty() {
@@ -852,6 +924,35 @@ pub fn validate(changes: &[Change]) -> Result<(), String> {
                         None => true,
                         Some(v) => {
                             crate::security::matrix::Budget::parse(v)?;
+                            true
+                        }
+                    },
+                    (key, column)
+                        if crate::security::matrix::WEB_SETTINGS.contains(&key)
+                            && !matches!(column, Target::Visitors) =>
+                    {
+                        return Err(format!("`{key}` is set on `visitors`"))
+                    }
+                    ("origins", _) => {
+                        for origin in value.as_deref().map(origins_of).unwrap_or_default() {
+                            crate::security::matrix::check_origin(&origin)?;
+                        }
+                        true
+                    }
+                    ("greeting", _) => value
+                        .as_deref()
+                        .is_none_or(|v| v.chars().count() <= crate::security::matrix::GREETING_MAX),
+                    ("budget_all", _) => match value.as_deref() {
+                        None => true,
+                        Some(v) => {
+                            crate::security::matrix::Budget::parse(v)?;
+                            true
+                        }
+                    },
+                    ("new_visitors", _) => match value.as_deref() {
+                        None => true,
+                        Some(v) => {
+                            crate::security::matrix::parse_new_visitors_text(v)?;
                             true
                         }
                     },
@@ -1457,6 +1558,15 @@ pub fn widenings(before: &Matrix, after: &Matrix) -> Vec<String> {
         {
             out.push(format!("{name} (owner clearance)"));
         }
+        // ADR-146 D2: a website listed by a file edit opens the peko to
+        // the internet, as one listed in words does.
+        for origin in &now.origins {
+            if was.is_none_or(|w| !w.origins.contains(origin)) {
+                out.push(format!(
+                    "{name}: anyone who opens {origin} can talk to this peko"
+                ));
+            }
+        }
         if now.unlisted == Some(Cell::Ask) && was.is_none_or(|w| w.unlisted != Some(Cell::Ask)) {
             out.push(format!("{name}: requests reach you"));
         }
@@ -1835,5 +1945,93 @@ tags = ["team"]
             "{a:?}"
         );
         assert!(a.risks.iter().any(|r| r.contains("user:hub:bo")), "{a:?}");
+    }
+
+    /// ADR-146 D2: listing a website opens the peko to strangers, so it
+    /// is a risk the owner confirms; taking one away is not.
+    #[test]
+    fn listing_a_website_is_a_risk_and_is_kept_as_a_list() {
+        let set = |value: &str| {
+            vec![Change::Setting {
+                column: Target::Visitors,
+                key: "origins".into(),
+                value: Some(value.into()),
+            }]
+        };
+        let both = set("https://Bakery.example/, https://www.bakery.example");
+        validate(&both).unwrap();
+        let a = assess(&Matrix::default(), &both, &name);
+        assert!(a.widening, "{a:?}");
+        assert!(a.risks[0].contains("https://bakery.example"), "{a:?}");
+        assert!(a.risks[0].contains("your money"), "{a:?}");
+
+        let text = apply("", &both).unwrap();
+        let access = Access::parse(&text).unwrap();
+        assert_eq!(
+            access.matrix.visitors.origins,
+            ["https://bakery.example", "https://www.bakery.example"]
+        );
+
+        // Keeping one of the two widens nothing.
+        let fewer = set("https://bakery.example");
+        let a = assess(&access.matrix, &fewer, &name);
+        assert_eq!(a, Assessment::default());
+        let text = apply(&text, &fewer).unwrap();
+        let access = Access::parse(&text).unwrap();
+        assert_eq!(access.matrix.visitors.origins, ["https://bakery.example"]);
+
+        // A file edit that adds a website is seen as widening too.
+        let hand = "version = 2\n[visitors]\norigins = [\"https://bakery.example\", \"https://other.example\"]\n";
+        let after = Access::parse(hand).unwrap();
+        let widened = widenings(&access.matrix, &after.matrix);
+        assert_eq!(widened.len(), 1, "{widened:?}");
+        assert!(widened[0].contains("https://other.example"));
+    }
+
+    #[test]
+    fn website_settings_are_checked_and_live_only_on_visitors() {
+        let on = |column: Target, key: &str, value: &str| {
+            validate(&[Change::Setting {
+                column,
+                key: key.into(),
+                value: Some(value.into()),
+            }])
+        };
+        assert!(on(Target::Visitors, "origins", "http://bakery.example").is_err());
+        assert!(on(Target::Visitors, "origins", "bakery.example").is_err());
+        assert!(on(Target::Visitors, "origins", "https://bakery.example/menu").is_err());
+        assert!(on(Target::Visitors, "origins", "http://localhost:8080").is_ok());
+        assert!(on(Target::Visitors, "budget_all", "5/day").is_ok());
+        assert!(on(Target::Visitors, "budget_all", "lots").is_err());
+        assert!(on(Target::Visitors, "new_visitors", "300/day").is_ok());
+        assert!(on(Target::Visitors, "new_visitors", "0").is_err());
+        let actor = Target::Actor("user:hub:bo".into());
+        assert!(on(actor, "origins", "https://bakery.example").is_err());
+
+        let text = apply(
+            "",
+            &[
+                Change::Setting {
+                    column: Target::Visitors,
+                    key: "budget_all".into(),
+                    value: Some("3/day".into()),
+                },
+                Change::Setting {
+                    column: Target::Visitors,
+                    key: "new_visitors".into(),
+                    value: Some("50".into()),
+                },
+                Change::Setting {
+                    column: Target::Visitors,
+                    key: "greeting".into(),
+                    value: Some("Hi!".into()),
+                },
+            ],
+        )
+        .unwrap();
+        let visitors = Access::parse(&text).unwrap().matrix.visitors;
+        assert_eq!(visitors.budget_all.unwrap().to_string(), "3.00/day");
+        assert_eq!(visitors.new_visitors, Some(50));
+        assert_eq!(visitors.greeting.as_deref(), Some("Hi!"));
     }
 }

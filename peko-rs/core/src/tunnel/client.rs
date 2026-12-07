@@ -157,7 +157,12 @@ struct TunnelState {
     heartbeat_interval_secs: u32,
 }
 
-/// Default maximum reconnect attempts before giving up and signalling degraded state.
+/// How often the tunnel tries again once it has signalled the degraded
+/// state: PekoHub may be down for hours, and a server nobody is logged
+/// in to must come back when it does.
+pub const DEGRADED_RETRY: std::time::Duration = std::time::Duration::from_mins(5);
+
+/// Default maximum reconnect attempts before signalling the degraded state.
 /// With the default backoff (steps of 1/2/4/.../60s, each jittered to half
 /// to all of the step), 50 attempts take roughly 22–45 minutes of retries.
 pub const DEFAULT_MAX_RECONNECT_ATTEMPTS: u32 = 50;
@@ -343,14 +348,15 @@ impl TunnelClient {
         self.max_reconnect_attempts
     }
 
-    /// Run the tunnel client loop until the reconnect-attempt cap is hit
-    /// (or forever, if `max_reconnect_attempts` is `u32::MAX`).
+    /// Run the tunnel client loop. It does not return on its own.
     ///
     /// Issue #8: previously this looped unbounded, producing infinite log
     /// spam and no operator signal when PekoHub was permanently down.
-    /// Now each consecutive failure is counted; once the cap is reached,
-    /// the `on_degraded` callback fires once with the attempt count and
-    /// last error, and `run()` returns.
+    /// Each consecutive failure is counted; once the cap is reached the
+    /// status callback is told `Degraded` once, with the attempt count
+    /// and last error. From then on it tries again every
+    /// [`DEGRADED_RETRY`], quietly: a server whose PekoHub connection was
+    /// down for an hour comes back without anyone restarting the engine.
     pub async fn run(mut self) {
         self.router.start();
         let kick = self.router.hub_kick();
@@ -379,19 +385,36 @@ impl TunnelClient {
                     consecutive_failures = consecutive_failures.saturating_add(1);
                     let err_msg = e.to_string();
                     if consecutive_failures >= self.max_reconnect_attempts {
-                        error!(
-                            "tunnel reconnect cap reached after {} attempts (last error: {}); \
-                             entering degraded state",
-                            consecutive_failures, err_msg
-                        );
-                        if let Some(cb) = self.on_status.as_ref() {
-                            cb(TunnelStatusUpdate::Degraded {
-                                attempts: consecutive_failures,
-                                last_error: err_msg.clone(),
-                            })
-                            .await;
+                        // Said once, when the cap is reached. After that
+                        // it keeps trying, slowly and without a log line
+                        // per attempt, so the engine comes back by itself
+                        // when PekoHub or the network does.
+                        if consecutive_failures == self.max_reconnect_attempts {
+                            error!(
+                                "tunnel reconnect cap reached after {} attempts (last error: {}); \
+                                 entering degraded state, trying again every {:?}",
+                                consecutive_failures, err_msg, DEGRADED_RETRY
+                            );
+                            if let Some(cb) = self.on_status.as_ref() {
+                                cb(TunnelStatusUpdate::Degraded {
+                                    attempts: consecutive_failures,
+                                    last_error: err_msg.clone(),
+                                })
+                                .await;
+                            }
+                        } else {
+                            tracing::debug!(
+                                "tunnel still unreachable (attempt {consecutive_failures}): {err_msg}"
+                            );
                         }
-                        return;
+                        tokio::select! {
+                            () = tokio::time::sleep(DEGRADED_RETRY) => {}
+                            () = kick.notified() => {
+                                info!("the network changed; reconnecting to PekoHub now");
+                                self.backoff.reset();
+                            }
+                        }
+                        continue;
                     }
                     let delay = self.backoff.next();
                     warn!(
@@ -1021,14 +1044,12 @@ mod tests {
         assert_eq!(s.last_ack_seq, 5);
     }
 
-    /// Issue #8: when the tunnel cannot reach PekoHub, `run()` must stop
-    /// retrying after `max_reconnect_attempts` failures and emit a
-    /// `Degraded` status update (not loop forever spamming logs).
+    /// Issue #8: when the tunnel cannot reach PekoHub, `run()` says
+    /// `Degraded` once after `max_reconnect_attempts` failures, and then
+    /// keeps trying slowly: it does not return.
     #[tokio::test]
     async fn test_run_caps_reconnect_attempts_and_emits_degraded() {
         // Point at a closed port so every connect attempt fails fast.
-        // We don't need to wait for the full backoff window because
-        // `run()` returns immediately once the cap is hit (no final sleep).
         let cred = PekoHubCredential {
             url: "ws://127.0.0.1:1/v1/tunnel".to_string(),
             runtime_id: "did:key:z6MkTest".to_string(),
@@ -1046,12 +1067,27 @@ mod tests {
             }
         });
 
-        // Bound the test runtime in case of regression.
-        let result = tokio::time::timeout(std::time::Duration::from_secs(10), client.run()).await;
-        assert!(
-            result.is_ok(),
-            "run() did not return within 10s — cap not enforced"
-        );
+        let running = tokio::spawn(client.run());
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let degraded = captured
+                .lock()
+                .await
+                .iter()
+                .any(|u| matches!(u, TunnelStatusUpdate::Degraded { .. }));
+            if degraded {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no Degraded within 10s — cap not signalled"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        // It waits for its next try; it has not given up.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!running.is_finished(), "run() returned after the cap");
+        running.abort();
 
         let updates = captured.lock().await.clone();
         // First failure: Disconnected{attempts:1}. Second failure hits the

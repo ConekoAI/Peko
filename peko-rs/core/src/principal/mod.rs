@@ -74,6 +74,7 @@ pub mod stops;
 pub(crate) mod trust;
 pub mod turn_hooks;
 pub mod visitors;
+pub mod web_visitors;
 
 pub use agent_prompt::{load_agent_prompt, AgentPrompt, AgentPromptFrontmatter};
 pub use agent_runner::build_agent_config;

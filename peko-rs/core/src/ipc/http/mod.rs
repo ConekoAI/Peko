@@ -35,6 +35,7 @@
 //! (`docs/reference/ipc-schema.json`, built in), to any valid key.
 
 mod files;
+pub(crate) mod visitors;
 
 use std::convert::Infallible;
 use std::io;

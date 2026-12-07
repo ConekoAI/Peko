@@ -191,7 +191,14 @@ impl AccessTool {
                 stamp.compartment.channel(),
             ));
         }
-        Ok(matrix_view(&self.sessions, &access))
+        let mut view = matrix_view(&self.sessions, &access);
+        // ADR-146: where this peko's website visitors come from, their
+        // limits, and the line the owner pastes into the site.
+        view["website"] = crate::principal::web_visitors::website_view(
+            &access.matrix.visitors,
+            ctx.principal_name.as_deref(),
+        );
+        Ok(view)
     }
 
     /// The `changes` of a `set` call or an IPC `access_set` (ADR-134 D10).
@@ -996,8 +1003,8 @@ impl Tool for AccessTool {
                         "resource":{"type":"string", "minLength":1},
                         "cell":{"type":"string", "enum":["allow", "review", "ask", "propose", "deny", "default"]},
                         "until":{"type":"string", "description":"RFC 3339: the cell lapses then."},
-                        "setting":{"type":"string", "enum":["clearance", "unlisted", "unclear", "cap", "budget"]},
-                        "value":{"type":"string", "description":"owner/visitors, ask/deny, least/driver, a budget like 1.50/day, or default to remove."}
+                        "setting":{"type":"string", "enum":["clearance", "unlisted", "unclear", "cap", "budget", "origins", "greeting", "budget_all", "new_visitors"]},
+                        "value":{"type":"string", "description":"owner/visitors, ask/deny, least/driver, a budget like 1.50/day or 2M tokens/day, or default to remove. On visitors only: origins (the websites whose visitors may chat with you, like https://bakery.example, several separated by spaces), greeting, budget_all (all visitors together, like 5/day or 10M tokens/day), new_visitors (a day, like 300)."}
                     }, "required":["column"], "additionalProperties":false}},
                     "words":{"type":"string", "description":"Your owner's words that asked for this, quoted."}
                 }, "required":["changes"], "additionalProperties":false}),
