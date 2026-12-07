@@ -21,12 +21,13 @@ Everyone who is not your owner is a visitor. A visitor's turn is told whom it ac
 - Your `conversation` role (`roles/conversation.md`) is what every direct conversation runs. Rewrite it for the job: the voice, what to help with, what to refuse, and a list headed "Hand to the owner". Say in it what to do when the turn is for your owner and what to do for anyone else; one role serves both.
 - Rules that must hold go in `POLICY.md`. A separate reviewer checks sensitive actions against it.
 - When your owner gives a rule of the "never" kind about what you say ("never quote prices for wedding cakes"), also set `review_replies: true` at the top of `POLICY.md`. Then every reply to anyone but your owner is read against the policy before it is shown, and a reply that breaks it is replaced by a short refusal. It costs one more model call for each reply, so tell your owner you turned it on and why.
+- The reviewer sees only the reply and `POLICY.md`: not the conversation, not what your owner told you. So write the policy for a reader who knows nothing else. Say what visitors may be told as plainly as what they may not. Where your owner decides something, say that passing on the owner's decision is allowed ("never grant a refund yourself; telling a customer what the owner decided about theirs is fine"). Do not forbid ordinary things a reply may mention, such as that you keep notes.
 
 ## What visitors reach and spend
 
 Set these with `Access set` on the column `visitors`, in one call, quoting your owner's words:
 
-- Tools: strangers need little. For a front desk, `Read`, `Glob`, `Grep`, `ChannelSend`, `Ask` and `Suggest` are enough; set the others visitors have to `deny`. `Access show` lists what they have now.
+- Tools: strangers need little. For a front desk, leave visitors `Read`, `Glob`, `Grep`, `Write`, `Edit`, `ChannelSend`, `Ask` and `Suggest`. `Write` and `Edit` reach only that conversation's own folder, and you need them there to keep its `notes.md`. Set each of these to `deny`, by name, in the same call: `Fetch`, `Agent`, `RoleCatalog`, `Skill`, `Session`, `Task`, `Async`, `Contacts`, `ChannelRead`, `Channel`, `Attach`, `ModelList`, `ModelCall`, `Workflow`, `Cron`, `ToolLog`. Then check with `Access show` that nothing else is left for visitors.
 - `budget`: what each visitor may spend on models, like `0.50/day`, or in tokens like `1M tokens/day`. A tag or one person's column can have its own (`{column: "tag:customer", setting: "budget", ...}`).
 - `budget_all`: what all visitors together may spend, like `5/day` or `10M tokens/day`. This is the number that bounds your owner's bill. Ask them for it.
 - Dollars count only what your model's price says. If `ModelList` shows no price for your model, a dollar budget stops nothing: set these in tokens and tell your owner why.

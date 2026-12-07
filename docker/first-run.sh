@@ -44,11 +44,14 @@ cat <<DONE
 
 peko: '$name' is ready.
 
-Next, join this server to your account so you can talk to it from Peko
-Desktop or your phone:
+Next, link this server to your PekoHub account so you can talk to the
+peko from Peko Desktop or your phone. Two commands:
 
+    docker compose exec peko peko auth login
     docker compose exec peko peko device join <code>
 
-(the code comes from `peko device add` on a computer you already use)
+The first shows a code to approve on the PekoHub website. The <code> for
+the second comes from a computer you already use: run "peko device add"
+there, or add a device in Peko Desktop's settings.
 
 DONE

@@ -4740,7 +4740,8 @@ is `<base64url payload>.<base64url HMAC-SHA256>` under
 `{config_dir}/runtime/visitor_token.key` (32 random bytes, made on first
 use, mode 0600); it names the peko by local id and the visitor, and is
 good for 90 days. A reached limit is `429` with `"limit"`: `budget`,
-`new_visitors` or `rate`.
+`new_visitors`, `rate`, or `streams` (a visitor may hold six event streams
+open at once).
 
 Behind the routes the door sends the engine's own requests as the local
 owner would for a visitor: `principal_send_stream` with `send_as`,

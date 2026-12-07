@@ -34,6 +34,27 @@ All notable changes to Peko.
   the model, creates the first peko and puts Caddy in front with a
   certificate. See *On your website* in `RUN_ON_A_SERVER.md`.
 
+### Fixed
+
+- **Reply review no longer answers for a turn that had nothing more to
+  say.** With `review_replies` on, a turn that had already written its
+  answer and ended silently had that silence read as a reply, refused, and
+  replaced by "I can't share that here." The reviewer now reads only what
+  would be posted.
+- **`docker build` from a checkout works again.** The image build copied
+  only the Rust sources, and the engine also builds in
+  `docs/reference/ipc-schema.json`.
+- **The visitor door answers an unlisted page without naming it.** A
+  refusal to a page no peko lists carried that page's origin in a CORS
+  header; it carries none now.
+- **A visitor holds at most six event streams open at once.**
+- **The server's first-run message printed an error in place of the next
+  step**, and the guide left out signing the server in to PekoHub before
+  `peko device join`.
+- **The manual's page on serving visitors** kept visitors from writing
+  their own conversation's notes, did not name which tools to deny, and
+  said nothing about writing a policy the reply reviewer can apply.
+
 ### Changed
 
 - **`ACCESS.toml`'s `[visitors]` takes four more settings** (`origins`,

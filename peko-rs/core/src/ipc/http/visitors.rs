@@ -401,6 +401,8 @@ pub(crate) struct VisitorDoor {
     new_per_hour: u32,
     messages_per_minute: u32,
     rates: Rates,
+    /// Event streams open now, by visitor.
+    streams: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 /// Bind and serve the visitor door. Returns the bound address.
@@ -425,6 +427,7 @@ pub(crate) async fn start(
         new_per_hour: config.new_per_hour,
         messages_per_minute: config.messages_per_minute,
         rates: Rates::default(),
+        streams: Arc::default(),
     });
     info!("Visitor door listening on {bound} (ADR-146)");
     let handle = tokio::spawn(serve(listener, door, shutdown));
@@ -585,7 +588,13 @@ impl VisitorDoor {
             (Method::GET, "/v1/visitor/history") => self.history(req, &origin).await,
             _ => not_found(),
         };
-        with_cors(response, &origin)
+        // Only a page some peko lists may read an answer; to any other
+        // page the refusal is opaque as well as empty.
+        if self.host.origin_known(&origin).await {
+            with_cors(response, &origin)
+        } else {
+            response
+        }
     }
 
     async fn preflight(&self, origin: &str) -> Response<DoorBody> {
@@ -872,7 +881,19 @@ impl VisitorDoor {
         let after = query(req.uri().query(), "after").filter(|a| !a.is_empty());
         let (out, rx) = mpsc::channel::<Bytes>(super::SINK_DEPTH);
         let host = Arc::clone(&self.host);
-        tokio::spawn(run_events(host, peko, claims, after, out));
+        // A visitor has a few tabs, not hundreds of streams: each one is
+        // a task and a replay of the conversation.
+        let Some(open) = OpenStream::take(&self.streams, &claims.visitor) else {
+            return json_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                serde_json::json!({ "error": "too many open connections", "limit": "streams" })
+                    .to_string(),
+            );
+        };
+        tokio::spawn(async move {
+            let _open = open;
+            run_events(host, peko, claims, after, out).await;
+        });
         let frames = futures::stream::unfold(rx, |mut rx| async move {
             rx.recv()
                 .await
@@ -888,6 +909,47 @@ impl VisitorDoor {
         // A proxy must pass each event on as it comes.
         headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
         response
+    }
+}
+
+/// Event streams one visitor may have open at once.
+pub(crate) const MAX_STREAMS_PER_VISITOR: usize = 6;
+
+/// One open event stream, counted until it is dropped.
+struct OpenStream {
+    streams: Arc<Mutex<HashMap<String, usize>>>,
+    visitor: String,
+}
+
+impl OpenStream {
+    fn take(streams: &Arc<Mutex<HashMap<String, usize>>>, visitor: &str) -> Option<Self> {
+        let mut open = streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = open.entry(visitor.to_string()).or_insert(0);
+        if *count >= MAX_STREAMS_PER_VISITOR {
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            streams: Arc::clone(streams),
+            visitor: visitor.to_string(),
+        })
+    }
+}
+
+impl Drop for OpenStream {
+    fn drop(&mut self) {
+        let mut open = self
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = open.get_mut(&self.visitor) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                open.remove(&self.visitor);
+            }
+        }
     }
 }
 
