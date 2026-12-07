@@ -48,6 +48,18 @@ if [ -z "${PEKO_MASTER_PASSPHRASE:-}" ]; then
     export PEKO_MASTER_PASSPHRASE
 fi
 
+# A website's visitors (docs/getting-started/RUN_ON_A_SERVER.md, "On your
+# website"): with PEKO_WEB_HOST set, the visitor door listens for the
+# proxy in front of it and answers only to that name. Without it the
+# door stays as the config file has it (off, unless you turned it on).
+if [ -n "${PEKO_WEB_HOST:-}" ]; then
+    config="${PEKO_HOME:-/data}/runtime.toml"
+    proxies="${PEKO_WEB_PROXIES:-[\"10.0.0.0/8\", \"172.16.0.0/12\", \"192.168.0.0/16\"]}"
+    peko config set network.visitors "0.0.0.0:11437" --file "$config" >/dev/null
+    peko config set network.visitor_hosts "[\"$PEKO_WEB_HOST\"]" --file "$config" >/dev/null
+    peko config set network.visitor_proxies "$proxies" --file "$config" >/dev/null
+fi
+
 # The engine itself, not `peko engine start`: it is the process that
 # handles SIGTERM, so `docker stop` shuts it down cleanly.
 exec /opt/peko/bin/peko-daemon

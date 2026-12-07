@@ -117,6 +117,30 @@ pub struct NetworkConfig {
     /// address nor one of these are refused.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub http_hosts: Vec<String>,
+    /// ADR-146 D1: address the visitor door listens on, e.g.
+    /// `"0.0.0.0:11437"`. `None` (the default) keeps it shut. A website's
+    /// visitors reach a peko here, from the page; no route of the owner
+    /// door (`http`) exists on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visitors: Option<String>,
+    /// Names websites call the visitor door by (`Host` header values,
+    /// e.g. `"desk.example.com"`). Required for an address other than
+    /// this computer's own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub visitor_hosts: Vec<String>,
+    /// The proxies in front of the visitor door, as addresses or ranges
+    /// (`"172.16.0.0/12"`): only their `X-Forwarded-For` is believed
+    /// when the door counts requests per address.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub visitor_proxies: Vec<String>,
+    /// ADR-146 D5: new conversations one address may start in an hour
+    /// on the visitor door, across every peko (default 10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visitor_new_per_hour: Option<u32>,
+    /// ADR-146 D5: messages one address may send in a minute on the
+    /// visitor door, across every peko (default 40).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visitor_messages_per_minute: Option<u32>,
     /// ADR-125 D2: how this computer reaches its other computers and
     /// people's: through PekoHub only (the default), directly when it can
     /// (`automatic`), or directly only (`direct`).

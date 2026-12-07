@@ -199,7 +199,7 @@ mod tests {
             .with_timezone(&Utc);
         let spent = peko_quota::BudgetSpent {
             actor: "visitor:local:a".into(),
-            usd: 1.0,
+            amount: "$1.00".into(),
             per: "a day".into(),
             resets_at: resets,
         };

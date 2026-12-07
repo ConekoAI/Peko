@@ -4,6 +4,46 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **A peko on your own website (ADR-146).** Run a peko on a server and put
+  it on your site as a chat, without making it public on PekoHub. Your
+  visitors need no account and install nothing. Tell the peko which
+  website it is for; it asks you to confirm, then gives you one line to
+  paste into the site. A visitor who closes the browser and comes back
+  finds their conversation. The engine has a separate *visitor door* for
+  this (`[network] visitors`, off by default) that can only open or
+  continue one conversation and read it back; nothing of the HTTP for
+  services is on it.
+- **Budgets in tokens.** A budget for a visitor, a tag or all visitors can
+  be a number of tokens (`2M tokens/day`) as well as dollars. A dollar
+  budget counts only what the model's price says, so it stopped nothing on
+  a model added without a price; a token budget counts on any model.
+- **Limits for a peko on a website.** All visitors together may spend
+  `5.00/day` or 10M tokens a day, 300 new visitors a day may start a
+  conversation, and each website visitor may spend `0.50/day` or 1M tokens
+  a day, whichever comes first, unless you set other numbers
+  (`budget_all`, `new_visitors` and `budget` on `visitors`, by telling the
+  peko). When one is reached, visitors are told the peko is busy and you
+  get a request to allow as much again.
+- **The peko's manual says how to serve visitors.** A new page of the
+  bundled `peko` skill, `serving-visitors`: where what visitors may know
+  goes, how to set what they reach and spend, how to go on a website, how
+  to hand things to you and tell you about the day.
+- **A server in one file.** `docker/compose.yml` starts the engine, adds
+  the model, creates the first peko and puts Caddy in front with a
+  certificate. See *On your website* in `RUN_ON_A_SERVER.md`.
+
+### Changed
+
+- **`ACCESS.toml`'s `[visitors]` takes four more settings** (`origins`,
+  `greeting`, `budget_all`, `new_visitors`). An older engine refuses a
+  file that has them.
+- **The connection to PekoHub keeps trying.** After 50 failed attempts the
+  engine said it was degraded and stopped until it was restarted. It still
+  says so, and now tries again every five minutes, so a server comes back
+  when PekoHub or its network does.
+
 ### Fixed
 
 - **An in-app update on Windows replaces the engine too.** The app asked

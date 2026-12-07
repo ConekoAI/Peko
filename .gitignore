@@ -15,3 +15,6 @@ AGENTS.md
 .workbuddy/
 .claude/
 .DS_Store
+
+# The server compose file reads its keys from here.
+docker/.env

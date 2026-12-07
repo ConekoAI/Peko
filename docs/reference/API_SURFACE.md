@@ -33,6 +33,14 @@ This document defines the public API surface for Peko, including the new Unified
   Regenerate with `PEKO_WRITE_IPC_SCHEMA=1 cargo test -p peko --lib
   --features schema ipc::schema`; without the variable that test fails on a
   stale file (CI runs it in `unit-linux`).
+- ADR-146: `NetworkConfig` gains `visitors`, `visitor_hosts`,
+  `visitor_proxies`, `visitor_new_per_hour`, `visitor_messages_per_minute`;
+  `security::matrix::Column` gains `origins`, `greeting`, `budget_all`,
+  `new_visitors` (with `check_origin`, `WEB_SETTINGS`, `DEFAULT_BUDGET_ALL`,
+  `DEFAULT_WEB_VISITOR_BUDGET`, `DEFAULT_NEW_VISITORS`);
+  `principal::web_visitors` (`Site`, `Limit`, `is_web_visitor`,
+  `website_view`); `usage::budget::ALL_VISITORS`;
+  `tunnel::client::DEGRADED_RETRY`.
 - `peko_core::common::types::config::NetworkConfig` is now `{ http,
   http_hosts }`; the never-read `port`, `tls_*`, `cors_origins`,
   `request_timeout_seconds`, `max_body_size_mb` are deleted.

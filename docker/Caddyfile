@@ -1,0 +1,14 @@
+# The only thing a visitor's browser reaches: the visitor door
+# (ADR-146), over TLS. Nothing else of the engine is passed on.
+{$PEKO_WEB_HOST} {
+	@visitors path /v1/visitor/* /v1/widget.js
+	handle @visitors {
+		reverse_proxy peko:11437 {
+			# The event stream must reach the page as it is written.
+			flush_interval -1
+		}
+	}
+	handle {
+		respond "Not found" 404
+	}
+}

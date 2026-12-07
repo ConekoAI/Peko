@@ -23,15 +23,47 @@ use peko_quota::{BudgetSpent, UsageGate};
 use super::UsageLine;
 use crate::security::matrix::{Budget, BudgetPeriod};
 
+/// In place of an actor: every visitor of a peko together (ADR-146 D5).
+pub const ALL_VISITORS: &str = "*";
+
 /// One actor's spend through one peko in one period.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spent {
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
-    /// Estimated US dollars spent so far in the period.
+    /// Estimated US dollars spent so far in the period. Calls on a model
+    /// with no price add nothing here.
     pub usd: f64,
-    /// What the owner allowed on top of the budget this period.
+    /// Tokens used so far in the period, in and out, on any model.
+    pub tokens: u64,
+    /// What the owner allowed on top of a dollar budget this period.
     pub extra_usd: f64,
+    /// What the owner allowed on top of a token budget this period.
+    pub extra_tokens: u64,
+}
+
+impl Spent {
+    /// What was used, in `budget`'s unit.
+    #[must_use]
+    pub fn used(&self, budget: Budget) -> f64 {
+        if budget.in_tokens() {
+            self.tokens as f64
+        } else {
+            self.usd
+        }
+    }
+
+    /// What may be used this period under `budget`, with the owner's
+    /// allowance.
+    #[must_use]
+    pub fn allowed(&self, budget: Budget) -> f64 {
+        budget.limit()
+            + if budget.in_tokens() {
+                self.extra_tokens as f64
+            } else {
+                self.extra_usd
+            }
+    }
 }
 
 /// What the owner allowed an actor on top of their budget in one period
@@ -44,6 +76,8 @@ struct Allowance {
     start: DateTime<Utc>,
     end: DateTime<Utc>,
     extra_usd: f64,
+    #[serde(default)]
+    extra_tokens: u64,
 }
 
 /// The file the owner's allowances are kept in.
@@ -88,8 +122,13 @@ impl SpendBook {
         };
         let cost = line.cost.unwrap_or(0.0);
         for ((peko, who, _), spent) in self.lock().iter_mut() {
-            if *peko == line.peko && who == actor && spent.start <= line.at && line.at < spent.end {
+            if *peko == line.peko
+                && (who == actor || who == ALL_VISITORS)
+                && spent.start <= line.at
+                && line.at < spent.end
+            {
                 spent.usd += cost;
+                spent.tokens += line.usage.total;
             }
         }
     }
@@ -145,19 +184,28 @@ impl super::UsageLog {
             }
         }
         let (start, end) = period(per, now, self.tz);
-        let usd = super::report::lines_between(&self.dir, start, end)
-            .filter(|line| line.peko == peko && visitor_actor(line) == Some(actor))
-            .map(|line| line.cost.unwrap_or(0.0))
-            .sum();
-        let extra_usd = load_allowances(&self.dir)
-            .iter()
-            .find(|a| a.peko == peko && a.actor == actor && a.per == per && a.start == start)
-            .map_or(0.0, |a| a.extra_usd);
+        let (mut usd, mut tokens) = (0.0, 0u64);
+        for line in super::report::lines_between(&self.dir, start, end) {
+            let theirs = line.peko == peko
+                && match visitor_actor(&line) {
+                    Some(who) => actor == ALL_VISITORS || who == actor,
+                    None => false,
+                };
+            if theirs {
+                usd += line.cost.unwrap_or(0.0);
+                tokens += line.usage.total;
+            }
+        }
+        let allowance = load_allowances(&self.dir)
+            .into_iter()
+            .find(|a| a.peko == peko && a.actor == actor && a.per == per && a.start == start);
         let spent = Spent {
             start,
             end,
             usd,
-            extra_usd,
+            tokens,
+            extra_usd: allowance.as_ref().map_or(0.0, |a| a.extra_usd),
+            extra_tokens: allowance.as_ref().map_or(0, |a| a.extra_tokens),
         };
         self.budgets.lock().insert(key, spent);
         spent
@@ -175,7 +223,11 @@ impl super::UsageLog {
                 return;
             };
             // The limit becomes what they spent plus the budget.
-            spent.extra_usd = spent.extra_usd.max(spent.usd);
+            if budget.in_tokens() {
+                spent.extra_tokens = spent.extra_tokens.max(spent.tokens);
+            } else {
+                spent.extra_usd = spent.extra_usd.max(spent.usd);
+            }
             *spent
         };
         // Kept on disk, so a restart doesn't take the owner's yes back.
@@ -195,6 +247,7 @@ impl super::UsageLog {
             start: granted.start,
             end: granted.end,
             extra_usd: granted.extra_usd,
+            extra_tokens: granted.extra_tokens,
         });
         if let Err(e) = save_allowances(&self.dir, &allowances) {
             tracing::warn!("visitor budget: the owner's allowance wasn't saved: {e}");
@@ -211,12 +264,12 @@ impl super::UsageLog {
         now: DateTime<Utc>,
     ) -> Result<Spent, BudgetSpent> {
         let spent = self.spent(peko, actor, budget.per, now);
-        if spent.usd < budget.usd() + spent.extra_usd {
+        if spent.used(budget) < spent.allowed(budget) {
             return Ok(spent);
         }
         Err(BudgetSpent {
             actor: actor.to_string(),
-            usd: budget.usd(),
+            amount: budget.amount_words(),
             per: format!("a {}", budget.per.as_str()),
             resets_at: spent.end,
         })
@@ -278,9 +331,34 @@ impl VisitorBudgetGate {
         }))
     }
 
-    /// The budget the matrix gives this actor here, if any.
+    /// The budget the matrix gives this actor here, if any. A visitor who
+    /// came through the visitor door has one even when the owner set none
+    /// (ADR-146 D5).
     #[must_use]
     pub fn budget(&self) -> Option<Budget> {
+        if let Some(budget) = self.matrix_budget() {
+            return Some(budget);
+        }
+        if !crate::principal::web_visitors::is_web_visitor(&self.actor) {
+            return None;
+        }
+        // Two defaults, dollars and tokens; the one that is reached is
+        // the one that holds (a model with no price is counted only in
+        // tokens).
+        let [usd, tokens] = crate::principal::web_visitors::default_visitor_budgets();
+        let reached = |budget: Budget| {
+            self.log
+                .check_budget(&self.peko, &self.actor, budget, Utc::now())
+                .is_err()
+        };
+        Some(if reached(tokens) && !reached(usd) {
+            tokens
+        } else {
+            usd
+        })
+    }
+
+    fn matrix_budget(&self) -> Option<Budget> {
         let access = crate::security::access::Access::load(&self.workspace);
         if access.error.is_some() {
             return None;
@@ -309,7 +387,19 @@ impl UsageGate for VisitorBudgetGate {
         };
         self.log
             .check_budget(&self.peko, &self.actor, budget, Utc::now())
-            .map(|_| ())
+            .map(|_| ())?;
+        // A website visitor with no budget of their own is under both
+        // defaults.
+        if self.matrix_budget().is_none() {
+            for other in crate::principal::web_visitors::default_visitor_budgets() {
+                if other != budget {
+                    self.log
+                        .check_budget(&self.peko, &self.actor, other, Utc::now())
+                        .map(|_| ())?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -483,13 +573,109 @@ mod tests {
 
     #[test]
     fn budgets_parse_and_print() {
+        use crate::security::matrix::BudgetAmount;
         let b = Budget::parse("$1.5/week").unwrap();
         assert_eq!(
-            (b.cents, b.per, b.to_string()),
-            (150, BudgetPeriod::Week, "1.50/week".to_string())
+            (b.amount, b.per, b.to_string()),
+            (
+                BudgetAmount::Usd { cents: 150 },
+                BudgetPeriod::Week,
+                "1.50/week".to_string()
+            )
         );
-        for bad in ["1", "0/day", "-1/day", "1/year", "x/day"] {
+        for bad in [
+            "1",
+            "0/day",
+            "-1/day",
+            "1/year",
+            "x/day",
+            "0 tokens/day",
+            "M/day",
+        ] {
             assert!(Budget::parse(bad).is_err(), "{bad}");
         }
+        // Tokens are named, or carry k or M; what is printed reads back.
+        for (text, tokens, printed, words) in [
+            ("2M/day", 2_000_000, "2M tokens/day", "2M tokens a day"),
+            (
+                "2.5m tokens/day",
+                2_500_000,
+                "2.5M tokens/day",
+                "2.5M tokens a day",
+            ),
+            (
+                "500k tokens/day",
+                500_000,
+                "500k tokens/day",
+                "500k tokens a day",
+            ),
+            (
+                "250,000 tokens/day",
+                250_000,
+                "250k tokens/day",
+                "250k tokens a day",
+            ),
+            (
+                "1234 tokens/day",
+                1_234,
+                "1234 tokens/day",
+                "1234 tokens a day",
+            ),
+        ] {
+            let b = Budget::parse(text).unwrap();
+            assert_eq!(b.amount, BudgetAmount::Tokens(tokens), "{text}");
+            assert_eq!(b.to_string(), printed);
+            assert_eq!(b.words(), words);
+            assert_eq!(Budget::parse(printed).unwrap(), b);
+        }
+        // A bare number stays dollars.
+        assert!(!Budget::parse("5000/day").unwrap().in_tokens());
+        assert_eq!(Budget::parse("5/day").unwrap().words(), "$5.00 a day");
+    }
+
+    /// ADR-146 D5: a token budget counts calls on a model with no price,
+    /// which a dollar budget cannot.
+    #[test]
+    fn a_token_budget_counts_calls_that_have_no_price() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = UsageLog::new(dir.path().to_path_buf()).with_timezone(Tz::UTC);
+        let now = at("2026-12-04T10:00:00Z");
+        let mut unpriced = line("2026-12-04T09:00:00Z", "visitor:local:a", "untrusted", 0.0);
+        unpriced.cost = None;
+        unpriced.usage.total = 30_000;
+        log.append(&unpriced);
+        log.append(&unpriced);
+
+        let dollars = Budget::parse("0.01/day").unwrap();
+        let tokens = Budget::parse("50k tokens/day").unwrap();
+        assert!(log
+            .check_budget("p1", "visitor:local:a", dollars, now)
+            .is_ok());
+        let refused = log
+            .check_budget("p1", "visitor:local:a", tokens, now)
+            .unwrap_err();
+        assert_eq!(refused.amount, "50k tokens");
+        // Everyone together is counted the same way.
+        assert!(log.check_budget("p1", ALL_VISITORS, tokens, now).is_err());
+        assert!(log
+            .check_budget(
+                "p1",
+                ALL_VISITORS,
+                Budget::parse("100k tokens/day").unwrap(),
+                now
+            )
+            .is_ok());
+
+        // The owner's yes allows as many tokens again, and a call made
+        // after it is counted.
+        log.allow_more("p1", "visitor:local:a", tokens, now);
+        assert!(log
+            .check_budget("p1", "visitor:local:a", tokens, now)
+            .is_ok());
+        log.append(&unpriced);
+        log.append(&unpriced);
+        assert!(log
+            .check_budget("p1", "visitor:local:a", tokens, now)
+            .is_err());
     }
 }

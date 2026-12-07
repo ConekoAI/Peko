@@ -457,6 +457,28 @@ registered to, while the computer is on their device list; the answer is
     budget again this period, from what they spent; kept in
     `{data_dir}/runtime/usage/allowances.json` until the period ends. Older
     engines refuse a file with `budget` in it.
+  - **A website's visitors (ADR-146), on `[visitors]` only, version 2 or
+    later.** `origins = ["https://bakery.example", …]`: the websites whose
+    visitors reach this peko through the visitor door (`scheme://host[:port]`,
+    lowercase, `https` except for `localhost`); empty or absent keeps the
+    peko off the door. `greeting = "<text>"` (at most 300 characters).
+    `budget_all = "<amount>/<day|week|month>"`: what all visitors together
+    may spend. With none set, both `5.00/day` and `10M tokens/day` hold once
+    `origins` is set, whichever is reached first. `new_visitors =
+    <n>`: new website visitors a day (default 300). A website visitor
+    (`visitor:local:web.<20 characters>`) with no `budget` from any column
+    is under both `0.50/day` and `1M tokens/day`. A budget's amount is
+    dollars (`1.50`, `$5`) or tokens (`2M`, `500k tokens`, `250000 tokens`:
+    named, or with `k`/`M`; in and out together). Dollars are summed from
+    the usage record's `cost`, which is absent for a model with no price,
+    so only a token budget bounds such a model. Adding an origin is a widening change: by `Access set`
+    it waits for the owner's Confirm, and by a file edit the last accepted
+    copy stays in force until then. When `budget_all` or `new_visitors` is
+    reached the door answers `429` and the owner gets a request (kind
+    `visitor_limit`, id `apr_web_budget` or `apr_web_new_visitors`): approve
+    allows as much again until the period ends. The count of new visitors
+    is in memory and starts again when the engine restarts. Older engines
+    refuse a file with any of the four in it.
   - **Version 3: tags (ADR-144).** A file starting `version = 3` may also
     hold `rank = ["<tag>", …]` (highest first; `member`, `mine`, `visitor` are
     the facts, `owner` is above every tag and never listed), `[tag.<name>]`
@@ -1398,6 +1420,14 @@ pid_file    = ".peko/run/daemon.pid"  # Optional. Default: as shown
 http       = "127.0.0.1:11436"   # Optional. Unset (default): no HTTP listener.
 http_hosts = ["peko:11436"]      # Required when `http` is not a loopback
                                  # address: the Host names requests may carry.
+# ── Visitor door (ADR-146) ─────────────────────────────────────────────────
+visitors        = "0.0.0.0:11437"        # Optional. Unset (default): no listener.
+visitor_hosts   = ["desk.example.com"]   # Required when `visitors` is not a
+                                         # loopback address.
+visitor_proxies = ["172.16.0.0/12"]      # Addresses or ranges whose
+                                         # X-Forwarded-For is believed.
+visitor_new_per_hour        = 10         # Per address, across pekos.
+visitor_messages_per_minute = 40         # Per address, across pekos.
 # The old `port`, `tls_*`, `cors_origins`, `request_timeout_seconds` and
 # `max_body_size_mb` keys were never read and are gone; files that still
 # carry them parse.
@@ -4683,6 +4713,38 @@ unknown key (401), a key past its rate limit (429), too large (413),
 uploads waiting past 256 MB together (507). A refusal is
 `{"error": "<reason>"}`; the engine's own errors are `error` packets with
 status 200. No CORS header is sent.
+
+**The visitor door (ADR-146)** is a second listener (`[network] visitors`),
+for pages of the websites a peko lists in `[visitors] origins`. It takes
+no key and has none of the routes above.
+
+| Route | Request | Answer |
+|---|---|---|
+| `POST /v1/visitor/session` | `application/json` `{"peko": "<handle>", "name"?: "<text>"}`; optionally `Authorization: Bearer <token>` of an earlier session | `{"token", "visitor": "web.<id>", "peko": {"name"}, "greeting"}`. A new visitor is counted against `new_visitors` and the door's per-address rate; a returning one is not |
+| `POST /v1/visitor/messages` | `application/json` `{"text", "reply_to"?, "answers"?}`, at most 4,000 characters; bearer token | `202 {"accepted": true}` once the post is in the conversation; `409` when the engine refused it |
+| `GET /v1/visitor/events?after=<message id>` | bearer token | `text/event-stream`: `event: post` (a message, see below), `event: activity` (`{"phase": "thinking" \| "working" \| "writing" \| null}`), comment lines to keep it open. Posts after `after` first, then live |
+| `GET /v1/visitor/history?limit=<1–100>&before=<cursor>` | bearer token | `{"messages": [...], "before": <cursor or null>, "more": <bool>}`, oldest first |
+| `GET /v1/widget.js` | none | The chat widget |
+
+A message as a page gets it: `{"id", "from": "you" | "peko", "name"?,
+"text", "at", "options"?, "ask"?, "answers"?, "reply_to"?, "files"?:
+[{"name", "size"}]}`. It carries no actor address and no path.
+
+Every `/v1/visitor/*` request must carry an `Origin` the peko lists;
+answers carry `Access-Control-Allow-Origin` for that origin only, and a
+preflight (`OPTIONS`) is answered for an origin some peko lists. A peko
+that does not exist, one with no `origins`, and one that does not list
+the origin answer `404 {"error": "not found"}` alike. A `Host` that is
+not the bound address or one of `visitor_hosts` is refused (403). A token
+is `<base64url payload>.<base64url HMAC-SHA256>` under
+`{config_dir}/runtime/visitor_token.key` (32 random bytes, made on first
+use, mode 0600); it names the peko by local id and the visitor, and is
+good for 90 days. A reached limit is `429` with `"limit"`: `budget`,
+`new_visitors` or `rate`.
+
+Behind the routes the door sends the engine's own requests as the local
+owner would for a visitor: `principal_send_stream` with `send_as`,
+`principal_log` and `principal_log_watch` with `peer`.
 
 Uploads wait in `{config_dir}/run/uploads/<id>/<name>` (mode 0700): a
 send naming `upload:<id>` in `attachments` copies the file into the

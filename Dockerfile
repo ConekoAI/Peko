@@ -50,7 +50,8 @@ RUN apt-get update \
 COPY --from=binaries /out/peko /out/peko-daemon /opt/peko/bin/
 COPY docker/peko /usr/local/bin/peko
 COPY docker/entrypoint.sh /usr/local/bin/peko-entrypoint
-RUN chmod 0755 /usr/local/bin/peko /usr/local/bin/peko-entrypoint
+COPY docker/first-run.sh /usr/local/bin/peko-first-run
+RUN chmod 0755 /usr/local/bin/peko /usr/local/bin/peko-entrypoint /usr/local/bin/peko-first-run
 
 USER peko
 WORKDIR /home/peko

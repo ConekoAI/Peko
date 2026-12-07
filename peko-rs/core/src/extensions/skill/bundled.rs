@@ -81,6 +81,7 @@ pub const BUNDLED_SKILLS: &[BundledSkill] = &[
             page!("peko", "operating-peko"),
             page!("peko", "schedules"),
             page!("peko", "seeds"),
+            page!("peko", "serving-visitors"),
             page!("peko", "standing"),
         ],
     },
@@ -216,6 +217,7 @@ mod tests {
                 "operating-peko",
                 "schedules",
                 "seeds",
+                "serving-visitors",
                 "standing"
             ]
         );
