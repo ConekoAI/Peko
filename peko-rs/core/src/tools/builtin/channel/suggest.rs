@@ -20,8 +20,11 @@ pub const SUGGEST_TOOL_NAME: &str = "Suggest";
 /// What the run reads right before it writes its reply: models that
 /// wrote the reply beside the call then answer `NO_REPLY`, and only the
 /// final message is posted.
-pub(super) const NOTE: &str = "Your reply is the message you write next, after this call; \
-     text you wrote beside the call is not shown. Write the reply now (not NO_REPLY).";
+pub(super) const NOTE: &str = "Your reply is the message you write next, after this call. \
+     Anything you wrote beside this call was shown to no one: the person has not read it. If \
+     that was your answer, write the whole answer again now as your message, as if for the \
+     first time (not NO_REPLY, and not a correction or an addition to something they never \
+     saw).";
 
 /// Stage suggested replies for the calling run's reply.
 pub struct SuggestTool {
