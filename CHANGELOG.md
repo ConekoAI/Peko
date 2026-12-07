@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-07
+
 ### Added
 
 - **A visitor's page is told when a turn failed.** The visitor door's event
