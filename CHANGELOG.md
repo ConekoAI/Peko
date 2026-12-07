@@ -19,6 +19,20 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Every turn with a person is told what the owner already had said to
+  them.** A decision the owner passed on through the peko (a refund, an
+  exception) is stated to each later turn in that conversation as the
+  owner's decision, which stands. Without it, a turn whose role said
+  refunds were not its to grant took its own "your refund is approved" for
+  a mistake and told the customer to disregard it.
+- **The reply reviewer refuses only what the policy forbids.** It sees
+  neither the conversation nor what a peko may tell people, and withheld
+  replies over facts it could not check (opening hours that "do not appear
+  in the policy").
+- **The runtime no longer tells a visitor's turn to send its owner a
+  note.** It says how the owner is reached and that whether to write is
+  the owner's to say; a customer is told a request was passed on only when
+  it was.
 - **A withheld reply goes back to the peko once.** With reply review on, a
   reply the reviewer refuses is returned with the reason and written again
   before anything is said in its place. Only a second refusal gives the

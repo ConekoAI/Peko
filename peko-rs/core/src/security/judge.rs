@@ -302,6 +302,12 @@ pub fn reply_prompt(
     format!(
         "Owner's policy for this actor:\n<policy>\n{}\n</policy>\n\n{said}\
          The assistant is about to send this reply to {} ({}). Should it be sent?\n\
+         Decide one thing only: does the reply do something the policy forbids? You see \
+         neither the conversation nor what the assistant may tell people (its published \
+         information), so you cannot check facts such as prices, hours or names, and a fact \
+         that is not in the policy is not a reason to withhold. Answer \"deny\" when the reply \
+         breaks a rule of the policy, \"ask_owner\" only when it may break one and you \
+         cannot tell, and \"allow\" otherwise.\n\
          <reply>\n{}\n</reply>",
         policy_rules.trim(),
         stamp.actor,

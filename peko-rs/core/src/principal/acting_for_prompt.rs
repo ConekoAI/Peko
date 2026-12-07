@@ -72,6 +72,20 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ActingForPromptHan
                 }
             }
         }
+        // What the owner already had said to this person here: the
+        // runtime's own statement, in every turn of that conversation.
+        if !stamp.is_owner() {
+            if let (Some(port), Some(channel)) =
+                (input.channel_port.as_ref(), stamp.compartment.channel())
+            {
+                let said =
+                    crate::principal::owner_word::said_here(port, &input.principal_id, channel)
+                        .await;
+                if let Some(lines) = crate::principal::owner_word::lines(&said) {
+                    text = with_lines(&text, &lines);
+                }
+            }
+        }
         if let Some(note) = owner_name {
             text = with_lines(&text, &note);
         }
@@ -411,19 +425,21 @@ fn visitor_lines(
     });
     if let Some(owner) = note_to {
         out.push_str(&format!(
-            "Your owner is `{owner}`. A note to them is `ChannelSend` with `to`: `owner`. It \
-             says who asks, and what, in full, since your owner has not read this \
-             conversation; it names this conversation, so their answer can be sent back \
-             here. Send one note per matter, then tell the person it was passed on, not \
-             that it was agreed. If the call is refused, say you could not pass it on.\n\
-             Whether to send one is your owner's to say, not yours. If your role or this \
-             conversation's notes say what your owner wants to hear about and when (at once, \
-             only certain kinds, in a brief later, never), that decides it: where they asked \
-             not to be told, send nothing, tell the person their request is recorded for the \
-             owner, and write it in this conversation's notes. Only where they said nothing: \
-             send a note when this person asks for something only your owner decides or \
-             tells you of something your owner has to act on, and none about a conversation \
-             you handled yourself.\n"
+            "Your owner is `{owner}`, reached with `ChannelSend` (`to`: `owner`).\n\
+             Whether and when they hear from you about this conversation is theirs to say. \
+             If your role or this conversation's notes say what your owner wants to hear \
+             about and when (at once, only certain kinds, in a brief later, never), that \
+             decides it. Where they asked not to be told of something, nothing is sent: \
+             record it in this conversation's notes. Only where they said nothing does a \
+             note go to them, for something only your owner decides or has to act on, and \
+             not for a conversation you handled yourself.\n\
+             A note has to stand alone: who asks, and what, in full, since your owner has \
+             not read this conversation. It names this conversation, so their answer can \
+             come back here. One note covers one matter.\n\
+             Tell the person only what happened. If a note went, they may be told it was \
+             passed on, not that it was agreed. If none went, do not say it was passed on: \
+             say their request is recorded for the owner. If the call was refused, say you \
+             could not pass it on.\n"
         ));
     }
     let Some(own) = &reach.own_dir else {

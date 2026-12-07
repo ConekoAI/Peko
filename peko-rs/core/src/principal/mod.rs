@@ -68,6 +68,7 @@ pub mod setup_status;
 // helper that powers the first-use-per-model audit-warning UX.
 pub mod former_names;
 pub mod owner_name;
+pub mod owner_word;
 pub mod seen_models;
 pub mod stopped_view;
 pub mod stops;

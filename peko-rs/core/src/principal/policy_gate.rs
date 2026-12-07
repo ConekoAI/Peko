@@ -944,58 +944,19 @@ const WAKE_LIMIT_REQUEST: &str = "peko.wake_limit";
 const VISITOR_BLOCK_REQUEST: &str = "peko.visitor_block";
 /// The pseudo-tool of a visitor whose budget is spent (ADR-141 D8).
 const VISITOR_BUDGET_REQUEST: &str = "peko.visitor_budget";
-/// How many of the owner's own words to a person the reply reviewer is shown.
-const OWNER_SAID_MAX: usize = 3;
-/// How much of each.
-const OWNER_SAID_CHARS: usize = 600;
-
-/// What the peko posted in the conversation `stamp` is in while acting for
-/// its owner (ADR-134 D9 marks such posts): the owner's own word to this
-/// person, newest last. Empty outside a conversation.
+/// What the owner already had said to the person `stamp` is for, in
+/// their conversation ([`crate::principal::owner_word`]).
 async fn owner_said_here(
     manager: &PrincipalManager,
     principal: &Principal,
     stamp: &ActingFor,
 ) -> Vec<String> {
-    let (Some(port), Some(channel)) = (
-        manager.channel_port(),
-        stamp
-            .compartment
-            .channel()
-            .and_then(peko_channel::ChannelId::parse),
-    ) else {
-        return Vec::new();
-    };
-    let Ok(events) = port
-        .peek_with_ids(&channel, &peko_channel::Checkpoint::zero())
-        .await
-    else {
-        return Vec::new();
-    };
-    let me = peko_subject::ActorRef::from(&principal.id);
-    let mine = port.key_of(&me);
-    let mut said: Vec<String> = events
-        .into_iter()
-        .filter_map(|(_, event)| match event {
-            peko_channel::ChannelEvent::Posted {
-                author,
-                text,
-                acted_for: Some(for_whom),
-                react: None,
-                ..
-            } if for_whom == "owner"
-                && author
-                    .parse::<peko_subject::ActorRef>()
-                    .is_ok_and(|a| port.key_of(&a) == mine) =>
-            {
-                Some(text.chars().take(OWNER_SAID_CHARS).collect())
-            }
-            _ => None,
-        })
-        .collect();
-    let skip = said.len().saturating_sub(OWNER_SAID_MAX);
-    said.drain(..skip);
-    said
+    match (manager.channel_port(), stamp.compartment.channel()) {
+        (Some(port), Some(channel)) => {
+            crate::principal::owner_word::said_here(&port, &principal.id.0, channel).await
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// The pseudo-tool of a limit of the visitor door that was reached
