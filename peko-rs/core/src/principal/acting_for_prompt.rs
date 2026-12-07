@@ -411,13 +411,19 @@ fn visitor_lines(
     });
     if let Some(owner) = note_to {
         out.push_str(&format!(
-            "Your owner is `{owner}`. When this person asks for something only your owner \
-             decides, or reports something your owner should know, send your owner a note \
-             with `ChannelSend` (`to`: `{owner}`): who asks, and what, in full, since they \
-             have not read this conversation. The note names this conversation, so their \
-             answer can be sent back here. Send one note per matter, then tell the person it \
-             was passed on, not that it was agreed. If the call is refused, say you could not \
-             pass it on.\n"
+            "Your owner is `{owner}`. A note to them is `ChannelSend` with `to`: `owner`. It \
+             says who asks, and what, in full, since your owner has not read this \
+             conversation; it names this conversation, so their answer can be sent back \
+             here. Send one note per matter, then tell the person it was passed on, not \
+             that it was agreed. If the call is refused, say you could not pass it on.\n\
+             Whether to send one is your owner's to say, not yours. If your role or this \
+             conversation's notes say what your owner wants to hear about and when (at once, \
+             only certain kinds, in a brief later, never), that decides it: where they asked \
+             not to be told, send nothing, tell the person their request is recorded for the \
+             owner, and write it in this conversation's notes. Only where they said nothing: \
+             send a note when this person asks for something only your owner decides or \
+             tells you of something your owner has to act on, and none about a conversation \
+             you handled yourself.\n"
         ));
     }
     let Some(own) = &reach.own_dir else {

@@ -1405,7 +1405,8 @@ impl ToolDispatcher {
         let note_to_owner = tool_name == "ChannelSend"
             && params.get("react").is_none_or(serde_json::Value::is_null)
             && params["to"].as_str().is_some_and(|to| {
-                crate::security::owners::owner_of(&principal_id.0).as_deref() == Some(to)
+                to.trim().eq_ignore_ascii_case("owner")
+                    || crate::security::owners::owner_of(&principal_id.0).as_deref() == Some(to)
             });
         // ADR-143 D4: a turn hook's call is the owner's own code, not a
         // model's choice under someone's words: the reviewer, which judges
@@ -1413,6 +1414,32 @@ impl ToolDispatcher {
         // and the actor's budget still hold. (A reviewer that read an
         // abusive post in an intake check's prompt refused the check.)
         let hook_call = crate::principal::turn_hooks::in_hook();
+        // A post in the turn's own conversation is its reply, written early
+        // or in parts. Where the owner has replies reviewed, it is reviewed
+        // as one, with what a reply's reviewer knows; where not, it is not
+        // reviewed at all, as a final reply is not. A refusal comes back as
+        // the call's result, so the turn can say it differently.
+        if let (false, Some(text)) = (
+            hook_call || stamp.is_owner(),
+            crate::security::judge::own_conversation_post(&stamp, &tool_name, &params),
+        ) {
+            if let Some(gate) = self.policy_gate() {
+                if let crate::security::judge::Verdict::Deny(reason) =
+                    gate.review_reply(&stamp, &principal_id.0, text).await
+                {
+                    let reason = format!(
+                        "this message was not sent. The policy reviewer withheld it: {reason}. \
+                         Write it again without what the reviewer objected to, or tell the \
+                         person plainly what you cannot help with."
+                    );
+                    self.emit_floor_denial(call, &stamp, &reason).await;
+                    return Ok(Dispatched::refused(
+                        format!("Error: {reason}"),
+                        Outcome::PolicyDenied,
+                    ));
+                }
+            }
+        }
         if owner_decides.is_some()
             || (!listed_file_call
                 && !allowed_outright

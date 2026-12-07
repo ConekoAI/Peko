@@ -603,7 +603,7 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
         json!({
             "type": "object",
             "properties": {
-                "to": { "type": "string", "description": "Leave out to post in the conversation your turn is in. Otherwise: actor address (principal:local:<id>, principal:hub:<id>, user:local:<id>, user:hub:<id>, visitor:local:<id>, visitor:hub:<id>) or conversation ID (dm_<hash>, chan_<id>, group:<slug>). Resolve unfamiliar principals with Contacts (it takes names such as ada or @frank/ada)." },
+                "to": { "type": "string", "description": "Leave out to post in the conversation your turn is in. `owner` is your owner. Otherwise: actor address (principal:local:<id>, principal:hub:<id>, user:local:<id>, user:hub:<id>, visitor:local:<id>, visitor:hub:<id>) or conversation ID (dm_<hash>, chan_<id>, group:<slug>). Resolve unfamiliar principals with Contacts (it takes names such as ada or @frank/ada)." },
                 "text": {
                     "type": "string",
                     "description": "Message body. Omit with `react`."
@@ -676,11 +676,53 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
             }
             .to_string()
         });
-        ACTED_FOR
+        // `owner` names this peko's owner, so a role or a note never has
+        // to carry an address (a peko that wrote one into its role got it
+        // wrong, and its notes to the owner failed).
+        let mut params = params;
+        let to_owner = params
+            .get("to")
+            .and_then(|to| to.as_str())
+            .is_some_and(|to| to.trim().eq_ignore_ascii_case("owner"));
+        if to_owner {
+            if let Some(owner) = ctx
+                .principal_id
+                .as_deref()
+                .and_then(crate::security::owners::owner_of)
+            {
+                params["to"] = json!(owner);
+            }
+        }
+        // A post in the turn's own conversation is part of its reply.
+        let here = params.get("react").is_none_or(serde_json::Value::is_null)
+            && match params.get("to").and_then(|to| to.as_str()) {
+                None => true,
+                Some(to) => ctx
+                    .acting_for
+                    .as_ref()
+                    .is_some_and(|s| s.compartment.channel() == Some(to)),
+            };
+        let mut out = ACTED_FOR
             .scope(acted_for, self.execute_scoped(params, ctx))
-            .await
+            .await?;
+        if here && out.get("success") == Some(&json!(true)) {
+            if let Some(result) = out.as_object_mut() {
+                result.entry("note").or_insert(serde_json::Value::Null);
+                if result["note"].is_null() {
+                    result.insert("note".into(), json!(HERE_NOTE));
+                }
+            }
+        }
+        Ok(out)
     }
 }
+
+/// What a post in the turn's own conversation tells the caller: the
+/// rest of the turn is read by the same person.
+const HERE_NOTE: &str = "Posted here: the person you are talking to has read it. Whatever you \
+     write as your final message is sent to them too, so write it to them, never about them \
+     or about what you did. If this post was your whole answer, end the turn with exactly \
+     NO_REPLY.";
 
 tokio::task_local! {
     /// Whom the posting turn acts for, for the posts one call makes.
@@ -919,6 +961,14 @@ impl ChannelSendTool {
                     .await
             }
         }?;
+        // A person's conversation named by its id is the same thing as
+        // the person named by address.
+        if channel_id.kind() == ProtoChannelKind::Bare
+            && result.get("success") == Some(&json!(true))
+        {
+            self.remember_elsewhere(ctx, &principal_str, &channel_id, None, text)
+                .await;
+        }
         if let Some(out) = result.as_object_mut() {
             out.entry("to".to_string())
                 .or_insert_with(|| json!(channel_str));
@@ -1346,6 +1396,58 @@ impl ChannelSendTool {
     /// inside [`ChannelPort::post`] (the F37 funnel does not
     /// pre-check). Returns the standard `ChannelSendResult` JSON
     /// shape with `task_id` populated.
+    /// The peko wrote `said` to a person from another of its
+    /// conversations (an owner's answer passed on, say): that person's
+    /// conversation gets it in its own record too, so the next turn
+    /// there has it as part of what was said, and whose word it was.
+    /// `channel` is their conversation; `person` when the caller knows
+    /// who it is with. Nothing happens for a group, for the turn's own
+    /// conversation, or when the other member is not a person.
+    async fn remember_elsewhere(
+        &self,
+        ctx: &peko_tools_core::exec::ToolContext,
+        principal_str: &str,
+        channel: &ProtoChannelId,
+        person: Option<&ActorRef>,
+        said: &str,
+    ) {
+        let stamp = ctx.acting_for();
+        if stamp.compartment.channel() == Some(channel.as_str()) {
+            return;
+        }
+        let me = ActorRef::from(&PrincipalId(principal_str.to_string()));
+        let person = match person {
+            Some(person) => person.clone(),
+            None => {
+                if !matches!(
+                    self.port.conversation_kind(channel).await,
+                    Ok(peko_channel::ConversationKind::Dm)
+                ) {
+                    return;
+                }
+                let mine = self.port.key_of(&me);
+                let Ok(members) = self.port.list_members(channel).await else {
+                    return;
+                };
+                let Some(other) = members.into_iter().find(|m| {
+                    self.port.key_of(m) != mine
+                        && matches!(m, ActorRef::User(_) | ActorRef::Visitor(_))
+                }) else {
+                    return;
+                };
+                other
+            }
+        };
+        let Some(messenger) = crate::principal::messenger::global_messenger() else {
+            return;
+        };
+        if let Err(e) = messenger.remember(principal_str, &person, said).await {
+            tracing::debug!(
+                "ChannelSend: the post was not added to that conversation's record: {e:#}"
+            );
+        }
+    }
+
     async fn execute_bare(
         &self,
         channel_id: &ProtoChannelId,
@@ -1608,6 +1710,7 @@ impl ChannelSendTool {
         );
         let dm = ProtoChannelId::parse(dm.as_str())
             .ok_or_else(|| anyhow::anyhow!("ChannelSend: no DM id for {target}"))?;
+        let said = text;
         let text = match Self::attribution(&target, &ctx.acting_for()) {
             Some(attributed) => format!("📨 [{attributed}] {text}"),
             None => text.to_string(),
@@ -1615,6 +1718,10 @@ impl ChannelSendTool {
         let mut out = self
             .execute_bare(&dm, &text, None, principal_str, via, options)
             .await?;
+        if out.get("success") == Some(&json!(true)) {
+            self.remember_elsewhere(ctx, principal_str, &dm, Some(&target), said)
+                .await;
+        }
         if let Some(out) = out.as_object_mut() {
             out.insert("kind".into(), json!("user"));
             out.insert("to".into(), json!(channel_id.as_str()));

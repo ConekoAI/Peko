@@ -531,7 +531,8 @@ impl PolicyGate for PrincipalPolicyGate {
         }
         let keys = crate::security::shared_actor_keys(manager.channel_port());
         let rules = policy.for_actor(&stamp.actor, &*keys);
-        let prompt = judge::reply_prompt(stamp, &rules, reply);
+        let owner_said = owner_said_here(&manager, &principal, stamp).await;
+        let prompt = judge::reply_prompt(stamp, &rules, reply, &owner_said);
         match Self::ask_reviewer(&manager, &principal, &policy, &prompt, Some(stamp)).await {
             Ok(text) => match judge::parse_verdict(&text) {
                 // A reply cannot wait for the owner; unclear is withheld.
@@ -943,6 +944,60 @@ const WAKE_LIMIT_REQUEST: &str = "peko.wake_limit";
 const VISITOR_BLOCK_REQUEST: &str = "peko.visitor_block";
 /// The pseudo-tool of a visitor whose budget is spent (ADR-141 D8).
 const VISITOR_BUDGET_REQUEST: &str = "peko.visitor_budget";
+/// How many of the owner's own words to a person the reply reviewer is shown.
+const OWNER_SAID_MAX: usize = 3;
+/// How much of each.
+const OWNER_SAID_CHARS: usize = 600;
+
+/// What the peko posted in the conversation `stamp` is in while acting for
+/// its owner (ADR-134 D9 marks such posts): the owner's own word to this
+/// person, newest last. Empty outside a conversation.
+async fn owner_said_here(
+    manager: &PrincipalManager,
+    principal: &Principal,
+    stamp: &ActingFor,
+) -> Vec<String> {
+    let (Some(port), Some(channel)) = (
+        manager.channel_port(),
+        stamp
+            .compartment
+            .channel()
+            .and_then(peko_channel::ChannelId::parse),
+    ) else {
+        return Vec::new();
+    };
+    let Ok(events) = port
+        .peek_with_ids(&channel, &peko_channel::Checkpoint::zero())
+        .await
+    else {
+        return Vec::new();
+    };
+    let me = peko_subject::ActorRef::from(&principal.id);
+    let mine = port.key_of(&me);
+    let mut said: Vec<String> = events
+        .into_iter()
+        .filter_map(|(_, event)| match event {
+            peko_channel::ChannelEvent::Posted {
+                author,
+                text,
+                acted_for: Some(for_whom),
+                react: None,
+                ..
+            } if for_whom == "owner"
+                && author
+                    .parse::<peko_subject::ActorRef>()
+                    .is_ok_and(|a| port.key_of(&a) == mine) =>
+            {
+                Some(text.chars().take(OWNER_SAID_CHARS).collect())
+            }
+            _ => None,
+        })
+        .collect();
+    let skip = said.len().saturating_sub(OWNER_SAID_MAX);
+    said.drain(..skip);
+    said
+}
+
 /// The pseudo-tool of a limit of the visitor door that was reached
 /// (ADR-146 D5).
 const VISITOR_LIMIT_REQUEST: &str = "peko.visitor_limit";

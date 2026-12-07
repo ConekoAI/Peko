@@ -3685,19 +3685,44 @@ async fn run_principal_send(
             peko_tools_core::Origin::Ingress { channel: None },
         )
         .await;
+    // A turn for someone other than the owner runs as a conversation turn,
+    // as one that arrives over a channel does: it is the same conversation,
+    // and the same care applies (a person left with no reply is asked
+    // about once; a closing remark that says nothing is not posted).
+    let conversation_for_task = (!acting_for.is_owner())
+        .then(|| channel_port.clone().zip(dm_channel.clone()))
+        .flatten();
     let child_turn_handle = tokio::spawn(async move {
         let _permit_held = permit_for_task;
-        let result = turns_for_task
-            .drive_turn_streaming_with_media(
-                &session_id_for_task,
-                &message_for_task,
-                media_for_task,
-                Arc::new(on_event),
-                Some(cancel),
-                override_model_for_task,
-                acting_for,
-            )
-            .await;
+        let result = match &conversation_for_task {
+            Some((port, channel)) => {
+                turns_for_task
+                    .drive_conversation_turn(
+                        Some((port, channel)),
+                        &session_id_for_task,
+                        &message_for_task,
+                        media_for_task,
+                        Arc::new(on_event),
+                        Some(cancel),
+                        override_model_for_task,
+                        acting_for,
+                    )
+                    .await
+            }
+            None => {
+                turns_for_task
+                    .drive_turn_streaming_with_media(
+                        &session_id_for_task,
+                        &message_for_task,
+                        media_for_task,
+                        Arc::new(on_event),
+                        Some(cancel),
+                        override_model_for_task,
+                        acting_for,
+                    )
+                    .await
+            }
+        };
         let _ = result_tx.send(result);
     });
 

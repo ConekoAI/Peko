@@ -4722,7 +4722,7 @@ no key and has none of the routes above.
 |---|---|---|
 | `POST /v1/visitor/session` | `application/json` `{"peko": "<handle>", "name"?: "<text>"}`; optionally `Authorization: Bearer <token>` of an earlier session | `{"token", "visitor": "web.<id>", "peko": {"name"}, "greeting"}`. A new visitor is counted against `new_visitors` and the door's per-address rate; a returning one is not |
 | `POST /v1/visitor/messages` | `application/json` `{"text", "reply_to"?, "answers"?}`, at most 4,000 characters; bearer token | `202 {"accepted": true}` once the post is in the conversation; `409` when the engine refused it |
-| `GET /v1/visitor/events?after=<message id>` | bearer token | `text/event-stream`: `event: post` (a message, see below), `event: activity` (`{"phase": "thinking" \| "working" \| "writing" \| null}`), comment lines to keep it open. Posts after `after` first, then live |
+| `GET /v1/visitor/events?after=<message id>` | bearer token | `text/event-stream`: `event: failed` (`{"retrying": <bool>}`: the last turn failed and nothing was posted), `event: post` (a message, see below), `event: activity` (`{"phase": "thinking" \| "working" \| "writing" \| null}`), comment lines to keep it open. Posts after `after` first, then live |
 | `GET /v1/visitor/history?limit=<1–100>&before=<cursor>` | bearer token | `{"messages": [...], "before": <cursor or null>, "more": <bool>}`, oldest first |
 | `GET /v1/widget.js` | none | The chat widget |
 
