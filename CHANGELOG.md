@@ -4,6 +4,14 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-07
+
+### Security
+
+- **`serde_json` updated to 1.0.157**, in the engine and the desktop app
+  (RUSTSEC-2026-0649, RUSTSEC-2026-0650: parsing untrusted JSON could
+  overflow the stack).
+
 ### Added
 
 - **A visitor's page is told when a turn failed.** The visitor door's event
