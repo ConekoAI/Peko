@@ -4,6 +4,17 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **Every conversation turn is told what reaches the conversation.** The
+  last message of the turn and what it posts with `ChannelSend`; text
+  written beside a tool call is shown to no one. This was written only in
+  the seeded `conversation` and `group` roles, and a peko that rewrote its
+  role for its owner's job often left it out (11 of 16 front desk runs).
+  The runtime now states it beside the session's position, and the seeded
+  roles keep only what to do: an unedited role is upgraded at start, an
+  edited one is left as it is.
+
 ## [0.12.1] - 2026-12-07
 
 ### Security
