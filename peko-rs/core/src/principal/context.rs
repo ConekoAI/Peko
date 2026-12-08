@@ -597,9 +597,12 @@ async fn install_principal_tool_bag(
     crate::tools::installation::install_workspace(core.catalog(), workspace, principal_id).await?;
 
     if !core.tool_bag_installed() {
-        let section_providers: [Arc<dyn crate::tools::prompt_sections::PromptSectionProvider>; 8] = [
+        let section_providers: [Arc<dyn crate::tools::prompt_sections::PromptSectionProvider>; 10] = [
             // ADR-078 D1: whom the run acts for, ahead of who it is.
             Arc::new(crate::principal::acting_for_prompt::ActingForPromptHandler),
+            // ADR-147: the conversation's own folder, in view of its turns.
+            Arc::new(crate::principal::acting_for_prompt::ConversationNotesPromptHandler),
+            Arc::new(crate::principal::acting_for_prompt::ConversationFilesPromptHandler),
             // ADR-142 D5: a rename, for 30 days.
             Arc::new(crate::principal::former_names::FormerNamePromptHandler),
             // ADR-113 D6: which hot kb files a visitor's run may see.

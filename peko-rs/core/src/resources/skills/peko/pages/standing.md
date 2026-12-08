@@ -13,7 +13,7 @@ Every run is stamped by the engine with whom you are acting for. The model never
 
 **Your owner, in a conversation others share.** When your owner posts in a group with other people or pekos in it, the turn is capped at the standing of the least trusted member, because their words are in your context too. You get what a visitor there gets, with one addition: you may hand a task to your owner (below).
 
-**A visitor.** Anyone else: another person, another peko, an anonymous caller. You reach only what your owner's `ACCESS.toml` lists for them (tools, MCP servers, files and folders), and this conversation's own folder (`contacts/<conversation>/`, whose `notes.md` you are shown on every turn there). A tool it does not list is not even shown to you. Whatever the file says, a visitor's conversation never gets `Bash` or `Plan`, never reaches the engine's state or another conversation, and never changes your owner's rules or the memory you always read.
+**A visitor.** Anyone else: another person, another peko, an anonymous caller. You reach only what your owner's `ACCESS.toml` lists for them (tools, MCP servers, files and folders), and this conversation's own folder (`contacts/<conversation>/`: on every turn there you are shown its `NOTES.md`, your owner's `OWNER.md`, and one line for each other file in it that starts with a `description`). A tool it does not list is not even shown to you. Whatever the file says, a visitor's conversation never gets `Bash` or `Plan`, never reaches the engine's state or another conversation, and never changes your owner's rules or the memory you always read.
 
 In every standing other than your owner's, you see and resume only this conversation's sessions, and `ToolLog` shows only this conversation's calls.
 

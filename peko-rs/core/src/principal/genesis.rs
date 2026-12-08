@@ -899,16 +899,18 @@ const CURRENT_ROOT_SEED: &str = "bf61b28be004aaa9cacccbd3a38658cfe4558b8bb83bab6
 const CURRENT_CONVERSATION_SEED: &str =
     "8dc8c8625c55dd29f77de11548d0ef9d1d150357781afc35d8421c52f983dfbb";
 #[cfg(test)]
-const CURRENT_GROUP_SEED: &str = "fcf904d83a06801a8ef1921307bfa70b4d15386dd6537c2fae639a730d69ecab";
+const CURRENT_GROUP_SEED: &str = "4a9607872c73a52ba358a7d2114cd6bcbb156ca060ba3a6df7278162048a95a2";
 /// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_GROUP_SEEDS: &[&str] = &[
+    "fcf904d83a06801a8ef1921307bfa70b4d15386dd6537c2fae639a730d69ecab",
     "5bfcac2c2987d797df99e262e55857caf45f91c658ad88e7bf5270ee445f224f",
     "90d5b5a0f56104b818099f03878cb2181dfc58c2c1d4834652432561f8d90073",
 ];
 #[cfg(test)]
-const CURRENT_CHAIR_SEED: &str = "47c48d505f28892e70c1c2c2f63126ea56d43a60791eee6e7e81f0ff70ac9214";
+const CURRENT_CHAIR_SEED: &str = "dac9936b1a821b53354b93fd73bc2bb7cda914a316cb231fe882a52aa8b42d2b";
 /// Earlier `chair` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
+    "47c48d505f28892e70c1c2c2f63126ea56d43a60791eee6e7e81f0ff70ac9214",
     "6b104f54d6e12c148cb7f767d50eec132fe2bc9e844c5b232ef75ca3c431d184",
     "db387079f2785db93d46eb1fc9106cf9d23629550e6e86dc1bce714b7debeeb7",
     "0b0bf18b48207a6c1357a13fe4f05fd5722568a306444f7549f99ec32cfc0721",
@@ -1403,6 +1405,15 @@ pub async fn seed_boot_defaults(
         // tool and every server, what trusted added), then the grant is
         // dropped.
         retire_trusted(manager, &principal, &name, &shared_root).await;
+
+        // ADR-147 D2: conversations' folders get their current file
+        // names (`OWNER.md`, `NOTES.md`).
+        let renamed = crate::security::access::migrate_folder_names(&shared_root);
+        if renamed > 0 {
+            tracing::info!(
+                "genesis: renamed {renamed} conversation file(s) to OWNER.md / NOTES.md for '{name}'"
+            );
+        }
 
         // 2026-09-28 rename: move a pre-rename `kb/agents/` directory
         // to `kb/roles/` so the D8 note directory pairs with the

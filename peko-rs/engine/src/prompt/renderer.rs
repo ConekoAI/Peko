@@ -249,10 +249,12 @@ impl PromptRenderer {
         let workflows = rendered.get("workflows").unwrap_or("").to_string();
         let session_ctx = rendered.get("session_context").unwrap_or("").to_string();
         let plans = rendered.get("plans").unwrap_or("").to_string();
+        let conversation_notes = rendered.get(CONVERSATION_NOTES_SECTION).unwrap_or("");
+        let conversation_files = rendered.get(CONVERSATION_FILES_SECTION).unwrap_or("");
 
         // ADR-055 D2: the hot kb set loads once per render under its
         // shared byte budget.
-        let hot = HotKb::load(&ctx.workspace, &ctx.channel, &ctx.role_name)
+        let hot = HotKb::load(&ctx.workspace, &ctx.role_name)
             .restricted_to(rendered.get(KB_SCOPE_SECTION).unwrap_or(""));
 
         let mut sections: Vec<String> = Vec::new();
@@ -266,6 +268,21 @@ impl PromptRenderer {
         if let Some(section) =
             state.take_changed(SectionSlot::Identity, format_identity_section(&identity))
         {
+            sections.push(section);
+        }
+        // ADR-147 D4: the conversation's own folder. Its two shown files
+        // and the list of its others are sections of their own, so a
+        // changed note re-sends the note and not the identity block.
+        if let Some(section) = state.take_changed(
+            SectionSlot::ConversationNotes,
+            format_conversation_notes_section(conversation_notes),
+        ) {
+            sections.push(section);
+        }
+        if let Some(section) = state.take_changed(
+            SectionSlot::ConversationFiles,
+            format_conversation_files_section(conversation_files),
+        ) {
             sections.push(section);
         }
         if let Some(section) = state.take_changed(SectionSlot::CurrentTime, render_current_time()) {
@@ -285,9 +302,8 @@ impl PromptRenderer {
         {
             sections.push(section);
         }
-        // ADR-055 D2/D8: the kb map plus the two targeted scope notes
-        // (binding note for the run's triggering channel, role note
-        // for the named role). On-change tail sections like memory;
+        // ADR-055 D2/D8: the kb map plus the role note for the named
+        // role (the group note left the prompt with ADR-147 D6). On-change tail sections like memory;
         // absence renders empty, which the tracker retracts.
         if let Some(section) =
             state.take_changed(SectionSlot::KbIndex, format_kb_index_section(&hot))
@@ -297,12 +313,6 @@ impl PromptRenderer {
         // ADR-129 D2: one line per memory file. After its first copy
         // in a run, a change sends only the changed lines.
         if let Some(section) = state.take_changed_memory_list(format_memory_list_section(&hot)) {
-            sections.push(section);
-        }
-        if let Some(section) = state.take_changed(
-            SectionSlot::BindingNote,
-            format_binding_note_section(ctx, &hot),
-        ) {
             sections.push(section);
         }
         if let Some(section) =
@@ -400,12 +410,13 @@ const SECTION_JOINER: &str = "\n\n";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SectionSlot {
     Identity,
+    ConversationNotes,
+    ConversationFiles,
     CurrentTime,
     Memory,
     Conventions,
     KbIndex,
     MemoryList,
-    BindingNote,
     RoleNote,
     ProjectContext,
     SessionContext,
@@ -422,8 +433,10 @@ enum SectionSlot {
 /// second dispatch under the custom-section path. The tooling runtime
 /// dispatches exactly these names to its providers, plus any custom
 /// workspace-hook names.
-pub const BUILTIN_PROMPT_SECTIONS: [&str; 7] = [
+pub const BUILTIN_PROMPT_SECTIONS: [&str; 9] = [
     "identity",
+    CONVERSATION_NOTES_SECTION,
+    CONVERSATION_FILES_SECTION,
     "roles",
     "skills",
     "workflows",
@@ -431,6 +444,14 @@ pub const BUILTIN_PROMPT_SECTIONS: [&str; 7] = [
     "plans",
     KB_SCOPE_SECTION,
 ];
+
+/// The section holding a conversation's `OWNER.md` and `NOTES.md`
+/// (ADR-147 D2), for the turns of that conversation.
+pub const CONVERSATION_NOTES_SECTION: &str = "conversation_notes";
+
+/// The section listing the other files of a conversation's folder that
+/// have a `description` (ADR-147 D3).
+pub const CONVERSATION_FILES_SECTION: &str = "conversation_files";
 
 /// The section that says which hot kb files the run may see (ADR-113
 /// D6). It is never shown to the model: the renderer reads it to narrow
@@ -443,12 +464,13 @@ impl SectionSlot {
     fn label(self) -> &'static str {
         match self {
             SectionSlot::Identity => "principal identity",
+            SectionSlot::ConversationNotes => "conversation notes",
+            SectionSlot::ConversationFiles => "conversation files",
             SectionSlot::CurrentTime => "current time",
             SectionSlot::Memory => "memory",
             SectionSlot::Conventions => "conventions",
             SectionSlot::KbIndex => "kb index",
             SectionSlot::MemoryList => "memories",
-            SectionSlot::BindingNote => "binding note",
             SectionSlot::RoleNote => "role note",
             SectionSlot::ProjectContext => "project instructions",
             SectionSlot::SessionContext => "session context",
@@ -473,6 +495,8 @@ impl SectionSlot {
     fn head(self) -> &'static str {
         match self {
             SectionSlot::Identity => "## Principal identity\n",
+            SectionSlot::ConversationNotes => "## This conversation's notes\n",
+            SectionSlot::ConversationFiles => "## This conversation's other files\n",
             SectionSlot::CurrentTime => "Current time: ",
             SectionSlot::Memory => "## Your long-term memory (MEMORY.md)\n",
             SectionSlot::Conventions => "## Conventions (kb/CONVENTIONS.md)\n",
@@ -481,7 +505,6 @@ impl SectionSlot {
             // later run finds it as the newest copy and sends the list
             // whole ([`RuntimeContextState::take_changed_memory_list`]).
             SectionSlot::MemoryList => MEMORY_LIST_HEAD,
-            SectionSlot::BindingNote => "## Group conventions (",
             SectionSlot::RoleNote => "## Your standing notes (",
             SectionSlot::ProjectContext => "## Project instructions (",
             SectionSlot::SessionContext => "## Session context\n",
@@ -521,12 +544,13 @@ impl SectionSlot {
 #[derive(Debug, Default)]
 pub struct RuntimeContextState {
     identity: Option<String>,
+    conversation_notes: Option<String>,
+    conversation_files: Option<String>,
     current_time: Option<String>,
     memory: Option<String>,
     conventions: Option<String>,
     kb_index: Option<String>,
     memory_list: Option<String>,
-    binding_note: Option<String>,
     role_note: Option<String>,
     project_context: Option<String>,
     session_context: Option<String>,
@@ -587,12 +611,13 @@ impl RuntimeContextState {
     fn cell_mut(&mut self, slot: SectionSlot) -> &mut Option<String> {
         match slot {
             SectionSlot::Identity => &mut self.identity,
+            SectionSlot::ConversationNotes => &mut self.conversation_notes,
+            SectionSlot::ConversationFiles => &mut self.conversation_files,
             SectionSlot::CurrentTime => &mut self.current_time,
             SectionSlot::Memory => &mut self.memory,
             SectionSlot::Conventions => &mut self.conventions,
             SectionSlot::KbIndex => &mut self.kb_index,
             SectionSlot::MemoryList => &mut self.memory_list,
-            SectionSlot::BindingNote => &mut self.binding_note,
             SectionSlot::RoleNote => &mut self.role_note,
             SectionSlot::ProjectContext => &mut self.project_context,
             SectionSlot::SessionContext => &mut self.session_context,
@@ -831,9 +856,7 @@ fn build_placeholder_values(
     values.insert(Placeholder::ModelAliases, format_model_aliases_section(ctx));
     values.insert(
         Placeholder::Memory,
-        format_memory_section(
-            &HotKb::load(&ctx.workspace, &ctx.channel, &ctx.role_name).restricted_to(kb_scope),
-        ),
+        format_memory_section(&HotKb::load(&ctx.workspace, &ctx.role_name).restricted_to(kb_scope)),
     );
     values.insert(
         Placeholder::SessionContext,
@@ -1199,24 +1222,25 @@ fn memory_list_changes(previous: &str, rendered: &str) -> Option<String> {
     ))
 }
 
-/// ADR-055 D8 (binding note): the run's triggering channel matched a
-/// `kb/groups/<channel>.md` file, so the channel-bound agent sees its
-/// room's conventions at turn start. No match renders empty (the
-/// content stays reachable cold through the kb index).
-fn format_binding_note_section(ctx: &TurnPromptContext, hot: &HotKb) -> String {
-    let Some(note) = hot.binding_note.as_deref() else {
-        return String::new();
-    };
-    let trimmed = note.trim();
+/// ADR-147 D2, D4: what the conversation's folder shows its turns
+/// whole, `OWNER.md` and `NOTES.md`, as the core-side provider wrote
+/// them. Empty text renders nothing.
+fn format_conversation_notes_section(text: &str) -> String {
+    let trimmed = text.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    format!(
-        "## Group conventions ({})\n\n\
-         Standing notes for the group/channel this run is bound to.\n\n\
-         {trimmed}\n",
-        ctx.channel
-    )
+    format!("## This conversation's notes\n\n{trimmed}\n")
+}
+
+/// ADR-147 D3: one line per other file of the conversation's folder
+/// that has a `description`.
+fn format_conversation_files_section(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    format!("## This conversation's other files\n\n{trimmed}\n")
 }
 
 /// ADR-055 D8 (role note): the named role has a durable per-role
@@ -1448,7 +1472,7 @@ mod tests {
     }
 
     fn hot(ctx: &TurnPromptContext) -> HotKb {
-        HotKb::load(&ctx.workspace, &ctx.channel, &ctx.role_name)
+        HotKb::load(&ctx.workspace, &ctx.role_name)
     }
 
     #[tokio::test]
@@ -2476,8 +2500,9 @@ mod tests {
         assert_eq!(format_kb_index_section(&hot(&ctx)), String::new());
     }
 
+    /// ADR-147 D6: a group's kb note is no longer a section.
     #[test]
-    fn binding_note_section_renders_matching_channel() {
+    fn a_groups_kb_note_is_not_in_the_tail() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("kb").join("groups")).unwrap();
         std::fs::write(
@@ -2487,18 +2512,19 @@ mod tests {
         .unwrap();
         let mut ctx = empty_ctx(); // channel: "discord"
         ctx.workspace = dir.path().to_path_buf();
-        let rendered = format_binding_note_section(&ctx, &hot(&ctx));
-        assert!(rendered.starts_with("## Group conventions (discord)"));
-        assert!(rendered.contains("German"));
+        assert_eq!(hot(&ctx), HotKb::default());
     }
 
     #[test]
-    fn binding_note_section_empty_when_no_match() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut ctx = empty_ctx();
-        ctx.workspace = dir.path().to_path_buf();
-        ctx.channel = "no-such-channel".to_string();
-        assert_eq!(format_binding_note_section(&ctx, &hot(&ctx)), String::new());
+    fn conversation_folder_sections_render_only_with_text() {
+        assert_eq!(format_conversation_notes_section(" \n"), "");
+        assert_eq!(format_conversation_files_section(""), "");
+        assert!(format_conversation_notes_section("likes oak")
+            .starts_with("## This conversation's notes\n\nlikes oak"));
+        assert!(
+            format_conversation_files_section("- orders/1182: two chairs")
+                .starts_with("## This conversation's other files\n\n- orders/1182")
+        );
     }
 
     #[test]
@@ -2556,15 +2582,15 @@ mod tests {
         assert!(state
             .take_changed(SectionSlot::KbIndex, "map v1".to_string())
             .is_some());
-        // The binding note disappearing after injection retracts once.
+        // The conversation's notes disappearing after injection retracts once.
         assert!(state
-            .take_changed(SectionSlot::BindingNote, "room rules".to_string())
+            .take_changed(SectionSlot::ConversationNotes, "room rules".to_string())
             .is_some());
         let retraction = state
-            .take_changed(SectionSlot::BindingNote, String::new())
+            .take_changed(SectionSlot::ConversationNotes, String::new())
             .expect("retraction fires");
         assert_eq!(
-            retraction, "_The \"binding note\" section no longer applies._",
+            retraction, "_The \"conversation notes\" section no longer applies._",
             "got: {retraction}"
         );
         // Role note slot is independent of both.
@@ -3047,8 +3073,12 @@ mod tests {
             (SectionSlot::KbIndex, format_kb_index_section(&hot)),
             (SectionSlot::MemoryList, format_memory_list_section(&hot)),
             (
-                SectionSlot::BindingNote,
-                format_binding_note_section(&ctx, &hot),
+                SectionSlot::ConversationNotes,
+                format_conversation_notes_section("x"),
+            ),
+            (
+                SectionSlot::ConversationFiles,
+                format_conversation_files_section("x"),
             ),
             (SectionSlot::RoleNote, format_role_note_section(&ctx, &hot)),
             (

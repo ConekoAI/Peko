@@ -31,9 +31,9 @@
 //!   removes the hot map section, and that is a valid state.
 //! - It never reads cold kb content wholesale. Only the pinned hot
 //!   set (`kb/MEMORY.md`, `kb/index.md`, `kb/CONVENTIONS.md`) and the
-//!   two targeted scope notes reach the prompt (ADR-055 D2/D8:
-//!   `kb/groups/<channel>.md` for the run's triggering channel,
-//!   `kb/roles/<name>.md` for the named role); everything else is
+//!   named role's note (`kb/roles/<name>.md`, ADR-055 D8) reach the
+//!   prompt. `kb/groups/<channel>.md` no longer does (ADR-147 D6): a
+//!   conversation's turns work from its own folder. Everything else is
 //!   read-on-demand via tools, discovered through the hot index.
 //! - It never seeds framework manuals into `kb/` (ADR-055 D6 —
 //!   runtime truth stays with the runtime; pointer, not copy).
@@ -382,16 +382,10 @@ mod tests {
         )
         .unwrap();
         for name in ["dreams", "2026-10-16", "../dreams/2026-10-16", "README"] {
-            let hot = peko_engine::prompt::memory::HotKb::load(ws.path(), name, name);
-            for member in [
-                &hot.memory,
-                &hot.conventions,
-                &hot.index,
-                &hot.binding_note,
-                &hot.role_note,
-            ]
-            .into_iter()
-            .flatten()
+            let hot = peko_engine::prompt::memory::HotKb::load(ws.path(), name);
+            for member in [&hot.memory, &hot.conventions, &hot.index, &hot.role_note]
+                .into_iter()
+                .flatten()
             {
                 assert!(!member.contains(dream), "{name}: dream reached the prompt");
                 assert!(

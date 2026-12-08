@@ -377,7 +377,7 @@ Send with `to` (the old `channel` input is a compatibility alias; do not supply 
   what is wanted, every option already approved, what must not be said.
   `report` goes with it: the owner's own sentences on how they want to be told
   the result, copied word for word. Both are written to the conversation's
-  `brief.md` (its own folder, `contacts/<channel id>/` by default; 4096 bytes
+  `OWNER.md` (its own folder, `contacts/<channel id>/` by default; 4096 bytes
   together) right after the send. Turns in that conversation act for the other
   peko and cannot read what the owner said elsewhere; they are shown the
   brief, agree what it approves, and send the owner one note with the result.

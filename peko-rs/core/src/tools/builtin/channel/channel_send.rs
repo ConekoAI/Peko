@@ -991,6 +991,11 @@ impl ChannelSendTool {
                         tokio::fs::create_dir_all(dir).await?;
                     }
                     tokio::fs::write(&path, format!("{brief}\n")).await?;
+                    // ADR-147 D2: a brief kept under the old name is replaced.
+                    let _ = tokio::fs::remove_file(
+                        path.with_file_name(crate::security::access::OLD_OWNER_FILE),
+                    )
+                    .await;
                 }
                 // No brief yet: said here, where the turn that can write
                 // one reads it. A line in the tool's description was not
@@ -998,9 +1003,8 @@ impl ChannelSendTool {
                 // turns with nothing to work from.
                 let workspace = std::path::Path::new(ctx.workspace.as_deref().unwrap_or(""));
                 let missing = brief.is_none()
-                    && tokio::fs::read_to_string(workspace.join(&file))
-                        .await
-                        .map_or(true, |text| text.trim().is_empty());
+                    && crate::security::access::read_folder_file(&workspace.join(&file))
+                        .is_none_or(|text| text.trim().is_empty());
                 if let Some(out) = result.as_object_mut() {
                     out.insert("brief_file".into(), json!(file));
                     if brief.is_some() {
@@ -1081,7 +1085,7 @@ pub(crate) fn parse_options(params: &serde_json::Value) -> anyhow::Result<Vec<St
 
 impl ChannelSendTool {
     /// Where the brief of the conversation a send to a principal went to
-    /// is kept, workspace-relative ([`crate::security::access::BRIEF_FILE`]).
+    /// is kept, workspace-relative ([`crate::security::access::OWNER_FILE`]).
     async fn brief_file(
         &self,
         target: &ProtoChannelId,
@@ -1112,7 +1116,7 @@ impl ChannelSendTool {
     }
 
     /// Whether `target` is a conversation with another peko that has no
-    /// brief yet: one never opened, or one whose `brief.md` is missing or
+    /// brief yet: one never opened, or one whose `OWNER.md` is missing or
     /// empty. `false` for anything else, and when the owner's rules give
     /// conversations no folder.
     async fn peko_conversation_without_brief(
@@ -1164,9 +1168,8 @@ impl ChannelSendTool {
             return false;
         };
         dm.is_none()
-            || tokio::fs::read_to_string(workspace.join(file))
-                .await
-                .map_or(true, |text| text.trim().is_empty())
+            || crate::security::access::read_folder_file(&workspace.join(file))
+                .is_none_or(|text| text.trim().is_empty())
     }
 
     /// The other peko's address, when `channel` is this peko's DM with one.
@@ -1868,7 +1871,7 @@ mod tests {
         .await
         .unwrap();
         let file = out["brief_file"].as_str().expect("the brief's path");
-        assert_eq!(file, format!("contacts/{}/brief.md", dm.as_str()));
+        assert_eq!(file, format!("contacts/{}/OWNER.md", dm.as_str()));
         let written = std::fs::read_to_string(ws.path().join(file)).unwrap();
         assert!(
             written.starts_with("Settle one hour. Wed 14-16 is approved.\n"),

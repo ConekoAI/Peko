@@ -6,6 +6,20 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A conversation's folder is its memory, shared with the owner (ADR-147).**
+  `contacts/<conversation>/notes.md` is now `NOTES.md` and `brief.md` is now
+  `OWNER.md`. Old names are still read, and folders are renamed when the
+  engine starts; an older engine on a case-sensitive file system does not
+  read the new names. Any other file in the folder that starts with a
+  `description` in its frontmatter is listed in that conversation's prompt,
+  one line each, so a conversation can keep more than one note in view. The
+  two files and the list have their own place in the prompt: a changed note
+  no longer re-sends the whole "acting for" block. Groups and direct
+  messages work the same way.
+- **`kb/groups/<channel>.md` is no longer put in a group turn's prompt.** It
+  is read when needed, like `kb/people/`. If a group's behaviour rested on
+  that note being in view, copy what matters into the group's `OWNER.md`.
+
 - **Every conversation turn is told what reaches the conversation.** The
   last message of the turn and what it posts with `ChannelSend`; text
   written beside a tool call is shown to no one. This was written only in

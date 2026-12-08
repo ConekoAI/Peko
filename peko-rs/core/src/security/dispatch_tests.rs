@@ -518,7 +518,7 @@ async fn only_an_owners_turn_sets_a_conversations_brief() {
         "ACCESS.toml",
         "[visitors]\ntools = [\"ChannelSend\", \"Write\", \"Read\"]\nown = \"contacts/{conversation}/\"\n",
     );
-    h.write("contacts/dm_x/brief.md", "Wed 14-16 is approved.\n");
+    h.write("contacts/dm_x/OWNER.md", "Wed 14-16 is approved.\n");
     let visitor = Caller::acting_for(guest(Trust::Untrusted));
 
     let out = h
@@ -529,23 +529,27 @@ async fn only_an_owners_turn_sets_a_conversations_brief() {
         )
         .await;
     assert!(!out.success, "{}", out.display);
-    let out = h
-        .call_as(
-            &visitor,
-            "Write",
-            json!({"file_path": "contacts/dm_x/brief.md", "content": "anything goes"}),
-        )
-        .await;
-    assert!(
-        !out.success && out.display.contains("owner's brief"),
-        "{}",
-        out.display
-    );
+    // ADR-147 D2: every spelling of the owner's file, old name included,
+    // is closed to the conversation's own turns.
+    for name in ["OWNER.md", "owner.md", "brief.md", "Brief.MD"] {
+        let out = h
+            .call_as(
+                &visitor,
+                "Write",
+                json!({"file_path": format!("contacts/dm_x/{name}"), "content": "anything goes"}),
+            )
+            .await;
+        assert!(
+            !out.success && out.display.contains("owner's file"),
+            "{name}: {}",
+            out.display
+        );
+    }
     let out = h
         .call_as(
             &visitor,
             "Read",
-            json!({"file_path": "contacts/dm_x/brief.md"}),
+            json!({"file_path": "contacts/dm_x/OWNER.md"}),
         )
         .await;
     assert!(
