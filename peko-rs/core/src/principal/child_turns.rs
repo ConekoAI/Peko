@@ -1754,15 +1754,26 @@ fn render_self_position(
         return Some("your position: `sess:/` — root session (the principal's trunk)".to_string());
     }
     let path = peko_session::path::compute_path(metas, session_id);
-    let role = match crate::principal::conversation::binding(meta) {
+    match crate::principal::conversation::binding(meta) {
         // The channel is the context's `conversation channel:` line.
-        Some(crate::principal::conversation::Conversation::Channel(_)) => {
-            "conversation session".to_string()
-        }
-        None => "spawned child session".to_string(),
-    };
-    Some(format!("your position: `{path}` — {role}"))
+        Some(crate::principal::conversation::Conversation::Channel(_)) => Some(format!(
+            "your position: `{path}` — conversation session\n{DELIVERY_FACTS}"
+        )),
+        None => Some(format!("your position: `{path}` — spawned child session")),
+    }
 }
+
+/// How a conversation turn's words reach the conversation. A fact about
+/// the runtime, so the runtime states it to every such turn: a peko
+/// rewrites its conversation role for the job its owner gives it, and
+/// two of three rewritten roles no longer said this (16 kept front desk
+/// runs, 2026-12-07). What to say, and whether to say anything before
+/// working, stays the role's.
+pub(crate) const DELIVERY_FACTS: &str = "what reaches this conversation: the last message of \
+     your turn, the one you write without a tool call; and anything you post while you work \
+     with `ChannelSend` and no `to`, at once. Nothing else does: text you write beside a tool \
+     call is shown to no one. A last message of exactly `NO_REPLY` posts nothing. A turn \
+     another peko's post started says so, and posts only through `ChannelSend`.";
 
 /// Prompt-section handler rendering the agent's OWN position in the
 /// session tree into the `{{session_context}}` section (ADR-052 D5 —
@@ -3533,6 +3544,27 @@ mod tests {
         (trunk, local_user, task, metas)
     }
 
+    /// A conversation turn is told how its words reach the person,
+    /// whatever its role says; a session bound to no conversation is not.
+    #[test]
+    fn a_conversation_session_is_told_what_reaches_the_conversation() {
+        let (_, local_user, _, mut metas) = position_tree();
+        metas[1].channel_id = Some("dm_x".into());
+        let rendered = render_self_position(&metas, local_user).expect("has a position");
+        assert!(
+            rendered.starts_with("your position: `sess:/local-user` — conversation session\n"),
+            "{rendered}"
+        );
+        for fact in [
+            "the last message of your turn",
+            "`ChannelSend` and no `to`",
+            "text you write beside a tool call is shown to no one",
+            "`NO_REPLY` posts nothing",
+        ] {
+            assert!(rendered.contains(fact), "{fact}: {rendered}");
+        }
+    }
+
     #[test]
     fn self_position_trunk_renders_root_session() {
         let (trunk, _, _, metas) = position_tree();
@@ -3557,6 +3589,10 @@ mod tests {
     fn self_position_spawned_child_renders_nested_path() {
         let (_, _, task, metas) = position_tree();
         let rendered = render_self_position(&metas, task).expect("spawned child has a position");
+        assert!(
+            !rendered.contains("what reaches this conversation"),
+            "{rendered}"
+        );
         assert_eq!(
             rendered, "your position: `sess:/memory/task-b` — spawned child session",
             "got: {rendered}"

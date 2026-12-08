@@ -897,16 +897,19 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
 const CURRENT_ROOT_SEED: &str = "bf61b28be004aaa9cacccbd3a38658cfe4558b8bb83bab60d1dc0265c9111639";
 #[cfg(test)]
 const CURRENT_CONVERSATION_SEED: &str =
-    "bf340f87eb3e1b8fafd62c7197d7df60aa5a35ec5fbb01de85453b77f3be8f33";
+    "8dc8c8625c55dd29f77de11548d0ef9d1d150357781afc35d8421c52f983dfbb";
 #[cfg(test)]
-const CURRENT_GROUP_SEED: &str = "90d5b5a0f56104b818099f03878cb2181dfc58c2c1d4834652432561f8d90073";
+const CURRENT_GROUP_SEED: &str = "fcf904d83a06801a8ef1921307bfa70b4d15386dd6537c2fae639a730d69ecab";
 /// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
-const PREVIOUS_GROUP_SEEDS: &[&str] =
-    &["5bfcac2c2987d797df99e262e55857caf45f91c658ad88e7bf5270ee445f224f"];
+const PREVIOUS_GROUP_SEEDS: &[&str] = &[
+    "5bfcac2c2987d797df99e262e55857caf45f91c658ad88e7bf5270ee445f224f",
+    "90d5b5a0f56104b818099f03878cb2181dfc58c2c1d4834652432561f8d90073",
+];
 #[cfg(test)]
-const CURRENT_CHAIR_SEED: &str = "6b104f54d6e12c148cb7f767d50eec132fe2bc9e844c5b232ef75ca3c431d184";
+const CURRENT_CHAIR_SEED: &str = "47c48d505f28892e70c1c2c2f63126ea56d43a60791eee6e7e81f0ff70ac9214";
 /// Earlier `chair` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
+    "6b104f54d6e12c148cb7f767d50eec132fe2bc9e844c5b232ef75ca3c431d184",
     "db387079f2785db93d46eb1fc9106cf9d23629550e6e86dc1bce714b7debeeb7",
     "0b0bf18b48207a6c1357a13fe4f05fd5722568a306444f7549f99ec32cfc0721",
     "352cf399e4fe88b2972621e8dd5f36a6df3779421ea38e4395cd068aec147098",
@@ -943,6 +946,7 @@ const PREVIOUS_ROOT_SEEDS: &[&str] = &[
     "f9521c330b366a6346d1bb7f7dbcd5a1dc0fdd4fd532800d796553ab9cd89f1e",
 ];
 const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
+    "bf340f87eb3e1b8fafd62c7197d7df60aa5a35ec5fbb01de85453b77f3be8f33",
     "016b3329156cd7995ec15f7a7f18d14f94b1ae39e6f40ba1d8af19a687e01b7b",
     "022996bc673f9490e2412bf250d2cda48cb3bfec1abfdad082dc7c2016a5b3d3",
     "1e148da6459fdff7a0255bae6c520e700b7c2f0e58518343ee92e7f8cb82ebde",
