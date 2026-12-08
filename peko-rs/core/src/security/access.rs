@@ -29,17 +29,30 @@ use super::matrix::{Cell, Clearance, Column, Matrix, Who};
 /// The access file, at the workspace root.
 pub const ACCESS_FILE: &str = "ACCESS.toml";
 
-/// The file a conversation's folder shows the peko in every turn.
-pub const NOTES_FILE: &str = "notes.md";
+/// The file a conversation's folder shows the peko in every turn: what
+/// its own turns keep about the conversation (ADR-147 D2).
+pub const NOTES_FILE: &str = "NOTES.md";
 
-/// The owner's brief for a conversation, in its own folder: what the
-/// peko's turns there may settle for its owner, and within what limits.
+/// [`NOTES_FILE`] before ADR-147. Still read when the new name is missing.
+pub const OLD_NOTES_FILE: &str = "notes.md";
+
+/// [`OWNER_FILE`] before ADR-147. Still read when the new name is
+/// missing, and as closed to the conversation's own turns.
+pub const OLD_OWNER_FILE: &str = "brief.md";
+
+/// Most of the list of a conversation's other files one turn carries
+/// (ADR-147 D3), about forty files.
+pub const FOLDER_LIST_MAX_BYTES: usize = 4 * 1024;
+
+/// What the owner says about a conversation, in its own folder: what the
+/// peko's turns there may settle for its owner, and within what limits
+/// (the brief of ADR-139), or anything else they want those turns to know.
 /// A turn in that conversation acts for whoever wrote to it and cannot
 /// read what the owner said elsewhere; this file is how the owner's
 /// instruction reaches it. Only an owner's run writes it
 /// ([`Reach::path_refusal`]), so the party it is about cannot talk the
 /// limits wider. Every turn there is shown it, capped like the notes.
-pub const BRIEF_FILE: &str = "brief.md";
+pub const OWNER_FILE: &str = "OWNER.md";
 
 /// Where `channel`'s brief is, workspace-relative, for a conversation
 /// with `actor`. `None` when the owner's rules give conversations no
@@ -56,7 +69,7 @@ pub fn brief_path(
         .own_dir(&Compartment::Conversation {
             channel: channel.to_string(),
         })?;
-    Some(format!("{own}/{BRIEF_FILE}"))
+    Some(format!("{own}/{OWNER_FILE}"))
 }
 
 /// Most of [`NOTES_FILE`] one turn carries.
@@ -602,17 +615,20 @@ impl Reach {
             )));
         };
         let relative = relative.to_string_lossy().replace('\\', "/");
-        // The owner's brief is read here and written only by the owner's
-        // runs. Compared without case: on a file system that ignores it,
-        // `Brief.md` is the same file.
+        // The owner's file is read here and written only by the owner's
+        // runs, under its old name too: a missing `OWNER.md` falls back to
+        // `brief.md`, so a turn that could create that one would be read
+        // as the owner. Compared without case: on a file system that
+        // ignores it, `Owner.md` is the same file.
         if write
-            && self
-                .own_dir
-                .as_deref()
-                .is_some_and(|own| relative.eq_ignore_ascii_case(&format!("{own}/{BRIEF_FILE}")))
+            && self.own_dir.as_deref().is_some_and(|own| {
+                [OWNER_FILE, OLD_OWNER_FILE]
+                    .iter()
+                    .any(|name| relative.eq_ignore_ascii_case(&format!("{own}/{name}")))
+            })
         {
             return Some(Unreached::Never(format!(
-                "{relative} is your owner's brief for this conversation: only their own turns \
+                "{relative} is your owner's file for this conversation: only their own turns \
                  change it. If it should change, send your owner a note."
             )));
         }
@@ -1325,6 +1341,63 @@ pub fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// The text of `path`, a conversation's `OWNER.md` or `NOTES.md`, or of
+/// the file's older name beside it when it is missing (ADR-147 D2).
+#[must_use]
+pub fn read_folder_file(path: &Path) -> Option<String> {
+    if let Ok(text) = std::fs::read_to_string(path) {
+        return Some(text);
+    }
+    let old = match path.file_name()?.to_str()? {
+        OWNER_FILE => OLD_OWNER_FILE,
+        NOTES_FILE => OLD_NOTES_FILE,
+        _ => return None,
+    };
+    std::fs::read_to_string(path.with_file_name(old)).ok()
+}
+
+/// ADR-147 D2: give every conversation's folder under `workspace` the
+/// current file names (`brief.md` to `OWNER.md`, `notes.md` to
+/// `NOTES.md`). A folder that already has the new name keeps both files.
+/// Returns how many files were renamed. Safe to run at every boot.
+pub fn migrate_folder_names(workspace: &Path) -> usize {
+    let access = Access::load(workspace);
+    let mut bases: Vec<&str> = access.own_bases().collect();
+    bases.sort_unstable();
+    bases.dedup();
+    let mut renamed = 0;
+    for base in bases {
+        let Ok(folders) = std::fs::read_dir(workspace.join(base)) else {
+            continue;
+        };
+        for folder in folders.flatten() {
+            if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            // By the names the directory lists: on a file system that
+            // ignores case `notes.md` and `NOTES.md` are one file, and
+            // only its listed name says which it is called.
+            let names: Vec<String> = std::fs::read_dir(folder.path())
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (old, new) in [(OLD_OWNER_FILE, OWNER_FILE), (OLD_NOTES_FILE, NOTES_FILE)] {
+                if names.iter().any(|n| n == old)
+                    && !names.iter().any(|n| n == new)
+                    && std::fs::rename(folder.path().join(old), folder.path().join(new)).is_ok()
+                {
+                    renamed += 1;
+                }
+            }
+        }
+    }
+    renamed
+}
+
 /// A conversation's own folder under `workspace`, absolute.
 #[must_use]
 pub fn own_path(workspace: &Path, reach: &Reach) -> Option<PathBuf> {
@@ -1557,20 +1630,20 @@ own_max_bytes = 1000
         // The owner's brief for the conversation: read, never written,
         // however the name is cased.
         assert!(reach
-            .path_refusal(ws, &at("contacts/chan_1/brief.md"), false)
+            .path_refusal(ws, &at("contacts/chan_1/OWNER.md"), false)
             .is_none());
-        for name in ["brief.md", "Brief.MD"] {
+        for name in ["OWNER.md", "owner.md", "brief.md", "Brief.MD"] {
             let refused = reach
                 .path_refusal(ws, &at(&format!("contacts/chan_1/{name}")), true)
                 .unwrap();
             assert!(
-                matches!(&refused, Unreached::Never(reason) if reason.contains("owner's brief")),
+                matches!(&refused, Unreached::Never(reason) if reason.contains("owner's file")),
                 "{refused:?}"
             );
         }
         assert_eq!(
             brief_path(Path::new("/nowhere"), "user:hub:bob", "chan_1", &exact).as_deref(),
-            Some("contacts/chan_1/brief.md")
+            Some("contacts/chan_1/OWNER.md")
         );
         assert!(matches!(
             reach.path_refusal(ws, &at("kb/MEMORY.md"), false),
@@ -1934,5 +2007,51 @@ own_max_bytes = 1000
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// ADR-147 D2: older file names are still read, and a boot gives
+    /// every conversation's folder the current ones.
+    #[test]
+    fn old_folder_file_names_are_read_and_renamed() {
+        let ws = tempfile::tempdir().unwrap();
+        let a = ws.path().join("contacts/dm_a");
+        let b = ws.path().join("contacts/dm_b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("brief.md"), "the brief").unwrap();
+        std::fs::write(a.join("notes.md"), "the notes").unwrap();
+        std::fs::write(b.join("NOTES.md"), "kept").unwrap();
+        std::fs::write(b.join("other.md"), "untouched").unwrap();
+        assert_eq!(
+            read_folder_file(&a.join(OWNER_FILE)).as_deref(),
+            Some("the brief")
+        );
+        assert_eq!(
+            read_folder_file(&a.join(NOTES_FILE)).as_deref(),
+            Some("the notes")
+        );
+        assert_eq!(read_folder_file(&b.join(OWNER_FILE)), None);
+        assert_eq!(
+            read_folder_file(&b.join("other.md")).as_deref(),
+            Some("untouched")
+        );
+
+        assert_eq!(migrate_folder_names(ws.path()), 2);
+        let names = |dir: &Path| {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&a), ["NOTES.md", "OWNER.md"]);
+        assert_eq!(names(&b), ["NOTES.md", "other.md"]);
+        assert_eq!(
+            std::fs::read_to_string(a.join(OWNER_FILE)).unwrap(),
+            "the brief"
+        );
+        assert_eq!(migrate_folder_names(ws.path()), 0);
     }
 }

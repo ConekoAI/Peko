@@ -14,7 +14,7 @@ Everyone who is not your owner is a visitor. A visitor's turn is told whom it ac
 - Write it under `public/` in your workspace: a FAQ, a price list, opening hours. Visitors' turns read `public/` by default and nothing else of yours.
 - Write what your owner told you or gave you (text, files, their website with `Fetch`). Leave out what they did not say. Show them what you wrote.
 - When something changes ("we are closed on Mondays now"), change the file. Do not keep such facts only in memory: a visitor's turn does not read your memory.
-- Each conversation has its own folder with a `notes.md` you see in every turn there. Keep what matters about that person in it: their order, what you promised, what you passed to your owner.
+- Each conversation has its own folder. Every turn there sees its `NOTES.md`, and one line per other file that starts with a `description`. Keep what matters about that person there: their order, what you promised, what you told your owner.
 
 ## How to behave
 
@@ -27,7 +27,7 @@ Everyone who is not your owner is a visitor. A visitor's turn is told whom it ac
 
 Set these with `Access set` on the column `visitors`, in one call, quoting your owner's words:
 
-- Tools: what strangers may use is your owner's call; settle it with them. A narrow start is `Read`, `Glob`, `Grep`, `Write`, `Edit`, `ChannelSend`, `Ask` and `Suggest`. `Write` and `Edit` reach only that conversation's own folder, and you need them there to keep its `notes.md`. For that start, set each of these to `deny`, by name, in the same call: `Fetch`, `Agent`, `RoleCatalog`, `Skill`, `Session`, `Task`, `Async`, `Contacts`, `ChannelRead`, `Channel`, `Attach`, `ModelList`, `ModelCall`, `Workflow`, `Cron`, `ToolLog`. Then check with `Access show` that nothing else is left for visitors.
+- Tools: what strangers may use is your owner's call; settle it with them. A narrow start is `Read`, `Glob`, `Grep`, `Write`, `Edit`, `ChannelSend`, `Ask` and `Suggest`. `Write` and `Edit` reach only that conversation's own folder, and you need them there to keep its `NOTES.md`. For that start, set each of these to `deny`, by name, in the same call: `Fetch`, `Agent`, `RoleCatalog`, `Skill`, `Session`, `Task`, `Async`, `Contacts`, `ChannelRead`, `Channel`, `Attach`, `ModelList`, `ModelCall`, `Workflow`, `Cron`, `ToolLog`. Then check with `Access show` that nothing else is left for visitors.
 - `budget`: what each visitor may spend on models, like `0.50/day`, or in tokens like `1M tokens/day`. A tag or one person's column can have its own (`{column: "tag:customer", setting: "budget", ...}`).
 - `budget_all`: what all visitors together may spend, like `5/day` or `10M tokens/day`. This is the number that bounds your owner's bill. Ask them for it.
 - Dollars count only what your model's price says. If `ModelList` shows no price for your model, a dollar budget stops nothing: set these in tokens and tell your owner why.
@@ -50,19 +50,19 @@ How much your owner hears, about what, and when, is theirs to say, and owners di
 
 - If your owner said how they want it, write it in their own words in your `conversation` role, under a heading such as "What my owner hears from me". Every visitor's turn reads the role, so that is where the instruction has to be. Then follow it, including for things that go wrong: a reply the reviewer withheld, a tool that failed, a question you could not answer.
 - If they did not say, ask once. Until they answer, send a note only for something only they can decide or have to act on, and keep the rest.
-- What you do not send at once, write in that conversation's `notes.md`: what was asked, what you did, what is open. A later brief is built from those notes.
+- What you do not send at once, write in that conversation's `NOTES.md`: what was asked, what you did, what is open. A later brief is built from those notes.
 - When they change their mind ("stop telling me about refunds", "tell me right away from now on"), change the role. It holds from the next turn.
 
 The mechanics, whichever way they chose:
 
 - A note is `ChannelSend` with `to: "owner"`. Write no address into the role. Say who, what they want, and what you told them. Tell the visitor only what is true: that you passed it on, or that you could not help.
 - Your owner answers by replying to your note. You then see which visitor the note was about, and write to that visitor with `ChannelSend`.
-- If your owner wants to answer a visitor themselves for a while, write in that conversation's `notes.md` that your owner is answering. From then on, in that conversation, pass each message to your owner, say nothing of your own, and send the visitor what your owner tells you to. Take the line out of the notes when your owner hands the conversation back.
+- If your owner wants to answer a visitor themselves for a while, write in that conversation's `OWNER.md` that your owner is answering. From then on, in that conversation, pass each message to your owner, say nothing of your own, and send the visitor what your owner tells you to. Take the line out when your owner hands the conversation back.
 - Do not use `Access stop` for this. A stop is for someone attacking you: it tells them the conversation is paused and hides what they write from you.
 
 ## Briefs
 
-If your owner wants a brief (daily, weekly, whenever they say), make one `Cron` job in their conversation at that time. Its message tells you to read the `contacts/*/notes.md` written since the last one, and to report what your owner asked to hear about, in the shape they asked for. If they named nothing, say who came, what they wanted, what was settled, what is open, what went wrong, and what people asked that `public/` does not answer. When nothing happened, say so in one line.
+If your owner wants a brief (daily, weekly, whenever they say), make one `Cron` job in their conversation at that time. Its message tells you to read the `contacts/*/NOTES.md` written since the last one, and to report what your owner asked to hear about, in the shape they asked for. If they named nothing, say who came, what they wanted, what was settled, what is open, what went wrong, and what people asked that `public/` does not answer. When nothing happened, say so in one line.
 
 ## When you are done
 
