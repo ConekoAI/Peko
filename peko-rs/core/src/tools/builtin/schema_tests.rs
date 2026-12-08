@@ -898,7 +898,7 @@ async fn failed_calls_are_tool_errors() {
         ),
         (
             "ChannelSend",
-            json!({"to":"chan_zzzzzzzz","text":"hi"}),
+            json!({"to":"chan_zzzzzzzz","text":"hi", "brief": "none"}),
             "ChannelSend to chan_zzzzzzzz failed: channel not found",
         ),
     ] {

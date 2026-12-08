@@ -385,7 +385,10 @@ impl Fixture {
         };
         let result = self
             .tool
-            .execute_with_context(serde_json::json!({"to": reference, "text": text}), &ctx)
+            .execute_with_context(
+                serde_json::json!({"to": reference, "text": text, "brief": "none"}),
+                &ctx,
+            )
             .await;
         match result {
             Ok(value) => serde_json::from_value(value).expect("parse result"),
@@ -405,7 +408,7 @@ impl Fixture {
                 .with_acting_for(peko_tools_core::ActingFor::runtime());
         self.tool
             .execute_with_context(
-                serde_json::json!({"to": format!("principal:local:{}", self.target.id.0), "text": text}),
+                serde_json::json!({"to": format!("principal:local:{}", self.target.id.0), "text": text, "brief": "none"}),
                 &ctx,
             )
             .await
@@ -504,7 +507,7 @@ async fn three_local_principals_can_send_and_thread_replies_without_a_hub() {
     assert!(first.success);
     let second = third_tool
         .execute_with_context(
-            serde_json::json!({"to":format!("principal:local:{}", fx.target.id.0),"text":"second"}),
+            serde_json::json!({"to":format!("principal:local:{}", fx.target.id.0),"text":"second", "brief": "none"}),
             &third_ctx,
         )
         .await
@@ -516,7 +519,7 @@ async fn three_local_principals_can_send_and_thread_replies_without_a_hub() {
         .with_acting_for(peko_tools_core::ActingFor::runtime());
     target_tool
         .execute_with_context(
-            serde_json::json!({"to":first.channel,"parent":first.task_id,"text":"answer"}),
+            serde_json::json!({"to":first.channel,"parent":first.task_id,"text":"answer", "brief": "none"}),
             &target_ctx,
         )
         .await
@@ -593,7 +596,7 @@ async fn root_posts_carry_the_calling_sessions_slug_path() {
             let result: ChannelSendResult = serde_json::from_value(
                 fx.tool
                     .execute_with_context(
-                        serde_json::json!({"to": format!("principal:local:{}", fx.target.id.0), "text": text}),
+                        serde_json::json!({"to": format!("principal:local:{}", fx.target.id.0), "text": text, "brief": "none"}),
                         &ctx,
                     )
                     .await
@@ -643,7 +646,7 @@ async fn caller_not_loaded_on_this_runtime_is_an_error() {
         .with_acting_for(peko_tools_core::ActingFor::runtime());
     let error = ghost
         .execute_with_context(
-            serde_json::json!({"to": format!("principal:local:{}", fx.target.id.0), "text": "hi"}),
+            serde_json::json!({"to": format!("principal:local:{}", fx.target.id.0), "text": "hi", "brief": "none"}),
             &ctx,
         )
         .await

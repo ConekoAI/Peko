@@ -6,9 +6,20 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Every `ChannelSend` to another conversation carries a `brief`.** What
+  the turns of that conversation need to know that the message does not say;
+  `none` when there is nothing. It is required whoever sends and whoever is
+  there (it was required only for a first message to another peko, and
+  refused for a person), and not asked for a post in the turn's own
+  conversation. Briefs are appended to the conversation's `BRIEF.md`, never
+  overwritten, each marked by the runtime with when it was left, from where,
+  and whether it is the owner's word. Only the owner's word approves
+  anything. An owner's turn in a conversation is shown the briefs left for
+  it, for example beside a visitor's note. `report` is optional.
+
 - **A conversation's folder is its memory, shared with the owner (ADR-147).**
   `contacts/<conversation>/notes.md` is now `NOTES.md` and `brief.md` is now
-  `OWNER.md`. Old names are still read, and folders are renamed when the
+  `BRIEF.md`. Old names are still read, and folders are renamed when the
   engine starts; an older engine on a case-sensitive file system does not
   read the new names. Any other file in the folder that starts with a
   `description` in its frontmatter is listed in that conversation's prompt,
@@ -18,7 +29,7 @@ All notable changes to Peko.
   messages work the same way.
 - **`kb/groups/<channel>.md` is no longer put in a group turn's prompt.** It
   is read when needed, like `kb/people/`. If a group's behaviour rested on
-  that note being in view, copy what matters into the group's `OWNER.md`.
+  that note being in view, send the group a `brief` that says what matters.
 
 - **Every conversation turn is told what reaches the conversation.** The
   last message of the turn and what it posts with `ChannelSend`; text

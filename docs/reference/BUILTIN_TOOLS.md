@@ -371,23 +371,25 @@ Send with `to` (the old `channel` input is a compatibility alias; do not supply 
   `parent` threads a reply using an event's line `id` or its stable `msg_id`
   (resolved to the line). Actor targets do not accept
   `parent`; use the returned conversation ID. The `label` input is retired and ignored.
-- `brief` (text) goes with a message to another peko (its address, or the
-  DM with it) from a turn acting for the owner in their own conversation. It
-  says what the peko's turns in that conversation may settle for the owner:
-  what is wanted, every option already approved, what must not be said.
-  `report` goes with it: the owner's own sentences on how they want to be told
-  the result, copied word for word. Both are written to the conversation's
-  `OWNER.md` (its own folder, `contacts/<channel id>/` by default; 4096 bytes
-  together) right after the send. Turns in that conversation act for the other
-  peko and cannot read what the owner said elsewhere; they are shown the
-  brief, agree what it approves, and send the owner one note with the result.
-  - The first message to another peko from a turn answering the owner's own
-    message is refused without `brief`, before anything is sent, and `brief`
-    is refused without `report`. `brief: "none"` says nothing is to be
-    settled there. Turns the runtime started (schedules, the keepalive) are
-    not asked; their result says when the conversation has no brief.
-  - Refused from a turn acting for anyone else, and for any other target.
-  - An owner turn's result carries `brief_file`, the workspace-relative path.
+- `brief` (text) is required on every send to a conversation other than the
+  one the calling turn is in, whoever sends and whoever is there (a person,
+  another peko, a group named by its id, the owner). It says what the turns of
+  that conversation need to know that the message does not: why the peko is
+  writing, what may be settled or offered, what is already approved, what was
+  promised, what must not be said. `none` is accepted and records nothing. A
+  post in the turn's own conversation takes none.
+  - It is appended to that conversation's `BRIEF.md` (`contacts/<channel id>/`
+    by default) under a heading the runtime writes, marked `your owner's word`
+    only when the sending turn acts for the owner in their own conversation.
+    Nothing is overwritten; the newest entries (4096 bytes) are shown to every
+    turn of that conversation. It is not sent to anyone.
+  - `report` (optional, from a turn acting for the owner) is the owner's own
+    sentences on how they want to be told the result, copied word for word.
+    With it, the turns there agree what the brief approves and send the owner
+    one note with the result.
+  - Without `brief` such a send is refused before anything is sent. A group
+    named `group:<slug>` takes none and keeps none.
+  - The result carries `brief_file`, the workspace-relative path.
 - `options` (2–4 strings, one line and at most 60 characters each, no
   duplicates) adds suggested replies to the post (ADR-093): readers can send one
   with a tap, as their own message. Refused on notes to users; broken options
