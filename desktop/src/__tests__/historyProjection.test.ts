@@ -14,6 +14,21 @@ function makeMessage(overrides: Partial<ChatLogMessage> = {}): ChatLogMessage {
 }
 
 describe("chatLogMessagesToChatItems", () => {
+  it("keeps the notice on a line the runtime wrote in the peko's place", () => {
+    const [item] = chatLogMessagesToChatItems([
+      {
+        schemaVersion: 1,
+        id: "chat_n",
+        sender: "principal:local:ada",
+        timestamp: "2026-12-09T10:00:00Z",
+        text: "I can't share that here.",
+        notice: { code: "reply_withheld", args: {} },
+      },
+    ]);
+    expect(item.notice).toEqual({ code: "reply_withheld", args: {} });
+    expect(item.isUser).toBe(false);
+  });
+
   it("maps a user message to a user chat item", () => {
     const items = chatLogMessagesToChatItems([
       makeMessage({ text: "hi", sender: "user:alice" }),

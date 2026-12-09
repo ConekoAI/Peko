@@ -1671,13 +1671,20 @@ impl PrincipalManager {
             .map_err(|e| IngressError::Post(anyhow::anyhow!("{e:#}")))?;
         }
         // ADR-133 D3: someone the peko stopped is kept, and starts nothing.
-        if let Some(notice) = self.stopped_post(principal, peer).await {
-            if let (Some(port), Some(dm), Some(text)) =
+        if let Some(notice) = self.stopped_post_marked(principal, peer).await {
+            if let (Some(port), Some(dm), Some((text, mark))) =
                 (&self.channel_port, &ingress.dm_channel, &notice)
             {
-                post_peer_dm_reply(port, &principal.id, dm, text).await;
+                crate::principal::peer_dm::RUNTIME_NOTICE
+                    .scope(
+                        Some(mark.clone()),
+                        post_peer_dm_reply(port, &principal.id, dm, text),
+                    )
+                    .await;
             }
-            return Ok(IngressOutcome::Stopped { notice });
+            return Ok(IngressOutcome::Stopped {
+                notice: notice.map(|(text, _)| text),
+            });
         }
         // ADR-143 D6: the owner's `Incoming` hooks see the post first.
         let verdict = match (&self.channel_port, &ingress.dm_channel) {
@@ -1779,11 +1786,24 @@ impl PrincipalManager {
     /// ADR-133 D3: when the peko stopped `author`, count their post and
     /// return `Some` with the one notice due (the first post since the
     /// stop), else `Some(None)`. `None` when no stop holds.
+    #[cfg(test)]
     pub(crate) async fn stopped_post(
         &self,
         principal: &Arc<Principal>,
         author: &ActorRef,
     ) -> Option<Option<String>> {
+        self.stopped_post_marked(principal, author)
+            .await
+            .map(|due| due.map(|(text, _)| text))
+    }
+
+    /// [`Self::stopped_post`], with the mark the notice's post carries
+    /// (ADR-148).
+    async fn stopped_post_marked(
+        &self,
+        principal: &Arc<Principal>,
+        author: &ActorRef,
+    ) -> Option<Option<(String, peko_protocol::channel::Notice)>> {
         let path = crate::principal::stops::path_for(principal);
         if !path.exists() {
             return None;
@@ -1795,7 +1815,7 @@ impl PrincipalManager {
             None => crate::principal::stops::key_of(&peko_subject::CanonicalKeys, author),
         };
         let (stop, first) = crate::principal::stops::note_post(&path, &key, chrono::Utc::now())?;
-        Some(first.then(|| stop.notice()))
+        Some(first.then(|| (stop.notice(), stop.notice_mark())))
     }
 
     /// ADR-089 D2: whether a message to `child_id` should wait instead of
@@ -2216,9 +2236,14 @@ impl PrincipalManager {
         );
         // ADR-133 D3: the post is in the channel already; someone the peko
         // stopped gets the one notice, and nothing else happens.
-        if let Some(notice) = self.stopped_post(&principal, author).await {
-            if let Some(text) = notice {
-                post_peer_dm_reply(&port, &principal.id, channel, &text).await;
+        if let Some(notice) = self.stopped_post_marked(&principal, author).await {
+            if let Some((text, mark)) = notice {
+                crate::principal::peer_dm::RUNTIME_NOTICE
+                    .scope(
+                        Some(mark),
+                        post_peer_dm_reply(&port, &principal.id, channel, &text),
+                    )
+                    .await;
             }
             return Ok(());
         }

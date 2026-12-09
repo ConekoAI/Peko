@@ -144,6 +144,7 @@ A peko's memory is Markdown in `kb/`:
 | `kb/CONVENTIONS.md` | Standing rules for how the peko works; included in every turn |
 | `kb/journal/` | A dated journal |
 | `kb/people/`, `kb/groups/`, `kb/roles/` | Notes about people, groups and roles, read when relevant |
+| `kb/REFLECTION.md` | How the nightly pass reflects and when a lesson becomes a standing rule; edit it to change that, empty it to turn reflection off |
 | `kb/dreams/` | Nightly reflections on how it worked; never included in turns |
 | `kb/inbox/` | Changes other people's conversations proposed to protected files |
 

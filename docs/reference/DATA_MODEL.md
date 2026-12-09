@@ -590,6 +590,18 @@ registered to, while the computer is on their device list; the answer is
   entry (character-pair similarity ≥ 0.8) is refused. The tidy-up's write is
   recorded in the change log as a turn `memory-tidy-<timestamp>` (ADR-117),
   and as a `memory.tidy` audit event.
+- A `posted` channel event may carry `notice: {"code": …, "args": {…}}`
+  (ADR-148): the post is the runtime's own notice, written in the author's
+  place. Codes: `reply_withheld`, `budget_spent` (`until`),
+  `conversation_paused` (`until`, when it is a timeout), `approval_needed`
+  (`id`, `peko`), `secret_requested` (`id`, `peko`); times are RFC 3339. `text`
+  is the same notice in English. Omitted when absent; a reader that does not
+  know the field shows the text. `principal_log` rows and the visitor door's
+  `post` events carry the same `notice`.
+- `<workspace>/kb/REFLECTION.md`: how the nightly pass reflects. The pass's
+  message carries it whole (4 KiB at most) after the runtime's own steps. Seeded
+  at creation; a missing file reads as the seeded text, an empty one means no
+  reflection. Protected (only owner runs write it).
 - `<workspace>/kb/dreams/YYYY-MM-DD.md` (ADR-080 D7): the nightly memory pass's
   reflections on how the principal worked, one file per night, each lesson
   ending with `(source: …)`. Cold: never injected into a prompt. Protected (only

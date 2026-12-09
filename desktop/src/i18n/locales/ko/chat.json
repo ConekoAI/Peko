@@ -159,6 +159,12 @@
     "replyingTo": "{{name}}님에게 답장",
     "reactFailed": "반응하지 못했어요: {{reason}}"
   },
+  "notice": {
+    "replyWithheld": "답장이 보류되었습니다. 소유자의 규칙에서 허용하지 않습니다.",
+    "budgetSpent": "이 peko는 이 대화에 쓸 수 있는 금액을 모두 썼습니다. {{when}}부터 다시 답합니다.",
+    "pausedUntil": "이 대화는 {{when}}까지 일시 중지되었습니다.",
+    "paused": "이 대화는 일시 중지되었습니다."
+  },
   "select": {
     "select": "선택",
     "pick": "{{name}}의 메시지 선택",

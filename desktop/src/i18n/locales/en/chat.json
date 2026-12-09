@@ -161,6 +161,12 @@
     "replyingTo": "Replying to {{name}}",
     "reactFailed": "Couldn't react: {{reason}}"
   },
+  "notice": {
+    "replyWithheld": "A reply was withheld: the owner's rules don't allow it.",
+    "budgetSpent": "This peko has used what it may spend on this conversation. It answers again on {{when}}.",
+    "pausedUntil": "This conversation is paused until {{when}}.",
+    "paused": "This conversation is paused."
+  },
   "select": {
     "select": "Select",
     "pick": "Select the message from {{name}}",

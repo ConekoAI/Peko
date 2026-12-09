@@ -5387,6 +5387,7 @@ pub(super) fn map_posted_to_log_message(
         answers: card.answers,
         reply_to: card.reply_to,
         reactions: card.reactions,
+        notice: card.notice,
     }
 }
 
@@ -5402,6 +5403,8 @@ pub(super) struct PostCard {
     /// ADR-126: the message it replies to, and the reactions on it.
     pub reply_to: Option<String>,
     pub reactions: Vec<peko_channel::Reaction>,
+    /// ADR-148: the runtime's notice this post shows.
+    pub notice: Option<peko_protocol::channel::Notice>,
 }
 
 async fn read_principal_log(
@@ -5517,6 +5520,7 @@ async fn read_principal_log(
                 ask,
                 answers,
                 reply_to,
+                notice,
                 react: None,
                 ..
             } = event
@@ -5554,6 +5558,7 @@ async fn read_principal_log(
                     ask,
                     answers,
                     reply_to,
+                    notice,
                 },
                 &me,
             );
@@ -5776,6 +5781,7 @@ async fn run_principal_log_watch(
             ask,
             answers,
             reply_to,
+            notice,
             react: None,
             ..
         } = event
@@ -5801,6 +5807,7 @@ async fn run_principal_log_watch(
                 ask,
                 answers,
                 reply_to,
+                notice,
                 ..PostCard::default()
             },
             &me,
@@ -5826,7 +5833,7 @@ async fn run_principal_log_watch(
             ev = rx.recv() => match ev {
                 Ok(ChannelEvent::Posted {
                     author, text, at, attachments, options, msg_id, ask, answers, reply_to,
-                    react: None, ..
+                    notice, react: None, ..
                 }) => {
                     // Skip events already covered by the replay
                     // (subscribe→peek overlap window).
@@ -5852,6 +5859,7 @@ async fn run_principal_log_watch(
                             ask,
                             answers,
                             reply_to,
+                            notice,
                             ..PostCard::default()
                         },
                         &me,
@@ -7077,6 +7085,7 @@ mod tests {
             // hatch (posts always stamp `now`).
             let old = ChannelEvent::Posted {
                 acted_for: None,
+                notice: None,
                 channel: fx.channel.clone(),
                 author: "user:alice".to_string(),
                 parent: None,
@@ -7120,6 +7129,7 @@ mod tests {
             // doesn't parse as a ActorRef wire form.
             let mirrored = ChannelEvent::Posted {
                 acted_for: None,
+                notice: None,
                 channel: fx.channel.clone(),
                 author: "prin_bob@runtime-B".to_string(),
                 parent: None,

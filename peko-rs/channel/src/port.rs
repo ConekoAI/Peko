@@ -1155,6 +1155,7 @@ pub fn portable_post(event: ChannelEvent, author: String) -> ChannelEvent {
             ..
         } => ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel,
             author,
             parent: None,
@@ -1245,9 +1246,19 @@ pub struct PostMsg {
     /// ADR-134 D9: whom the posting turn acted for (`owner`/`visitor`),
     /// for a peko's post; `None` for people's posts.
     pub acted_for: Option<String>,
+    /// ADR-148: the runtime's own notice this post shows; `None` for
+    /// everything a peko or a person wrote.
+    pub notice: Option<peko_protocol::channel::Notice>,
 }
 
 impl PostMsg {
+    /// Mark the post as the runtime's notice (ADR-148).
+    #[must_use]
+    pub fn with_notice(mut self, notice: Option<peko_protocol::channel::Notice>) -> Self {
+        self.notice = notice;
+        self
+    }
+
     /// Record whom the posting turn acted for (ADR-134 D9).
     #[must_use]
     pub fn acting_for(mut self, owner: bool) -> Self {
@@ -1270,6 +1281,7 @@ impl PostMsg {
             answers: None,
             react: None,
             acted_for: None,
+            notice: None,
         }
     }
 
@@ -1288,6 +1300,7 @@ impl PostMsg {
             answers: None,
             react: None,
             acted_for: None,
+            notice: None,
         }
     }
 

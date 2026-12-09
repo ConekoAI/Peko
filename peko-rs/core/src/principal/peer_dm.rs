@@ -393,6 +393,25 @@ tokio::task_local! {
     /// ADR-134 D9: whom the turn whose reply is posted acted for
     /// (`owner` / `visitor`), set by the path that drove it.
     pub(crate) static REPLY_ACTED_FOR: Option<String>;
+    /// ADR-148: set around a post the runtime writes in the peko's place,
+    /// so the post carries its notice mark.
+    pub(crate) static RUNTIME_NOTICE: Option<peko_protocol::channel::Notice>;
+}
+
+/// The notice mark for a post made now (ADR-148): the one a caller set
+/// with [`RUNTIME_NOTICE`], else the mark of the fixed line a person gets
+/// when a reply to them was withheld twice (that line reaches its post
+/// through every path a turn's final text takes).
+pub(crate) fn notice_for(text: &str) -> Option<peko_protocol::channel::Notice> {
+    RUNTIME_NOTICE
+        .try_with(Clone::clone)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            (text == super::child_turns::WITHHELD_REPLY).then(|| {
+                peko_protocol::channel::Notice::new(peko_protocol::channel::NOTICE_REPLY_WITHHELD)
+            })
+        })
 }
 
 pub(crate) async fn post_peer_dm_reply(
@@ -434,7 +453,8 @@ pub(crate) async fn post_peer_dm_reply(
         .map(|session| format!("{}{}", peko_session::path::SCHEME_PREFIX, session));
     let mut msg = PostMsg::root(text)
         .with_options(extras.options.clone())
-        .with_ask(extras.ask.clone());
+        .with_ask(extras.ask.clone())
+        .with_notice(notice_for(text));
     msg.via = via.clone();
     msg.acted_for = REPLY_ACTED_FOR.try_with(Clone::clone).ok().flatten();
     let plain = extras != ReplyExtras::default();
@@ -800,6 +820,63 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// ADR-148: a line the runtime writes in the peko's place is posted
+    /// with its notice mark; what the peko wrote carries none.
+    #[tokio::test]
+    async fn a_runtime_line_is_posted_as_a_notice() {
+        use peko_protocol::channel::{Notice, NOTICE_CONVERSATION_PAUSED, NOTICE_REPLY_WITHHELD};
+        let (_dir, manager, store, port, lock) = fixture().await;
+        let peer = ActorRef::User("alice".into());
+        let child_id = ensure_peer_child("root", &peer, &manager).await.unwrap();
+        let provision =
+            ensure_peer_dm_channel(&port, &principal_id(), &peer, &child_id, &manager, &lock)
+                .await
+                .unwrap();
+        post_peer_dm_reply(&port, &principal_id(), &provision.channel, "hi alice").await;
+        post_peer_dm_reply(
+            &port,
+            &principal_id(),
+            &provision.channel,
+            crate::principal::child_turns::WITHHELD_REPLY,
+        )
+        .await;
+        let paused = Notice::new(NOTICE_CONVERSATION_PAUSED).with("until", "2026-12-10T00:00:00Z");
+        RUNTIME_NOTICE
+            .scope(
+                Some(paused.clone()),
+                post_peer_dm_reply(
+                    &port,
+                    &principal_id(),
+                    &provision.channel,
+                    "This conversation is paused until Thursday.",
+                ),
+            )
+            .await;
+
+        let events = store
+            .peek(&provision.channel, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap();
+        let marks: Vec<Option<Notice>> = events
+            .iter()
+            .filter(|ev| ev.is_message())
+            .map(|ev| ev.notice().cloned())
+            .collect();
+        assert_eq!(
+            marks,
+            vec![None, Some(Notice::new(NOTICE_REPLY_WITHHELD)), Some(paused)]
+        );
+        // A line without the mark is byte-identical to before; a marked
+        // one reads back, and an older reader still gets its text.
+        let line = serde_json::to_value(events.last().unwrap()).unwrap();
+        assert_eq!(line["notice"]["code"], "conversation_paused");
+        assert_eq!(line["notice"]["args"]["until"], "2026-12-10T00:00:00Z");
+        assert!(serde_json::to_value(&events[0])
+            .unwrap()
+            .get("notice")
+            .is_none());
     }
 
     /// ADR-095 D7: a reply addressed to the id a DM had before the person

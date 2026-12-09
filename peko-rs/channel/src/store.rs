@@ -760,6 +760,9 @@ fn posted_msg_id(ev: &ChannelEvent) -> Option<&str> {
 }
 
 /// What [`ChannelStore::subscribe_all`] yields (ADR-108 D4).
+// An event is what nearly every signal carries; boxing it would cost an
+// allocation per post to save space on the rare read mark.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum StoreSignal {
     /// `event` was appended to `channel`.
@@ -4377,6 +4380,7 @@ impl ChannelStore {
         };
         let ev = ChannelEvent::Posted {
             acted_for: msg.acted_for.clone(),
+            notice: msg.notice.clone(),
             channel: channel.clone(),
             author,
             parent,
@@ -6147,6 +6151,7 @@ mod tests {
         let events_path = cfg.channel_dir(&channel).join("events.jsonl");
         let foreign = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_other".into(),
             parent: None,
@@ -6949,6 +6954,7 @@ mod tests {
     fn synced_post(channel: &ChannelId, id: &str, at: &str) -> ChannelEvent {
         ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "user:hub:acct-1".into(),
             parent: None,
@@ -7853,6 +7859,7 @@ mod tests {
         // Simulate an event relayed from runtime B for a remote principal.
         let remote_event = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".to_string(),
             parent: None,
@@ -7902,6 +7909,7 @@ mod tests {
             .unwrap();
         let echo = |msg_id: Option<&str>| ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".to_string(),
             parent: None,
@@ -7982,6 +7990,7 @@ mod tests {
 
         let remote = |options: Vec<String>| ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".to_string(),
             parent: None,
@@ -8324,6 +8333,7 @@ mod tests {
         let remote =
             |author: &str, ask: Option<Ask>, answers: Option<Answers>| ChannelEvent::Posted {
                 acted_for: None,
+                notice: None,
                 channel: channel.clone(),
                 author: author.to_string(),
                 parent: None,
@@ -8407,6 +8417,7 @@ mod tests {
         // A dispatcher-verified remote mirror append (line 2).
         let remote_event = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".to_string(),
             parent: None,
@@ -8432,6 +8443,7 @@ mod tests {
         let events_path = cfg.channel_dir(&channel).join("events.jsonl");
         let legacy = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_carol".to_string(),
             parent: None,
@@ -8527,6 +8539,7 @@ mod tests {
         // `append_remote_event` for the same principal succeeds.
         let remote_event = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".to_string(),
             parent: None,
@@ -8562,6 +8575,7 @@ mod tests {
         let bogus = ChannelId::generate();
         let ev = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: bogus.clone(),
             author: "prin_bob".to_string(),
             parent: None,
@@ -8784,6 +8798,7 @@ mod tests {
         let mut rx = store.subscribe_events(&channel).await;
         let remote_event = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".to_string(),
             parent: None,

@@ -222,7 +222,8 @@ impl PeerMessenger for PrincipalPeerMessenger {
                             .post(
                                 &channel,
                                 &ActorRef::from(&principal.id),
-                                peko_channel::PostMsg::root(display.unwrap_or(note)),
+                                peko_channel::PostMsg::root(display.unwrap_or(note))
+                                    .with_notice(crate::principal::peer_dm::notice_for(note)),
                             )
                             .await
                         {

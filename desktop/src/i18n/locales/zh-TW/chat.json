@@ -159,6 +159,12 @@
     "replyingTo": "回覆 {{name}}",
     "reactFailed": "無法回應：{{reason}}"
   },
+  "notice": {
+    "replyWithheld": "一則回覆已被攔下：擁有者的規則不允許。",
+    "budgetSpent": "這個 peko 已用完可在此對話中花費的額度。它將在 {{when}} 再次回覆。",
+    "pausedUntil": "此對話已暫停至 {{when}}。",
+    "paused": "此對話已暫停。"
+  },
   "select": {
     "select": "選取",
     "pick": "選取 {{name}} 的訊息",

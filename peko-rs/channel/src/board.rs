@@ -758,6 +758,7 @@ mod tests {
     fn posted(author: &str, at: &str, id: &str, op: BoardOp) -> ChannelEvent {
         ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: peko_protocol::channel::ChannelId("chan_t".into()),
             author: author.into(),
             parent: None,

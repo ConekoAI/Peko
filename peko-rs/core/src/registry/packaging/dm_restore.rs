@@ -236,6 +236,7 @@ mod tests {
     fn post(channel: &str, author: &str, id: &str, at: &str, text: &str) -> String {
         serde_json::to_string(&ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: ChannelId(channel.into()),
             author: author.into(),
             parent: None,

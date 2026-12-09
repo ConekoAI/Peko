@@ -130,6 +130,17 @@ impl Stop {
         }
     }
 
+    /// The mark the one notice carries (ADR-148).
+    #[must_use]
+    pub fn notice_mark(&self) -> peko_protocol::channel::Notice {
+        let mark =
+            peko_protocol::channel::Notice::new(peko_protocol::channel::NOTICE_CONVERSATION_PAUSED);
+        match self.until {
+            Some(until) => mark.with("until", until.to_rfc3339()),
+            None => mark,
+        }
+    }
+
     /// The one notice they get, from the runtime, with no model.
     #[must_use]
     pub fn notice(&self) -> String {

@@ -2370,6 +2370,11 @@ pub struct PrincipalLogMessage {
     /// Reactions are never rows of their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<peko_channel::Reaction>,
+    /// ADR-148: this row is the runtime's own notice, posted in the
+    /// sender's place. A client draws it as a notice, with its own words
+    /// for a code it knows and `text` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<peko_protocol::channel::Notice>,
 }
 
 impl PrincipalLogMessage {
@@ -2394,6 +2399,7 @@ impl PrincipalLogMessage {
             answers: None,
             reply_to: None,
             reactions: Vec::new(),
+            notice: None,
         }
     }
 }

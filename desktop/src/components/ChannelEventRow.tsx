@@ -16,6 +16,7 @@ import type { Reaction } from "../lib/reactions";
 import { QuotedLine, ReactionChips } from "./chat/Reactions";
 import { useMessageActions } from "./chat/MessageActions";
 import { MessageAttachments } from "./chat/Attachments";
+import NoticeLine from "./chat/NoticeLine";
 
 /**
  * PR-2a: per-event row, extracted from `ChannelView.tsx` so the
@@ -27,6 +28,8 @@ import { MessageAttachments } from "./chat/Attachments";
  * body and the post's files. A post can be picked to export or forward
  * (issue #817), as a message in a peko's chat can.
  * `Created` events get a single-line brand notice (channel birth).
+ * A post with a `notice` (written by the runtime in the peko's place) is
+ * a centred line from Peko, with no face and nothing to reply or react to.
  * `MemberJoined` / `MemberLeft` events get a muted meta row. The raw
  * actor id stays available as a tooltip.
  *
@@ -104,6 +107,11 @@ export default function ChannelEventRow({
       // Runtime ADR-126 D2: a reaction is not a message; it shows on its
       // post's chips.
       if (event.react) return null;
+      // Written by the runtime in the peko's place: a notice from Peko,
+      // not the peko's message.
+      if (event.notice) {
+        return <NoticeLine notice={event.notice} text={event.text} at={event.at} />;
+      }
       const who = directory.resolve(event.author);
       // Runtime ADR-101: a board change reads as a compact line, not a
       // message; the board itself is above the conversation.

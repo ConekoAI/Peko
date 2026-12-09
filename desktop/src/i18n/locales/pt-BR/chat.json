@@ -163,6 +163,12 @@
     "replyingTo": "Respondendo a {{name}}",
     "reactFailed": "Não foi possível reagir: {{reason}}"
   },
+  "notice": {
+    "replyWithheld": "Uma resposta foi retida: as regras do dono não a permitem.",
+    "budgetSpent": "Este peko já gastou o que pode gastar nesta conversa. Ele volta a responder em {{when}}.",
+    "pausedUntil": "Esta conversa está em pausa até {{when}}.",
+    "paused": "Esta conversa está em pausa."
+  },
   "select": {
     "select": "Selecionar",
     "pick": "Selecionar a mensagem de {{name}}",

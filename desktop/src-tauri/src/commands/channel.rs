@@ -148,6 +148,10 @@ pub enum ChannelEvent {
         /// Runtime ADR-126 D1: the reaction this post is; not a message.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         react: Option<serde_json::Value>,
+        /// Set on a post the runtime wrote in the peko's place
+        /// (`{ code, args }`): shown as a notice from Peko, not a message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<serde_json::Value>,
         /// The files sent with the post.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<PostAttachment>,
@@ -1140,6 +1144,7 @@ fn parse_channel_event(value: &serde_json::Value, fallback_channel: &str) -> Opt
                 .and_then(|m| m.as_str())
                 .map(str::to_string),
             react: value.get("react").filter(|r| r.is_object()).cloned(),
+            notice: value.get("notice").filter(|n| n.is_object()).cloned(),
             attachments: parse_attachments(value),
         }),
         "member_joined" => Some(ChannelEvent::MemberJoined {
@@ -1279,6 +1284,22 @@ mod tests {
             &serde_json::json!({"type": "error", "request_id": 1, "message": "boards are for groups"})
         )
         .is_err());
+    }
+
+    /// A post the runtime wrote in the peko's place reaches the view with
+    /// its notice, so it is drawn as one.
+    #[test]
+    fn a_post_keeps_its_notice() {
+        let value = serde_json::json!({"kind": "posted", "channel": "c", "author": "a",
+            "parent": null, "text": "I can't share that here.", "at": "t", "msg_id": "msg_1",
+            "notice": {"code": "budget_spent", "args": {"until": "2026-12-10T09:00:00Z"}}});
+        let line = serde_json::to_value(parse_channel_event(&value, "c").unwrap()).unwrap();
+        assert_eq!(line["notice"]["code"], "budget_spent");
+        assert_eq!(line["notice"]["args"]["until"], "2026-12-10T09:00:00Z");
+        let plain = serde_json::json!({"kind": "posted", "channel": "c", "author": "a",
+            "parent": null, "text": "hi", "at": "t"});
+        let line = serde_json::to_value(parse_channel_event(&plain, "c").unwrap()).unwrap();
+        assert!(line.get("notice").is_none());
     }
 
     /// The view switches on the protocol's snake_case kinds; a
@@ -2283,6 +2304,7 @@ mod protocol_contract_tests {
             answers: None,
             react,
             acted_for: None,
+            notice: None,
         }
     }
 
@@ -2331,6 +2353,7 @@ mod protocol_contract_tests {
             reply_to,
             react,
             attachments,
+            notice,
         } = read(&posted(None, None))
         else {
             panic!("a post reads as a post");
@@ -2342,8 +2365,27 @@ mod protocol_contract_tests {
         assert_eq!(at, "2026-11-28T10:00:00Z");
         assert_eq!(msg_id.as_deref(), Some("m_2"));
         assert_eq!(reply_to.as_deref(), Some("m_1"));
-        assert!(board.is_none() && react.is_none());
+        assert!(board.is_none() && react.is_none() && notice.is_none());
         assert!(attachments.is_empty());
+    }
+
+    /// A post the runtime wrote in the peko's place arrives with its
+    /// notice, as the runtime writes one.
+    #[test]
+    fn a_notice_arrives_with_its_code() {
+        let mut event = posted(None, None);
+        if let WireEvent::Posted { notice, .. } = &mut event {
+            *notice = Some(peko_protocol::channel::Notice::new(
+                peko_protocol::channel::NOTICE_REPLY_WITHHELD,
+            ));
+        }
+        let ChannelEvent::Posted { notice, .. } = read(&event) else {
+            panic!("a notice reads as a post");
+        };
+        assert_eq!(
+            notice.expect("the notice arrives")["code"],
+            "reply_withheld"
+        );
     }
 
     /// Issue #817: a post's files reach the frontend, in a group or a DM

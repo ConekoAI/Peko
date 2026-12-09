@@ -73,7 +73,7 @@ impl SessionTool {
 - read_page: one page as text (`offset` and `limit` window it; a cut response names the offset that continues it).
 - search_pages: case-insensitive search of every page including the live one; follow a hit with read_page.
 
-move and remove refuse your trunk, the session you run in, and any session with an active run; a move into the session's own subtree is refused. There is no archive: move a session into `sess:/trash` and remove it later. New principals start with `sess:/tmp` for throwaway work and `sess:/trash`; nothing recreates them once removed."#
+move and remove refuse your trunk, the session you run in, and any session with an active run; a move into the session's own subtree is refused. There is no archive: move a session into `sess:/trash` and remove it later. New principals start with `sess:/tmp` for throwaway work and `sess:/trash`; nothing empties them, and nothing recreates them once removed."#
             .to_string()
     }
 

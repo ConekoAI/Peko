@@ -163,6 +163,12 @@
     "replyingTo": "Réponse à {{name}}",
     "reactFailed": "Réaction impossible : {{reason}}"
   },
+  "notice": {
+    "replyWithheld": "Une réponse a été retenue : les règles du propriétaire ne l'autorisent pas.",
+    "budgetSpent": "Ce peko a dépensé ce qu'il peut dépenser pour cette conversation. Il répondra de nouveau le {{when}}.",
+    "pausedUntil": "Cette conversation est en pause jusqu'au {{when}}.",
+    "paused": "Cette conversation est en pause."
+  },
   "select": {
     "select": "Sélectionner",
     "pick": "Sélectionner le message de {{name}}",

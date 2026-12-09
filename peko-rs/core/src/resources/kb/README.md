@@ -6,7 +6,8 @@ raw history (Local tier, never packaged); this tree is what you chose
 to keep.
 
 Layout at creation: `MEMORY.md` (hot memory), `index.md` (the map),
-`CONVENTIONS.md` (hot shared rulebook), `people/`, `groups/`,
+`CONVENTIONS.md` (hot shared rulebook), `REFLECTION.md` (how the
+nightly pass reflects), `people/`, `groups/`,
 `roles/`, `journal/`, `dreams/` (nightly reflections, never
 injected), `memory/` (one file per memory; every prompt lists them by
 description). Everything beyond that is yours to shape —

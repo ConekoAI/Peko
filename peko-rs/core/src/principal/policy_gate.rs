@@ -421,15 +421,22 @@ impl PrincipalPolicyGate {
             exp = record.expires_at.format("%Y-%m-%d %H:%M UTC"),
             )
         };
+        let mark =
+            peko_protocol::channel::Notice::new(peko_protocol::channel::NOTICE_APPROVAL_NEEDED)
+                .with("id", record.id.clone())
+                .with("peko", peko.clone());
         for owner in Self::owner_subjects(principal).await {
-            let delivered = messenger
-                .deliver_note(
-                    &principal.id.0,
-                    &owner,
-                    &note,
-                    None,
-                    peko_session::events::MessageSource::Agent,
-                    Some("approvals"),
+            let delivered = crate::principal::peer_dm::RUNTIME_NOTICE
+                .scope(
+                    Some(mark.clone()),
+                    messenger.deliver_note(
+                        &principal.id.0,
+                        &owner,
+                        &note,
+                        None,
+                        peko_session::events::MessageSource::Agent,
+                        Some("approvals"),
+                    ),
                 )
                 .await;
             if matches!(delivered, Ok(true)) {

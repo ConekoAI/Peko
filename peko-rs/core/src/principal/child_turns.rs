@@ -640,7 +640,12 @@ impl PeerChildTurns {
             .post(
                 &channel,
                 &peko_subject::ActorRef::from(&self.principal_id),
-                peko_channel::PostMsg::root(text),
+                peko_channel::PostMsg::root(text).with_notice(Some(
+                    peko_protocol::channel::Notice::new(
+                        peko_protocol::channel::NOTICE_BUDGET_SPENT,
+                    )
+                    .with("until", run.next_attempt_at.to_rfc3339()),
+                )),
             )
             .await
         {
@@ -1588,9 +1593,9 @@ const UNANSWERED_NOTE: &str = "[runtime] The person in this conversation is wait
     exactly as they should read it. If writing nothing here is what your \
     owner told you to do, answer NO_REPLY again.";
 
-/// What a person is told when a reply to them was withheld twice.
-pub(crate) const WITHHELD_REPLY: &str =
-    "I can't share that here. The owner's policy doesn't allow it.";
+/// What a person is told when a reply to them was withheld twice: the
+/// runtime's notice (ADR-148), in its own voice, marked `reply_withheld`.
+pub(crate) const WITHHELD_REPLY: &str = "A reply was withheld: the owner's rules don't allow it.";
 
 /// What the peko is told when the reviewer withheld its reply (ADR-078
 /// D7), before it writes the reply once more.
@@ -1599,7 +1604,7 @@ fn withheld_note(reason: &str) -> String {
         "[runtime] The person has not been answered yet: your reply to their last message was \
          not sent. The policy reviewer withheld it: {}\n\
          Your next message is posted as the reply, exactly as written, and is reviewed again; if \
-         it is withheld too, they are told only that you cannot share that here. Unless your \
+         it is withheld too, they are shown only the runtime's notice that a reply was withheld. Unless your \
          owner or your role says otherwise, write the reply again without what the reviewer \
          objected to, and without mentioning this note, the reviewer or the policy.\n\
          If your owner told you how to handle what you cannot answer or what goes wrong (tell \
@@ -2431,7 +2436,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             posts
-                .matches("I've used what I can spend on our conversation")
+                .matches("has used what it may spend on this conversation")
                 .count(),
             1
         );

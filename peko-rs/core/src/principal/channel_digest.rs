@@ -1344,6 +1344,7 @@ mod tests {
     fn posted(author: &str, parent: Option<&str>, via: Option<&str>, text: &str) -> ChannelEvent {
         ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: ChannelId::generate(),
             author: author.to_string(),
             parent: parent.map(str::to_string),

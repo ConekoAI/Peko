@@ -2542,6 +2542,7 @@ mod tests {
 
         let remote_event = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".into(),
             parent: None,
@@ -2638,6 +2639,7 @@ mod tests {
         let bogus = ChannelId::generate();
         let ev = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: bogus.clone(),
             author: "prin_bob".into(),
             parent: None,
@@ -2695,6 +2697,7 @@ mod tests {
         // `TunnelChannelEvent` to the local store.
         let remote_event = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "prin_bob@runtime-B".into(),
             parent: None,
