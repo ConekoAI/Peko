@@ -470,9 +470,9 @@ describe("ChannelView", () => {
       expect(review.getByText("the question")).toBeInTheDocument();
       expect(review.getByText("report.pdf")).toBeInTheDocument();
       // Your pekos' chats; nothing goes until one is chosen and confirmed.
-      expect(screen.getByRole("radio", { name: "alice" })).toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "alice" })).toBeInTheDocument();
       expect(screen.getByTestId("forward-confirm")).toBeDisabled();
-      fireEvent.click(screen.getByRole("radio", { name: "bob" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "bob" }));
       fireEvent.click(screen.getByTestId("forward-confirm"));
       await waitFor(() =>
         expect(navigateMock).toHaveBeenCalledWith({

@@ -17,6 +17,9 @@ import {
 import { PersonFace } from "../PersonFace";
 import PekoAvatar from "../peko/PekoAvatar";
 
+/** How many chats one forward can go to. */
+export const MAX_DESTINATIONS = 5;
+
 /** The conversation the picked messages come from. */
 export interface ForwardSource {
   /** Its `conversationKey`: it is not offered as a destination. */
@@ -32,8 +35,11 @@ interface Props {
   /** The picked messages, in the chat's order. */
   messages: PickedMessage[];
   from: ForwardSource;
-  /** They went out, and their destination is opening. */
-  onForwarded: () => void;
+  /**
+   * They went out. To one chat, that chat is opening; to several, none
+   * opens and `stayed` names them.
+   */
+  onForwarded: (stayed?: string[]) => void;
   onCancel: () => void;
 }
 
@@ -44,7 +50,8 @@ interface Props {
  * chat by kind, each with its face), see what goes (the messages, quoted
  * under a rule, in the chat's order), add a line of your own if you
  * like, and forward. Nothing is sent until a chat is chosen and the
- * button is pressed.
+ * button is pressed. Up to `MAX_DESTINATIONS` chats can be chosen: one
+ * opens once it has the messages; with several you stay where you are.
  */
 export default function ForwardModal(props: Props) {
   // Closed, it asks for nothing: the lists are read when it opens.
@@ -59,7 +66,8 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
   const sections = useForwardDestinations(from.key);
   const forwardTo = useForwardTo();
   const [search, setSearch] = useState("");
-  const [picked, setPicked] = useState<string | null>(null);
+  // The chosen chats, by key, in the order they were chosen.
+  const [picked, setPicked] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,11 +111,26 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
     [messages, from.label, from.group, t],
   );
 
-  const destination = sections.flatMap((s) => s.rows).find((d) => d.key === picked) ?? null;
+  const allRows = sections.flatMap((s) => s.rows);
+  const destinations = picked
+    .map((key) => allRows.find((d) => d.key === key))
+    .filter((d): d is ForwardRow => !!d);
+  const full = destinations.length >= MAX_DESTINATIONS;
   const missing = missingFiles(messages);
 
+  function toggle(key: string) {
+    setError(null);
+    setPicked((prev) =>
+      prev.includes(key)
+        ? prev.filter((k) => k !== key)
+        : prev.length >= MAX_DESTINATIONS
+          ? prev
+          : [...prev, key],
+    );
+  }
+
   async function send() {
-    if (!destination || sending) return;
+    if (destinations.length === 0 || sending) return;
     setSending(true);
     setError(null);
     // What you add goes first, above the forwarded messages.
@@ -116,17 +139,30 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
       own && parts.length > 0
         ? [{ ...parts[0], text: `${own}\n\n${parts[0].text}` }, ...parts.slice(1)]
         : parts;
-    try {
-      await forwardTo(destination, out);
-      onForwarded();
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      if (mounted.current) {
-        setError(t("chat.select.forwardFailed", { name: destination.label, reason }));
+    // One chat opens once it has them. Several are sent in turn and none
+    // opens; one that fails does not stop the rest.
+    const open = destinations.length === 1;
+    const failed: { row: ForwardRow; reason: string }[] = [];
+    for (const row of destinations) {
+      try {
+        await forwardTo(row, out, open);
+      } catch (err) {
+        failed.push({ row, reason: err instanceof Error ? err.message : String(err) });
       }
-    } finally {
-      if (mounted.current) setSending(false);
     }
+    if (failed.length === 0) {
+      onForwarded(open ? undefined : destinations.map((d) => d.label));
+      return;
+    }
+    if (!mounted.current) return;
+    // Those that went are done: only the ones that didn't stay chosen.
+    setPicked(failed.map((f) => f.row.key));
+    setError(
+      failed
+        .map((f) => t("chat.select.forwardFailed", { name: f.row.label, reason: f.reason }))
+        .join("\n"),
+    );
+    setSending(false);
   }
 
   return createPortal(
@@ -150,7 +186,7 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
               {t("chat.select.forwardTitle")}
             </h2>
             <p id={hintId} className="mt-0.5 text-xs text-fg-muted">
-              {t("chat.select.forwardHint")}
+              {t("chat.select.forwardHint", { max: MAX_DESTINATIONS })}
             </p>
           </div>
           <button
@@ -180,7 +216,7 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
         </div>
 
         <div
-          role="radiogroup"
+          role="group"
           aria-label={t("chat.select.to")}
           data-testid="forward-destinations"
           className="h-72 min-h-24 shrink overflow-y-auto px-3 pb-2"
@@ -197,8 +233,9 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
                   <DestinationRow
                     key={d.key}
                     row={d}
-                    picked={picked === d.key}
-                    onPick={() => setPicked(d.key)}
+                    picked={picked.includes(d.key)}
+                    disabled={full && !picked.includes(d.key)}
+                    onPick={() => toggle(d.key)}
                   />
                 ))}
               </div>
@@ -207,6 +244,11 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
         </div>
 
         <div className="shrink-0 border-t border-line px-5 pt-3">
+          {full && (
+            <p data-testid="forward-limit" className="mb-2 text-xs text-fg-muted">
+              {t("chat.select.limit", { max: MAX_DESTINATIONS })}
+            </p>
+          )}
           {messages.length > 1 && (
             <p className="mb-1.5 text-xs font-medium text-fg-muted">
               {t("chat.select.review", { count: messages.length })}
@@ -247,7 +289,11 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
             </p>
           )}
           {error && (
-            <p role="alert" data-testid="forward-error" className="mt-2 break-words text-xs text-danger">
+            <p
+              role="alert"
+              data-testid="forward-error"
+              className="mt-2 whitespace-pre-line break-words text-xs text-danger"
+            >
               {error}
             </p>
           )}
@@ -270,7 +316,7 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
           />
           <button
             type="submit"
-            disabled={!destination || sending}
+            disabled={destinations.length === 0 || sending}
             className="btn-primary max-w-[55%] shrink-0"
             data-testid="forward-confirm"
           >
@@ -280,9 +326,11 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
               <Forward className="h-3.5 w-3.5 shrink-0" />
             )}
             <span className="truncate">
-              {destination
-                ? t("chat.select.confirm", { name: destination.label })
-                : t("chat.select.confirmNone")}
+              {destinations.length === 0
+                ? t("chat.select.confirmNone")
+                : destinations.length === 1
+                  ? t("chat.select.confirm", { name: destinations[0].label })
+                  : t("chat.select.confirmMany", { count: destinations.length })}
             </span>
           </button>
         </form>
@@ -292,25 +340,29 @@ function ForwardDialog({ open, messages, from, onForwarded, onCancel }: Props) {
   );
 }
 
-/** One chat to forward to: its face, its name, a line about it, and whether it is the one. */
+/** One chat to forward to: its face, its name, a line about it, and whether it is chosen. */
 function DestinationRow({
   row,
   picked,
+  disabled,
   onPick,
 }: {
   row: ForwardRow;
   picked: boolean;
+  /** As many are chosen as one forward goes to. */
+  disabled: boolean;
   onPick: () => void;
 }) {
   return (
     <button
       type="button"
-      role="radio"
+      role="checkbox"
       aria-checked={picked}
+      disabled={disabled}
       onClick={onPick}
       className={[
-        "flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors",
-        picked ? "bg-brand-soft" : "hover:bg-surface-sunken",
+        "flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors disabled:opacity-40",
+        picked ? "bg-brand-soft" : "enabled:hover:bg-surface-sunken",
       ].join(" ")}
     >
       <span aria-hidden="true" className="flex shrink-0">
@@ -323,7 +375,7 @@ function DestinationRow({
       <span
         aria-hidden="true"
         className={[
-          "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors",
+          "flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors",
           picked ? "border-brand bg-brand text-brand-fg" : "border-line-strong",
         ].join(" ")}
       >

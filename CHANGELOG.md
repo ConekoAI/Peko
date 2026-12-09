@@ -25,6 +25,12 @@ All notable changes to Peko.
   and a line about it, with a check on the one chosen. What is being
   forwarded is quoted under the list, and a line of your own can be added
   beside the Forward button: it goes first, above the forwarded messages.
+- **A forward can go to several chats at once**, up to five. One chat opens
+  once it has the messages, as before. With several you stay where you are
+  and the chat says where they went; a peko among them is sent the messages
+  without its chat opening, and its answer is there when you open it. A
+  chat the forward did not reach stays chosen, with the reason, to try
+  again.
 - **The webview's right-click menu is gone from selected text.** It stays
   in text fields. Selected text is copied with Ctrl/Cmd+C.
 - **One tooltip across the desktop, with no delay.** Everything with a
