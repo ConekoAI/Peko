@@ -61,9 +61,14 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ActingForPromptHan
                     ),
                     _ => false,
                 };
+                let owner = crate::security::owners::owner_of(&input.principal_id);
+                let owner_name = owner_display_name(input, owner.as_deref()).await;
                 access::reach_by_keys(workspace, &stamp, &*keys).map(|reach| {
-                    let owner = crate::security::owners::owner_of(&input.principal_id);
-                    let mut lines = visitor_lines(workspace, &reach, owner.as_deref(), group);
+                    let owner = owner.as_deref().map(|address| Owner {
+                        address,
+                        name: owner_name.as_deref(),
+                    });
+                    let mut lines = visitor_lines(workspace, &reach, owner, group);
                     lines.push_str(&visitor_column_lines(workspace, &reach));
                     lines
                 })
@@ -411,12 +416,34 @@ fn access_error_line(error: &str) -> String {
     )
 }
 
+/// The peko's owner as a visitor's run is told of them: the address a
+/// note goes to, and the name they go by, so the run knows them when
+/// someone names them.
+#[derive(Debug, Clone, Copy)]
+struct Owner<'a> {
+    address: &'a str,
+    name: Option<&'a str>,
+}
+
+/// The owner's display name as this runtime knows it (ADR-124).
+async fn owner_display_name(
+    input: &crate::tools::prompt_sections::PromptSectionInput,
+    owner: Option<&str>,
+) -> Option<String> {
+    let owner = owner?.parse::<peko_subject::ActorRef>().ok()?;
+    let port = input.channel_port.as_ref()?;
+    port.actor_info(&owner)
+        .await
+        .name
+        .filter(|name| !name.trim().is_empty())
+}
+
 /// What a visitor's run is told about its files, and the notes this
 /// conversation keeps (ADR-113 D4, D5).
 fn visitor_lines(
     workspace: &std::path::Path,
     reach: &access::Reach,
-    owner: Option<&str>,
+    owner: Option<Owner<'_>>,
     group: bool,
 ) -> String {
     let mut out = format!("Files: {}\n", reach.reachable());
@@ -436,8 +463,12 @@ fn visitor_lines(
          here, say you cannot do it; never offer to ask the owner.\n"
     });
     if let Some(owner) = note_to {
+        let who = match owner.name {
+            Some(name) => format!("{name} (`{}`)", owner.address),
+            None => format!("`{}`", owner.address),
+        };
         out.push_str(&format!(
-            "Your owner is `{owner}`, reached with `ChannelSend` (`to`: `owner`).\n\
+            "Your owner is {who}, reached with `ChannelSend` (`to`: `owner`).\n\
              Whether and when they hear from you about this conversation is theirs to say. \
              If your role or this conversation's notes say what your owner wants to hear \
              about and when (at once, only certain kinds, in a brief later, never), that \
@@ -875,9 +906,10 @@ mod tests {
         assert!(!text.contains("Public only."));
     }
 
-    /// ADR-124: the owner's name is looked up for the owner's own runs and
-    /// the runtime's, never for an actor the owner cleared, a visitor, or
-    /// the owner capped by a room.
+    /// ADR-124: the rename note looks the owner's name up for the owner's
+    /// own runs and the runtime's, never for an actor the owner cleared, a
+    /// visitor, or the owner capped by a room. A visitor's run still gets
+    /// the name beside the owner's address.
     #[tokio::test]
     async fn only_the_owners_own_runs_learn_the_owners_name() {
         use peko_channel::{ChannelPort, ChannelStore};
@@ -923,6 +955,22 @@ mod tests {
         assert_eq!(
             name_for("user:local:local", Trust::Untrusted, true).await,
             None
+        );
+        // A visitor's run is told who its owner is, by name, though it
+        // gets no rename note.
+        let visitor = crate::tools::prompt_sections::PromptSectionInput {
+            principal_id: principal.into(),
+            workspace: tmp.path().to_path_buf(),
+            session_id: String::new(),
+            channel_port: Some(port.clone()),
+            acting_for: Some(stamp(Trust::Untrusted)),
+        };
+        let owner = crate::security::owners::owner_of(principal);
+        assert_eq!(
+            owner_display_name(&visitor, owner.as_deref())
+                .await
+                .as_deref(),
+            Some("Maya")
         );
         crate::security::owners::forget(principal);
     }
@@ -1019,8 +1067,19 @@ mod tests {
             error: None,
         };
         assert!(reach.rule.tools.iter().any(|t| t == "ChannelSend"));
-        let told = visitor_lines(ws.path(), &reach, Some("user:local"), false);
+        let local = Owner {
+            address: "user:local",
+            name: None,
+        };
+        let told = visitor_lines(ws.path(), &reach, Some(local), false);
         assert!(told.contains("Your owner is `user:local`"), "{told}");
+        // Named, so the run knows them when someone names them.
+        let named = Owner {
+            name: Some("Maya"),
+            ..local
+        };
+        let told = visitor_lines(ws.path(), &reach, Some(named), false);
+        assert!(told.contains("Your owner is Maya (`user:local`)"), "{told}");
         assert!(told.contains("`ChannelSend`"), "{told}");
         assert!(!told.contains("never offer to ask the owner"), "{told}");
 
@@ -1031,7 +1090,7 @@ mod tests {
             "{unknown}"
         );
         reach.rule.tools.clear();
-        let no_tool = visitor_lines(ws.path(), &reach, Some("user:local"), false);
+        let no_tool = visitor_lines(ws.path(), &reach, Some(local), false);
         assert!(!no_tool.contains("Your owner is"), "{no_tool}");
         assert!(
             no_tool.contains("never offer to ask the owner"),
