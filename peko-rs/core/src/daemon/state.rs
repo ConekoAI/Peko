@@ -3182,6 +3182,15 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
             token,
         )
         .await?;
+        // ADR-095 D7: registering keyed the person's DMs by their account.
+        // Move them now: until they move, a peko's history with its owner
+        // reads as empty, and the tunnel may be slow to connect or not
+        // connect at all.
+        if let Err(e) =
+            crate::principal::dm_rekey::reconcile_local_user_dms(&self.principal_manager).await
+        {
+            tracing::warn!("Could not rekey the local user's DMs: {e}");
+        }
         // Connect now rather than at the next daemon start.
         AppState::stop_tunnel(self).await;
         if let Err(e) = self

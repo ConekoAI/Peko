@@ -2119,7 +2119,18 @@ impl ChannelStore {
             if expected == channel {
                 continue;
             }
-            self.move_dm(&channel, &expected).await?;
+            // One DM that cannot move must not strand the rest: the
+            // caller rebinds sessions only for the moves it is told of,
+            // and a DM already at its new id is never reported again.
+            if let Err(e) = self.move_dm(&channel, &expected).await {
+                let landed = self.cfg.channel_dir(&expected).join(META_FILE).exists()
+                    && !dir.join(META_FILE).exists();
+                tracing::warn!(old = %channel, new = %expected, landed, "DM rekey failed: {e}");
+                if !landed {
+                    // Still at its old id; the next rekey tries again.
+                    continue;
+                }
+            }
             self.record_forward(&channel, &expected).await?;
             // Back to the local key: the person's other runtimes were
             // routes only while this one shared their account.
@@ -2250,8 +2261,23 @@ impl ChannelStore {
             ))
         })?;
         let mut pages = self.rotated_pages(&new_dir).await?;
-        pages.push(new_dir.join(EVENTS_FILE));
+        let current = new_dir.join(EVENTS_FILE);
+        pages.push(current.clone());
         for page in pages {
+            // The current page still takes appends; hold their lock so a
+            // post made between the read and the rename is not lost.
+            // Rotated pages never change.
+            let _append = if page == current {
+                Some(
+                    FileLock::acquire(&page, CHANNEL_LOCK_TIMEOUT_MS)
+                        .await
+                        .map_err(|e| {
+                            ChannelError::Adapter(format!("lock {}: {e}", page.display()))
+                        })?,
+                )
+            } else {
+                None
+            };
             let Ok(text) = fs::read_to_string(&page).await else {
                 continue;
             };

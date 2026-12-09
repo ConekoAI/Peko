@@ -6,6 +6,13 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **Your chats with your pekos stay in view when you sign in.** Signing in
+  to PekoHub keys your conversations by your account, but they were only
+  moved there once the connection to PekoHub came up or the engine
+  restarted; until then every chat looked empty. They now move as part of
+  signing in. One conversation that can't be moved no longer holds back
+  the others, and a reply a peko was writing while you signed in or out
+  lands in the conversation instead of being dropped.
 - **An in-app update on Windows replaces the engine too.** The app asked
   its engine to stop and started the installer at once; when the engine
   hadn't quite exited, the quiet install left its file in place, and the
