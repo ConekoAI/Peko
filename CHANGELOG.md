@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-09
+
 ### Changed
 
 - **A visitor's turn knows its owner by name.** The line that gives a
