@@ -30,6 +30,9 @@ All notable changes to Peko.
 - The `## Skills (mandatory)` section of a prompt is now `## Skills` and
   says what `Skill` does; the open plans and workflows sections say what they
   are.
+- **The page your browser shows after signing in from Peko Desktop looks
+  like Peko.** "Sign-in complete" and "Sign-in failed" were bare text; they
+  now carry the Peko mark on a card, in light and dark.
 
 ### Fixed
 
