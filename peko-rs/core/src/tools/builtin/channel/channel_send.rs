@@ -848,9 +848,7 @@ impl ChannelSendTool {
                 Some(brief.to_string())
             }
         };
-        // A group named by its slug has no folder to resolve here.
-        let elsewhere = channel_id.kind() != ProtoChannelKind::Group
-            && !self.is_own_conversation(&channel_id, ctx).await;
+        let elsewhere = !self.is_own_conversation(&channel_id, ctx).await;
         if elsewhere && brief.is_none() {
             anyhow::bail!(
                 "ChannelSend: nothing was sent. A message to another conversation needs \
@@ -1036,8 +1034,9 @@ impl ChannelSendTool {
                 target.as_str().to_string(),
                 self.dm_peer(target, ctx).await.unwrap_or_default(),
             ),
-            // Refused before the send: a slug is not the folder's name.
-            ProtoChannelKind::Group => return None,
+            // A group named `group:<slug>`: that is its id, and its
+            // folder is named from it like any other.
+            ProtoChannelKind::Group => (target.as_str().to_string(), String::new()),
         };
         let keys = peko_channel::PortKeys(self.port.as_ref());
         let same = |a: &str, b: &str| match (a.parse::<ActorRef>(), b.parse::<ActorRef>()) {
@@ -1089,8 +1088,7 @@ impl ChannelSendTool {
             return false;
         };
         match target.kind() {
-            ProtoChannelKind::Bare => target.as_str() == own,
-            ProtoChannelKind::Group => false,
+            ProtoChannelKind::Bare | ProtoChannelKind::Group => target.as_str() == own,
             ProtoChannelKind::User | ProtoChannelKind::Principal => {
                 let Some(own) = ProtoChannelId::parse(own) else {
                     return false;
@@ -2104,6 +2102,45 @@ mod tests {
             fx.posts(&channel).await,
             vec![(None, "standup in 5".to_string())]
         );
+        // A group named this way takes a brief like any conversation:
+        // asked for, and kept in the folder its turns are shown.
+        let refused = fx
+            .send(json!({ "to": "group:eng-standup", "text": "again" }))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("needs `brief`"), "{refused}");
+        let ws = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::for_hook_run("run", "tc", CHANNEL_SEND_TOOL_NAME)
+            .with_principal_id(fx.alice.0.clone())
+            .with_workspace(ws.path().display().to_string())
+            .with_acting_for(peko_tools_core::ActingFor {
+                origin_actor: None,
+                actor: "user:local:local".into(),
+                name: None,
+                trust: peko_tools_core::Trust::Owner,
+                compartment: peko_tools_core::Compartment::Conversation {
+                    channel: "dm_owner".into(),
+                },
+                origin: peko_tools_core::Origin::Ingress { channel: None },
+                owner_request: false,
+            });
+        let got = fx
+            .tool
+            .execute_with_context(
+                json!({ "to": "group:eng-standup", "text": "again", "brief": "Keep it short here." }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            got["brief_file"], "contacts/group_eng-standup/BRIEF.md",
+            "{got}"
+        );
+        assert!(ws
+            .path()
+            .join("contacts/group_eng-standup/BRIEF.md")
+            .exists());
     }
 
     /// Argument-validation failures are `Err`, not a tool result with

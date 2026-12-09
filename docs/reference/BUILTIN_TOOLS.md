@@ -373,7 +373,7 @@ Send with `to` (the old `channel` input is a compatibility alias; do not supply 
   `parent`; use the returned conversation ID. The `label` input is retired and ignored.
 - `brief` (text) is required on every send to a conversation other than the
   one the calling turn is in, whoever sends and whoever is there (a person,
-  another peko, a group named by its id, the owner). It says what the turns of
+  another peko, a group, the owner). It says what the turns of
   that conversation need to know that the message does not: why the peko is
   writing, what may be settled or offered, what is already approved, what was
   promised, what must not be said. `none` is accepted and records nothing. A
@@ -388,8 +388,7 @@ Send with `to` (the old `channel` input is a compatibility alias; do not supply 
     when it asks to be told, send the owner one note with the result. The
     separate `report` parameter is retired; a call that still sends it has it
     ignored.
-  - Without `brief` such a send is refused before anything is sent. A group
-    named `group:<slug>` takes none and keeps none.
+  - Without `brief` such a send is refused before anything is sent.
   - The result carries `brief_file`, the workspace-relative path.
 - `options` (2–4 strings, one line and at most 60 characters each, no
   duplicates) adds suggested replies to the post (ADR-093): readers can send one
