@@ -30,6 +30,19 @@ All notable changes to Peko.
 - The `## Skills (mandatory)` section of a prompt is now `## Skills` and
   says what `Skill` does; the open plans and workflows sections say what they
   are.
+- **The page your browser shows after signing in from Peko Desktop looks
+  like Peko.** "Sign-in complete" and "Sign-in failed" were bare text; they
+  now carry the Peko mark on a card, in light and dark.
+
+### Fixed
+
+- **Your chats with your pekos stay in view when you sign in.** Signing in
+  to PekoHub keys your conversations by your account, but they were only
+  moved there once the connection to PekoHub came up or the engine
+  restarted; until then every chat looked empty. They now move as part of
+  signing in. One conversation that can't be moved no longer holds back
+  the others, and a reply a peko was writing while you signed in or out
+  lands in the conversation instead of being dropped.
 
 ## [0.13.0] - 2026-12-09
 

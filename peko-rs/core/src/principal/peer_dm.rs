@@ -402,6 +402,9 @@ pub(crate) async fn post_peer_dm_reply(
     text: &str,
 ) -> super::reply_options::ReplyExtras {
     use super::reply_options::ReplyExtras;
+    // ADR-095 D7: a turn keeps the id its DM had when it began. Signing
+    // in or out meanwhile moved the DM; the reply follows it.
+    let channel = &port.forwarded(channel).await;
     // Suggested replies the run staged with `Suggest` (ADR-093 D3) and
     // questions it staged with `Ask` (ADR-114 D2) go on this post; a run
     // without a reply drops them.
@@ -797,6 +800,44 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// ADR-095 D7: a reply addressed to the id a DM had before the person
+    /// signed in lands in the DM where it lives now.
+    #[tokio::test]
+    async fn a_reply_follows_a_dm_that_moved_mid_turn() {
+        let (_dir, manager, store, port, lock) = fixture().await;
+        store.ensure_local_user("did:key:zHere").await.unwrap();
+        let peer = owner();
+        let child_id = ensure_peer_child("root", &peer, &manager).await.unwrap();
+        let before =
+            ensure_peer_dm_channel(&port, &principal_id(), &peer, &child_id, &manager, &lock)
+                .await
+                .unwrap()
+                .channel;
+
+        store
+            .link_local_user("did:key:zHere", "acct")
+            .await
+            .unwrap();
+        let moved = store.rekey_local_user_dms().await.unwrap();
+        assert_eq!(moved.len(), 1);
+        let after = moved[0].1.clone();
+        assert_ne!(before, after);
+
+        post_peer_dm_reply(&port, &principal_id(), &before, "still here").await;
+
+        let texts: Vec<String> = store
+            .peek(&after, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                peko_channel::ChannelEvent::Posted { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec!["still here".to_string()]);
     }
 
     /// Empty/whitespace replies are skipped (mirror of the
