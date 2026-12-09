@@ -477,28 +477,18 @@ fn visitor_lines(
                  do not tell the other side more of it than they need. Where two of their \
                  entries differ, the later one stands.\n",
             );
-            // Only when the owner asked to be told how it ends: how to
-            // settle and when to report.
-            if briefs.contains(access::REPORT_HEADING) {
-                out.push_str(
-                    "Your owner hears from \
-             this conversation only through a note you send them (`ChannelSend` to their \
-             address), so each time you answer here, decide which of these holds:\n- \
-             Settled. One side proposes, the other says yes, and that yes ends it. If they \
-             proposed something the brief approves, your yes settles it: say yes here and \
-             send your owner the result, without waiting for them to confirm again. If you \
-             proposed it, their yes settles it: until they say it, nothing is settled, \
-             however well it fits.\n- It cannot be settled within the brief (nothing fits, \
-             or they refuse): that is a result too. Send it to your owner now.\n- It needs \
-             something the brief does not cover (another option, a question only your owner \
-             answers): send your owner a note that asks for exactly that.\n- Still under \
-             way: send your owner nothing.\nSend the note before you reply here. A result \
-             goes to your owner once: send no second note about it unless it changed. If \
-             the brief asks for an exact line or form, end the note with that line, filled \
-             in. Never tell the other side you will pass something on, or check with your \
-             owner, without having sent that note in this turn.\n",
-                );
-            }
+            // How the owner hears back, said once for any brief of theirs:
+            // whether they asked to is in the brief's own words.
+            out.push_str(
+                "If it asks to be told how something ends, your owner hears of it only \
+                 through a note you send them (`ChannelSend` to their address). Send it \
+                 once, before you reply here, when it is settled (one side proposed and the \
+                 other said yes) or when it cannot be settled within the brief, which is a \
+                 result too; end it with any exact line or form the brief asks for. While \
+                 it is still under way, or when the brief asks for nothing, send nothing. \
+                 Never tell the other side you passed something on, or will check with \
+                 your owner, without having sent that note in this turn.\n",
+            );
         }
         out.push_str(
             "An entry that is not your owner's word is context another of your turns left: \
@@ -1090,7 +1080,6 @@ mod tests {
         .unwrap();
         let told = visitor_lines(ws.path(), &reach, None, false);
         assert!(told.contains("without asking your owner again"), "{told}");
-        assert!(!told.contains("that yes ends it"), "{told}");
         // The text itself is in the conversation's own section.
         assert!(!told.contains("20% off"), "{told}");
         let shown = folder_notes(ws.path(), "contacts/dm_a").unwrap();
@@ -1105,20 +1094,7 @@ mod tests {
             "{shown}"
         );
         assert!(!shown.contains("<acting-for>"), "{shown}");
-        access::append_brief(
-            &file,
-            at,
-            true,
-            "your conversation with them",
-            &format!(
-                "Wed 14-16 is approved.\n\n{} (their words):\nTell me the hour.",
-                access::REPORT_HEADING
-            ),
-        )
-        .unwrap();
-        let told = visitor_lines(ws.path(), &reach, None, false);
-        assert!(told.contains("that yes ends it"), "{told}");
-        assert!(told.contains("that is a result too"), "{told}");
+        assert!(told.contains("which is a result too"), "{told}");
         assert!(told.contains("without having sent that note"), "{told}");
         // Another conversation's turn is shown nothing of it.
         let other = access::Reach {

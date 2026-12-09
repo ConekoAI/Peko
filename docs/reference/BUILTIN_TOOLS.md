@@ -383,10 +383,11 @@ Send with `to` (the old `channel` input is a compatibility alias; do not supply 
     only when the sending turn acts for the owner in their own conversation.
     Nothing is overwritten; the newest entries (4096 bytes) are shown to every
     turn of that conversation. It is not sent to anyone.
-  - `report` (optional, from a turn acting for the owner) is the owner's own
-    sentences on how they want to be told the result, copied word for word.
-    With it, the turns there agree what the brief approves and send the owner
-    one note with the result.
+  - How the owner wants to be told the result goes in the brief itself, in
+    their words. The turns there agree what an owner's brief approves and,
+    when it asks to be told, send the owner one note with the result. The
+    separate `report` parameter is retired; a call that still sends it has it
+    ignored.
   - Without `brief` such a send is refused before anything is sent. A group
     named `group:<slug>` takes none and keeps none.
   - The result carries `brief_file`, the workspace-relative path.

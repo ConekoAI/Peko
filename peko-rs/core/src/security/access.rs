@@ -61,11 +61,6 @@ pub const OWNER_WORD: &str = "your owner's word";
 /// What every entry's heading starts with.
 const BRIEF_ENTRY: &str = "### ";
 
-/// The line `ChannelSend` `report` is written under in [`BRIEF_FILE`]. A
-/// file that has it asks for a result: the turns of that conversation are
-/// then told how to settle and report, not only to work from the file.
-pub const REPORT_HEADING: &str = "How your owner asked to be told the result";
-
 /// Where `channel`'s brief is, workspace-relative, for a conversation
 /// with `actor`. `None` when the owner's rules give conversations no
 /// folder.

@@ -15,7 +15,8 @@ All notable changes to Peko.
   overwritten, each marked by the runtime with when it was left, from where,
   and whether it is the owner's word. Only the owner's word approves
   anything. An owner's turn in a conversation is shown the briefs left for
-  it, for example beside a visitor's note. `report` is optional.
+  it, for example beside a visitor's note. The `report` parameter is
+  retired: how the owner wants to be told the result is part of the brief.
 
 - **A conversation's folder is its memory, shared with the owner (ADR-147).**
   `contacts/<conversation>/notes.md` is now `NOTES.md` and `brief.md` is now
