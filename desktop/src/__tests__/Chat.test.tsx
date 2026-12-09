@@ -143,17 +143,8 @@ vi.mock("../hooks/useRemotePrincipals", () => ({
   }),
 }));
 
-// The models of the computer hosting a remote peko, and who asked.
-const hostModelsState: { data: unknown; asked: Array<[string, string, boolean]> } = {
-  data: undefined,
-  asked: [],
-};
 vi.mock("../hooks/useModels", () => ({
   useModels: () => modelsState,
-  useRemotePekoModels: (runtimeId: string, name: string, enabled: boolean) => {
-    hostModelsState.asked.push([runtimeId, name, enabled]);
-    return { data: enabled ? hostModelsState.data : undefined };
-  },
 }));
 
 // Saving picked messages as a file: what it was given, and where the
@@ -188,15 +179,6 @@ vi.mock("../components/modals/CreatePrincipalModal", () => ({
 
 import Chat from "../pages/Chat";
 
-/** The composer's model picker. */
-const modelPicker = () => screen.getByRole("button", { name: /model for this message/i });
-
-/** Open the model picker and choose `name`. */
-function pickModel(name: string) {
-  fireEvent.click(modelPicker());
-  fireEvent.click(screen.getByRole("option", { name }));
-}
-
 function sendMessage(text: string) {
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: text },
@@ -213,8 +195,6 @@ describe("Chat ToS gate", () => {
     remoteState.status = undefined;
     remoteState.undelivered = undefined;
     routeState.pekoName = "alice";
-    hostModelsState.data = undefined;
-    hostModelsState.asked = [];
     localStorage.clear();
     navigateMock.mockReset();
     sendMut.mutateAsync.mockReset();
@@ -790,37 +770,26 @@ describe("Chat ToS gate", () => {
     expect(sendMut.mutateAsync.mock.calls[0][0]).toMatchObject({ message: "line one" });
   });
 
-  it("defaults to the peko's model, offers only configured ones, and sends a pick", async () => {
+  it("offers no model to pick: a message goes to the peko's preferred model", async () => {
     modelsState.data = [
       { id: "fast", displayName: "Fast model", enabled: true },
       { id: "slow", displayName: "Slow model", enabled: true },
-      { id: "off", displayName: "Disabled", enabled: false },
     ];
     principalsState.data = [
       { name: "alice", owner: "user:local", runtimeId: "local", preferredModelId: "slow" },
     ];
     sendMut.mutateAsync.mockResolvedValue("");
     render(<Chat />);
-    expect(modelPicker()).toHaveTextContent("Slow model");
-    fireEvent.click(modelPicker());
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
-      "Fast model",
-      "Slow model",
-    ]);
-    fireEvent.click(modelPicker());
+    expect(screen.queryByText("Slow model")).toBeNull();
+    expect(screen.queryByText("Fast model")).toBeNull();
     sendMessage("its own model");
     await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
     expect(sendMut.mutateAsync.mock.calls[0][0].overrideModel).toBeUndefined();
-
-    pickModel("Fast model");
-    expect(modelPicker()).toHaveTextContent("Fast model");
-    sendMessage("now fast");
-    await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(2));
-    expect(sendMut.mutateAsync.mock.calls[1][0].overrideModel).toBe("fast");
   });
 
-  it("uses the first model when the peko's is unset or gone", async () => {
+  it("uses the first model that is on when the peko's is unset or gone", async () => {
     modelsState.data = [
+      { id: "off", displayName: "Disabled", enabled: false },
       { id: "fast", displayName: "Fast model", enabled: true },
       { id: "slow", displayName: "Slow model", enabled: true },
     ];
@@ -829,51 +798,14 @@ describe("Chat ToS gate", () => {
     ];
     sendMut.mutateAsync.mockResolvedValue("");
     render(<Chat />);
-    expect(modelPicker()).toHaveTextContent("Fast model");
     sendMessage("on what there is");
     await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
     expect(sendMut.mutateAsync.mock.calls[0][0].overrideModel).toBe("fast");
   });
 
-  it("remembers each peko's model when switching pekos", async () => {
-    modelsState.data = [
-      { id: "fast", displayName: "Fast model", enabled: true },
-      { id: "slow", displayName: "Slow model", enabled: true },
-    ];
-    principalsState.data = [
-      { name: "alice", owner: "user:local", runtimeId: "local", preferredModelId: "fast" },
-      { name: "bob", owner: "user:local", runtimeId: "local", preferredModelId: "fast" },
-    ];
-    sendMut.mutateAsync.mockResolvedValue("");
-    const { rerender } = render(<Chat />);
-    pickModel("Slow model");
-    routeState.pekoName = "bob";
-    rerender(<Chat />);
-    expect(modelPicker()).toHaveTextContent("Fast model");
-    routeState.pekoName = "alice";
-    rerender(<Chat />);
-    expect(modelPicker()).toHaveTextContent("Slow model");
-    sendMessage("still slow");
-    await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
-    expect(sendMut.mutateAsync.mock.calls[0][0]).toMatchObject({ name: "alice", overrideModel: "slow" });
-
-    // A pick whose model is gone falls back to the peko's own.
-    modelsState.data = [{ id: "fast", displayName: "Fast model", enabled: true }];
-    rerender(<Chat />);
-    expect(modelPicker()).toHaveTextContent("Fast model");
-    sendMessage("own model");
-    await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(2));
-    expect(sendMut.mutateAsync.mock.calls[1][0].overrideModel).toBeUndefined();
-  });
-
-  it("offers your peko on another computer that computer's models, and none for others' pekos", async () => {
+  it("names no model to a peko on another computer", async () => {
     principalsState.data = [];
-    // This computer's own models are not the host's.
     modelsState.data = [{ id: "fast", displayName: "Fast model", enabled: true }];
-    hostModelsState.data = [
-      { id: "work", displayName: "Work model" },
-      { id: "play", displayName: "Play model" },
-    ];
     const mine = {
       runtimeId: "hub:https://pekohub.example",
       principalName: "alice",
@@ -885,36 +817,11 @@ describe("Chat ToS gate", () => {
     remoteState.record = mine;
     searchState.runtimeId = mine.runtimeId;
     sendMut.mutateAsync.mockResolvedValue("");
-    const { rerender, unmount } = render(<Chat />);
-    // The host lists its peko's own model first: the default, sent as no pick.
-    expect(modelPicker()).toHaveTextContent("Work model");
-    fireEvent.click(modelPicker());
-    expect(screen.getByRole("option", { name: "Play model" })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Fast model" })).toBeNull();
-    fireEvent.click(modelPicker());
-    expect(hostModelsState.asked).toContainEqual([mine.runtimeId, "alice", true]);
+    render(<Chat />);
     sendMessage("on its own model");
     await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(1));
     expect(sendMut.mutateAsync.mock.calls[0][0]).toMatchObject({ runtimeId: mine.runtimeId });
     expect(sendMut.mutateAsync.mock.calls[0][0].overrideModel).toBeUndefined();
-    pickModel("Play model");
-    sendMessage("on the play model");
-    await waitFor(() => expect(sendMut.mutateAsync).toHaveBeenCalledTimes(2));
-    expect(sendMut.mutateAsync.mock.calls[1][0]).toMatchObject({
-      runtimeId: mine.runtimeId,
-      overrideModel: "play",
-    });
-    rerender(<Chat />);
-    unmount();
-
-    // Someone else's peko: no picker, and its host is not asked.
-    const theirs = { ...mine, owner: "ada", fromAccount: false };
-    remoteState.list = [theirs];
-    remoteState.record = theirs;
-    hostModelsState.asked = [];
-    render(<Chat />);
-    expect(screen.queryByRole("button", { name: /model for this message/i })).toBeNull();
-    expect(hostModelsState.asked.every(([, , enabled]) => !enabled)).toBe(true);
   });
 
   it("lets you decide your peko's requests on another computer, and shows none for others' pekos", async () => {
@@ -1649,7 +1556,7 @@ describe("Picking messages to export or forward", () => {
     render(withQueries(<Chat />));
     startPicking("m2");
     fireEvent.click(screen.getByTestId("selection-forward"));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(navigateMock).not.toHaveBeenCalled();
     expect(screen.getByTestId("selection-bar")).toHaveTextContent("Selected: 1");

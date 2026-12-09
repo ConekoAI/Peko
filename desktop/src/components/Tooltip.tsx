@@ -56,8 +56,8 @@ export default function Tooltip({
             role="tooltip"
             style={pos}
             className={[
-              "pointer-events-none fixed z-[60] animate-fade-in rounded-lg border border-line bg-surface-card px-2.5 py-1.5 text-xs font-medium text-fg shadow-pop",
-              side === "right" ? "-translate-y-1/2 whitespace-nowrap" : "max-w-64 leading-relaxed",
+              "tooltip",
+              side === "right" ? "max-w-none -translate-y-1/2 whitespace-nowrap" : "",
             ].join(" ")}
           >
             {label}

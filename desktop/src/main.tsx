@@ -9,6 +9,7 @@ import { initTheme } from "./lib/theme";
 import { initLanguage } from "./i18n";
 import { installErrorReporting, reportError } from "./lib/errorReporting";
 import { installContextMenuGuard } from "./lib/contextMenu";
+import { installTooltips } from "./lib/tooltip";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles/index.css";
@@ -33,6 +34,7 @@ const queryClient = new QueryClient({
 // has left those on (pekohub ADR-014).
 installErrorReporting();
 installContextMenuGuard();
+installTooltips();
 
 const router = createRouter({ routeTree, defaultOnCatch: (error) => reportError(error) });
 

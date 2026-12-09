@@ -14,7 +14,6 @@
     "label": "メッセージ",
     "placeholder": "peko にメッセージ…",
     "attachTitle": "ファイルを添付 — またはウィンドウにドロップ",
-    "modelLabel": "このメッセージに使うモデル",
     "hint": "↵ で送信 · ⇧↵ で改行",
     "sendTitle": "送信（Enter）",
     "more": "メッセージに追加"
@@ -148,6 +147,11 @@
   "message": {
     "reply": "返信",
     "react": "リアクション",
+    "reactWith": "{{emoji}} でリアクション",
+    "more": "その他",
+    "menu": "メッセージの操作",
+    "copyText": "テキストをコピー",
+    "selectMessages": "メッセージを選択",
     "otherEmoji": "ほかの絵文字",
     "reactedBy": "{{names}} が {{emoji}}",
     "you": "あなた",
@@ -168,6 +172,8 @@
     "exported": "{{path}} に保存しました",
     "exportFailed": "メッセージを書き出せませんでした: {{reason}}",
     "forwardTitle": "メッセージを転送",
+    "forwardHint": "チャットを選んでください。転送するまで何も送信されません。",
+    "note": "メッセージを追加（任意）",
     "review": "転送するメッセージ: {{count}}",
     "missing": "このコンピューターになく、転送できないファイル: {{count}}",
     "parts": "1 つのメッセージに付けられるファイルは {{max}} 個までのため、{{count}} 通に分けて送ります",

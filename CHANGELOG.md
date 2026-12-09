@@ -6,6 +6,31 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A peko's model is picked in its usage settings, not under each
+  message.** The desktop's composer no longer has a model picker, and the
+  pick it remembered per peko is gone. The peko's preferred model moved from
+  the profile's edit form to its usage settings (the profile's Manage view,
+  or "Usage settings" on the chat's spend meter) and saves as it is picked.
+  A message still goes to the first model that is on when the peko's own is
+  unset or gone. `peko send --model <id>` is unchanged.
+- **A message has its own menu.** A right-click on a message in a peko's
+  chat, a group or a DM opens the message's menu: quick emoji, Reply,
+  Forward, Copy text, Select messages, and Retry on the latest reply. The
+  bar that floats over a message is now icons only, each named in a
+  tooltip, with Forward (one message, straight to the forward dialog),
+  Select and a "More" button that opens the same menu. Group posts gain
+  Copy.
+- **The forward dialog, remade.** Search is at the top; each chat shows its
+  face (a peko's avatar, a person's picture, a group's monogram), its name
+  and a line about it, with a check on the one chosen. What is being
+  forwarded is quoted under the list, and a line of your own can be added
+  beside the Forward button: it goes first, above the forwarded messages.
+- **The webview's right-click menu is gone from selected text.** It stays
+  in text fields. Selected text is copied with Ctrl/Cmd+C.
+- **One tooltip across the desktop, with no delay.** Everything with a
+  `title` now shows the app's own tooltip as soon as the pointer or
+  keyboard focus is on it, in one style (`DESIGN.md` §7), instead of the
+  webview's delayed one.
 - **What the runtime writes for a peko says how the runtime works, not how
   the peko should behave.** Tool descriptions, tool answers, refusals, the
   notes the runtime adds to a turn and the `peko` manual no longer tell a

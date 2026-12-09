@@ -32,6 +32,9 @@ vi.mock("../lib/api", () => ({
   channelPost: (...args: unknown[]) => channelPostMock(...args),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock }));
+// Faces have their own tests (PekoAvatar, PersonFace).
+vi.mock("../components/peko/PekoAvatar", () => ({ default: () => null }));
+vi.mock("../components/PersonFace", () => ({ PersonFace: () => null }));
 
 import ForwardModal from "../components/chat/ForwardModal";
 import {
@@ -383,9 +386,15 @@ describe("ForwardModal", () => {
     show(<ForwardModal open messages={many} from={from} onForwarded={onForwarded} onCancel={vi.fn()} />);
     fireEvent.click(await screen.findByRole("radio", { name: "Launch crew" }));
     expect(channelPostMock).not.toHaveBeenCalled();
+    // A line of your own goes first, above what is forwarded.
+    fireEvent.change(screen.getByRole("textbox", { name: "Add a message (optional)" }), {
+      target: { value: " look at these " },
+    });
     fireEvent.click(screen.getByTestId("forward-confirm"));
 
     await waitFor(() => expect(onForwarded).toHaveBeenCalledTimes(1));
+    expect(channelPostMock.mock.calls[0][2]).toMatch(/^look at these\n\nForwarded from the chat with alice/);
+    expect(channelPostMock.mock.calls[1][2]).not.toContain("look at these");
     // More files than one post carries: two posts, in order.
     expect(channelPostMock).toHaveBeenCalledTimes(2);
     const [channel, sender, text, parent, runtime, files] = channelPostMock.mock.calls[0];

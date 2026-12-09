@@ -189,6 +189,8 @@ function LocalPekoProfile({
   const currentStatus: PrincipalStatusValue = liveStatus?.status ?? "unknown";
 
   const updateMut = usePrincipalUpdate();
+  // The preferred model saves as it is picked, apart from the edit form.
+  const modelMut = usePrincipalUpdate();
   const qc = useQueryClient();
   const removeMut = usePrincipalRemove();
 
@@ -219,7 +221,6 @@ function LocalPekoProfile({
   const [exposure, setExposure] = useState("");
   const [registerError, setRegisterError] = useState<string | null>(null);
   const [registering, setRegistering] = useState(false);
-  const [modelId, setModelId] = useState<string>("");
   // Toggles `Copy` → `Check` icon for 2s after a successful clipboard
   // write. Lives in local component state — the icon swap is purely
   // cosmetic and resetting on remount is fine (no need to lift).
@@ -323,7 +324,6 @@ function LocalPekoProfile({
       setStatus("");
       setExposure("");
       setRegisterError(null);
-      setModelId("");
       setCopied(false);
       setMintedInvite(null);
       setMintError(null);
@@ -356,7 +356,6 @@ function LocalPekoProfile({
     const quick = principal.status || liveStatus?.status || "";
     setStatus((STATUS_OPTIONS as string[]).includes(quick) ? quick : "");
     setExposure(effectiveRegistration(principal));
-    setModelId(principal.preferredModelId ?? "");
   }
 
   function startEditing() {
@@ -391,7 +390,6 @@ function LocalPekoProfile({
       avatar:
         !upload && avatar.trim() !== (principal.avatar ?? "") ? avatar.trim() : undefined,
       status: status || undefined,
-      preferredModelId: modelId || undefined,
     };
     // Registration is its own runtime operation (`principal_register`
     // updates PekoHub over the tunnel), run after the config update.
@@ -710,6 +708,48 @@ function LocalPekoProfile({
                   name={principal.name}
                   priced={modelIsPriced}
                   focused={focus === "usage"}
+                  modelField={
+                    <div>
+                      <label htmlFor="principal-model" className="field-label mb-1.5 block">
+                        {t("peko.profile.preferredModel")}
+                      </label>
+                      {modelsLoading ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-fg-subtle" />
+                      ) : modelItems.length === 0 ? (
+                        <p className="text-xs text-warn">{t("peko.profile.noModels")}</p>
+                      ) : (
+                        <select
+                          id="principal-model"
+                          value={principal.preferredModelId ?? ""}
+                          disabled={modelMut.isPending}
+                          onChange={(e) => {
+                            if (e.target.value)
+                              modelMut.mutate({ name: principal.name, preferredModelId: e.target.value });
+                          }}
+                          className="select"
+                        >
+                          {/* Unset, or a model that isn't on this computer any more. */}
+                          {!preferredModel && (
+                            <option value={principal.preferredModelId ?? ""}>
+                              {principal.preferredModelId || t("peko.profile.noneOption")}
+                            </option>
+                          )}
+                          {modelItems.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.displayName}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {modelMut.error && (
+                        <p className="mt-1 text-2xs text-danger">
+                          {modelMut.error instanceof Error
+                            ? modelMut.error.message
+                            : String(modelMut.error)}
+                        </p>
+                      )}
+                    </div>
+                  }
                   onSeeAll={() => {
                     onClose();
                     void navigate({ to: "/settings", hash: "usage" });
@@ -1194,40 +1234,6 @@ function LocalPekoProfile({
                       {isRegistration(exposure) ? t(`peko.profile.registration.${exposure}.hint`) : ""}
                     </p>
                   </div>
-                )}
-              </div>
-
-              <div>
-                <label
-                  htmlFor="principal-model"
-                  className="field-label mb-1.5 block"
-                >
-                  {t("peko.profile.preferredModel")}
-                </label>
-                {modelsLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-fg-subtle" />
-                ) : modelItems.length === 0 ? (
-                  <p className="text-xs text-warn">
-                    {t("peko.profile.noModels")}
-                  </p>
-                ) : (
-                  <select
-                    id="principal-model"
-                    value={modelId}
-                    onChange={(e) => setModelId(e.target.value)}
-                    className="select"
-                  >
-                    <option value="">{t("peko.profile.noneOption")}</option>
-                    {/* Its model, even when it isn't on this computer any more. */}
-                    {modelId && !modelItems.some((m) => m.id === modelId) && (
-                      <option value={modelId}>{modelId}</option>
-                    )}
-                    {modelItems.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.displayName}
-                      </option>
-                    ))}
-                  </select>
                 )}
               </div>
             </>

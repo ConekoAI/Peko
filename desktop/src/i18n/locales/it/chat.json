@@ -14,7 +14,6 @@
     "label": "Messaggio",
     "placeholder": "Scrivi al tuo peko…",
     "attachTitle": "Allega file — oppure trascinali sulla finestra",
-    "modelLabel": "Modello per questo messaggio",
     "hint": "↵ per inviare · ⇧↵ per andare a capo",
     "sendTitle": "Invia (Invio)",
     "more": "Aggiungi al messaggio"
@@ -152,6 +151,11 @@
   "message": {
     "reply": "Rispondi",
     "react": "Reagisci",
+    "reactWith": "Reagisci con {{emoji}}",
+    "more": "Altro",
+    "menu": "Azioni del messaggio",
+    "copyText": "Copia testo",
+    "selectMessages": "Seleziona messaggi",
     "otherEmoji": "Altra emoji",
     "reactedBy": "{{emoji}} da {{names}}",
     "you": "Tu",
@@ -172,6 +176,8 @@
     "exported": "Salvato come {{path}}",
     "exportFailed": "Impossibile esportare i messaggi: {{reason}}",
     "forwardTitle": "Inoltra messaggi",
+    "forwardHint": "Scegli una chat. Non viene inviato nulla finché non inoltri.",
+    "note": "Aggiungi un messaggio (facoltativo)",
     "review": "Messaggi da inoltrare: {{count}}",
     "missing": "File che non sono su questo computer e non possono essere inoltrati: {{count}}",
     "parts": "Un messaggio porta fino a {{max}} file, quindi questi partono come {{count}} messaggi",

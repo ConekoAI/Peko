@@ -1,13 +1,13 @@
 // The webview's own right-click menu (Back, Refresh, Save as, Print…) has
-// nothing to offer a desktop app, so it is turned off. It stays where it
-// still earns its place: in text fields and over selected text, for
-// cut, copy and paste. Menus the app draws itself are unaffected — they
-// call preventDefault on their own and render their own.
+// nothing to offer a desktop app, so it is turned off. It stays only in
+// text fields, for cut, copy and paste. Selected text on a page is
+// copied with the keyboard (Ctrl/Cmd+C); a right-click there belongs to
+// the app, as on a message, whose own menu opens. Menus the app draws
+// itself are unaffected — they call preventDefault on their own and
+// render their own.
 export function installContextMenuGuard(): void {
   document.addEventListener("contextmenu", (e) => {
     if (isEditable(e.target)) return;
-    const selection = window.getSelection();
-    if (selection && !selection.isCollapsed && selection.toString().trim() !== "") return;
     e.preventDefault();
   });
 }

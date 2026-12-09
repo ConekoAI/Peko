@@ -60,8 +60,9 @@ vi.mock("../hooks/usePrincipalStatus", () => ({
   statusBadge: (s: string) => ({ label: s, color: "text-emerald-500" }),
 }));
 
+const modelsState: { data: unknown[] } = { data: [] };
 vi.mock("../hooks/useModels", () => ({
-  useModels: () => ({ data: [], isLoading: false }),
+  useModels: () => ({ data: modelsState.data, isLoading: false }),
 }));
 
 vi.mock("../hooks/useSettings", () => ({
@@ -83,8 +84,11 @@ vi.mock("../lib/api", () => ({
   configuredHubUrl: () => "https://api.pekohub.ai",
 }));
 
-// The usage panel has its own tests (UsagePanel.test.tsx).
-vi.mock("../components/peko/UsagePanel", () => ({ default: () => null }));
+// The usage panel has its own tests (UsagePanel.test.tsx); here it
+// shows only the preferred model it is handed.
+vi.mock("../components/peko/UsagePanel", () => ({
+  default: ({ modelField }: { modelField?: React.ReactNode }) => modelField ?? null,
+}));
 // So has the sharing panel (SharingPanel.test.tsx).
 vi.mock("../components/peko/SharingPanel", () => ({ default: () => null }));
 
@@ -415,6 +419,26 @@ describe("PrincipalProfileModal", () => {
     expect(screen.queryByText("Owner")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByText("Owner")).toBeInTheDocument();
+  });
+
+  it("picks the preferred model in the usage settings, saved as it is picked", () => {
+    modelsState.data = [
+      { id: "fast", displayName: "Fast model", enabled: true },
+      { id: "slow", displayName: "Slow model", enabled: true },
+    ];
+    try {
+      renderManage({ ...LOCAL_PUBLIC, preferredModelId: "fast" });
+      const select = screen.getByLabelText("Preferred model") as HTMLSelectElement;
+      expect(select.value).toBe("fast");
+      fireEvent.change(select, { target: { value: "slow" } });
+      expect(updateState.mutate).toHaveBeenCalledWith({ name: "helper", preferredModelId: "slow" });
+      // The edit form no longer asks for it.
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      fireEvent.click(screen.getByTitle("Edit"));
+      expect(screen.queryByLabelText("Preferred model")).toBeNull();
+    } finally {
+      modelsState.data = [];
+    }
   });
 
   it("opens on the owner's view from the usage meter", () => {

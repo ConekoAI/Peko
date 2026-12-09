@@ -14,7 +14,6 @@
     "label": "메시지",
     "placeholder": "peko에게 메시지 보내기…",
     "attachTitle": "파일 첨부 — 또는 창에 끌어다 놓기",
-    "modelLabel": "이 메시지에 사용할 모델",
     "hint": "↵ 보내기 · ⇧↵ 줄바꿈",
     "sendTitle": "보내기 (Enter)",
     "more": "메시지에 추가"
@@ -148,6 +147,11 @@
   "message": {
     "reply": "답장",
     "react": "반응",
+    "reactWith": "{{emoji}} 반응 추가",
+    "more": "더 보기",
+    "menu": "메시지 작업",
+    "copyText": "텍스트 복사",
+    "selectMessages": "메시지 선택",
     "otherEmoji": "다른 이모지",
     "reactedBy": "{{names}}님의 {{emoji}}",
     "you": "나",
@@ -168,6 +172,8 @@
     "exported": "{{path}}에 저장했습니다",
     "exportFailed": "메시지를 내보내지 못했습니다: {{reason}}",
     "forwardTitle": "메시지 전달",
+    "forwardHint": "채팅을 선택하세요. 전달하기 전에는 아무것도 보내지 않습니다.",
+    "note": "메시지 추가(선택 사항)",
     "review": "전달할 메시지: {{count}}",
     "missing": "이 컴퓨터에 없어 전달할 수 없는 파일: {{count}}",
     "parts": "메시지 하나에 파일을 {{max}}개까지 담을 수 있어 메시지 {{count}}개로 나누어 보냅니다",
