@@ -4,6 +4,33 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **What the runtime writes for a peko says how the runtime works, not how
+  the peko should behave.** Tool descriptions, tool answers, refusals, the
+  notes the runtime adds to a turn and the `peko` manual no longer tell a
+  peko what to say, how long to make it, when to tell its owner, or what to
+  do first. A refusal ends at the fact ("requests from this conversation are
+  not sent to the owner") without "say you cannot do this here"; a call's
+  answer says what changed without "tell your owner". Those habits are now
+  in the seeded `conversation`, `group`, `root` and `worker` roles, which an
+  owner can change. A peko whose seeded roles were never edited gets the new
+  ones at the next start; a peko whose owner rewrote a role keeps it, and no
+  longer gets those habits from the runtime.
+- **Defaults the runtime still states say they are defaults.** What to do
+  while a call waits for the owner's approval, how to rewrite a reply the
+  reviewer withheld, the first welcome, a reminder's reply and handing work
+  to the owner from a shared group now begin "Unless your owner or your role
+  says otherwise".
+- **The owner's earlier decision no longer overrides the role by order.** A
+  turn is told it is the owner's decision and later than the role, not "it
+  stands whatever your role says… never take it back".
+- **Every conversation turn is told what wakes it in a group and that other
+  pekos' wakes are limited.** This was only in the seeded `group` role.
+- The `## Skills (mandatory)` section of a prompt is now `## Skills` and
+  says what `Skill` does; the open plans and workflows sections say what they
+  are.
+
 ### Fixed
 
 - **Your chats with your pekos stay in view when you sign in.** Signing in
@@ -13,6 +40,178 @@ All notable changes to Peko.
   signing in. One conversation that can't be moved no longer holds back
   the others, and a reply a peko was writing while you signed in or out
   lands in the conversation instead of being dropped.
+
+## [0.13.0] - 2026-12-09
+
+### Changed
+
+- **A visitor's turn knows its owner by name.** The line that gives a
+  visitor's turn its owner's address now gives their display name too
+  (`Maya (`user:hub:…`)`), so the peko recognises its owner when a visitor
+  names them. The owner's own turns already had it.
+
+- **Every `ChannelSend` to another conversation carries a `brief`.** What
+  the turns of that conversation need to know that the message does not say;
+  `none` when there is nothing. It is required whoever sends and whoever is
+  there (it was required only for a first message to another peko, and
+  refused for a person), and not asked for a post in the turn's own
+  conversation. Briefs are appended to the conversation's `BRIEF.md`, never
+  overwritten, each marked by the runtime with when it was left, from where,
+  and whether it is the owner's word. Only the owner's word approves
+  anything. An owner's turn in a conversation is shown the briefs left for
+  it, for example beside a visitor's note. The `report` parameter is
+  retired: how the owner wants to be told the result is part of the brief.
+
+- **A conversation's folder is its memory, shared with the owner (ADR-147).**
+  `contacts/<conversation>/notes.md` is now `NOTES.md` and `brief.md` is now
+  `BRIEF.md`. Old names are still read, and folders are renamed when the
+  engine starts; an older engine on a case-sensitive file system does not
+  read the new names. Any other file in the folder that starts with a
+  `description` in its frontmatter is listed in that conversation's prompt,
+  one line each, so a conversation can keep more than one note in view. The
+  two files and the list have their own place in the prompt: a changed note
+  no longer re-sends the whole "acting for" block. Groups and direct
+  messages work the same way.
+- **`kb/groups/<channel>.md` is no longer put in a group turn's prompt.** It
+  is read when needed, like `kb/people/`. If a group's behaviour rested on
+  that note being in view, send the group a `brief` that says what matters.
+
+- **Every conversation turn is told what reaches the conversation.** The
+  last message of the turn and what it posts with `ChannelSend`; text
+  written beside a tool call is shown to no one. This was written only in
+  the seeded `conversation` and `group` roles, and a peko that rewrote its
+  role for its owner's job often left it out (11 of 16 front desk runs).
+  The runtime now states it beside the session's position, and the seeded
+  roles keep only what to do: an unedited role is upgraded at start, an
+  edited one is left as it is.
+
+## [0.12.1] - 2026-12-07
+
+### Security
+
+- **`serde_json` updated to 1.0.157**, in the engine and the desktop app
+  (RUSTSEC-2026-0649, RUSTSEC-2026-0650: parsing untrusted JSON could
+  overflow the stack).
+
+### Added
+
+- **A visitor's page is told when a turn failed.** The visitor door's event
+  stream sends `failed` with whether the peko will try again by itself, and
+  nothing about why. The widget shows a line for it.
+- **`ChannelSend` takes `to: "owner"`.** A role or a note no longer needs
+  the owner's address. (A peko that wrote one into its own role got it
+  wrong, and its notes to its owner failed.)
+- **What a peko wrote to someone from another conversation is in their
+  conversation too.** An owner's answer passed on to a customer is part of
+  that customer's conversation as the peko's own earlier message, and the
+  next turn there is told it was said on the owner's word.
+
+### Changed
+
+- **Every turn with a person is told what the owner already had said to
+  them.** A decision the owner passed on through the peko (a refund, an
+  exception) is stated to each later turn in that conversation as the
+  owner's decision, which stands. Without it, a turn whose role said
+  refunds were not its to grant took its own "your refund is approved" for
+  a mistake and told the customer to disregard it.
+- **The reply reviewer refuses only what the policy forbids.** It sees
+  neither the conversation nor what a peko may tell people, and withheld
+  replies over facts it could not check (opening hours that "do not appear
+  in the policy").
+- **The runtime no longer tells a visitor's turn to send its owner a
+  note.** It says how the owner is reached and that whether to write is
+  the owner's to say; a customer is told a request was passed on only when
+  it was.
+- **A withheld reply goes back to the peko once.** With reply review on, a
+  reply the reviewer refuses is returned with the reason and written again
+  before anything is said in its place. Only a second refusal gives the
+  fixed line.
+- **The reply reviewer is shown what the owner already had said** to that
+  person in that conversation, so repeating the owner's decision is not
+  refused.
+- **When to write to the owner is the owner's to say.** A visitor's turn is
+  told to follow what its role or notes say about that (at once, only
+  certain kinds, in a brief later, never), with a default only where the
+  owner said nothing. The manual's page on serving visitors says the same
+  and no longer fixes it.
+- **A person left with no reply is asked about once.** A turn for someone
+  other than the owner that wrote them nothing is asked whether that was
+  meant; saying nothing again stands.
+
+### Fixed
+
+- **A reply posted with `ChannelSend` and no `to` was judged as a call to
+  somewhere else.** It was sent to the tool-call reviewer, which refused
+  ordinary answers under a strict policy, so the customer got only the
+  closing line. A post in the turn's own conversation is its reply: it is
+  reviewed as replies are when the owner has replies reviewed, and not
+  otherwise.
+- **A closing remark that only says there is nothing to add is not posted**
+  in a direct conversation when the turn already wrote to the person, as in
+  groups.
+
+## [0.12.0] - 2026-12-07
+
+### Added
+
+- **A peko on your own website (ADR-146).** Run a peko on a server and put
+  it on your site as a chat, without making it public on PekoHub. Your
+  visitors need no account and install nothing. Tell the peko which
+  website it is for; it asks you to confirm, then gives you one line to
+  paste into the site. A visitor who closes the browser and comes back
+  finds their conversation. The engine has a separate *visitor door* for
+  this (`[network] visitors`, off by default) that can only open or
+  continue one conversation and read it back; nothing of the HTTP for
+  services is on it.
+- **Budgets in tokens.** A budget for a visitor, a tag or all visitors can
+  be a number of tokens (`2M tokens/day`) as well as dollars. A dollar
+  budget counts only what the model's price says, so it stopped nothing on
+  a model added without a price; a token budget counts on any model.
+- **Limits for a peko on a website.** All visitors together may spend
+  `5.00/day` or 10M tokens a day, 300 new visitors a day may start a
+  conversation, and each website visitor may spend `0.50/day` or 1M tokens
+  a day, whichever comes first, unless you set other numbers
+  (`budget_all`, `new_visitors` and `budget` on `visitors`, by telling the
+  peko). When one is reached, visitors are told the peko is busy and you
+  get a request to allow as much again.
+- **The peko's manual says how to serve visitors.** A new page of the
+  bundled `peko` skill, `serving-visitors`: where what visitors may know
+  goes, how to set what they reach and spend, how to go on a website, how
+  to hand things to you and tell you about the day.
+- **A server in one file.** `docker/compose.yml` starts the engine, adds
+  the model, creates the first peko and puts Caddy in front with a
+  certificate. See *On your website* in `RUN_ON_A_SERVER.md`.
+
+### Changed
+
+- **`ACCESS.toml`'s `[visitors]` takes four more settings** (`origins`,
+  `greeting`, `budget_all`, `new_visitors`). An older engine refuses a
+  file that has them.
+- **The connection to PekoHub keeps trying.** After 50 failed attempts the
+  engine said it was degraded and stopped until it was restarted. It still
+  says so, and now tries again every five minutes, so a server comes back
+  when PekoHub or its network does.
+
+### Fixed
+
+- **Reply review no longer answers for a turn that had nothing more to
+  say.** With `review_replies` on, a turn that had already written its
+  answer and ended silently had that silence read as a reply, refused, and
+  replaced by "I can't share that here." The reviewer now reads only what
+  would be posted.
+- **`docker build` from a checkout works again.** The image build copied
+  only the Rust sources, and the engine also builds in
+  `docs/reference/ipc-schema.json`.
+- **The visitor door answers an unlisted page without naming it.** A
+  refusal to a page no peko lists carried that page's origin in a CORS
+  header; it carries none now.
+- **A visitor holds at most six event streams open at once.**
+- **The server's first-run message printed an error in place of the next
+  step**, and the guide left out signing the server in to PekoHub before
+  `peko device join`.
+- **The manual's page on serving visitors** kept visitors from writing
+  their own conversation's notes, did not name which tools to deny, and
+  said nothing about writing a policy the reply reviewer can apply.
 - **An in-app update on Windows replaces the engine too.** The app asked
   its engine to stop and started the installer at once; when the engine
   hadn't quite exited, the quiet install left its file in place, and the

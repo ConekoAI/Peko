@@ -33,6 +33,14 @@ This document defines the public API surface for Peko, including the new Unified
   Regenerate with `PEKO_WRITE_IPC_SCHEMA=1 cargo test -p peko --lib
   --features schema ipc::schema`; without the variable that test fails on a
   stale file (CI runs it in `unit-linux`).
+- ADR-146: `NetworkConfig` gains `visitors`, `visitor_hosts`,
+  `visitor_proxies`, `visitor_new_per_hour`, `visitor_messages_per_minute`;
+  `security::matrix::Column` gains `origins`, `greeting`, `budget_all`,
+  `new_visitors` (with `check_origin`, `WEB_SETTINGS`, `DEFAULT_BUDGET_ALL`,
+  `DEFAULT_WEB_VISITOR_BUDGET`, `DEFAULT_NEW_VISITORS`);
+  `principal::web_visitors` (`Site`, `Limit`, `is_web_visitor`,
+  `website_view`); `usage::budget::ALL_VISITORS`;
+  `tunnel::client::DEGRADED_RETRY`.
 - `peko_core::common::types::config::NetworkConfig` is now `{ http,
   http_hosts }`; the never-read `port`, `tls_*`, `cors_origins`,
   `request_timeout_seconds`, `max_body_size_mb` are deleted.
@@ -341,7 +349,7 @@ and are carried out by the verb table in `daemon/state/devices.rs`:
 
 | Component | Module | Status | Purpose |
 |-----------|--------|--------|---------|
-| `HotKb` / `HotKb::load(workspace, channel, role_name)` / `HotKb::total_bytes` | `peko_engine::prompt::memory` (re-exported from `peko_engine`) | ✅ New | Loads `kb/MEMORY.md`, `kb/CONVENTIONS.md`, `kb/index.md`, `kb/groups/<channel>.md`, and `kb/roles/<role>.md` under one shared budget; blank or missing files are `None`. `memories` holds every `kb/memory/` file with a description (ADR-129); `memory_list()` is that list under its cap, and `restricted_to` keeps only the memories a scope's paths name |
+| `HotKb` / `HotKb::load(workspace, role_name)` / `HotKb::total_bytes` | `peko_engine::prompt::memory` (re-exported from `peko_engine`) | ✅ New | Loads `kb/MEMORY.md`, `kb/CONVENTIONS.md`, `kb/index.md` and `kb/roles/<role>.md` under one shared budget; blank or missing files are `None`. `memories` holds every `kb/memory/` file with a description (ADR-129); `memory_list()` is that list under its cap, and `restricted_to` keeps only the memories a scope's paths name |
 | `MemoryEntry` / `MemoryList` / `KB_MEMORY_DIR` / `MEMORY_LIST_MAX_BYTES` (8 KiB) / `MEMORY_DESCRIPTION_MAX_BYTES` (200) / `description_of` / `frontmatter_field` / `frontmatter_body` | `peko_engine::prompt::memory` | ✅ New | A memory file as listed, the capped list (`lines`, `hidden`), and the frontmatter readers the list and the memory gate share (ADR-129) |
 | `HOT_KB_BUDGET_BYTES` (32 KiB) / `HOT_KB_SECTION_MAX_BYTES` (4 KiB) / `HOT_KB_MEMORY_FLOOR_BYTES` (8 KiB) | `peko_engine::prompt::memory` | ✅ New | The shared budget, the per-file cap of the four small members, and memory's guaranteed share once those and a full memory list are counted |
 | `PROJECT_INSTRUCTIONS_MAX_BYTES` | `peko_engine::prompt::memory` | ⚠️ Changed | `usize` (was `u64`); the cap now counts UTF-8 bytes including the notice |

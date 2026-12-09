@@ -32,13 +32,10 @@ You are running as a subagent (depth {depth}).
 - Your parent session is: {parent_session_key}
 - Your results will be automatically announced back to the parent when you complete{label_part}
 
-**Important Instructions:**
-1. Focus solely on the task provided above
-2. Delegated runs share your principal's concurrency limit; if a request is refused, try again after an existing run finishes
-3. Complete your task efficiently and provide clear output
-4. Do NOT busy-poll for status - the system will handle result announcement automatically
-5. ALWAYS respond with text output after completing your task - empty responses cannot be captured
-6. Return your results as normal assistant text responses - they will be captured and announced
+**How this run works:**
+1. Delegated runs share your principal's concurrency limit; a refused request can succeed after an existing run finishes
+2. Your final text message is your result: it is captured and announced to your requester. An empty final message returns nothing
+3. Nothing needs polling: the announcement happens when this run ends
 
 **Result Announcement:**
 When you complete your work, the result will be automatically sent back to your requester. You do not need to do anything special for this to happen.
@@ -57,7 +54,7 @@ pub fn build_subagent_task_message(task: &str, depth: u32) -> String {
 {task}
 
 ---
-Remember: You are running as a subagent (depth {depth}). Results auto-announce to your requester; do not busy-poll for status."
+Remember: You are running as a subagent (depth {depth}). Your final message is announced to your requester when this run ends."
     )
 }
 
@@ -87,6 +84,6 @@ mod tests {
         let message = build_subagent_task_message("Analyze data", 2);
         assert!(message.contains("Analyze data"));
         assert!(message.contains("depth 2"));
-        assert!(message.contains("Results auto-announce"));
+        assert!(message.contains("announced to your requester"));
     }
 }

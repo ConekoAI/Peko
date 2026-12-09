@@ -20,8 +20,11 @@ pub const SUGGEST_TOOL_NAME: &str = "Suggest";
 /// What the run reads right before it writes its reply: models that
 /// wrote the reply beside the call then answer `NO_REPLY`, and only the
 /// final message is posted.
-pub(super) const NOTE: &str = "Your reply is the message you write next, after this call; \
-     text you wrote beside the call is not shown. Write the reply now (not NO_REPLY).";
+pub(super) const NOTE: &str = "Your reply is the message you write next, after this call. \
+     Anything you wrote beside this call was shown to no one: the person has not read it. If \
+     that was your answer, write the whole answer again now as your message, as if for the \
+     first time (not NO_REPLY, and not a correction or an addition to something they never \
+     saw).";
 
 /// Stage suggested replies for the calling run's reply.
 pub struct SuggestTool {
@@ -84,7 +87,7 @@ impl Tool for SuggestTool {
         format!(
             r#"Offer the person you are talking to a few short replies they can send with one tap, shown under your reply (for example "Ship it" / "Hold off", or "Tuesday" / "Thursday"). A tap sends that text as their own message, exactly as if they typed it; they can always write something else instead. Call it during your turn, then reply as usual — the options go with your reply. A later call replaces the earlier one; an empty `replies` clears them.
 
-Use it only when your reply asks something the person will most likely answer with one of a few short choices. Not for open questions, not on every reply, and never to ask for permission: the runtime asks the owner itself, and a tapped "Approve" decides nothing.
+A tapped reply grants no permission: the runtime asks the owner itself, and a tapped "Approve" decides nothing.
 
 {MIN_OPTIONS}–{MAX_OPTIONS} replies, one line each, up to {MAX_OPTION_CHARS} characters, no duplicates. Only in a conversation (not in cron, internal work, or a delegated task).
 

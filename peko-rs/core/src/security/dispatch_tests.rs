@@ -488,7 +488,7 @@ async fn a_visitors_note_to_the_owner_skips_the_reviewer() {
         .call_as(
             &visitor,
             "ChannelSend",
-            json!({"to": to_owner, "text": "X asks for a discount"}),
+            json!({"to": to_owner, "text": "X asks for a discount", "brief": "none"}),
         )
         .await;
     assert_eq!(*gate.reviewed.lock().unwrap(), 0, "{}", out.display);
@@ -498,7 +498,7 @@ async fn a_visitors_note_to_the_owner_skips_the_reviewer() {
         .call_as(
             &visitor,
             "ChannelSend",
-            json!({"to": "user:hub:someone-else", "text": "hello"}),
+            json!({"to": "user:hub:someone-else", "text": "hello", "brief": "none"}),
         )
         .await;
     assert_eq!(*gate.reviewed.lock().unwrap(), 1, "{}", out.display);
@@ -506,8 +506,8 @@ async fn a_visitors_note_to_the_owner_skips_the_reviewer() {
     crate::security::owners::forget(&visitor.principal);
 }
 
-/// A conversation's brief is the owner's: a turn acting for anyone else
-/// neither sends one nor rewrites the file.
+/// A conversation's briefs are added by the runtime: a turn of that
+/// conversation cannot write the file, under any of its names.
 #[tokio::test]
 async fn only_an_owners_turn_sets_a_conversations_brief() {
     let h = ToolHarness::new().await;
@@ -518,7 +518,7 @@ async fn only_an_owners_turn_sets_a_conversations_brief() {
         "ACCESS.toml",
         "[visitors]\ntools = [\"ChannelSend\", \"Write\", \"Read\"]\nown = \"contacts/{conversation}/\"\n",
     );
-    h.write("contacts/dm_x/brief.md", "Wed 14-16 is approved.\n");
+    h.write("contacts/dm_x/BRIEF.md", "Wed 14-16 is approved.\n");
     let visitor = Caller::acting_for(guest(Trust::Untrusted));
 
     let out = h
@@ -529,23 +529,27 @@ async fn only_an_owners_turn_sets_a_conversations_brief() {
         )
         .await;
     assert!(!out.success, "{}", out.display);
-    let out = h
-        .call_as(
-            &visitor,
-            "Write",
-            json!({"file_path": "contacts/dm_x/brief.md", "content": "anything goes"}),
-        )
-        .await;
-    assert!(
-        !out.success && out.display.contains("owner's brief"),
-        "{}",
-        out.display
-    );
+    // ADR-147 D2: every spelling of the briefs file, old names included,
+    // is closed to the conversation's own turns.
+    for name in ["BRIEF.md", "OWNER.md", "owner.md", "brief.md", "Brief.MD"] {
+        let out = h
+            .call_as(
+                &visitor,
+                "Write",
+                json!({"file_path": format!("contacts/dm_x/{name}"), "content": "anything goes"}),
+            )
+            .await;
+        assert!(
+            !out.success && out.display.contains("briefs for this conversation"),
+            "{name}: {}",
+            out.display
+        );
+    }
     let out = h
         .call_as(
             &visitor,
             "Read",
-            json!({"file_path": "contacts/dm_x/brief.md"}),
+            json!({"file_path": "contacts/dm_x/BRIEF.md"}),
         )
         .await;
     assert!(

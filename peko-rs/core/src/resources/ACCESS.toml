@@ -24,7 +24,8 @@ read = ["public/", "kb/CONVENTIONS.md"]
 # Files and folders a visitor may also write.
 write = []
 # Each conversation's own folder, readable and writable only from that
-# conversation. Its notes.md is shown to the peko in every turn there.
+# conversation and by you. Its NOTES.md, and the briefs left for the
+# conversation in its BRIEF.md, are shown to the peko in every turn there.
 own = "contacts/{conversation}/"
 # The most one conversation's folder may hold, in bytes.
 own_max_bytes = 10485760

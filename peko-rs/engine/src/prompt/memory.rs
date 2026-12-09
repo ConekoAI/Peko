@@ -2,8 +2,9 @@
 //! instructions (`AGENTS.md`).
 //!
 //! - **Hot kb set** (ADR-055 D2/D8): `kb/MEMORY.md`, `kb/CONVENTIONS.md`,
-//!   `kb/index.md`, plus the two targeted scope notes
-//!   (`kb/groups/<channel>.md`, `kb/roles/<name>.md`). [`HotKb::load`]
+//!   `kb/index.md`, plus the role's note (`kb/roles/<name>.md`).
+//!   `kb/groups/<channel>.md` is no longer among them (ADR-147 D6): a
+//!   conversation's turns work from its own folder. [`HotKb::load`]
 //!   reads them under one shared byte budget and the renderer injects
 //!   them as `<runtime-context>` tail sections, on change.
 //! - **Memory list** (ADR-129): one line per memory file under
@@ -41,10 +42,6 @@ pub const PRINCIPAL_CONVENTIONS_FILE: &str = "CONVENTIONS.md";
 /// `<principal_workspace>/kb/index.md`.
 pub const KB_INDEX_FILE: &str = "index.md";
 
-/// Subdirectory (under [`KB_DIR`]) of per-group notes keyed by
-/// channel/group id (ADR-055 D8 binding-note injection).
-pub const KB_GROUPS_DIR: &str = "groups";
-
 /// Subdirectory (under [`KB_DIR`]) of per-role notes keyed by role
 /// name (ADR-055 D8 role-note injection). Pairs with the role file
 /// `roles/<name>/ROLE.md` (ADR-064).
@@ -60,7 +57,7 @@ pub const SHARED_CONTEXT_FILE: &str = "AGENTS.md";
 pub const HOT_KB_BUDGET_BYTES: usize = 32 * 1024;
 
 /// Per-file cap for each non-memory member of the hot set
-/// (`CONVENTIONS.md`, `index.md`, the binding note, the role note).
+/// (`CONVENTIONS.md`, `index.md`, the role note).
 /// `MEMORY.md` gets whatever these leave of [`HOT_KB_BUDGET_BYTES`], so
 /// a runaway map or note can never starve memory below
 /// [`HOT_KB_MEMORY_FLOOR_BYTES`].
@@ -88,10 +85,10 @@ const MEMORY_SCAN_MAX_FILES: usize = 2_000;
 const MEMORY_FRONTMATTER_READ_BYTES: u64 = 4 * 1024;
 
 /// The least of the budget `MEMORY.md` can be left with: the budget
-/// minus four fully-used [`HOT_KB_SECTION_MAX_BYTES`] sections and a
-/// full memory list (ADR-129 D3).
+/// minus three fully-used [`HOT_KB_SECTION_MAX_BYTES`] sections and a
+/// full memory list (ADR-129 D3; four sections until ADR-147 D6).
 pub const HOT_KB_MEMORY_FLOOR_BYTES: usize =
-    HOT_KB_BUDGET_BYTES - 4 * HOT_KB_SECTION_MAX_BYTES - MEMORY_LIST_MAX_BYTES;
+    HOT_KB_BUDGET_BYTES - 3 * HOT_KB_SECTION_MAX_BYTES - MEMORY_LIST_MAX_BYTES;
 
 /// Maximum bytes of `AGENTS.md` content injected as the
 /// project-instructions tail section. Matches the 32 KiB cap codex
@@ -113,8 +110,6 @@ pub struct HotKb {
     pub conventions: Option<String>,
     /// `kb/index.md` — the map of the kb tree.
     pub index: Option<String>,
-    /// `kb/groups/<channel>.md` — the run's binding note.
-    pub binding_note: Option<String>,
     /// `kb/roles/<role_name>.md` — the named role's standing note.
     pub role_note: Option<String>,
     /// Every memory file under `kb/memory/` that has a description,
@@ -152,17 +147,15 @@ pub struct MemoryList {
 }
 
 impl HotKb {
-    /// Load the hot set for a run in `workspace`, bound to `channel`
-    /// and named `role_name`.
+    /// Load the hot set for a run in `workspace` named `role_name`.
     ///
-    /// The four small members load first, each capped at
+    /// The three small members load first, each capped at
     /// [`HOT_KB_SECTION_MAX_BYTES`]; `MEMORY.md` then gets the rest of
     /// [`HOT_KB_BUDGET_BYTES`]. An oversized file is cut at a line
     /// boundary and ends with a notice telling the agent to curate it.
-    /// Channel and role names that are not a single safe path segment
-    /// load no note.
+    /// A role name that is not a single safe path segment loads no note.
     #[must_use]
-    pub fn load(workspace: &Path, channel: &str, role_name: &str) -> Self {
+    pub fn load(workspace: &Path, role_name: &str) -> Self {
         let kb = workspace.join(KB_DIR);
         let note = |dir: &str, name: &str| {
             is_safe_segment(name)
@@ -179,12 +172,11 @@ impl HotKb {
             HOT_KB_SECTION_MAX_BYTES,
         );
         let index = read_capped(&kb.join(KB_INDEX_FILE), HOT_KB_SECTION_MAX_BYTES);
-        let binding_note = note(KB_GROUPS_DIR, channel);
         let role_note = note(KB_ROLES_DIR, role_name);
 
         let memories = scan_memories(&kb.join(KB_MEMORY_DIR));
 
-        let used: usize = [&conventions, &index, &binding_note, &role_note]
+        let used: usize = [&conventions, &index, &role_note]
             .into_iter()
             .flatten()
             .map(String::len)
@@ -199,7 +191,6 @@ impl HotKb {
             memory,
             conventions,
             index,
-            binding_note,
             role_note,
             memories,
         }
@@ -219,8 +210,8 @@ impl HotKb {
     /// workspace-relative path the run may read; `MEMORY.md`,
     /// `CONVENTIONS.md` and `index.md` stay only when such a path names
     /// or contains them, and a memory is listed only when such a path
-    /// names its file or a directory above it. The binding and role notes
-    /// are the run's own conversation's and role's, and always stay.
+    /// names its file or a directory above it. The role note is the run's
+    /// own role's, and always stays.
     #[must_use]
     pub fn restricted_to(mut self, scope: &str) -> Self {
         let mut lines = scope.lines().map(str::trim).filter(|l| !l.is_empty());
@@ -257,7 +248,6 @@ impl HotKb {
             &self.memory,
             &self.conventions,
             &self.index,
-            &self.binding_note,
             &self.role_note,
         ]
         .into_iter()
@@ -282,11 +272,25 @@ impl MemoryList {
     }
 }
 
-/// `entries` under [`MEMORY_LIST_MAX_BYTES`]: all of them when they fit,
-/// else the most recently changed ones that do, still sorted by name.
+/// `entries` under [`MEMORY_LIST_MAX_BYTES`]. See [`capped_list`].
 fn cap_memories(entries: &[MemoryEntry]) -> MemoryList {
+    capped_list(entries, MEMORY_LIST_MAX_BYTES)
+}
+
+/// Every `.md` file under `dir` whose frontmatter has a `description`,
+/// as the memory list scans `kb/memory/` (same depth, same cache).
+/// ADR-147 D3 lists a conversation's folder with it.
+#[must_use]
+pub fn described_files(dir: &Path) -> Vec<MemoryEntry> {
+    scan_memories(dir)
+}
+
+/// `entries` under `max_bytes`: all of them when they fit, else the most
+/// recently changed ones that do, still sorted by name.
+#[must_use]
+pub fn capped_list(entries: &[MemoryEntry], max_bytes: usize) -> MemoryList {
     let size = |entry: &MemoryEntry| entry.line().len() + 1;
-    if entries.iter().map(size).sum::<usize>() <= MEMORY_LIST_MAX_BYTES {
+    if entries.iter().map(size).sum::<usize>() <= max_bytes {
         return MemoryList {
             lines: entries.iter().map(MemoryEntry::line).collect(),
             hidden: 0,
@@ -294,7 +298,7 @@ fn cap_memories(entries: &[MemoryEntry]) -> MemoryList {
     }
     let mut newest: Vec<&MemoryEntry> = entries.iter().collect();
     newest.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
-    let mut room = MEMORY_LIST_MAX_BYTES;
+    let mut room = max_bytes;
     let mut kept: Vec<&MemoryEntry> = Vec::new();
     for entry in newest {
         let Some(left) = room.checked_sub(size(entry)) else {
@@ -614,7 +618,7 @@ fn truncate_with_notice(raw: String, path: &Path, max_bytes: usize) -> String {
     }
     let notice = format!(
         "\n\n<!-- truncated: {} is {len} bytes and only the part above fits \
-         its prompt budget; curate the file — the rest is not in your prompt -->\n",
+         its prompt budget; the rest is not in your prompt -->\n",
         path.display()
     );
     let room = max_bytes.saturating_sub(notice.len());
@@ -649,7 +653,6 @@ mod tests {
             memory: Some("m".into()),
             conventions: Some("c".into()),
             index: Some("i".into()),
-            binding_note: Some("b".into()),
             role_note: Some("r".into()),
             memories: Vec::new(),
         };
@@ -659,7 +662,6 @@ mod tests {
         assert_eq!(seeded.memory, None);
         assert_eq!(seeded.index, None);
         assert_eq!(seeded.conventions.as_deref(), Some("c"));
-        assert_eq!(seeded.binding_note.as_deref(), Some("b"));
         assert_eq!(seeded.role_note.as_deref(), Some("r"));
         let nothing = full().restricted_to("restricted");
         assert_eq!(
@@ -675,10 +677,7 @@ mod tests {
     #[test]
     fn hot_kb_is_empty_without_files() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(
-            HotKb::load(tmp.path(), "chan_a", "worker"),
-            HotKb::default()
-        );
+        assert_eq!(HotKb::load(tmp.path(), "worker"), HotKb::default());
     }
 
     #[test]
@@ -687,30 +686,30 @@ mod tests {
             ("MEMORY.md", "I prefer tabs."),
             ("CONVENTIONS.md", "Journal daily."),
             ("index.md", "- people/ — who I know"),
-            ("groups/chan_abc.md", "The room's language is German."),
+            ("groups/channel-comm.md", "The room's language is German."),
             ("roles/channel-comm.md", "You greet new members."),
         ]);
-        let hot = HotKb::load(tmp.path(), "chan_abc", "channel-comm");
+        let hot = HotKb::load(tmp.path(), "channel-comm");
+        // ADR-147 D6: a group's note is read when needed, never loaded.
+        assert!(hot.total_bytes() < 100, "{}", hot.total_bytes());
         assert_eq!(hot.memory.as_deref(), Some("I prefer tabs."));
         assert_eq!(hot.conventions.as_deref(), Some("Journal daily."));
         assert!(hot.index.unwrap().contains("who I know"));
-        assert!(hot.binding_note.unwrap().contains("German"));
         assert!(hot.role_note.unwrap().contains("greet new members"));
     }
 
     #[test]
     fn hot_kb_skips_blank_files_and_unmatched_notes() {
         let tmp = kb(&[("MEMORY.md", "  \n"), ("groups/chan_other.md", "x")]);
-        let hot = HotKb::load(tmp.path(), "chan_absent", "unnamed");
+        let hot = HotKb::load(tmp.path(), "unnamed");
         assert_eq!(hot, HotKb::default());
     }
 
     #[test]
     fn hot_kb_rejects_unsafe_note_segments() {
-        let tmp = kb(&[("MEMORY.md", "mem"), ("groups/x.md", "note")]);
+        let tmp = kb(&[("MEMORY.md", "mem"), ("roles/x.md", "note")]);
         for bad in ["", ".", "..", "a/b", "a\\b", "../MEMORY"] {
-            let hot = HotKb::load(tmp.path(), bad, bad);
-            assert!(hot.binding_note.is_none(), "segment: {bad}");
+            let hot = HotKb::load(tmp.path(), bad);
             assert!(hot.role_note.is_none(), "segment: {bad}");
         }
     }
@@ -721,16 +720,10 @@ mod tests {
         let tmp = kb(&[
             ("CONVENTIONS.md", &big),
             ("index.md", &big),
-            ("groups/chan_a.md", &big),
             ("roles/worker.md", &big),
         ]);
-        let hot = HotKb::load(tmp.path(), "chan_a", "worker");
-        for member in [
-            &hot.conventions,
-            &hot.index,
-            &hot.binding_note,
-            &hot.role_note,
-        ] {
+        let hot = HotKb::load(tmp.path(), "worker");
+        for member in [&hot.conventions, &hot.index, &hot.role_note] {
             let text = member.as_deref().unwrap();
             assert!(
                 text.len() <= HOT_KB_SECTION_MAX_BYTES,
@@ -745,7 +738,7 @@ mod tests {
     fn memory_gets_the_whole_budget_when_alone() {
         let big = "m\n".repeat(HOT_KB_BUDGET_BYTES);
         let tmp = kb(&[("MEMORY.md", &big)]);
-        let memory = HotKb::load(tmp.path(), "cli", "root").memory.unwrap();
+        let memory = HotKb::load(tmp.path(), "root").memory.unwrap();
         assert!(memory.len() <= HOT_KB_BUDGET_BYTES);
         assert!(
             memory.len() > HOT_KB_BUDGET_BYTES - 512,
@@ -762,10 +755,9 @@ mod tests {
             ("MEMORY.md", &big),
             ("CONVENTIONS.md", &big),
             ("index.md", &big),
-            ("groups/chan_a.md", &big),
             ("roles/worker.md", &big),
         ]);
-        let hot = HotKb::load(tmp.path(), "chan_a", "worker");
+        let hot = HotKb::load(tmp.path(), "worker");
         assert!(
             hot.total_bytes() <= HOT_KB_BUDGET_BYTES,
             "{}",
@@ -803,7 +795,7 @@ mod tests {
             ("memory/.hidden.md", &memory_file("Dot file", "h")),
             ("people/maya.md", &memory_file("Outside the tree", "m")),
         ]);
-        let hot = HotKb::load(tmp.path(), "", "");
+        let hot = HotKb::load(tmp.path(), "");
         assert_eq!(names(&hot), ["alpha", "projects/atlas", "zeta"]);
         assert_eq!(
             hot.memory_list().lines,
@@ -821,15 +813,12 @@ mod tests {
     #[test]
     fn the_list_follows_the_files_between_renders() {
         let tmp = kb(&[("memory/one.md", &memory_file("First", "1"))]);
-        assert_eq!(names(&HotKb::load(tmp.path(), "", "")), ["one"]);
+        assert_eq!(names(&HotKb::load(tmp.path(), "")), ["one"]);
 
         let dir = tmp.path().join("kb/memory/shop");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("hours.md"), memory_file("Opening hours", "2")).unwrap();
-        assert_eq!(
-            names(&HotKb::load(tmp.path(), "", "")),
-            ["one", "shop/hours"]
-        );
+        assert_eq!(names(&HotKb::load(tmp.path(), "")), ["one", "shop/hours"]);
 
         // Same length, later mtime: the cache must not answer.
         let one = tmp.path().join("kb/memory/one.md");
@@ -841,11 +830,11 @@ mod tests {
             .unwrap()
             .set_modified(later)
             .unwrap();
-        let hot = HotKb::load(tmp.path(), "", "");
+        let hot = HotKb::load(tmp.path(), "");
         assert_eq!(hot.memories[0].description, "Third");
 
         std::fs::remove_file(&one).unwrap();
-        assert_eq!(names(&HotKb::load(tmp.path(), "", "")), ["shop/hours"]);
+        assert_eq!(names(&HotKb::load(tmp.path(), "")), ["shop/hours"]);
     }
 
     /// ADR-129 D2: nothing outside the tree is listed through a link.
@@ -859,7 +848,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), memory.join("linked")).unwrap();
         std::os::unix::fs::symlink(outside.path().join("secret.md"), memory.join("file.md"))
             .unwrap();
-        assert_eq!(names(&HotKb::load(tmp.path(), "", "")), ["real"]);
+        assert_eq!(names(&HotKb::load(tmp.path(), "")), ["real"]);
     }
 
     /// ADR-129 D2: past the cap the most recently changed memories are
@@ -896,7 +885,7 @@ mod tests {
             ("memory/shop/prices.md", &memory_file("Prices", "$")),
             ("memory/shopping.md", &memory_file("Not under shop/", "s")),
         ]);
-        let load = || HotKb::load(tmp.path(), "", "");
+        let load = || HotKb::load(tmp.path(), "");
         assert_eq!(load().restricted_to("").memories.len(), 4);
         assert!(load().restricted_to("restricted").memories.is_empty());
         assert!(load()
@@ -949,7 +938,7 @@ mod tests {
     #[test]
     fn small_hot_set_is_untouched() {
         let tmp = kb(&[("MEMORY.md", "a\nb\n"), ("index.md", "map")]);
-        let hot = HotKb::load(tmp.path(), "cli", "root");
+        let hot = HotKb::load(tmp.path(), "root");
         assert_eq!(hot.memory.as_deref(), Some("a\nb\n"));
         assert_eq!(hot.total_bytes(), 7);
     }

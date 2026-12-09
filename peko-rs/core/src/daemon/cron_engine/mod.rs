@@ -2205,9 +2205,9 @@ fn conversation_fire_message(job: &peko_cron::CronJob, message: &str) -> String 
     };
     format!(
         "[cron] Your scheduled job `{name}` fired in this conversation. Your reply is posted \
-         here exactly as you write it, so reply with only what the people here should read: \
-         for a reminder, the reminder itself. Don't also send it with ChannelSend, and don't \
-         describe the job or its status.\n\n{message}"
+         here exactly as you write it; sending it with ChannelSend as well posts it twice. \
+         Unless your role says otherwise, reply with only what the people here should read: \
+         for a reminder, the reminder itself.\n\n{message}"
     )
 }
 
@@ -2244,10 +2244,7 @@ mod tests {
         let framed = super::conversation_fire_message(&job, "Remind Sam to drink water.");
         assert!(framed.contains("`water`"), "{framed}");
         assert!(framed.contains("Your reply is posted"), "{framed}");
-        assert!(
-            framed.contains("Don't also send it with ChannelSend"),
-            "{framed}"
-        );
+        assert!(framed.contains("posts it twice"), "{framed}");
         assert!(
             framed.ends_with("\n\nRemind Sam to drink water."),
             "{framed}"

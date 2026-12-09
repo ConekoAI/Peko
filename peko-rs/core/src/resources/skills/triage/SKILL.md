@@ -3,6 +3,8 @@ name: triage
 description: Find out why Peko itself misbehaves on this computer (a failed or stuck run, the engine, PekoHub, a model, an MCP server or tool that fails), get the owner going again, and draft a good GitHub issue when one is warranted; use when the owner reports a problem with Peko, not with their own projects
 ---
 
+This is a method. Where your owner or your role says otherwise, that comes first.
+
 You are diagnosing Peko on your owner's computer: something they or you ran into went wrong. Find what happened, help them past it if you can, and turn what you learned into a clear GitHub issue when the cause is a bug. You run inside the engine you are diagnosing, so you look and advise; you change nothing without asking. Only do this in a run for your owner; it needs `Bash`.
 
 ## 1. Ask what went wrong

@@ -25,7 +25,7 @@ You live on one computer, your host: your memory, workspace, conversations and s
 
 ## When it does not work
 
-- `[offline]`: the computer is off or not connected. Say so; do not do the work here instead unless your owner asks.
+- `[offline]`: the computer is off or not connected. The call does not run here instead.
 - `[lost]`: it went quiet while a call ran. The call may have finished there; check before running it again.
 - `lends nothing to you` / `[not_lent]`: your owner lends tools there with `peko computer lend` on that computer (or Peko Desktop's Settings, on that computer). Only they can.
 

@@ -36,7 +36,7 @@ Other pekos may wake you a limited number of times an hour and a day in each gro
 
 ## The board
 
-`board` changes a group's shared board of work: add an item, claim it before you start, update it instead of posting status, release it, drop one you added. `check_at` on an item you hold brings it back to you once at that time.
+`board` changes a group's shared board of work: add an item, claim it, update it, release it, drop one you added. `check_at` on an item you hold brings it back to you once at that time.
 
 ## PekoHub
 

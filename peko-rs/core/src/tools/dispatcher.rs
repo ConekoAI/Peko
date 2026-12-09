@@ -242,10 +242,8 @@ impl ToolDispatcher {
                 ))
             }
             None => {
-                let reason = format!(
-                    "{reason}. This conversation's requests are not sent to the owner: say \
-                     you cannot do this here."
-                );
+                let reason =
+                    format!("{reason}. This conversation's requests are not sent to the owner.");
                 self.emit_floor_denial(call, stamp, &reason).await;
                 Some(Dispatched::refused(
                     format!("Error: {reason}"),
@@ -292,7 +290,7 @@ impl ToolDispatcher {
                 format!(
                     "`{resource}` is not available while acting for {}: the owner's \
                      ACCESS.toml gives them the owner's clearance but sets `{resource}` to \
-                     `{}` ({}). Say you cannot do this here.",
+                     `{}` ({}).",
                     stamp.actor,
                     cell.as_str(),
                     from.describe()
@@ -351,7 +349,7 @@ impl ToolDispatcher {
             Some(_) => {
                 let reason = format!(
                     "`{part}` is not available while acting for {who}: the owner's ACCESS.toml \
-                     denies it. Say you cannot do this here."
+                     denies it."
                 );
                 self.emit_floor_denial(call, stamp, &reason).await;
                 Some(Dispatched::refused(
@@ -1302,7 +1300,7 @@ impl ToolDispatcher {
                 crate::security::floor::PathDecision::Propose { relative } if !asks_owner => {
                     let reason = format!(
                         "`{relative}` is protected: only the owner writes it, and changes to \
-                         it are not taken from this conversation. Say you cannot change it here."
+                         it are not taken from this conversation."
                     );
                     self.emit_floor_denial(call, &stamp, &reason).await;
                     let text = format!("Error: {reason}");
@@ -1405,7 +1403,8 @@ impl ToolDispatcher {
         let note_to_owner = tool_name == "ChannelSend"
             && params.get("react").is_none_or(serde_json::Value::is_null)
             && params["to"].as_str().is_some_and(|to| {
-                crate::security::owners::owner_of(&principal_id.0).as_deref() == Some(to)
+                to.trim().eq_ignore_ascii_case("owner")
+                    || crate::security::owners::owner_of(&principal_id.0).as_deref() == Some(to)
             });
         // ADR-143 D4: a turn hook's call is the owner's own code, not a
         // model's choice under someone's words: the reviewer, which judges
@@ -1413,6 +1412,30 @@ impl ToolDispatcher {
         // and the actor's budget still hold. (A reviewer that read an
         // abusive post in an intake check's prompt refused the check.)
         let hook_call = crate::principal::turn_hooks::in_hook();
+        // A post in the turn's own conversation is its reply, written early
+        // or in parts. Where the owner has replies reviewed, it is reviewed
+        // as one, with what a reply's reviewer knows; where not, it is not
+        // reviewed at all, as a final reply is not. A refusal comes back as
+        // the call's result, so the turn can say it differently.
+        if let (false, Some(text)) = (
+            hook_call || stamp.is_owner(),
+            crate::security::judge::own_conversation_post(&stamp, &tool_name, &params),
+        ) {
+            if let Some(gate) = self.policy_gate() {
+                if let crate::security::judge::Verdict::Deny(reason) =
+                    gate.review_reply(&stamp, &principal_id.0, text).await
+                {
+                    let reason = format!(
+                        "this message was not sent. The policy reviewer withheld it: {reason}. A new message is reviewed again."
+                    );
+                    self.emit_floor_denial(call, &stamp, &reason).await;
+                    return Ok(Dispatched::refused(
+                        format!("Error: {reason}"),
+                        Outcome::PolicyDenied,
+                    ));
+                }
+            }
+        }
         if owner_decides.is_some()
             || (!listed_file_call
                 && !allowed_outright
@@ -1444,8 +1467,7 @@ impl ToolDispatcher {
                 {
                     let reason = format!(
                         "the owner's policy does not clearly allow it ({reason}), and this \
-                         conversation's requests are not sent to the owner. Say you cannot do \
-                         this here."
+                         conversation's requests are not sent to the owner."
                     );
                     self.emit_floor_denial(call, &stamp, &reason).await;
                     let text = format!("Error: {reason}");
@@ -2127,11 +2149,11 @@ fn awaiting_owner(filed: anyhow::Result<String>, reason: &str) -> Dispatched {
             // either is noise (2026-11-09 field test).
             let text = format!(
                 "Waiting for the owner's approval ({id}): {reason}. Nothing was done yet. The \
-                 owner is shown this request on their computer, so don't announce it to them. \
-                 If a board item covers this work, mark it blocked on this approval and post \
-                 nothing about it: reply NO_REPLY unless something else needs saying. \
-                 Otherwise say in one line that it waits for the owner. If the owner approves, \
-                 the result arrives in this conversation as a completed task."
+                 owner is shown this request on their computer. If they approve, the result \
+                 arrives in this conversation as a completed task. Unless your owner or your \
+                 role says otherwise, post nothing that only repeats this: mark a board item \
+                 that covers the work blocked on this approval, or say in one line that it \
+                 waits for the owner."
             );
             let json = serde_json::json!({
                 "pending_approval": id,
@@ -2178,7 +2200,7 @@ fn own_folder_overflow(
     (held.saturating_add(adding) > cap).then(|| {
         format!(
             "this conversation's folder holds {held} bytes and may hold {cap}; this write \
-             adds {adding}. Shorten or remove something there first, or tell the owner."
+             adds {adding}. It fits once something there is shortened or removed."
         )
     })
 }

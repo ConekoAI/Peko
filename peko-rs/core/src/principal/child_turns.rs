@@ -996,6 +996,52 @@ impl PeerChildTurns {
                 acting_for.clone(),
             )
             .await?;
+        // A person wrote, in a conversation of their own with this peko,
+        // and the turn ended having written them nothing: no post here and
+        // no reply. That is right now and then (the owner is answering
+        // this person themselves), and a miss the rest of the time: a
+        // turn that noted the owner, kept its notes, and forgot the person
+        // waiting. It is asked once; saying nothing again stands.
+        if let Some((port, id)) = channel {
+            let by_a_person = !acting_for.is_owner()
+                && (acting_for.actor.starts_with("user:")
+                    || acting_for.actor.starts_with("visitor:"));
+            if by_a_person
+                && crate::principal::quiet_reply::postable(&outcome.final_text, false).is_none()
+                && !self.in_group(Some(id.as_str())).await
+            {
+                let own_path = self.session_path(session_id).await;
+                let wrote_here = !crate::principal::channel_digest::posts_from_here(
+                    port,
+                    &self.principal_id,
+                    id,
+                    tip.as_deref(),
+                    own_path.as_deref(),
+                )
+                .await
+                .is_empty();
+                if !wrote_here {
+                    tracing::info!(session_id, %id, "a person's message got no reply; asking the turn once more");
+                    match self
+                        .drive_turn_streaming(
+                            session_id,
+                            UNANSWERED_NOTE,
+                            Arc::clone(&on_event),
+                            cancel.clone(),
+                            override_model.clone(),
+                            acting_for.clone(),
+                        )
+                        .await
+                    {
+                        Ok(second) => outcome.final_text = second.final_text,
+                        Err(e) => tracing::warn!(
+                            session_id,
+                            "the second ask of an unanswered person failed: {e}"
+                        ),
+                    }
+                }
+            }
+        }
         let Some((port, id)) = channel.filter(|_| !outcome.final_text.trim().is_empty()) else {
             return Ok(outcome);
         };
@@ -1008,17 +1054,28 @@ impl PeerChildTurns {
         // those posts word for word is dropped; a turn with nothing left
         // to say answers `NO_REPLY`.
         let said = outcome.final_text.trim();
-        if crate::principal::channel_digest::posts_from_here(
+        let from_here = crate::principal::channel_digest::posts_from_here(
             port,
             &self.principal_id,
             id,
             tip.as_deref(),
             own_path.as_deref(),
         )
-        .await
-        .iter()
-        .any(|post| post.trim() == said)
-        {
+        .await;
+        // The turn wrote here itself, and its closing text only says there
+        // is nothing more to say: a remark about the conversation, where
+        // `NO_REPLY` was meant. Not posted. (The same guard a group has;
+        // here only for a turn whose words already reached the person.)
+        if !from_here.is_empty() && crate::principal::quiet_reply::closes_with_nothing(said) {
+            tracing::info!(
+                session_id,
+                %id,
+                "conversation turn closed by saying it has nothing to add; not posted"
+            );
+            outcome.final_text = String::new();
+            return Ok(outcome);
+        }
+        if from_here.iter().any(|post| post.trim() == said) {
             tracing::info!(
                 session_id,
                 %id,
@@ -1434,21 +1491,78 @@ impl PeerChildTurns {
             }
         };
         if let (true, Some(gate)) = (review_reply, gate) {
-            if let crate::security::judge::Verdict::Deny(reason) = gate
-                .review_reply(&reviewed_stamp, &self.principal_id.0, &outcome.final_text)
-                .await
-            {
+            // What the reviewer reads is what would be posted. A turn that
+            // already said what it had to say ends with the no-reply
+            // marker: nothing is posted, so there is nothing to review,
+            // and a refusal line must not be posted in its place.
+            let to_post = crate::principal::quiet_reply::postable(&outcome.final_text, in_group)
+                .map(str::to_string);
+            let verdict = match &to_post {
+                Some(text) => {
+                    gate.review_reply(&reviewed_stamp, &self.principal_id.0, text)
+                        .await
+                }
+                None => crate::security::judge::Verdict::Allow,
+            };
+            if let crate::security::judge::Verdict::Deny(reason) = verdict {
                 tracing::info!(
                     actor = %reviewed_stamp.actor,
                     "reply withheld by the owner's policy: {reason}"
                 );
-                outcome.final_text =
-                    "I can't share that here. The owner's policy doesn't allow it.".to_string();
                 // The withheld reply's suggested replies go with it
                 // (ADR-093).
                 if let Some(channel) = reviewed_channel.as_ref() {
                     crate::principal::reply_options::clear(channel, &self.principal_id);
                 }
+                // The peko is told why and writes the reply once more: a
+                // reply that broke a rule in passing (a detail it should
+                // not have mentioned) usually has a good answer in it.
+                // `on_event` still holds the text back until it is reviewed.
+                let rewritten = match self
+                    .run_turn_waiting_for_a_slot(
+                        &executor,
+                        &withheld_note(&reason),
+                        session_id,
+                        &config,
+                        &on_event,
+                        cancel.clone(),
+                    )
+                    .await
+                {
+                    Ok(second) => {
+                        outcome.token_usage = match (outcome.token_usage, second.token_usage) {
+                            (Some(a), Some(b)) => Some((a.0 + b.0, a.1 + b.1, a.2 + b.2)),
+                            (a, b) => a.or(b),
+                        };
+                        crate::principal::quiet_reply::postable(&second.final_text, in_group)
+                            .map(str::to_string)
+                    }
+                    Err(e) => {
+                        tracing::warn!("the rewrite of a withheld reply failed: {e:#}");
+                        None
+                    }
+                };
+                let allowed = match &rewritten {
+                    Some(text) => !matches!(
+                        gate.review_reply(&reviewed_stamp, &self.principal_id.0, text)
+                            .await,
+                        crate::security::judge::Verdict::Deny(_)
+                    ),
+                    None => false,
+                };
+                outcome.final_text = match rewritten {
+                    Some(text) if allowed => text,
+                    _ => {
+                        // Refused twice: the person gets the fixed line.
+                        // Whether the owner hears of it was the peko's to
+                        // decide in the rewrite, from what its owner asked.
+                        tracing::info!(
+                            actor = %reviewed_stamp.actor,
+                            "the rewritten reply was withheld too"
+                        );
+                        WITHHELD_REPLY.to_string()
+                    }
+                };
             }
             sink(peko_engine::AgenticEvent::AssistantText {
                 run_id: outcome.run_id.clone(),
@@ -1465,6 +1579,34 @@ impl PeerChildTurns {
         );
         Ok(outcome)
     }
+}
+
+/// What a turn is told when a person wrote and it wrote them nothing.
+const UNANSWERED_NOTE: &str = "[runtime] The person in this conversation is waiting: you wrote \
+    them nothing this turn, in a message or with `ChannelSend`. Whatever else you did (a note \
+    to your owner, your own notes) they have not seen. Your next message is your reply to them, \
+    exactly as they should read it. If writing nothing here is what your \
+    owner told you to do, answer NO_REPLY again.";
+
+/// What a person is told when a reply to them was withheld twice.
+pub(crate) const WITHHELD_REPLY: &str =
+    "I can't share that here. The owner's policy doesn't allow it.";
+
+/// What the peko is told when the reviewer withheld its reply (ADR-078
+/// D7), before it writes the reply once more.
+fn withheld_note(reason: &str) -> String {
+    format!(
+        "[runtime] The person has not been answered yet: your reply to their last message was \
+         not sent. The policy reviewer withheld it: {}\n\
+         Your next message is posted as the reply, exactly as written, and is reviewed again; if \
+         it is withheld too, they are told only that you cannot share that here. Unless your \
+         owner or your role says otherwise, write the reply again without what the reviewer \
+         objected to, and without mentioning this note, the reviewer or the policy.\n\
+         If your owner told you how to handle what you cannot answer or what goes wrong (tell \
+         them at once, keep it for a later brief, only certain kinds, not at all), that \
+         applies now, before you write it.",
+        peko_tools_core::neutralize_runtime_tags(reason)
+    )
 }
 
 /// What an event of a turn says the peko is doing (ADR-140 D2); `None`
@@ -1610,15 +1752,30 @@ fn render_self_position(
         return Some("your position: `sess:/` — root session (the principal's trunk)".to_string());
     }
     let path = peko_session::path::compute_path(metas, session_id);
-    let role = match crate::principal::conversation::binding(meta) {
+    match crate::principal::conversation::binding(meta) {
         // The channel is the context's `conversation channel:` line.
-        Some(crate::principal::conversation::Conversation::Channel(_)) => {
-            "conversation session".to_string()
-        }
-        None => "spawned child session".to_string(),
-    };
-    Some(format!("your position: `{path}` — {role}"))
+        Some(crate::principal::conversation::Conversation::Channel(_)) => Some(format!(
+            "your position: `{path}` — conversation session\n{DELIVERY_FACTS}"
+        )),
+        None => Some(format!("your position: `{path}` — spawned child session")),
+    }
 }
+
+/// How a conversation turn's words reach the conversation. A fact about
+/// the runtime, so the runtime states it to every such turn: a peko
+/// rewrites its conversation role for the job its owner gives it, and
+/// two of three rewritten roles no longer said this (16 kept front desk
+/// runs, 2026-12-07). What to say, and whether to say anything before
+/// working, stays the role's.
+pub(crate) const DELIVERY_FACTS: &str = "what reaches this conversation: the last message of \
+     your turn, the one you write without a tool call; and anything you post while you work \
+     with `ChannelSend` and no `to`, at once. Nothing else does: text you write beside a tool \
+     call is shown to no one. A last message of exactly `NO_REPLY` posts nothing. A turn \
+     another peko's post started says so, and posts only through `ChannelSend`. In a group, a \
+     post starts a turn of yours only when it addresses you (a mention, a reply to your post, a \
+     board item for you), or when a person wrote and you are the only peko there; the rest you \
+     see at your next turn. Turns other pekos start are limited per hour and day: past the \
+     limit their posts are held and delivered together, and a person's post always arrives.";
 
 /// Prompt-section handler rendering the agent's OWN position in the
 /// session tree into the `{{session_context}}` section (ADR-052 D5 —
@@ -3389,6 +3546,27 @@ mod tests {
         (trunk, local_user, task, metas)
     }
 
+    /// A conversation turn is told how its words reach the person,
+    /// whatever its role says; a session bound to no conversation is not.
+    #[test]
+    fn a_conversation_session_is_told_what_reaches_the_conversation() {
+        let (_, local_user, _, mut metas) = position_tree();
+        metas[1].channel_id = Some("dm_x".into());
+        let rendered = render_self_position(&metas, local_user).expect("has a position");
+        assert!(
+            rendered.starts_with("your position: `sess:/local-user` — conversation session\n"),
+            "{rendered}"
+        );
+        for fact in [
+            "the last message of your turn",
+            "`ChannelSend` and no `to`",
+            "text you write beside a tool call is shown to no one",
+            "`NO_REPLY` posts nothing",
+        ] {
+            assert!(rendered.contains(fact), "{fact}: {rendered}");
+        }
+    }
+
     #[test]
     fn self_position_trunk_renders_root_session() {
         let (trunk, _, _, metas) = position_tree();
@@ -3413,6 +3591,10 @@ mod tests {
     fn self_position_spawned_child_renders_nested_path() {
         let (_, _, task, metas) = position_tree();
         let rendered = render_self_position(&metas, task).expect("spawned child has a position");
+        assert!(
+            !rendered.contains("what reaches this conversation"),
+            "{rendered}"
+        );
         assert_eq!(
             rendered, "your position: `sess:/memory/task-b` — spawned child session",
             "got: {rendered}"

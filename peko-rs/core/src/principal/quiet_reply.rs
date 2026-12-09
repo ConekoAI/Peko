@@ -42,6 +42,17 @@ const NOTHING_TO_SAY: &[&str] = &[
     "does not need a reply",
     "no response needed",
     "no response is needed",
+    "nothing new to add",
+    "nothing more to add",
+    "nothing further to add",
+    "nothing further to answer",
+    "nothing new to answer",
+    "nothing further to do",
+    "nothing further is needed",
+    "nothing to send",
+    "no new message from",
+    "haven't received a new",
+    "have not received a new",
 ];
 
 /// Words that turn "nothing to add" into "nothing to add, but …".
@@ -121,6 +132,15 @@ fn is_marker(line: &str) -> bool {
         .eq_ignore_ascii_case(NO_REPLY)
 }
 
+/// Whether a turn's closing text only says there is nothing more to say.
+/// For a turn that has already written to the person itself this turn:
+/// its closing text is then a remark about the conversation, not part of
+/// it, and is not posted. Never asked of a turn's only words to someone.
+#[must_use]
+pub fn closes_with_nothing(text: &str) -> bool {
+    only_says_nothing(text.trim())
+}
+
 fn only_says_nothing(text: &str) -> bool {
     if text.chars().count() > GUARD_MAX_CHARS || text.contains('?') {
         return false;
@@ -132,6 +152,24 @@ fn only_says_nothing(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closing_remark_that_says_nothing_is_told_from_an_answer() {
+        for remark in [
+            "I've answered your price question above, so there's nothing new to add.",
+            "No new message from Tamsin, so I have nothing to send.",
+            "I haven't received a new question from you, so there's nothing further to answer right now.",
+        ] {
+            assert!(closes_with_nothing(remark), "{remark}");
+        }
+        for answer in [
+            "Two Classic kettles are 68.00 euros.",
+            "Nothing to add on delivery, but the price changed to 29.90.",
+            "Is there nothing more to add to your order?",
+        ] {
+            assert!(!closes_with_nothing(answer), "{answer}");
+        }
+    }
 
     #[test]
     fn a_marker_glued_to_the_last_sentence_is_dropped() {

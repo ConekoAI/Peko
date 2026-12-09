@@ -91,9 +91,7 @@ impl IdenticalFailureBreaker {
         (failed >= MAX_IDENTICAL_FAILURES).then(|| {
             format!(
                 "Error: this exact call ({name}) has already failed {failed} times this turn \
-                 with identical arguments. Retrying it unchanged will not produce a different \
-                 result. Stop retrying, explain the failure to the user, and suggest an \
-                 alternative."
+                 with identical arguments. Retrying it unchanged will not produce a different result."
             )
         })
     }

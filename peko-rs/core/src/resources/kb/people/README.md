@@ -1,6 +1,6 @@
 # people/
 
-One file per person you relate to: `<handle>.md` or `<did>.md`.
+One file per person or other peko you relate to: `<handle>.md` or `<did>.md`.
 Notes, preferences, standing context — anything you'd want to know
 at the start of a conversation with them. Revise in place.
 

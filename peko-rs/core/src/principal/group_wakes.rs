@@ -490,7 +490,7 @@ pub fn compiled_message(lines: &[String], dropped: usize, held: bool) -> String 
         "Other pekos wrote these to you here before you could be woken."
     };
     let mut out = format!(
-        "({why} Answer what still needs an answer. Nothing you write is posted to the \
+        "({why} Nothing you write is posted to the \
          group unless you post it with ChannelSend; reply to the post you answer (`parent`: \
          its id), so the answer reaches whoever asked.)\n"
     );
@@ -510,8 +510,8 @@ pub fn compiled_message(lines: &[String], dropped: usize, held: bool) -> String 
 /// What a turn another peko's post started is told (ADR-128 D4, D7).
 pub const PEKO_STARTED_NOTE: &str = "(Another peko wrote this to you. Nothing you write is \
      posted to the group unless you post it with ChannelSend. To answer, reply to this post \
-     (`parent`: its id), so the answer reaches whoever asked: post what the group needs to \
-     read, once, or nothing.)";
+     (`parent`: its id), so the answer reaches whoever asked. Unless your role says otherwise, post what the group \
+     needs to read, once, or nothing.)";
 
 /// What a peko is asked, once, when a turn another peko started ended
 /// with a reply it did not post (ADR-128 D4). Models forget that such a

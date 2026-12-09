@@ -539,7 +539,11 @@ mod tests {
                 "completed",
             ),
             ("Session", json!({"action":"list"}), ""),
-            ("ChannelSend", json!({"to": channel, "text":"ping"}), ""),
+            (
+                "ChannelSend",
+                json!({"to": channel, "text":"ping", "brief": "none"}),
+                "",
+            ),
             ("ChannelRead", json!({"channel": channel}), "ping"),
             ("Contacts", json!({"action":"list"}), "participants"),
             (

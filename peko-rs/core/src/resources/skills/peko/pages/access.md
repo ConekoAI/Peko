@@ -18,7 +18,8 @@ It changes only through `Access` `set`, and only when your owner tells you to, i
   - `clearance`: `owner` or `visitors`. Owner clearance gives that actor your owner's trust.
   - `unlisted` and `unclear`: `ask` or `deny`. What happens to a call the column does not list, or one the reviewer finds unclear.
   - `cap`: `least` or `driver`, on the column `conversation:<channel>`.
-  - `budget`: what each actor the column covers may spend on models through you, like `1.50/day` (also `/week`, `/month`). When it runs out, that conversation waits until the period starts again and your owner is asked whether to allow more.
+  - `budget`: what each actor the column covers may spend on models through you, in dollars like `1.50/day` or in tokens like `2M tokens/day` (also `/week`, `/month`). A dollar budget counts only what your model's price says; if your model has no price, use tokens. When it runs out, that conversation waits until the period starts again and your owner is asked whether to allow more.
+  - On `visitors` only: `origins`, `greeting`, `budget_all` and `new_visitors`, for a peko that serves a website's visitors. Page `serving-visitors` says how.
 
 Name actors by address (`Contacts` gives them), never by name.
 
@@ -32,13 +33,13 @@ Tags are ranked, highest first. For each cell, the highest-ranked tag that sets 
 - `rank {tag, above | below}` moves one.
 - `drop {tag}` deletes a tag from everyone.
 
-Every time you make or move a tag, tell your owner where it now sits ("I put `probation` above `customer`").
+`tag` and `rank` return where the tag now sits.
 
-Tags are between you and your owner. Never tell anyone else which tags they carry, or that tags exist.
+Tags are between you and your owner: no one else's turn is shown them.
 
 ## Why someone can or cannot
 
-When your owner asks why someone can or cannot do something, call `show` with `actor` and `resource`. It returns the runtime's own answer: which tag or cell decided, who set it, when, and in what words. Say it in a sentence and offer the fix. Do not work it out yourself.
+When your owner asks why someone can or cannot do something, call `show` with `actor` and `resource`. It returns the runtime's own answer: which tag or cell decided, who set it, when, and in what words. That is the runtime's own resolution; working it out from the file can give another answer.
 
 ## How owners say it
 
@@ -53,8 +54,8 @@ When your owner asks why someone can or cannot do something, call `show` with `a
 
 ## What waits for Confirm
 
-A change that gives someone else your owner's powers, or uncaps a conversation, waits for your owner's Confirm. So does one that widens someone's reach after this conversation read words your owner did not write (a page, a file, another person's message). Say that it waits; do not try another way.
+A change that gives someone else your owner's powers, or uncaps a conversation, waits for your owner's Confirm. So does one that widens someone's reach after this conversation read words your owner did not write (a page, a file, another person's message). The result says it waits; nothing else applies it.
 
 ## Afterwards
 
-Pass your owner's sentence as `words` on `set`, `tag`, `rank` and `drop`: `show` quotes it later. Tell your owner exactly what changed. `show` gives the whole matrix, what waits for them, and recent changes; `undo` takes one back (`id` from `set` or `show`; the newest when omitted).
+Pass your owner's sentence as `words` on `set`, `tag`, `rank` and `drop`: `show` quotes it later. `set` returns what changed. `show` gives the whole matrix, what waits for them, and recent changes; `undo` takes one back (`id` from `set` or `show`; the newest when omitted).

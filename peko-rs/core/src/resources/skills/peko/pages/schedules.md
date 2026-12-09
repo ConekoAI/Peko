@@ -12,7 +12,7 @@ audience: all
 - A `message` job delivers an instruction to you at each fire and runs a full turn: one model call or more every time. Use it for reminders and pings whose text should vary. Its `interval_ms` is at least 60000.
 - A `tool` + `params` job makes that exact call at each fire, with no model call of its own. Use it when the same call does the work.
 
-Every wake-up of a `message` job costs tokens, so schedule only what someone asked for.
+Every wake-up of a `message` job costs tokens.
 
 ## When it runs
 
@@ -30,4 +30,4 @@ A one-shot job deletes itself after firing. Read its runs by the `job_id` that `
 
 ## The runtime's own jobs
 
-`keepalive` and `memory` are yours but the runtime relies on them: what it does for them holds only under those ids. Retune them with `update`; delete one only at your owner's own request.
+`keepalive` and `memory` are yours but the runtime relies on them: what it does for them holds only under those ids. Retune them with `update`; `delete` on one is refused except at your owner's own request.

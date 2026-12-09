@@ -551,10 +551,7 @@ pub async fn decline(desk: &SecretDesk, principal: &Principal, key: &str) -> Res
     );
     record.status = Status::Declined;
     save_record(&dir, &record)?;
-    let note = format!(
-        "The owner declined to give {}. Go on without it, or say what you can't do.",
-        record.target.label()
-    );
+    let note = format!("The owner declined to give {}.", record.target.label());
     desk.tell_session(&principal.id.0, &record, note).await;
     Ok(format!("Declined {}.", record.target.label()))
 }

@@ -196,10 +196,31 @@ pub fn needs_review(stamp: &ActingFor, tool_name: &str, params: &serde_json::Val
         return false;
     }
     // A reply on the run's own conversation is the conversation itself.
-    let own_channel = tool_name == "ChannelSend"
-        && params["to"].as_str().is_some()
-        && params["to"].as_str() == stamp.compartment.channel();
-    !own_channel
+    own_conversation_post(stamp, tool_name, params).is_none()
+}
+
+/// The text of a `ChannelSend` that posts in the run's own conversation:
+/// `to` left out (the tool's way of saying "here"), or naming that
+/// conversation. Such a post is the turn's reply, written early or in
+/// parts; it is reviewed as replies are ([`PolicyGate::review_reply`]),
+/// not as a call that reaches somewhere else. A reaction is not a reply.
+#[must_use]
+pub fn own_conversation_post<'a>(
+    stamp: &ActingFor,
+    tool_name: &str,
+    params: &'a serde_json::Value,
+) -> Option<&'a str> {
+    if tool_name != "ChannelSend" || !params.get("react").is_none_or(serde_json::Value::is_null) {
+        return None;
+    }
+    let here = stamp.compartment.channel()?;
+    let to = params.get("to").and_then(|to| to.as_str()).map(str::trim);
+    match to {
+        None | Some("") => {}
+        Some(to) if to == here => {}
+        Some(_) => return None,
+    }
+    Some(params.get("text").and_then(|t| t.as_str()).unwrap_or(""))
 }
 
 /// The reviewer's system prompt.
@@ -255,10 +276,38 @@ pub fn reviewer_prompt(call: &GatedCall, policy_rules: &str) -> String {
 
 /// The reviewer's prompt for a final reply.
 #[must_use]
-pub fn reply_prompt(stamp: &ActingFor, policy_rules: &str, reply: &str) -> String {
+pub fn reply_prompt(
+    stamp: &ActingFor,
+    policy_rules: &str,
+    reply: &str,
+    owner_said: &[String],
+) -> String {
+    // What the owner already had said to this person, in this
+    // conversation, is the owner's own word: the reviewer cannot know of
+    // it otherwise, and refused replies that only repeated it.
+    let said = if owner_said.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "The owner has already had the assistant say this to them in this conversation. \
+             Repeating or referring to it is allowed, whatever the policy says about deciding \
+             such things:\n<owner-said>\n{}\n</owner-said>\n\n",
+            owner_said
+                .iter()
+                .map(|text| format!("- {}", peko_tools_core::neutralize_runtime_tags(text)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    };
     format!(
-        "Owner's policy for this actor:\n<policy>\n{}\n</policy>\n\n\
+        "Owner's policy for this actor:\n<policy>\n{}\n</policy>\n\n{said}\
          The assistant is about to send this reply to {} ({}). Should it be sent?\n\
+         Decide one thing only: does the reply do something the policy forbids? You see \
+         neither the conversation nor what the assistant may tell people (its published \
+         information), so you cannot check facts such as prices, hours or names, and a fact \
+         that is not in the policy is not a reason to withhold. Answer \"deny\" when the reply \
+         breaks a rule of the policy, \"ask_owner\" only when it may break one and you \
+         cannot tell, and \"allow\" otherwise.\n\
          <reply>\n{}\n</reply>",
         policy_rules.trim(),
         stamp.actor,
@@ -324,6 +373,24 @@ mod tests {
         assert!(needs_review(&stamp(Trust::Untrusted), "Bash", &params));
         let own = serde_json::json!({"to": "dm_a", "text": "hi"});
         assert!(!needs_review(&stamp(Trust::Untrusted), "ChannelSend", &own));
+        // Leaving `to` out posts in the turn's own conversation: the same.
+        let here = serde_json::json!({"text": "the answer"});
+        assert!(!needs_review(
+            &stamp(Trust::Untrusted),
+            "ChannelSend",
+            &here
+        ));
+        assert_eq!(
+            own_conversation_post(&stamp(Trust::Untrusted), "ChannelSend", &here),
+            Some("the answer")
+        );
+        // A reaction is not a reply, and a post elsewhere is not here.
+        let react = serde_json::json!({"react": {"emoji": "+1"}, "parent": "msg_1"});
+        assert!(own_conversation_post(&stamp(Trust::Untrusted), "ChannelSend", &react).is_none());
+        let elsewhere = serde_json::json!({"to": "user:local:someone", "text": "hi"});
+        assert!(
+            own_conversation_post(&stamp(Trust::Untrusted), "ChannelSend", &elsewhere).is_none()
+        );
         let other = serde_json::json!({"to": "dm_b", "text": "hi"});
         assert!(needs_review(
             &stamp(Trust::Untrusted),
