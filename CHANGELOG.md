@@ -6,6 +6,11 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A visitor's turn knows its owner by name.** The line that gives a
+  visitor's turn its owner's address now gives their display name too
+  (`Maya (`user:hub:…`)`), so the peko recognises its owner when a visitor
+  names them. The owner's own turns already had it.
+
 - **Every `ChannelSend` to another conversation carries a `brief`.** What
   the turns of that conversation need to know that the message does not say;
   `none` when there is nothing. It is required whoever sends and whoever is
