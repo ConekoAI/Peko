@@ -14,7 +14,6 @@
     "label": "Message",
     "placeholder": "Écrivez à votre peko…",
     "attachTitle": "Joindre des fichiers — ou déposez-les sur la fenêtre",
-    "modelLabel": "Modèle pour ce message",
     "hint": "↵ pour envoyer · ⇧↵ pour un retour à la ligne",
     "sendTitle": "Envoyer (Entrée)",
     "more": "Ajouter au message"
@@ -152,6 +151,11 @@
   "message": {
     "reply": "Répondre",
     "react": "Réagir",
+    "reactWith": "Réagir avec {{emoji}}",
+    "more": "Plus",
+    "menu": "Actions du message",
+    "copyText": "Copier le texte",
+    "selectMessages": "Sélectionner des messages",
     "otherEmoji": "Autre emoji",
     "reactedBy": "{{emoji}} par {{names}}",
     "you": "Vous",
@@ -172,6 +176,8 @@
     "exported": "Enregistré sous {{path}}",
     "exportFailed": "Impossible d'exporter les messages : {{reason}}",
     "forwardTitle": "Transférer des messages",
+    "forwardHint": "Choisissez une discussion. Rien n'est envoyé avant le transfert.",
+    "note": "Ajouter un message (facultatif)",
     "review": "Messages à transférer : {{count}}",
     "missing": "Fichiers absents de cet ordinateur, qui ne peuvent pas être transférés : {{count}}",
     "parts": "Un message porte jusqu'à {{max}} fichiers ; ceux-ci partent donc en {{count}} messages",

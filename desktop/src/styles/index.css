@@ -394,6 +394,11 @@ select option {
 @utility popover {
   @apply animate-scale-in rounded-xl border border-line bg-surface-card p-1 shadow-pop;
 }
+/* Every tooltip: `lib/tooltip.ts` (anything with a `title`), `Tooltip`
+   (a sentence) and the rail's labels. No entrance: it is there at once. */
+@utility tooltip {
+  @apply pointer-events-none fixed z-[70] max-w-64 rounded-lg border border-line bg-surface-card px-2.5 py-1.5 text-xs font-medium leading-relaxed text-fg shadow-pop;
+}
 @utility menu-item {
   @apply flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-fg-soft transition-colors hover:bg-surface-sunken hover:text-fg disabled:pointer-events-none disabled:opacity-40;
 }

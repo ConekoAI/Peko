@@ -186,9 +186,6 @@ describe("Composer", () => {
         value={value}
         onChange={setValue}
         onSend={onSend}
-        models={[]}
-        model={null}
-        onModelChange={() => {}}
       />
     );
   }
@@ -212,9 +209,6 @@ describe("Composer", () => {
         value=""
         onChange={() => {}}
         onSend={() => {}}
-        models={[]}
-        model={null}
-        onModelChange={() => {}}
         onAttach={() => {}}
         onVoice={() => {}}
       />,

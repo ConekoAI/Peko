@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { channelPost, personDms, personGroups } from "../lib/api";
 import { rethrowAsChannelError } from "../lib/channelErrors";
 import { personLabel } from "../lib/people";
+import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
 import {
   conversationKey,
   handForward,
@@ -21,6 +22,11 @@ export type ForwardRow = ForwardDestination & {
   key: string;
   /** A line under the name: what the peko does, where it runs. */
   detail: string;
+  /** Whose face the row shows: a peko's, a person's, or a group's monogram. */
+  face:
+    | { kind: "peko"; identity: PekoIdentity }
+    | { kind: "person"; address: string }
+    | { kind: "group" };
 };
 
 /** The conversations of one kind, under their heading. */
@@ -64,7 +70,13 @@ export function useForwardDestinations(except: string): ForwardSection[] {
     const pekos: ForwardRow[] = [];
     for (const p of principals ?? []) {
       const to = { kind: "peko", peko: p.name, runtimeId: "local" } as const;
-      pekos.push({ ...to, key: conversationKey(to), label: p.name, detail: p.description ?? "" });
+      pekos.push({
+        ...to,
+        key: conversationKey(to),
+        label: pekoTitle(p),
+        detail: p.description ?? "",
+        face: { kind: "peko", identity: pekoIdentity(p) },
+      });
     }
     for (const r of remotes ?? []) {
       const to = { kind: "peko", peko: r.principalName, runtimeId: r.runtimeId } as const;
@@ -73,6 +85,15 @@ export function useForwardDestinations(except: string): ForwardSection[] {
         key: conversationKey(to),
         label: r.displayName || r.principalName,
         detail: r.runtimeName ? t("chat.onComputer", { computer: r.runtimeName }) : (r.description ?? ""),
+        face: {
+          kind: "peko",
+          identity: pekoIdentity({
+            name: r.principalName,
+            localId: r.localId ?? undefined,
+            avatar: r.avatar,
+            source: { hubId: r.hubId ?? null, public: r.exposure === "public" },
+          }),
+        },
       });
     }
     const groupRows: ForwardRow[] = [];
@@ -80,11 +101,17 @@ export function useForwardDestinations(except: string): ForwardSection[] {
       const label = groupNames[i];
       if (label === null) return;
       const to = { kind: "channel", channelId: g.channelId, runtimeId: g.runtimeId } as const;
-      groupRows.push({ ...to, key: conversationKey(to), label, detail: "" });
+      groupRows.push({ ...to, key: conversationKey(to), label, detail: "", face: { kind: "group" } });
     });
     const peopleRows: ForwardRow[] = (people ?? []).map((p) => {
       const to = { kind: "channel", channelId: p.channelId, runtimeId: "local" } as const;
-      return { ...to, key: conversationKey(to), label: personLabel(p), detail: "" };
+      return {
+        ...to,
+        key: conversationKey(to),
+        label: personLabel(p),
+        detail: "",
+        face: { kind: "person", address: p.peer },
+      };
     });
     const sections: ForwardSection[] = [
       { id: "pekos", title: t("sidebar.pekos"), rows: pekos },

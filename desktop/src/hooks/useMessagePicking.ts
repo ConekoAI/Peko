@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { messagesExport } from "../lib/api";
@@ -17,21 +17,28 @@ export interface PickingChat {
  * the same in a peko's chat, a group and a DM with a person. Holds which
  * messages are picked, by id, and writes the export. Picking ends when
  * the conversation changes (`conversation`), on Escape, and after an
- * export or a forward.
+ * export or a forward. One message can also be forwarded by itself,
+ * without picking (`forwardOne`).
  */
 export function useMessagePicking(conversation: string) {
   const { t } = useTranslation();
   // `null` while no messages are being picked.
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [forwardOpen, setForwardOpen] = useState(false);
+  // The one message being forwarded by itself, while its dialog is up.
+  const [single, setSingle] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [note, setNote] = useState<{ failed: boolean; text: string } | null>(null);
 
   useEffect(() => {
     setPicked(null);
+    setSingle(null);
     setForwardOpen(false);
     setNote(null);
   }, [conversation]);
+  // What an export or the forward dialog carries: the one message
+  // forwarded by itself, else the picked ones.
+  const carried = useMemo(() => (single ? new Set([single]) : picked), [single, picked]);
 
   // Escape leaves picking, unless the forward dialog is up to take it.
   const picking = picked !== null;
@@ -84,16 +91,27 @@ export function useMessagePicking(conversation: string) {
 
   return {
     picked,
+    carried,
     picking,
     toggle,
     /** Leave picking. */
     cancel: () => setPicked(null),
     forwardOpen,
     openForward: () => setForwardOpen(true),
-    closeForward: () => setForwardOpen(false),
+    /** Forward the message `id` by itself: straight to the dialog. */
+    forwardOne: (id: string) => {
+      setNote(null);
+      setSingle(id);
+      setForwardOpen(true);
+    },
+    closeForward: () => {
+      setForwardOpen(false);
+      setSingle(null);
+    },
     /** The forward went out: the dialog closes and picking ends. */
     forwarded: () => {
       setForwardOpen(false);
+      setSingle(null);
       setPicked(null);
     },
     exporting,

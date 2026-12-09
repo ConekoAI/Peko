@@ -126,9 +126,6 @@ describe("attachments", () => {
       value: "",
       onChange: () => {},
       onSend,
-      models: [],
-      model: null,
-      onModelChange: () => {},
     };
     const { rerender } = render(<Composer {...props} />);
     // With nothing to add, there is no "+".
@@ -150,9 +147,6 @@ describe("attachments", () => {
         value=""
         onChange={() => {}}
         onSend={() => {}}
-        models={[]}
-        model={null}
-        onModelChange={() => {}}
         onPasteFiles={onPasteFiles}
       />,
     );

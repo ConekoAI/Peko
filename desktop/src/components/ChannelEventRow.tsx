@@ -1,4 +1,4 @@
-import { ClipboardList, ListChecks, Minus, Plus } from "lucide-react";
+import { ClipboardList, Minus, Plus } from "lucide-react";
 import type { ChannelEvent } from "../lib/api";
 import RuntimeBadge from "./RuntimeBadge";
 import PekoAvatar from "./peko/PekoAvatar";
@@ -13,7 +13,8 @@ import QuestionCard from "./chat/QuestionCard";
 import type { Answers } from "../types";
 import type { CardState } from "../lib/questions";
 import type { Reaction } from "../lib/reactions";
-import { QuotedLine, ReactButton, ReactionChips, ReplyButton } from "./chat/Reactions";
+import { QuotedLine, ReactionChips } from "./chat/Reactions";
+import { useMessageActions } from "./chat/MessageActions";
 import { MessageAttachments } from "./chat/Attachments";
 
 /**
@@ -44,11 +45,14 @@ export default function ChannelEventRow({
   onJumpToQuote,
   onReply,
   onReact,
+  onForward,
   onSelect,
   selecting = false,
   selection,
 }: {
   event: ChannelEvent;
+  /** Forward this post by itself; absent where it can't be picked. */
+  onForward?: () => void;
   /** Start picking posts, with this one; absent where it can't be picked. */
   onSelect?: () => void;
   /** Posts are being picked: a post's own actions are away. */
@@ -83,6 +87,18 @@ export default function ChannelEventRow({
 }) {
   const { t } = useTranslation();
   const directory = useChannelDirectory(channelId ?? event.channel, people);
+  // A post's quick bar on hover and the menu a right-click opens; neither
+  // while picking.
+  const actions = useMessageActions(
+    {
+      text: event.kind === "posted" && !event.board && event.text ? event.text : undefined,
+      onReply,
+      onReact: onReact ? (emoji) => onReact(emoji, false) : undefined,
+      onForward,
+      onSelect,
+    },
+    selecting,
+  );
   switch (event.kind) {
     case "posted": {
       // Runtime ADR-126 D2: a reaction is not a message; it shows on its
@@ -110,10 +126,15 @@ export default function ChannelEventRow({
           // While picking, the whole post is the target; the checkbox is
           // what a keyboard and a screen reader use.
           onClick={selection?.onToggle}
+          onContextMenu={actions.onContextMenu}
           data-picked={selection ? selection.picked : undefined}
           className={[
             "group relative flex gap-3 rounded-lg px-2 py-1.5 transition-colors",
-            selection?.picked ? "bg-brand-soft" : "hover:bg-surface-raised",
+            selection?.picked
+              ? "bg-brand-soft"
+              : actions.menuOpen
+                ? "bg-surface-raised"
+                : "hover:bg-surface-raised",
             selection ? "cursor-pointer" : "",
             selecting && !selection ? "opacity-50" : "",
           ].join(" ")}
@@ -179,25 +200,8 @@ export default function ChannelEventRow({
               );
             })()}
           </div>
-          {!selecting && (onReply || onReact || onSelect) && (
-            <div className="absolute -top-3 right-3 flex gap-0.5 rounded-lg border border-line bg-surface-card p-0.5 opacity-0 shadow-pop transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-              {onReply && <ReplyButton onReply={onReply} />}
-              {onReact && <ReactButton onPick={(emoji) => onReact(emoji, false)} />}
-              {onSelect && (
-                <button
-                  type="button"
-                  onClick={onSelect}
-                  title={t("chat.select.select")}
-                  aria-label={t("chat.select.select")}
-                  data-testid="channel-event-select"
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
-                >
-                  <ListChecks className="h-3.5 w-3.5" />
-                  {t("chat.select.select")}
-                </button>
-              )}
-            </div>
-          )}
+          {actions.bar}
+          {actions.menu}
         </div>
       );
     }

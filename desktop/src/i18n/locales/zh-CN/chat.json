@@ -14,7 +14,6 @@
     "label": "消息",
     "placeholder": "给你的 peko 发消息…",
     "attachTitle": "添加附件——或把文件拖到窗口上",
-    "modelLabel": "这条消息使用的模型",
     "hint": "↵ 发送 · ⇧↵ 换行",
     "sendTitle": "发送（Enter）",
     "more": "添加到消息"
@@ -148,6 +147,11 @@
   "message": {
     "reply": "回复",
     "react": "回应",
+    "reactWith": "用 {{emoji}} 回应",
+    "more": "更多",
+    "menu": "消息操作",
+    "copyText": "复制文本",
+    "selectMessages": "选择消息",
     "otherEmoji": "其他表情",
     "reactedBy": "{{names}}：{{emoji}}",
     "you": "你",
@@ -168,6 +172,8 @@
     "exported": "已保存为 {{path}}",
     "exportFailed": "无法导出消息：{{reason}}",
     "forwardTitle": "转发消息",
+    "forwardHint": "选择一个聊天。转发前不会发送任何内容。",
+    "note": "添加留言（可选）",
     "review": "要转发的消息：{{count}}",
     "missing": "不在这台电脑上、无法转发的文件：{{count}}",
     "parts": "一条消息最多带 {{max}} 个文件，因此将分为 {{count}} 条消息发送",

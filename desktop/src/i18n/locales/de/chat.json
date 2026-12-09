@@ -14,7 +14,6 @@
     "label": "Nachricht",
     "placeholder": "Schreib deinem Peko…",
     "attachTitle": "Dateien anhängen – oder auf das Fenster ziehen",
-    "modelLabel": "Modell für diese Nachricht",
     "hint": "↵ zum Senden · ⇧↵ für eine neue Zeile",
     "sendTitle": "Senden (Eingabetaste)",
     "more": "Zur Nachricht hinzufügen"
@@ -150,6 +149,11 @@
   "message": {
     "reply": "Antworten",
     "react": "Reagieren",
+    "reactWith": "Mit {{emoji}} reagieren",
+    "more": "Mehr",
+    "menu": "Nachrichtenaktionen",
+    "copyText": "Text kopieren",
+    "selectMessages": "Nachrichten auswählen",
     "otherEmoji": "Beliebiges Emoji",
     "reactedBy": "{{emoji}} von {{names}}",
     "you": "Du",
@@ -170,6 +174,8 @@
     "exported": "Gespeichert als {{path}}",
     "exportFailed": "Die Nachrichten konnten nicht exportiert werden: {{reason}}",
     "forwardTitle": "Nachrichten weiterleiten",
+    "forwardHint": "Wähle einen Chat. Bis du weiterleitest, wird nichts gesendet.",
+    "note": "Nachricht hinzufügen (optional)",
     "review": "Nachrichten zum Weiterleiten: {{count}}",
     "missing": "Dateien, die nicht auf diesem Computer sind und nicht mitgesendet werden können: {{count}}",
     "parts": "Eine Nachricht fasst bis zu {{max}} Dateien, daher werden es {{count}} Nachrichten",

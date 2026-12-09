@@ -112,7 +112,7 @@ function useRailTooltip(label: string) {
         <div
           role="tooltip"
           style={{ top: pos.top, left: pos.left }}
-          className="pointer-events-none fixed z-[60] -translate-y-1/2 animate-fade-in whitespace-nowrap rounded-lg border border-line bg-surface-card px-2.5 py-1.5 text-xs font-medium text-fg shadow-pop"
+          className="tooltip max-w-none -translate-y-1/2 whitespace-nowrap"
         >
           {label}
         </div>,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChartColumn, Loader2, Wallet } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
@@ -49,6 +49,7 @@ export default function UsagePanel({
   priced,
   focused = false,
   onSeeAll,
+  modelField,
 }: {
   name: string;
   /** Whether the peko's model has a price, so spend is counted. */
@@ -57,6 +58,8 @@ export default function UsagePanel({
   focused?: boolean;
   /** Open Settings → Usage, every peko's use over time ("See all usage"). */
   onSeeAll?: () => void;
+  /** Where the peko's preferred model is picked: the model its spend comes from. */
+  modelField?: ReactNode;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -90,7 +93,12 @@ export default function UsagePanel({
       </div>
     );
   }
-  if (!usage.data) return null;
+  // The model can be picked even when its use can't be read.
+  if (!usage.data) {
+    return modelField ? (
+      <section className="rounded-xl border border-line bg-surface-raised p-3.5">{modelField}</section>
+    ) : null;
+  }
 
   const { state } = usage.data;
   const limits = usage.data.config;
@@ -246,6 +254,7 @@ export default function UsagePanel({
           {save.error instanceof Error ? save.error.message : String(save.error)}
         </p>
       )}
+      {modelField && <div className="mt-3 border-t border-line pt-3">{modelField}</div>}
       {onSeeAll && (
         <button
           type="button"
