@@ -2,7 +2,7 @@
 // and the dialog that confirms where a forward goes (issue #817).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 
@@ -15,8 +15,10 @@ const groupsState: { data: { channelId: string; runtimeId: string; memberPrincip
 const groupInfo: Record<string, { name: string; left?: boolean }> = {};
 const peopleState: { joined: unknown[]; dms: unknown[] } = { joined: [], dms: [] };
 const channelPostMock = vi.fn();
+// A message sent to a peko whose chat is not open.
+const pekoSendMock = vi.fn();
 const navigateMock = vi.fn();
-vi.mock("../hooks/usePrincipals", () => ({ usePrincipals: () => principalsState }));
+vi.mock("../hooks/usePrincipals", () => ({ usePrincipals: () => principalsState, nextRequestId: () => 7 }));
 vi.mock("../hooks/useRemotePrincipals", () => ({ useRemotePrincipals: () => remotesState }));
 vi.mock("../hooks/useChannels", () => ({
   useChannels: () => groupsState,
@@ -30,6 +32,7 @@ vi.mock("../lib/api", () => ({
   personGroups: async () => peopleState.joined,
   personDms: async () => peopleState.dms,
   channelPost: (...args: unknown[]) => channelPostMock(...args),
+  principalSendStream: (...args: unknown[]) => pekoSendMock(...args),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock }));
 // Faces have their own tests (PekoAvatar, PersonFace).
@@ -284,7 +287,7 @@ describe("ForwardModal", () => {
     );
   const destinations = () =>
     within(screen.getByTestId("forward-destinations"))
-      .getAllByRole("radio")
+      .getAllByRole("checkbox")
       .map((r) => r.textContent);
 
   beforeEach(() => {
@@ -301,6 +304,8 @@ describe("ForwardModal", () => {
     peopleState.dms = [];
     channelPostMock.mockReset();
     channelPostMock.mockResolvedValue("task");
+    pekoSendMock.mockReset();
+    pekoSendMock.mockResolvedValue({ content: "" });
     navigateMock.mockReset();
     takeForward("cara", "hub:studio");
   });
@@ -336,14 +341,14 @@ describe("ForwardModal", () => {
     ];
     show(<ForwardModal open messages={picked} from={from} onForwarded={vi.fn()} onCancel={vi.fn()} />);
 
-    expect(await screen.findByRole("radio", { name: "Book club" })).toBeInTheDocument();
-    expect(await screen.findByRole("radio", { name: "Rin" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Launch crew" })).toBeInTheDocument());
+    expect(await screen.findByRole("checkbox", { name: "Book club" })).toBeInTheDocument();
+    expect(await screen.findByRole("checkbox", { name: "Rin" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Launch crew" })).toBeInTheDocument());
     // A group you left is not a place to send to.
-    await waitFor(() => expect(screen.queryByRole("radio", { name: "Old plans" })).toBeNull());
-    expect(within(screen.getByTestId("forward-section-pekos")).getAllByRole("radio")).toHaveLength(2);
-    expect(within(screen.getByTestId("forward-section-groups")).getAllByRole("radio")).toHaveLength(2);
-    expect(within(screen.getByTestId("forward-section-people")).getAllByRole("radio")).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Old plans" })).toBeNull());
+    expect(within(screen.getByTestId("forward-section-pekos")).getAllByRole("checkbox")).toHaveLength(2);
+    expect(within(screen.getByTestId("forward-section-groups")).getAllByRole("checkbox")).toHaveLength(2);
+    expect(within(screen.getByTestId("forward-section-people")).getAllByRole("checkbox")).toHaveLength(1);
   });
 
   it("sends nothing until a chat is chosen and confirmed, then hands a peko's chat the messages", async () => {
@@ -354,7 +359,7 @@ describe("ForwardModal", () => {
     fireEvent.click(confirm);
     expect(navigateMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("radio", { name: /Cara/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Cara/ }));
     // Choosing is not sending: the button now names the chat.
     expect(navigateMock).not.toHaveBeenCalled();
     expect(confirm).toHaveTextContent("Forward to Cara");
@@ -384,7 +389,7 @@ describe("ForwardModal", () => {
     ];
     const onForwarded = vi.fn();
     show(<ForwardModal open messages={many} from={from} onForwarded={onForwarded} onCancel={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("radio", { name: "Launch crew" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Launch crew" }));
     expect(channelPostMock).not.toHaveBeenCalled();
     // A line of your own goes first, above what is forwarded.
     fireEvent.change(screen.getByRole("textbox", { name: "Add a message (optional)" }), {
@@ -417,7 +422,7 @@ describe("ForwardModal", () => {
     channelPostMock.mockRejectedValue(new Error("file too large"));
     const onForwarded = vi.fn();
     show(<ForwardModal open messages={picked} from={from} onForwarded={onForwarded} onCancel={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("radio", { name: "Rin" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Rin" }));
     fireEvent.click(screen.getByTestId("forward-confirm"));
 
     expect(await screen.findByTestId("forward-error")).toHaveTextContent(
@@ -433,6 +438,59 @@ describe("ForwardModal", () => {
     await waitFor(() => expect(onForwarded).toHaveBeenCalledTimes(1));
   });
 
+  it("forwards to several chats at once without opening any, and says where it went", async () => {
+    groupsState.data = [{ channelId: "chan_crew", runtimeId: "local", memberPrincipals: ["alice"] }];
+    groupInfo.chan_crew = { name: "Launch crew" };
+    const onForwarded = vi.fn();
+    show(<ForwardModal open messages={picked} from={from} onForwarded={onForwarded} onCancel={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Launch crew" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /bob/ }));
+    expect(screen.getByRole("checkbox", { name: /bob/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("forward-confirm")).toHaveTextContent("Forward to 2 chats");
+    // A second click lets one go.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Cara/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Cara/ }));
+    expect(screen.getByTestId("forward-confirm")).toHaveTextContent("Forward to 2 chats");
+    fireEvent.click(screen.getByTestId("forward-confirm"));
+
+    // In the order chosen; you stay where you are.
+    await waitFor(() => expect(onForwarded).toHaveBeenCalledWith(["Launch crew", "bob"]));
+    expect(channelPostMock.mock.calls[0][0]).toBe("chan_crew");
+    // The peko is sent it from here: its chat does not open to send it.
+    const [name, text, , , runtime, model, files] = pekoSendMock.mock.calls[0];
+    expect([name, runtime, model]).toEqual(["bob", "local", undefined]);
+    expect(text).toContain("Forwarded from the chat with alice");
+    expect(files).toEqual(["C:\\peko\\attachments\\chart.png"]);
+    expect(takeForward("bob", "local")).toBeNull();
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps only the chats a forward did not reach, and takes no more than five", async () => {
+    groupsState.data = [{ channelId: "chan_crew", runtimeId: "local", memberPrincipals: ["alice"] }];
+    groupInfo.chan_crew = { name: "Launch crew" };
+    pekoSendMock.mockRejectedValue(new Error("no model"));
+    const onForwarded = vi.fn();
+    show(<ForwardModal open messages={picked} from={from} onForwarded={onForwarded} onCancel={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Launch crew" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /bob/ }));
+    fireEvent.click(screen.getByTestId("forward-confirm"));
+    expect(await screen.findByTestId("forward-error")).toHaveTextContent("Couldn't forward to bob: no model");
+    // The group got it; only bob is still chosen, to try again.
+    expect(channelPostMock).toHaveBeenCalledTimes(1);
+    expect(onForwarded).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: "Launch crew" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("checkbox", { name: /bob/ })).toHaveAttribute("aria-checked", "true");
+    cleanup();
+
+    principalsState.data = ["alice", "b1", "b2", "b3", "b4", "b5", "b6"].map((name) => ({ name }));
+    remotesState.data = [];
+    show(<ForwardModal open messages={picked} from={from} onForwarded={vi.fn()} onCancel={vi.fn()} />);
+    for (const n of ["b1", "b2", "b3", "b4", "b5"]) fireEvent.click(screen.getByRole("checkbox", { name: n }));
+    expect(screen.getByTestId("forward-limit")).toHaveTextContent("5 chats at most");
+    expect(screen.getByRole("checkbox", { name: "b6" })).toBeDisabled();
+    expect(screen.getByTestId("forward-confirm")).toHaveTextContent("Forward to 5 chats");
+  });
+
   it("forwards out of a group: it is named as one, and is not offered to itself", async () => {
     groupsState.data = [{ channelId: "chan_crew", runtimeId: "local", memberPrincipals: ["alice"] }];
     groupInfo.chan_crew = { name: "Launch crew" };
@@ -444,11 +502,11 @@ describe("ForwardModal", () => {
     show(<ForwardModal open messages={picked} from={group} onForwarded={vi.fn()} onCancel={vi.fn()} />);
     // Every peko's chat is another chat now, the one named alice too.
     expect(destinations()).toEqual(["aliceThe one you are in", "bobKeeps the books", "Cara· on Studio"]);
-    fireEvent.click(screen.getByRole("radio", { name: /bob/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /bob/ }));
     fireEvent.click(screen.getByTestId("forward-confirm"));
     await waitFor(() => expect(navigateMock).toHaveBeenCalledTimes(1));
     expect(takeForward("bob", "local")![0].text).toContain("Forwarded from the group Launch crew");
-    expect(screen.queryByRole("radio", { name: "Launch crew" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Launch crew" })).toBeNull();
   });
 
   it("says when a file can't be sent on, and when the files need more than one message", () => {
@@ -464,7 +522,7 @@ describe("ForwardModal", () => {
   it("filters the chats by what you type", () => {
     show(<ForwardModal open messages={picked} from={from} onForwarded={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Search chats" }), { target: { value: "car" } });
-    expect(screen.getAllByRole("radio")).toHaveLength(1);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
     fireEvent.change(screen.getByRole("textbox", { name: "Search chats" }), { target: { value: "zzz" } });
     expect(screen.getByText("No chat matches")).toBeInTheDocument();
   });

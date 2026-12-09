@@ -108,11 +108,18 @@ export function useMessagePicking(conversation: string) {
       setForwardOpen(false);
       setSingle(null);
     },
-    /** The forward went out: the dialog closes and picking ends. */
-    forwarded: () => {
+    /**
+     * The forward went out: the dialog closes and picking ends. `stayed`
+     * names the chats it went to when none of them opened (several at
+     * once), so this chat says where it went.
+     */
+    forwarded: (stayed?: string[]) => {
       setForwardOpen(false);
       setSingle(null);
       setPicked(null);
+      if (stayed && stayed.length > 0) {
+        setNote({ failed: false, text: t("chat.select.forwardedTo", { names: stayed.join(", ") }) });
+      }
     },
     exporting,
     exportMessages,

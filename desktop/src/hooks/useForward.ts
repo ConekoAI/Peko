@@ -3,7 +3,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
-import { channelPost, personDms, personGroups } from "../lib/api";
+import { channelPost, personDms, personGroups, principalSendStream } from "../lib/api";
 import { rethrowAsChannelError } from "../lib/channelErrors";
 import { personLabel } from "../lib/people";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
@@ -14,7 +14,7 @@ import {
   type ForwardPart,
 } from "../lib/pickedMessages";
 import { channelInfoQuery, hasLeftGroup, useChannels } from "./useChannels";
-import { usePrincipals } from "./usePrincipals";
+import { nextRequestId, usePrincipals } from "./usePrincipals";
 import { useRemotePrincipals } from "./useRemotePrincipals";
 
 /** One conversation in the forward dialog's list. */
@@ -128,17 +128,32 @@ export function useForwardDestinations(except: string): ForwardSection[] {
 }
 
 /**
- * Send forwarded messages to `to` and open it. A peko's chat sends them
- * itself as it opens, so its answer streams there like any other; a
+ * Send forwarded messages to `to`. Rejects with the reason when a
+ * message does not go out: the parts before it have been sent.
+ *
+ * With `open` (one destination), the chat opens: a peko's chat sends
+ * them itself as it opens, so its answer streams there like any other; a
  * group or a DM with a person gets them posted as you, one post a part,
- * in order. Rejects with the reason when a post does not go out: the
- * parts before it have been sent.
+ * in order, and then opens.
+ *
+ * Without it (one of several destinations), nothing opens and you stay
+ * where you are: a group or DM gets its posts the same way, and a peko
+ * is sent each part from here. That waits only until the peko has the
+ * message, not for its answer, which is in its chat when you open it.
  */
-export function useForwardTo(): (to: ForwardDestination, parts: ForwardPart[]) => Promise<void> {
+export function useForwardTo(): (
+  to: ForwardDestination,
+  parts: ForwardPart[],
+  open: boolean,
+) => Promise<void> {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  return async (to, parts) => {
+  return async (to, parts, open) => {
     if (to.kind === "peko") {
+      if (!open) {
+        for (const part of parts) await sendToPeko(to.peko, to.runtimeId, part);
+        return;
+      }
       handForward({ peko: to.peko, runtimeId: to.runtimeId, parts });
       navigate({
         to: "/chat/$pekoName",
@@ -161,10 +176,35 @@ export function useForwardTo(): (to: ForwardDestination, parts: ForwardPart[]) =
     } finally {
       void qc.invalidateQueries({ queryKey: ["channel-events", to.runtimeId, to.channelId] });
     }
+    if (!open) return;
     navigate({
       to: "/channels/$channelId",
       params: { channelId: to.channelId },
       search: { runtimeId: to.runtimeId },
     });
   };
+}
+
+/**
+ * Send one message to a peko whose chat is not open. Settles when the
+ * peko has it (the first thing its turn reports) or when the send ends,
+ * whichever is first; rejects if the send fails before either.
+ */
+async function sendToPeko(peko: string, runtimeId: string, part: ForwardPart): Promise<void> {
+  let taken: () => void = () => {};
+  const first = new Promise<void>((resolve) => {
+    taken = resolve;
+  });
+  const done = principalSendStream(
+    peko,
+    part.text,
+    nextRequestId(),
+    () => taken(),
+    runtimeId,
+    undefined,
+    part.attachments,
+  );
+  await Promise.race([first, done]);
+  // A turn that fails later says so in the peko's own chat.
+  done.catch(() => {});
 }

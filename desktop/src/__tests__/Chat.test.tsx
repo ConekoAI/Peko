@@ -1521,7 +1521,7 @@ describe("Picking messages to export or forward", () => {
     // The dialog shows what goes; nothing is sent by opening it.
     expect(within(screen.getByTestId("forward-review")).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByTestId("forward-confirm")).toBeDisabled();
-    fireEvent.click(screen.getByRole("radio", { name: /bob/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /bob/ }));
     expect(sendMut.mutateAsync).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("forward-confirm"));
 
