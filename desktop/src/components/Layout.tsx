@@ -195,13 +195,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         {/* Main content area */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {/* Content */}
-          {/* Chats and groups manage their own scrolling; full pages
-              (Settings) scroll here. One overflow class each: with both,
-              `overflow-hidden` won and Settings could not scroll. */}
+          {/* A column: the banners take their own height and the page
+              gets what is left. With the page a plain `h-full` child
+              under a banner, it stood a banner taller than the window
+              and a chat's composer fell off the bottom. */}
           <main
             className={[
-              "flex-1",
-              isChatRoute || isChannelsRoute ? "overflow-hidden" : "overflow-auto",
+              "flex min-h-0 flex-1 flex-col overflow-hidden",
               isTextRoute ? "select-text" : "",
             ].join(" ")}
           >
@@ -210,7 +210,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 the engine is invisible in the chrome — the user only
                 needs to think about it when something needs action. */}
             {engineFailed && engine && (
-              <div className="px-6 pb-3 pt-4">
+              <div className="shrink-0 px-6 pb-3 pt-4">
                 <EngineFailureCard
                   message={engine.message}
                 />
@@ -221,7 +221,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 so it stays visible even on chat routes where there's
                 no padding scroll area. */}
             {mismatch && (
-              <div className="px-6 pb-3 pt-4">
+              <div className="shrink-0 px-6 pb-3 pt-4">
                 <VersionMismatchBanner
                   actual={mismatch.actual}
                   expected={mismatch.expected}
@@ -231,10 +231,21 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </div>
             )}
             {/* This computer signed in but not on its account's devices. */}
-            <div className="px-6 pt-4 empty:hidden">
+            <div className="shrink-0 px-6 pt-4 empty:hidden">
               <DeviceListBanner />
             </div>
-            {children}
+            {/* Chats and groups manage their own scrolling; full pages
+                (Settings) scroll here. One overflow class each: with both,
+                `overflow-hidden` won and Settings could not scroll. */}
+            <div
+              data-testid="page-area"
+              className={[
+                "min-h-0 flex-1",
+                isChatRoute || isChannelsRoute ? "overflow-hidden" : "overflow-auto",
+              ].join(" ")}
+            >
+              {children}
+            </div>
           </main>
 
           {/* Status bar — renders only on Failed (matches the

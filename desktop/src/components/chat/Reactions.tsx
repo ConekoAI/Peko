@@ -53,6 +53,10 @@ export function ReactionChips({
   );
 }
 
+/** A button on a message's quick bar: an icon; its name is its tooltip. */
+export const QUICK_ACTION =
+  "inline-flex h-7 w-7 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-sunken hover:text-fg";
+
 /**
  * Runtime ADR-126: the React button on a message. It opens a few emoji
  * and a field for any other single emoji.
@@ -84,16 +88,15 @@ export function ReactButton({ onPick }: { onPick: (emoji: string) => void }) {
         title={t("chat.message.react")}
         aria-expanded={open}
         data-testid="message-react"
-        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
+        className={QUICK_ACTION}
       >
-        <SmilePlus className="h-3.5 w-3.5" />
-        {t("chat.message.react")}
+        <SmilePlus className="h-4 w-4" />
       </button>
       {open && (
         <div
           role="menu"
           data-testid="reaction-picker"
-          className="absolute right-0 top-7 z-20 flex items-center gap-0.5 rounded-lg border border-line bg-surface-card p-1 shadow-pop"
+          className="absolute right-0 top-8 z-20 flex items-center gap-0.5 rounded-lg border border-line bg-surface-card p-1 shadow-pop"
         >
           {QUICK_EMOJI.map((emoji) => (
             <button
@@ -133,10 +136,9 @@ export function ReplyButton({ onReply }: { onReply: () => void }) {
       aria-label={t("chat.message.reply")}
       title={t("chat.message.reply")}
       data-testid="message-reply"
-      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
+      className={QUICK_ACTION}
     >
-      <CornerUpLeft className="h-3.5 w-3.5" />
-      {t("chat.message.reply")}
+      <CornerUpLeft className="h-4 w-4" />
     </button>
   );
 }

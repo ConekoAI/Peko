@@ -222,7 +222,13 @@ sheet (`pekohub/docs/brand/icon-sheet.html`).
 
 An icon-only button has an `aria-label` and a tooltip: `title` for a name,
 the `Tooltip` component when the button needs a sentence (what a click
-does, how far along it is). Icons rest at
+does, how far along it is). Both are the `tooltip` class: 12px medium on
+`surface-card` with a hairline and `shadow-pop`. A tooltip has no delay and
+no entrance; it is up as soon as the pointer or keyboard focus is on its
+button. The app draws every `title` itself (`lib/tooltip.ts`), so the
+webview's own delayed tooltip never shows. It sits under its button, or
+above with `data-tip-side="top"` where under would cover what is being
+read (a message's quick bar). Icons rest at
 `fg-muted`; a decorative icon that needs colour is teal, not lime.
 
 ---

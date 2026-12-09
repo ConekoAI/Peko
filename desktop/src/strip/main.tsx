@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { initTheme } from "../lib/theme";
 import { initLanguage } from "../i18n";
 import { installContextMenuGuard } from "../lib/contextMenu";
+import { installTooltips } from "../lib/tooltip";
 import ComputerStrip from "../components/ComputerStrip";
 import "@fontsource-variable/inter";
 import "../styles/index.css";
@@ -18,6 +19,7 @@ document.body.style.background = "transparent";
 document.body.style.margin = "0";
 (document.getElementById("root") as HTMLElement).style.height = "100vh";
 installContextMenuGuard();
+installTooltips();
 
 void initLanguage().then(() => {
   initTheme();

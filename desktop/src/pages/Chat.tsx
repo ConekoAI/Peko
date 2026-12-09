@@ -22,7 +22,7 @@ import { findPerson, managedHere } from "../lib/channelPeople";
 import CreatePrincipalModal from "../components/modals/CreatePrincipalModal";
 import { requestPekohubSignIn } from "../lib/pekohubSignIn";
 import { usePekohubBundle } from "../hooks/useRuntimes";
-import Composer, { type ComposerModel } from "../components/chat/Composer";
+import Composer from "../components/chat/Composer";
 import ScheduledMessages from "../components/chat/ScheduledMessages";
 import { useScheduled } from "../hooks/useScheduled";
 import { inputsOf } from "../lib/model-spec";
@@ -37,8 +37,7 @@ import { useDraft } from "../hooks/useDraft";
 import { useTypeToFocus } from "../hooks/useTypeToFocus";
 import JumpToLatest from "../components/chat/JumpToLatest";
 import { attachmentStage, pickAttachments } from "../lib/api";
-import { useModels, useRemotePekoModels } from "../hooks/useModels";
-import { saveModelChoice, savedModelChoice } from "../lib/modelChoice";
+import { useModels } from "../hooks/useModels";
 import {
   useRemotePeko,
   useRemotePrincipals,
@@ -59,19 +58,14 @@ import {
   MessageCircle,
   X,
   Plus,
-  Check,
-  Copy,
-  RotateCcw,
   Paperclip,
   Clock,
   Moon,
   AlertTriangle,
   FileClock,
-  ListChecks,
 } from "lucide-react";
 import Markdown from "../components/chat/Markdown";
 import NoticeLine from "../components/chat/NoticeLine";
-import { copyText } from "../components/chat/copy";
 import type {
   Answers,
   ApprovalRequest,
@@ -85,15 +79,14 @@ import type {
 import QuestionCard from "../components/chat/QuestionCard";
 import {
   QuotedLine,
-  ReactButton,
   ReactionChips,
-  ReplyButton,
   ReplyingBar,
 } from "../components/chat/Reactions";
 import { showsQuote, type Reaction } from "../lib/reactions";
 import { principalReact } from "../lib/api";
 import PekoBrowser from "../components/chat/PekoBrowser";
 import SelectionBar from "../components/chat/SelectionBar";
+import { useMessageActions } from "../components/chat/MessageActions";
 import ForwardModal from "../components/chat/ForwardModal";
 import {
   conversationKey,
@@ -226,11 +219,14 @@ function ChatMessage({
   onJumpToQuote,
   onReply,
   onReact,
+  onForward,
   onSelect,
   selecting,
   selection,
 }: {
   item: ChatItem;
+  /** Forward this message by itself. */
+  onForward?: () => void;
   /** Start picking messages, with this one (issue #817). */
   onSelect?: () => void;
   /** Messages are being picked: a message's own actions are away. */
@@ -277,14 +273,19 @@ function ChatMessage({
   const { t } = useTranslation();
   const yourName = useYourName();
   const text = event.content ?? "";
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    if (await copyText(text)) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    }
-  }
+  // The quick bar on hover, and the menu a right-click opens. Neither
+  // while picking, nor on a message still waiting to go.
+  const actions = useMessageActions(
+    {
+      text: text || undefined,
+      onRetry,
+      onReply,
+      onReact: onReact ? (emoji) => onReact(emoji, false) : undefined,
+      onForward,
+      onSelect,
+    },
+    !!item.queued || !!selecting,
+  );
 
   const author = isUser ? yourName : isError ? t("common.error") : peko.name;
 
@@ -293,10 +294,15 @@ function ChatMessage({
       // While picking, the whole message is the target; the checkbox is
       // what a keyboard and a screen reader use.
       onClick={selection?.onToggle}
+      onContextMenu={actions.onContextMenu}
       data-picked={selection ? selection.picked : undefined}
       className={[
         "group relative flex w-full gap-3 rounded-lg px-3 py-1.5 transition-colors",
-        selection?.picked ? "bg-brand-soft" : "hover:bg-surface-raised",
+        selection?.picked
+          ? "bg-brand-soft"
+          : actions.menuOpen
+            ? "bg-surface-raised"
+            : "hover:bg-surface-raised",
         selection ? "cursor-pointer" : "",
         selecting && !selection ? "opacity-50" : "",
       ].join(" ")}
@@ -372,29 +378,10 @@ function ChatMessage({
         {onPick && item.options && item.options.length > 0 && (
           <SuggestedReplies replies={item.options} onPick={onPick} />
         )}
-        {/* Floats over the message on hover, like Slack: it takes no
-            room, so messages sit close together. */}
-        {!item.queued && !selecting && (text || onSelect) && (
-          <div className="absolute -top-3 right-3 flex gap-0.5 rounded-lg border border-line bg-surface-card p-0.5 opacity-0 shadow-pop transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            {text && (
-              <MessageAction label={copied ? t("common.copied") : t("common.copy")} onClick={copy}>
-                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              </MessageAction>
-            )}
-            {onRetry && (
-              <MessageAction label={t("common.retry")} onClick={onRetry}>
-                <RotateCcw className="h-3.5 w-3.5" />
-              </MessageAction>
-            )}
-            {onReply && <ReplyButton onReply={onReply} />}
-            {onReact && <ReactButton onPick={(emoji) => onReact(emoji, false)} />}
-            {onSelect && (
-              <MessageAction label={t("chat.select.select")} onClick={onSelect}>
-                <ListChecks className="h-3.5 w-3.5" />
-              </MessageAction>
-            )}
-          </div>
-        )}
+        {/* Floats over the message on hover: it takes no room, so
+            messages sit close together. */}
+        {actions.bar}
+        {actions.menu}
       </div>
     </div>
   );
@@ -432,29 +419,6 @@ function SuggestedReplies({
         </button>
       ))}
     </div>
-  );
-}
-
-function MessageAction({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      title={label}
-      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-subtle hover:bg-surface-sunken hover:text-fg-soft"
-    >
-      {children}
-      {label}
-    </button>
   );
 }
 
@@ -978,6 +942,7 @@ export default function Chat() {
   // none are being picked (issue #817). A chat's picks end with the chat.
   const picking = useMessagePicking(`${runtimeId}/${selectedPrincipal}`);
   const picked = picking.picked;
+  const carried = picking.carried;
   // Files going with the next message (paths on this computer).
   const [pendingFiles, setPendingFiles] = useState<string[]>([]);
   // The engine reads attachments from this computer; a peko on another
@@ -1019,16 +984,6 @@ export default function Chat() {
   // When the peko started on the message it is working on.
   const [workStartedAt, setWorkStartedAt] = useState<number | null>(null);
   const workingSecs = useElapsed(workStartedAt, isStreaming);
-  // The model for the next message; `null` is the peko's own. Each
-  // peko keeps its own pick (`lib/modelChoice`), across switches and
-  // restarts.
-  const [modelChoice, setModelChoiceState] = useState<string | null>(() =>
-    savedModelChoice(selectedPrincipal, runtimeId),
-  );
-  function setModelChoice(model: string | null) {
-    setModelChoiceState(model);
-    if (selectedPrincipal) saveModelChoice(selectedPrincipal, runtimeId, model);
-  }
   const { data: models } = useModels();
   // A peko of yours on another computer runs on that computer's models
   // (runtime ADR-097); other people's pekos offer no pick.
@@ -1055,43 +1010,23 @@ export default function Chat() {
     hostOffline || !!hostWaits,
   );
   const waiting = useMemo(() => new Set(undelivered.data ?? []), [undelivered.data]);
-  const { data: hostModels } = useRemotePekoModels(runtimeId, selectedPrincipal, ownRemote);
-  const composerModels = useMemo<ComposerModel[]>(() => {
-    if (runtimeId === "local") {
-      return (models ?? [])
-        .filter((m) => m.enabled)
-        .map((m) => ({ id: m.id, displayName: m.displayName || m.id }));
-    }
-    return ownRemote ? (hostModels ?? []) : [];
-  }, [runtimeId, ownRemote, models, hostModels]);
-  // The picker always names a configured model. Unpicked, it is the
-  // peko's preferred model when that is offered (a host lists its peko's
-  // own first), else the first one offered. A remembered pick that is
-  // not offered (yet, or any more) falls back the same way; it stays
-  // remembered in case it comes back.
-  const offered = (id: string | null | undefined): id is string =>
-    !!id && composerModels.some((m) => m.id === id);
+  // A peko answers on its preferred model (its usage settings); a
+  // message names a model only here, as a stand-in for one that is
+  // unset or gone: the first model this computer has on.
   const preferredModel =
     runtimeId === "local"
       ? (principals?.find((p) => p.name === selectedPrincipal)?.preferredModelId ?? null)
       : null;
-  const defaultModel = offered(preferredModel) ? preferredModel : (composerModels[0]?.id ?? null);
-  const shownModel = offered(modelChoice) ? modelChoice : defaultModel;
-  // Sent only when it is not what the peko uses by itself: a pick, or —
-  // here, where the preferred model is known — a stand-in for one that
-  // is unset or gone.
-  const overrideModel = offered(modelChoice)
-    ? modelChoice
-    : runtimeId === "local" && shownModel !== preferredModel
-      ? shownModel
-      : null;
-  function pickModel(id: string) {
-    setModelChoice(id === defaultModel ? null : id);
-  }
+  const enabledModels = runtimeId === "local" ? (models ?? []).filter((m) => m.enabled) : [];
+  const answeringModel =
+    preferredModel && enabledModels.some((m) => m.id === preferredModel)
+      ? preferredModel
+      : (enabledModels[0]?.id ?? null);
+  const overrideModel = answeringModel !== preferredModel ? answeringModel : null;
   // A voice message is an audio file: say so when the model answering
   // is known not to listen. A model nothing is recorded about may.
   const shownSpec =
-    runtimeId === "local" ? models?.find((m) => m.id === shownModel)?.spec : undefined;
+    runtimeId === "local" ? models?.find((m) => m.id === answeringModel)?.spec : undefined;
   const voiceOff =
     shownSpec && !inputsOf(shownSpec).audio ? t("chat.voice.modelCantListen") : undefined;
   // This computer's engine keeps scheduled messages, for its own pekos.
@@ -1146,7 +1081,6 @@ export default function Chat() {
     setChatItems([]);
     setQueuedItems([]);
     setPendingFiles([]);
-    setModelChoiceState(savedModelChoice(selectedPrincipal, runtimeId));
     setError(null);
     setOlder([]);
     setOlderCursor(undefined);
@@ -1559,9 +1493,9 @@ export default function Chat() {
     remotePeko?.principalName ?? selectedPrincipal,
   );
   const pickedMessages = useMemo<PickedMessage[]>(() => {
-    if (!picked || picked.size === 0) return [];
+    if (!carried || carried.size === 0) return [];
     const pickable = displayItems.filter((i): i is ChatItem & { id: string } => !!i.id);
-    return inChatOrder(pickable, picked).map((i) => ({
+    return inChatOrder(pickable, carried).map((i) => ({
       id: i.id,
       sender: i.sender ?? "",
       name: i.isUser ? you.name : pekoFace.name,
@@ -1570,7 +1504,7 @@ export default function Chat() {
       text: i.event.content ?? "",
       attachments: i.attachments ?? [],
     }));
-  }, [picked, displayItems, you.name, you.handle, pekoFace.name, pekoOwnHandle]);
+  }, [carried, displayItems, you.name, you.handle, pekoFace.name, pekoOwnHandle]);
   function quoteOf(idx: number): { author: string; text: string } | null | undefined {
     const item = displayItems[idx];
     if (!showsQuote(item.replyTo, displayItems[idx - 1]?.msgId)) return undefined;
@@ -1805,6 +1739,11 @@ export default function Chat() {
                       : undefined
                   }
                   onReact={item.msgId ? (emoji, remove) => void react(item.msgId!, emoji, remove) : undefined}
+                  onForward={
+                    item.id && item.event.type !== "error"
+                      ? () => picking.forwardOne(item.id!)
+                      : undefined
+                  }
                   onSelect={
                     item.id && item.event.type !== "error"
                       ? () => picking.toggle(item.id!)
@@ -1931,9 +1870,6 @@ export default function Chat() {
           value={input}
           onChange={setInput}
           onSend={handleSend}
-          models={composerModels}
-          model={shownModel}
-          onModelChange={pickModel}
           attachments={pendingFiles}
           onAttach={canAttach ? () => void chooseFiles() : undefined}
           onRemoveAttachment={(path) => setPendingFiles((prev) => prev.filter((p) => p !== path))}

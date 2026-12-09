@@ -364,7 +364,7 @@ export interface PrincipalSendOptions {
  */
 let nextRequestIdCounter = 1;
 const REQUEST_ID_CAP = (1n << 62n) - 1n;
-function nextRequestId(): number {
+export function nextRequestId(): number {
   const cur = nextRequestIdCounter++;
   if (BigInt(cur) >= REQUEST_ID_CAP) {
     nextRequestIdCounter = 2;

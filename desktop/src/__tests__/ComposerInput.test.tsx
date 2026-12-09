@@ -12,9 +12,6 @@ const props = {
   value: "",
   onChange: () => {},
   onSend: () => {},
-  models: [],
-  model: null,
-  onModelChange: () => {},
 };
 
 describe("Composer", () => {

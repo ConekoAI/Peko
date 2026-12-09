@@ -28,6 +28,37 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A peko's model is picked in its usage settings, not under each
+  message.** The desktop's composer no longer has a model picker, and the
+  pick it remembered per peko is gone. The peko's preferred model moved from
+  the profile's edit form to its usage settings (the profile's Manage view,
+  or "Usage settings" on the chat's spend meter) and saves as it is picked.
+  A message still goes to the first model that is on when the peko's own is
+  unset or gone. `peko send --model <id>` is unchanged.
+- **A message has its own menu.** A right-click on a message in a peko's
+  chat, a group or a DM opens the message's menu: quick emoji, Reply,
+  Forward, Copy text, Select messages, and Retry on the latest reply. The
+  bar that floats over a message is now icons only, each named in a
+  tooltip, with Forward (one message, straight to the forward dialog),
+  Select and a "More" button that opens the same menu. Group posts gain
+  Copy.
+- **The forward dialog, remade.** Search is at the top; each chat shows its
+  face (a peko's avatar, a person's picture, a group's monogram), its name
+  and a line about it, with a check on the one chosen. What is being
+  forwarded is quoted under the list, and a line of your own can be added
+  beside the Forward button: it goes first, above the forwarded messages.
+- **A forward can go to several chats at once**, up to five. One chat opens
+  once it has the messages, as before. With several you stay where you are
+  and the chat says where they went; a peko among them is sent the messages
+  without its chat opening, and its answer is there when you open it. A
+  chat the forward did not reach stays chosen, with the reason, to try
+  again.
+- **The webview's right-click menu is gone from selected text.** It stays
+  in text fields. Selected text is copied with Ctrl/Cmd+C.
+- **One tooltip across the desktop, with no delay.** Everything with a
+  `title` now shows the app's own tooltip as soon as the pointer or
+  keyboard focus is on it, in one style (`DESIGN.md` §7), instead of the
+  webview's delayed one.
 - **What the runtime writes for a peko says how the runtime works, not how
   the peko should behave.** Tool descriptions, tool answers, refusals, the
   notes the runtime adds to a turn and the `peko` manual no longer tell a
@@ -55,6 +86,19 @@ All notable changes to Peko.
 - The `## Skills (mandatory)` section of a prompt is now `## Skills` and
   says what `Skill` does; the open plans and workflows sections say what they
   are.
+- **The page your browser shows after signing in from Peko Desktop looks
+  like Peko.** "Sign-in complete" and "Sign-in failed" were bare text; they
+  now carry the Peko mark on a card, in light and dark.
+
+### Fixed
+
+- **Your chats with your pekos stay in view when you sign in.** Signing in
+  to PekoHub keys your conversations by your account, but they were only
+  moved there once the connection to PekoHub came up or the engine
+  restarted; until then every chat looked empty. They now move as part of
+  signing in. One conversation that can't be moved no longer holds back
+  the others, and a reply a peko was writing while you signed in or out
+  lands in the conversation instead of being dropped.
 
 ## [0.13.0] - 2026-12-09
 

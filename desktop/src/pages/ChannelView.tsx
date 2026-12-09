@@ -227,6 +227,7 @@ export default function ChannelView() {
   // read, by its `msg_id`.
   const picking = useMessagePicking(channelId);
   const picked = picking.picked;
+  const carried = picking.carried;
   const you = useYou();
   const conversation = person ? personLabel(person) : (detail?.name ?? channelId);
   function isYourPeko(author: string): boolean {
@@ -234,9 +235,9 @@ export default function ChannelView() {
     return localPrincipals.some((p) => (p.localId && p.localId === id) || p.name === id);
   }
   const pickedMessages = useMemo<PickedMessage[]>(() => {
-    if (!picked || picked.size === 0) return [];
+    if (!carried || carried.size === 0) return [];
     const pickable = [...posts.values()].filter((e) => !e.board).map((e) => ({ ...e, id: e.msg_id! }));
-    return inChatOrder(pickable, picked).map((e) => {
+    return inChatOrder(pickable, carried).map((e) => {
       const who = directory.resolve(e.author);
       return {
         id: e.id,
@@ -444,6 +445,11 @@ export default function ChannelView() {
                       onReact={
                         canPost && e.kind === "posted" && e.msg_id && !e.board
                           ? (emoji, remove) => void react(e.msg_id!, emoji, remove)
+                          : undefined
+                      }
+                      onForward={
+                        e.kind === "posted" && e.msg_id && !e.board
+                          ? () => picking.forwardOne(e.msg_id!)
                           : undefined
                       }
                       onSelect={
