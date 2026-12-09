@@ -26,7 +26,7 @@ impl Tool for PlanCreateAction {
     }
 
     fn description(&self) -> String {
-        r"Start a plan for work of 3+ steps that spans turns or should be resumable. Takes `title` and `nodes` (at least one `{step, nodeId?, dependsOn?, status?, checkAt?}`; give a node an explicit nodeId, `node_<8 chars a-z0-9>`, to name it in another node's dependsOn). Returns the plan with its planId and every node id."
+        r"Start a plan: steps that last across turns and can be resumed. Takes `title` and `nodes` (at least one `{step, nodeId?, dependsOn?, status?, checkAt?}`; give a node an explicit nodeId, `node_<8 chars a-z0-9>`, to name it in another node's dependsOn). Returns the plan with its planId and every node id."
             .to_string()
     }
 

@@ -114,7 +114,7 @@ fn render_plan_block(record: &PlanRecord, now: DateTime<Utc>) -> String {
 
     let due = record.due_check_ins(now);
     if !due.is_empty() {
-        out.push_str("  Check-ins due (act, then reschedule with checkAt or clear it):\n");
+        out.push_str("  Check-ins due (each stays due until its checkAt is moved or cleared):\n");
         for n in &due {
             out.push_str(&line(n));
         }

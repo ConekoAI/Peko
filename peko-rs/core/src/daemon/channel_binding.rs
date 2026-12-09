@@ -227,7 +227,7 @@ enum Pushed {
 fn waiting_notice(input: &str) -> String {
     format!(
         "(Posted in the group while you work. It gets its own turn, acting for its author, \
-         once this one ends. Keep it in mind, but do not act on it in this turn.)\n{}",
+         once this one ends: this turn does not act for them.)\n{}",
         peko_tools_core::neutralize_runtime_tags(input)
     )
 }
@@ -3068,7 +3068,7 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert!(
             matches!(&pending[0], peko_session::AsyncInboxItem::Steering(m)
-                if m.content.contains("do not act on it")),
+                if m.content.contains("does not act for them")),
             "a person's post is not steered into another run: {pending:?}"
         );
 
@@ -4992,7 +4992,7 @@ mod tests {
         assert!(eventually(|| async { session_inbox.len().await == 1 }).await);
         let pending = session_inbox.drain_steering().await;
         assert!(
-            pending[0].from_peer && pending[0].content.contains("do not act on it"),
+            pending[0].from_peer && pending[0].content.contains("does not act for them"),
             "a note moves a long call aside but is not acted on: {pending:?}"
         );
         // Not taken in by the run: put it back for the settle below.

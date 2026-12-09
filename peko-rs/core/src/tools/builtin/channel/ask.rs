@@ -99,12 +99,12 @@ impl Tool for AskTool {
 
     fn description(&self) -> String {
         format!(
-            r#"Ask questions you need answered before you can go on. Nothing waits: call `Ask`, then end your turn with a short message that sets the questions in context (one line is enough; not `NO_REPLY`: the card goes with your reply). Don't repeat the questions in that message.
+            r#"Ask questions you need answered before you can go on. Nothing waits: the card goes out with your reply when the turn ends, and shows the questions itself (`NO_REPLY` sends no card).
 
 - In a conversation, the questions go with your reply as one card shown under it, which the person answers together: pick from the options you give (one, or several when `multi`), or write their own words. Every question already has a box for their own words, so don't add an "Other" option. The answer arrives as their next message. The card stays open until they answer it or you ask again.
 - In a task someone delegated to you, the questions go back to the run that delegated it with your result (`needs_input`). It answers by continuing this session; you then carry on.
 
-Use it when you cannot make a reasonable choice yourself, or the person must decide: several questions at once, a choice among a few, or a question that needs an answer. For one open question in a conversation, just ask it in your reply. Never to ask for permission: the runtime asks the owner itself, and an answer of "Approve" decides nothing.
+It carries several questions at once, a choice among a few, or a question that needs an answer. It grants no permission: the runtime asks the owner itself, and an answer of "Approve" decides nothing.
 
 1–{MAX_QUESTIONS} questions, each at most {MAX_QUESTION_CHARS} characters, with no options (free text) or 2–{MAX_OPTIONS} options of one line up to {MAX_OPTION_CHARS} characters. `for` (a group only) names the member who should answer. A later call replaces the earlier one; questions replace suggested replies. Not in cron or other work with no one to answer.
 
@@ -216,9 +216,8 @@ Use it when you cannot make a reasonable choice yourself, or the person must dec
                     "channel": channel.as_str(),
                     "questions": ask.questions,
                     "note": "The card goes out with your reply, the message you write next; \
-                             text you wrote beside this call is not shown. Now reply with one \
-                             short line that introduces the card, without repeating the \
-                             questions (not NO_REPLY).",
+                             text you wrote beside this call is not shown. The card shows the \
+                             questions itself; NO_REPLY sends no card.",
                 }));
             }
         }
@@ -233,14 +232,13 @@ Use it when you cannot make a reasonable choice yourself, or the person must dec
         anyhow::ensure!(
             crate::agents::delegated_asks::stage(session, Some(ask.clone())),
             "Ask: this run has no one to ask — it is not a conversation's reply or a \
-             delegated task. Write to your owner with ChannelSend instead"
+             delegated task"
         );
         Ok(json!({
             "success": true,
             "to": "delegator",
             "questions": ask.questions,
-            "note": "The questions go back with your result. Now end your turn with a short \
-                     report of where you are.",
+            "note": "The questions go back with your result when this run ends.",
         }))
     }
 }

@@ -212,15 +212,14 @@ pub(crate) fn carries_keepalive_tick(job: &CronJob) -> bool {
 pub fn keepalive_conversation_message_for(posts: bool, check_ins: usize) -> String {
     let check = format!(
         "{check_ins} item(s) you hold on this group's board reached their check-in: they are \
-marked \"check-in due\" on the board. For each, move it on, set a new check-in, release it, or \
-ask here who or what it waits for. This check-in won't come back on its own."
+marked \"check-in due\" on the board. An item can be moved on, given a new check-in or released. \
+This check-in won't come back on its own."
     );
     match (posts, check_ins) {
         (_, 0) => keepalive_conversation_message(),
         (false, _) => format!(
             "[keepalive] {check} Your reply is posted to this conversation exactly as you write \
-it, so write only what they should read, and leave it empty if there is nothing to say. Don't \
-also send it with ChannelSend."
+it; an empty reply posts nothing, and sending it with ChannelSend as well posts it twice."
         ),
         (true, _) => format!("{} {check}", keepalive_conversation_message()),
     }
@@ -232,9 +231,9 @@ also send it with ChannelSend."
 #[must_use]
 pub fn keepalive_conversation_message() -> String {
     "[keepalive] Other pekos posted in this conversation and nobody has answered yet: \
-their posts are under \"waiting on you\". Answer them if they call for an answer. Your reply \
-is posted to this conversation exactly as you write it, so write only what they should read, \
-and leave it empty if no answer is needed. Don't also send it with ChannelSend."
+their posts are under \"waiting on you\". Your reply is posted to this conversation exactly \
+as you write it; an empty reply posts nothing, and sending it with ChannelSend as well posts \
+it twice."
         .to_string()
 }
 
@@ -256,9 +255,9 @@ pub fn conversation_overlap_message(own_posts: &[String]) -> String {
     format!(
         "[runtime] While you were writing that reply, you also posted in this conversation from \
 another of your sessions (another run of yours, with its own tools and context):\n\n{quoted}\n\n\
-Your reply was not posted. Write the reply again in light of what you posted there: don't \
-contradict it, don't repeat it, and leave the reply empty if nothing is left to say. Your reply \
-is posted to this conversation exactly as you write it."
+Your reply was not posted. Your next message is posted to this conversation exactly as you \
+write it, and an empty one posts nothing. Unless your role says otherwise, write it in light \
+of what you posted there, without repeating or contradicting it."
     )
 }
 
@@ -470,7 +469,7 @@ pub const WELCOME_JOB_ID: &str = "welcome";
 pub fn welcome_brief() -> String {
     use crate::principal::seed::SETUP_REPORT_PATH;
     format!(
-        "[welcome] You have finished setting yourself up, and your owner has not heard from you yet. This is your direct conversation with them: write your first message to them, a short welcome of two to four sentences. Say who you are and what you are here for, from your definition. Offer one simple next step they can take with you, based on your goals and setup; if a setup step failed (see `{SETUP_REPORT_PATH}`, if it exists), name the one thing they need to do. Write to them as yourself, in plain words. Don't mention your files, jobs, roles or this message, and do nothing else in this turn."
+        "[welcome] You have finished setting yourself up, and your owner has not heard from you yet. This is your direct conversation with them, and your reply is posted there as your first message to them. If a setup step failed, `{SETUP_REPORT_PATH}` (if it exists) says which. Unless your definition or your role says otherwise: a short welcome of two to four sentences, as yourself and in plain words, saying who you are and what you are here for, with one simple next step they can take with you (or the one thing they need to do about a failed step), and nothing about your files, jobs, roles or this message. This turn is for that message only."
     )
 }
 
@@ -894,22 +893,24 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
 /// old hash, every peko seeded with it keeps that role for good
 /// (2026-11-09: four `conversation` seeds were missed this way).
 #[cfg(test)]
-const CURRENT_ROOT_SEED: &str = "bf61b28be004aaa9cacccbd3a38658cfe4558b8bb83bab60d1dc0265c9111639";
+const CURRENT_ROOT_SEED: &str = "c988954afb2709ba8c0962d4beba1ec86f9deb62d35a81290d2d0c0b8f184ade";
 #[cfg(test)]
 const CURRENT_CONVERSATION_SEED: &str =
-    "8dc8c8625c55dd29f77de11548d0ef9d1d150357781afc35d8421c52f983dfbb";
+    "d36890f967c90c7727b87483cb7657f7f0be6e2c2f889df019e98b57a9d69c98";
 #[cfg(test)]
-const CURRENT_GROUP_SEED: &str = "4a9607872c73a52ba358a7d2114cd6bcbb156ca060ba3a6df7278162048a95a2";
+const CURRENT_GROUP_SEED: &str = "db115eb0aacd7f2810fd96d65f21a78197bd12aef9c1662818052c317093cf19";
 /// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_GROUP_SEEDS: &[&str] = &[
+    "4a9607872c73a52ba358a7d2114cd6bcbb156ca060ba3a6df7278162048a95a2",
     "fcf904d83a06801a8ef1921307bfa70b4d15386dd6537c2fae639a730d69ecab",
     "5bfcac2c2987d797df99e262e55857caf45f91c658ad88e7bf5270ee445f224f",
     "90d5b5a0f56104b818099f03878cb2181dfc58c2c1d4834652432561f8d90073",
 ];
 #[cfg(test)]
-const CURRENT_CHAIR_SEED: &str = "dac9936b1a821b53354b93fd73bc2bb7cda914a316cb231fe882a52aa8b42d2b";
+const CURRENT_CHAIR_SEED: &str = "359bf8c4f8744290765474e0fe0c700d2d1b2b6135c79aded87cfa3f825e7acd";
 /// Earlier `chair` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
+    "dac9936b1a821b53354b93fd73bc2bb7cda914a316cb231fe882a52aa8b42d2b",
     "47c48d505f28892e70c1c2c2f63126ea56d43a60791eee6e7e81f0ff70ac9214",
     "6b104f54d6e12c148cb7f767d50eec132fe2bc9e844c5b232ef75ca3c431d184",
     "db387079f2785db93d46eb1fc9106cf9d23629550e6e86dc1bce714b7debeeb7",
@@ -918,8 +919,9 @@ const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
 ];
 #[cfg(test)]
 const CURRENT_WORKER_SEED: &str =
-    "9c6c79e23786155bc4496bae3bbea473cae85b5f773b2f2453f0fa7bb0389615";
+    "209522cf710db1c4e26ab88992fe7e7459c0cfa63e49cac7c6721d9565dd6225";
 const PREVIOUS_ROOT_SEEDS: &[&str] = &[
+    "bf61b28be004aaa9cacccbd3a38658cfe4558b8bb83bab60d1dc0265c9111639",
     "03d7e1bc59aff3318d60172fa77f33c4323389f614f1d9b6ffebe5f30f8dc79c",
     "089b6460434f123f50d1da68335e248758018bcf98414233bc5f17c4d1ec9d61",
     "1da56bd3f034ade18a2628b1caedf7340b695713944183ff2c73f92d9604d914",
@@ -948,6 +950,7 @@ const PREVIOUS_ROOT_SEEDS: &[&str] = &[
     "f9521c330b366a6346d1bb7f7dbcd5a1dc0fdd4fd532800d796553ab9cd89f1e",
 ];
 const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
+    "8dc8c8625c55dd29f77de11548d0ef9d1d150357781afc35d8421c52f983dfbb",
     "bf340f87eb3e1b8fafd62c7197d7df60aa5a35ec5fbb01de85453b77f3be8f33",
     "016b3329156cd7995ec15f7a7f18d14f94b1ae39e6f40ba1d8af19a687e01b7b",
     "022996bc673f9490e2412bf250d2cda48cb3bfec1abfdad082dc7c2016a5b3d3",
@@ -971,6 +974,7 @@ const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
     "ecc575c0ef4d14d6ae1bd8b471c0558a075e791fdae497316c5ef326c02439a8",
 ];
 const PREVIOUS_WORKER_SEEDS: &[&str] = &[
+    "9c6c79e23786155bc4496bae3bbea473cae85b5f773b2f2453f0fa7bb0389615",
     "52415ea266893572a6a3d83c6234f2af8d156b13d750ee0c09154b7c8a148826",
     "d0df2fcfa6fd894d5a47830365dcf95833eb6559fd1d26e85176318ff32c9f1c",
     "e52f6481ce051722c32602540e7a7dcfde449c44c541370d809e5cb90dab4dec",

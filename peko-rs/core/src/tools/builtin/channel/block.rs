@@ -164,8 +164,7 @@ After the call, write your last reply (for example that you are ending the conve
             "stopped": stop.shown(),
             "until": stop.until.map(|u| u.to_rfc3339()),
             "note": format!(
-                "Stopped {}: {}. Your owner has been told. Write your last reply now; nothing \
-                 they send after it reaches you.",
+                "Stopped {}: {}. Your owner has been told. Your next reply is the last they get; nothing they send after it reaches you.",
                 stop.shown(),
                 stop.until_text()
             ),

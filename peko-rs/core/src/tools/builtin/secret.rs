@@ -39,7 +39,7 @@ impl Tool for SecretTool {
         format!(
             r#"Ask your owner for a secret (a token, password, or API key) without it ever passing through the conversation. Never ask for one in a message, and never accept one pasted there: ask with this tool instead.
 
-- `request` with `name` and `why`: your owner gets a card to enter it, and a note in your conversation with them. Nothing waits: end your turn after it, saying in a line what you need it for. When they save or decline it, you are told in this session.
+- `request` with `name` and `why`: your owner gets a card to enter it, and a note in your conversation with them. Nothing waits: when they save or decline it, you are told in this session.
   - Without `server`, `name` is an environment variable name (e.g. `GITHUB_TOKEN`). Once saved, pass `secrets: ["GITHUB_TOKEN"]` to the `Bash` calls that need it: it is set as that variable for them only, and its value is taken out of their output. Never print it, write it to a file, or put it in a message.
   - With `server`, `name` is a credential slot of that MCP server in your workspace (`{{"credential": "<slot>"}}` in its manifest); the server reads it when it next starts.
 - `list`: the secrets you have and the requests still waiting. Never their values.

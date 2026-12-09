@@ -527,9 +527,7 @@ impl ChannelSendTool {
             // it shares something with; say so rather than only "queued".
             let private = if target_info.registration == peko_channel::Registration::Private {
                 " It is a private peko: a first DM reaches it once it shares a group with you, \
-                 your owners share a group or a DM, or its owner added you as a contact; until \
-                 then it waits here. If it stays unconfirmed, ask your owner to arrange that \
-                 with its owner."
+                 your owners share a group or a DM, or its owner added you as a contact; until then it waits here."
             } else {
                 ""
             };
@@ -590,9 +588,9 @@ impl Tool for ChannelSendTool {
         r#"Post a message; every send returns at once. Outside a group, posting never starts a run in another principal: it sees your message the next time it reads the channel. `to` picks where it goes (Contacts lists and resolves actors and channels); without `to` it goes to the conversation your turn is in, at once, while you keep working:
 - `principal:local:<id>` / `principal:hub:<id>`: on your DM channel with that principal (`dm_channel` in the result). Its answer, if any, is a post there: read it later with ChannelRead, or wait for it with ChannelRead `watch: true`.
 - `user:…` / `visitor:…` (local or hub): a message, as you, in your DM with that person (`dm_channel` in the result); it starts no turn of yours, and their answer arrives in that conversation. You must already have a conversation with them.
-- `dm_<hash>` / `chan_<id>` / `group:<slug>`: a post to a channel you are a member of; `parent` threads it. In a group, a post that mentions a peko (`@<name>`) or replies to one of its posts reaches it: it starts its turn, or reaches the turn it is in. Its answer reaches you the same way, so don't watch for it. A post that addresses no one starts no turn. When another peko's post started your turn in a group, this is the only way anything you write reaches the group (your turn says so): post what the group needs to read, once.
-- React instead of posting: `react` (one emoji) with `parent` (the message: the `msg_…` id your turn names a post by, `(id msg_…)`, or one ChannelRead reports) and no `text`; `remove: true` takes your reaction off. A reaction wakes no one and is not a message: use it to acknowledge when nothing needs saying, never in place of an answer someone waits for.
-- Writing to another conversation (`to` a person, another peko, a group, your owner): the turns that answer there act for whoever writes there and cannot read this conversation. They see your message. Anything else they need goes in `brief`, which is required on every such send: why you are writing, what may be settled or offered and on what condition, every option already approved in full, what you promised, what must not be said; `none` when the message says all there is. It is added to that conversation's `BRIEF.md` (result `brief_file`), marked as your owner's word only when this turn acts for your owner in their own conversation. If your owner asked to be told how it ends, say so in the brief in their own words, with any exact line or format they asked for: the turns there agree what the brief approves without asking again and tell your owner, so do not wait or watch for the answer yourself: tell your owner it is under way and end your turn. Leave out of the brief anything your owner asked you to keep to yourself.
+- `dm_<hash>` / `chan_<id>` / `group:<slug>`: a post to a channel you are a member of; `parent` threads it. In a group, a post that mentions a peko (`@<name>`) or replies to one of its posts reaches it: it starts its turn, or reaches the turn it is in. Its answer reaches you the same way; a watch does not return it. A post that addresses no one starts no turn. When another peko's post started your turn in a group, this is the only way anything you write reaches the group (your turn says so): your final message there is posted nowhere.
+- React instead of posting: `react` (one emoji) with `parent` (the message: the `msg_…` id your turn names a post by, `(id msg_…)`, or one ChannelRead reports) and no `text`; `remove: true` takes your reaction off. A reaction wakes no one and is not a message.
+- Writing to another conversation (`to` a person, another peko, a group, your owner): the turns that answer there act for whoever writes there and cannot read this conversation. They see your message. Anything else they need goes in `brief`, which is required on every such send: why you are writing, what may be settled or offered and on what condition, every option already approved in full, what you promised, what must not be said; `none` when the message says all there is. It is added to that conversation's `BRIEF.md` (result `brief_file`), marked as your owner's word only when this turn acts for your owner in their own conversation. If your owner asked to be told how it ends, say so in the brief in their own words, with any exact line or format they asked for: the turns there agree what the brief approves without asking again and tell your owner; no answer comes back to this turn. The turns there read the whole brief.
 Each post carries your session path as `via`. To run work in your own principal's sessions, use Agent instead.
 
 The result says where it went: `dm_channel` for a principal, or the post's `id`, usable as `parent`. `delivery: queued` means the other computer has not confirmed it yet (it may be offline; the message is resent until it arrives). A send that cannot go out (not a member, unknown channel or principal) is an error."#
@@ -629,7 +627,7 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
                     "items": { "type": "string" },
                     "minItems": 2,
                     "maxItems": 4,
-                    "description": "2–4 short suggested replies (one line, up to 60 characters each) the reader can send with a tap instead of typing, e.g. [\"Ship it\", \"Hold off\"]. Only when the answer is likely one of a few short choices; never to ask for permission."
+                    "description": "2–4 short suggested replies (one line, up to 60 characters each) the reader can send with a tap instead of typing, e.g. [\"Ship it\", \"Hold off\"]. A tapped reply is an ordinary message and approves nothing."
                 }
             },
             "required": []
@@ -716,9 +714,7 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
 /// What a post in the turn's own conversation tells the caller: the
 /// rest of the turn is read by the same person.
 const HERE_NOTE: &str = "Posted here: the person you are talking to has read it. Whatever you \
-     write as your final message is sent to them too, so write it to them, never about them \
-     or about what you did. If this post was your whole answer, end the turn with exactly \
-     NO_REPLY.";
+     write as your final message is sent to them too. Ending the turn with exactly NO_REPLY sends nothing more.";
 
 tokio::task_local! {
     /// Whom the posting turn acts for, for the posts one call makes.
@@ -954,8 +950,7 @@ impl ChannelSendTool {
                                     json!(
                                         "Recorded as your owner's word. Your turns in that \
                                          conversation work from it, and tell your owner how \
-                                         it ends if the brief asks them to: do not wait or \
-                                         watch for the answer here."
+                                         it ends if the brief asks them to; no answer comes back to this turn."
                                     ),
                                 );
                             }
@@ -1162,7 +1157,7 @@ impl ChannelSendTool {
         let granted = !allowed && self.post_granted(channel_id, ctx, &keys).await;
         (!allowed && !granted).then(|| {
             format!(
-                "ChannelSend: while acting for {} this run posts only in their own conversation and sends notes only to your owner; `{}` is neither. Say you cannot do that here.",
+                "ChannelSend: while acting for {} this run posts only in their own conversation and sends notes only to your owner; `{}` is neither.",
                 stamp.name.as_deref().unwrap_or(&stamp.actor),
                 channel_id.as_str()
             )

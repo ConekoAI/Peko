@@ -26,7 +26,7 @@ impl Tool for TaskCreateAction {
     }
 
     fn description(&self) -> String {
-        r"Add a todo when the user asks to track work or make a checklist. Takes `subject` (short, imperative), `description?`, `activeForm?` (present-continuous, shown while it runs). Returns the todo with its taskId."
+        r"Add a todo. Takes `subject` (short, imperative), `description?`, `activeForm?` (present-continuous, shown while it runs). Returns the todo with its taskId."
             .to_string()
     }
 

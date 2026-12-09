@@ -77,7 +77,7 @@ impl Tool for ComputerTool {
                 .to_string();
         }
         format!(
-            r#"Your owner's computer: read and use the apps in its windows, for work no other tool can do. Prefer `Browser` for web pages, then an MCP server or a script interface the app has; `Computer` only when nothing else works. Before your first call in a run, read the `computer-use` skill (`Skill` with `name: "computer-use"`): how to work by a window's controls without taking the screen, what each result means, and what to do when a call is refused.
+            r#"Your owner's computer: read and use the apps in its windows, for work no other tool can do. `Browser` reads web pages, and an MCP server or a script interface an app has costs less and takes nothing from your owner; `Computer` is for what none of them reach. Before your first call in a run, read the `computer-use` skill (`Skill` with `name: "computer-use"`): how to work by a window's controls without taking the screen, what each result means, and what to do when a call is refused.
 
 By a window's controls. Nothing comes to the front and your owner keeps working:
 - `windows` takes optional `app`. `screens` takes nothing.

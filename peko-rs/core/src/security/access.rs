@@ -747,8 +747,7 @@ impl Reach {
         {
             return Some(Unreached::Never(format!(
                 "{relative} holds the briefs for this conversation: the runtime adds to it \
-                 and only your owner's own turns change it. If it should change, send your \
-                 owner a note."
+                 and only your owner's own turns change it."
             )));
         }
         if self

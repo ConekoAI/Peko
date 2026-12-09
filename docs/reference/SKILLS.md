@@ -70,7 +70,7 @@ tail `<runtime-context>` user message
 (`extensions/skill/prompt.rs` → `engine/prompt/renderer.rs`):
 
 ```
-## Skills (mandatory)
+## Skills
 …
 <available_skills>
 - docker: Use when building, running, or debugging Docker containers… (skills/docker/SKILL.md)
