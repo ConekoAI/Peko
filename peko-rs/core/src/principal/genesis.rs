@@ -1407,11 +1407,11 @@ pub async fn seed_boot_defaults(
         retire_trusted(manager, &principal, &name, &shared_root).await;
 
         // ADR-147 D2: conversations' folders get their current file
-        // names (`OWNER.md`, `NOTES.md`).
+        // names (`BRIEF.md`, `NOTES.md`).
         let renamed = crate::security::access::migrate_folder_names(&shared_root);
         if renamed > 0 {
             tracing::info!(
-                "genesis: renamed {renamed} conversation file(s) to OWNER.md / NOTES.md for '{name}'"
+                "genesis: renamed {renamed} conversation file(s) to BRIEF.md / NOTES.md for '{name}'"
             );
         }
 

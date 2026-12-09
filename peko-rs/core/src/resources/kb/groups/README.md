@@ -7,4 +7,4 @@ committed to there. Revise in place.
 Cold, like `people/`: nothing here is put in a prompt. Read a
 group's file when you need it. What a group's own turns should have
 in front of them goes in that conversation's folder instead
-(`contacts/<group>/NOTES.md`, and your owner's `OWNER.md` there).
+(`contacts/<group>/NOTES.md`, and the briefs in `BRIEF.md` there).

@@ -445,7 +445,7 @@ pub const BUILTIN_PROMPT_SECTIONS: [&str; 9] = [
     KB_SCOPE_SECTION,
 ];
 
-/// The section holding a conversation's `OWNER.md` and `NOTES.md`
+/// The section holding a conversation's newest briefs and `NOTES.md`
 /// (ADR-147 D2), for the turns of that conversation.
 pub const CONVERSATION_NOTES_SECTION: &str = "conversation_notes";
 
@@ -1223,7 +1223,7 @@ fn memory_list_changes(previous: &str, rendered: &str) -> Option<String> {
 }
 
 /// ADR-147 D2, D4: what the conversation's folder shows its turns
-/// whole, `OWNER.md` and `NOTES.md`, as the core-side provider wrote
+/// whole, the newest of `BRIEF.md` and `NOTES.md`, as the core-side provider wrote
 /// them. Empty text renders nothing.
 fn format_conversation_notes_section(text: &str) -> String {
     let trimmed = text.trim();

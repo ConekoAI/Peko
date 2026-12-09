@@ -483,8 +483,8 @@ ask_owner = true                       # this person's requests do
 - **`own`** gives each conversation a folder only it can read and write
   (10 MB unless `own_max_bytes` says otherwise). The peko keeps what it
   learns about that person in the folder's `NOTES.md`, which it is shown on
-  every turn there, along with what you wrote for that conversation in its
-  `OWNER.md` and one line for each other file there that starts with a
+  every turn there, along with the briefs left for that conversation in its
+  `BRIEF.md` and one line for each other file there that starts with a
   `description`. Deleting the folder deletes what the peko kept about
   them. A folder is per conversation, not per person: the same person in a
   DM and in a group has two.
