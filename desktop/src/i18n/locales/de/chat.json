@@ -157,6 +157,12 @@
     "replyingTo": "Antwort an {{name}}",
     "reactFailed": "Reaktion fehlgeschlagen: {{reason}}"
   },
+  "notice": {
+    "replyWithheld": "Eine Antwort wurde zurückgehalten: Die Regeln des Besitzers erlauben sie nicht.",
+    "budgetSpent": "Dieser Peko hat aufgebraucht, was er für diese Unterhaltung ausgeben darf. Er antwortet wieder am {{when}}.",
+    "pausedUntil": "Diese Unterhaltung ist bis {{when}} pausiert.",
+    "paused": "Diese Unterhaltung ist pausiert."
+  },
   "select": {
     "select": "Auswählen",
     "pick": "Nachricht von {{name}} auswählen",

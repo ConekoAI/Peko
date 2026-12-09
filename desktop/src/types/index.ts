@@ -178,6 +178,19 @@ export interface ChatLogMessage {
   replyTo?: string | null;
   /** The emoji on the message, with who put them there (runtime ADR-126). */
   reactions?: Reaction[];
+  /** Set on a line the runtime wrote in the peko's place (`lib/notice.ts`). */
+  notice?: PostNotice | null;
+}
+
+/**
+ * What the runtime says with a post it wrote in a peko's place. `code`
+ * is `reply_withheld`, `budget_spent` (`args.until`), `conversation_paused`
+ * (`args.until`, optional), `approval_needed`, `secret_requested`, or one
+ * a newer runtime added; the post's `text` is the same in English.
+ */
+export interface PostNotice {
+  code: string;
+  args?: Record<string, unknown> | null;
 }
 
 /**
@@ -751,6 +764,11 @@ export type ChannelEvent =
       reply_to?: string | null;
       /** Runtime ADR-126: this post is a reaction, not a message. */
       react?: ReactOp | null;
+      /**
+       * Set on a post the runtime wrote in the peko's place: shown as a
+       * notice from Peko, not as the peko's message (`lib/notice.ts`).
+       */
+      notice?: PostNotice | null;
       /**
        * Files attached to the post (runtime ADR-094). `path` is the file
        * on this computer, empty when this computer does not hold it.

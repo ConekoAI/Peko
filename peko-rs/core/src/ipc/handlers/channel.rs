@@ -4701,6 +4701,7 @@ mod tests {
             channel: ChannelId::parse("chan_abcdefgh").expect("valid ChannelId"),
             event: ChannelEvent::Posted {
                 acted_for: None,
+                notice: None,
                 channel: ChannelId::parse("chan_abcdefgh").expect("valid ChannelId"),
                 author: "alice".into(),
                 text: "hi".into(),

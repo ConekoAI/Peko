@@ -397,14 +397,22 @@ impl AppState {
                     text,
                     at,
                     msg_id,
+                    notice,
                     ..
-                }) => json!({
-                    "msg_id": msg_id,
-                    "author": author,
-                    "author_name": self.display_name(&author).await,
-                    "text": truncate(&text, NOTIFY_BODY_CHARS),
-                    "at": at,
-                }),
+                }) => {
+                    let mut last = json!({
+                        "msg_id": msg_id,
+                        "author": author,
+                        "author_name": self.display_name(&author).await,
+                        "text": truncate(&text, NOTIFY_BODY_CHARS),
+                        "at": at,
+                    });
+                    // ADR-148: the phone draws a notice as the runtime's.
+                    if let Some(notice) = notice {
+                        last["notice"] = json!(notice);
+                    }
+                    last
+                }
                 _ => Value::Null,
             };
             let mut row = json!({
@@ -1506,11 +1514,15 @@ impl AppState {
             text,
             msg_id: Some(msg_id),
             board,
+            notice,
             ..
         } = event
         else {
             return;
         };
+        let approval_notice = notice
+            .as_ref()
+            .is_some_and(|n| n.code == peko_protocol::channel::NOTICE_APPROVAL_NEEDED);
         let own = self.store().actor_info(&me()).await;
         if author == own.address || Some(&author) == own.hub_address().as_ref() {
             return;
@@ -1531,7 +1543,9 @@ impl AppState {
             }
             // A peko's notice of an approval request: the request has a
             // notification of its own, which opens the request.
-            if text.starts_with(crate::principal::policy_gate::APPROVAL_NOTICE_PREFIX) {
+            if approval_notice
+                || text.starts_with(crate::principal::policy_gate::APPROVAL_NOTICE_PREFIX)
+            {
                 return;
             }
             let author_name = state.display_name(&author).await;

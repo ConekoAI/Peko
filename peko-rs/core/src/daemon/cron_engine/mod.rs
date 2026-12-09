@@ -1259,8 +1259,14 @@ impl CronEngine {
             CronJobAction::Send { model, .. } => model.clone(),
             _ => None,
         };
-        let mut message =
-            crate::principal::genesis::fire_message(job, &*principal.config.read().await);
+        let mut message = if crate::principal::genesis::carries_memory_brief(job) {
+            crate::principal::genesis::memory_maintenance_brief_in(
+                &*principal.config.read().await,
+                &principal.workspace_path,
+            )
+        } else {
+            crate::principal::genesis::fire_message(job, &*principal.config.read().await)
+        };
         // ADR-078 D5: the job fires as its creator, re-entered into the
         // session it lands in.
         let channels = self
@@ -5543,6 +5549,7 @@ mod tests {
                     &channel,
                     &ChannelEvent::Posted {
                         acted_for: None,
+                        notice: None,
                         channel: channel.clone(),
                         author: me.clone(),
                         parent: None,

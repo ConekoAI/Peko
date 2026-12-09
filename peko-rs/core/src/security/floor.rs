@@ -187,6 +187,8 @@ pub const PROTECTED_FILES: &[&str] = &[
     "kb/MEMORY.md",
     "kb/index.md",
     "kb/CONVENTIONS.md",
+    // What the nightly pass is asked to do when it reflects.
+    "kb/REFLECTION.md",
 ];
 
 /// Workspace trees only an owner run may write: the constitution (what

@@ -465,14 +465,20 @@ async fn notify_owner(principal: &Principal, record: &SecretRequest) {
         exp = record.expires_at.format("%Y-%m-%d %H:%M UTC"),
     );
     let owner = principal.config.read().await.owner.clone();
-    let delivered = messenger
-        .deliver_note(
-            &principal.id.0,
-            &owner,
-            &note,
-            None,
-            peko_session::events::MessageSource::Agent,
-            Some("secrets"),
+    let mark = peko_protocol::channel::Notice::new(peko_protocol::channel::NOTICE_SECRET_REQUESTED)
+        .with("id", record.id.clone())
+        .with("peko", peko.clone());
+    let delivered = crate::principal::peer_dm::RUNTIME_NOTICE
+        .scope(
+            Some(mark),
+            messenger.deliver_note(
+                &principal.id.0,
+                &owner,
+                &note,
+                None,
+                peko_session::events::MessageSource::Agent,
+                Some("secrets"),
+            ),
         )
         .await;
     if !matches!(delivered, Ok(true)) {

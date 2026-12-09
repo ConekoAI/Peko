@@ -1006,6 +1006,11 @@ fn shown(message: &PrincipalLogMessage, me: &ActorRef) -> serde_json::Value {
     if let Some(reply_to) = &message.reply_to {
         object.insert("reply_to".into(), reply_to.clone().into());
     }
+    // ADR-148: the page draws the runtime's notice as a notice, not as
+    // the peko's bubble.
+    if let Some(notice) = &message.notice {
+        object.insert("notice".into(), serde_json::json!(notice));
+    }
     if !message.attachments.is_empty() {
         let files: Vec<_> = message
             .attachments

@@ -8,10 +8,9 @@ preferences about how to work. Each lesson ends with
 `(source: …)` naming the conversation it came from.
 
 This directory is COLD and stays cold: no prompt ever carries it, so
-a lesson here changes nothing until you promote it. Promotion is an
-edit to `kb/CONVENTIONS.md`, for a lesson your owner stated or one
-that keeps coming back, citing the conversations it came from. Mark
-promoted lessons here; never rewrite an earlier night's file.
+a lesson here changes nothing until it is promoted. What the pass
+writes here, and when a lesson is promoted to `kb/CONVENTIONS.md`, is
+said in `kb/REFLECTION.md`, which you and your owner can change.
 
 Only owner runs write here; anyone else's write is filed in
 `kb/inbox/` for the owner.

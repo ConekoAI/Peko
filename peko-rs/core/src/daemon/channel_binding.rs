@@ -2533,6 +2533,7 @@ mod tests {
     fn posted(author: &str, text: &str) -> ChannelEvent {
         ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: chan(),
             author: author.to_string(),
             parent: None,
@@ -2554,6 +2555,7 @@ mod tests {
     fn posted_reply(author: &str, parent: &str, text: &str) -> ChannelEvent {
         ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: chan(),
             author: author.to_string(),
             parent: Some(parent.to_string()),

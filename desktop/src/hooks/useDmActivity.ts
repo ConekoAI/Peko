@@ -38,6 +38,8 @@ import {
   useUnreadCounts,
   type KnownPeko,
 } from "../lib/unread";
+import { noticeText } from "../lib/notice";
+import type { PostNotice } from "../types";
 import { newestLogCursor, useCallerSubject, usePrincipals } from "./usePrincipals";
 import { useRemotePrincipals } from "./useRemotePrincipals";
 
@@ -47,6 +49,8 @@ interface Row {
   sender?: unknown;
   timestamp?: string;
   text?: string;
+  /** Set on a line the runtime wrote in the peko's place. */
+  notice?: PostNotice | null;
 }
 
 /** The unread key of the peko whose chat is on screen, if any. */
@@ -113,7 +117,10 @@ function follow(opts: {
     }
     opts.refresh();
     // A replay of something from before this window opened is not news.
-    if (Date.parse(row.timestamp) >= since - 60_000) void notify(title, row.text ?? "");
+    if (Date.parse(row.timestamp) >= since - 60_000) {
+      // A line the runtime wrote in the peko's place reads as the app says it.
+      void notify(title, row.notice ? noticeText(row.notice, row.text ?? "") : (row.text ?? ""));
+    }
   };
 
   void (async () => {

@@ -4,6 +4,28 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **What the runtime posts in a peko's place is shown as a notice, not as the
+  peko's message** (ADR-148). Five lines are written by the runtime itself: a
+  reply to a visitor was withheld twice, a visitor's budget is spent, the peko
+  stopped a visitor, an approval waits, a secret is asked for. Each such post
+  now carries `notice` (a code and its arguments), and its text is the notice
+  in the runtime's own voice ("A reply was withheld: the owner's rules don't
+  allow it." replaces "I can't share that here…"; "This peko has used what it
+  may spend on this conversation for now…" replaces "I've used what I can
+  spend…"). Peko Desktop, the phone app and the website widget draw it as a
+  quiet centred line, in the reader's language for the three a visitor sees.
+  Older apps show the text as a message, as before. A script that matched the
+  old wording should read `notice.code`.
+- **`kb/REFLECTION.md`: how the nightly pass reflects is the peko's own
+  file.** The pass's message used to say what counts as a lesson and when one
+  becomes a rule in `kb/CONVENTIONS.md`; those two steps are now this file,
+  seeded with the same text, shown whole to the pass (4 KiB), and written only
+  by owner runs. Edit it to change how the peko learns from its day; empty it
+  to turn reflection off. A peko made before this has no file and gets the
+  seeded text until it or its owner writes one.
+
 ### Changed
 
 - **What the runtime writes for a peko says how the runtime works, not how
@@ -17,6 +39,9 @@ All notable changes to Peko.
   owner can change. A peko whose seeded roles were never edited gets the new
   ones at the next start; a peko whose owner rewrote a role keeps it, and no
   longer gets those habits from the runtime.
+- The note a turn gets when another peko started it no longer ends "post
+  what the group needs to read, once, or nothing". Ten benchmark runs showed
+  no difference with or without it; the seeded `group` role says it.
 - **Defaults the runtime still states say they are defaults.** What to do
   while a call waits for the owner's approval, how to rewrite a reply the
   reviewer withheld, the first welcome, a reminder's reply and handing work

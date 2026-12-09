@@ -448,6 +448,47 @@ pub struct ReactOp {
     pub remove: bool,
 }
 
+/// What a runtime's notice says (ADR-148), carried by the post that
+/// shows it. `code` names the notice; `args` holds what its sentence
+/// needs, as strings (times are RFC 3339).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Notice {
+    /// One of the `NOTICE_*` codes; a reader shows the post's `text`
+    /// for a code it does not know.
+    pub code: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub args: std::collections::BTreeMap<String, String>,
+}
+
+/// A reply to a visitor was withheld by the owner's rules, twice.
+pub const NOTICE_REPLY_WITHHELD: &str = "reply_withheld";
+/// What the peko may spend on this conversation is used up (`until`).
+pub const NOTICE_BUDGET_SPENT: &str = "budget_spent";
+/// The peko stopped this visitor (`until`, when it is a timeout).
+pub const NOTICE_CONVERSATION_PAUSED: &str = "conversation_paused";
+/// A request waits for the owner's decision (`id`, `peko`).
+pub const NOTICE_APPROVAL_NEEDED: &str = "approval_needed";
+/// The peko asks its owner for a secret (`id`, `peko`).
+pub const NOTICE_SECRET_REQUESTED: &str = "secret_requested";
+
+impl Notice {
+    /// A notice with no arguments.
+    pub fn new(code: &str) -> Self {
+        Self {
+            code: code.to_string(),
+            args: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Add one argument.
+    #[must_use]
+    pub fn with(mut self, key: &str, value: impl Into<String>) -> Self {
+        self.args.insert(key.to_string(), value.into());
+        self
+    }
+}
+
 /// Causal-ordered event log for one channel.
 ///
 /// Wire shape (one example per variant):
@@ -555,6 +596,16 @@ pub enum ChannelEvent {
         /// Omitted when absent, so other lines are byte-identical to before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         acted_for: Option<String>,
+        /// ADR-148: this post is the runtime's own notice, written in the
+        /// author's conversation in its place (a reply was withheld, a
+        /// budget is spent, an approval waits). `text` is the same notice
+        /// in English, for clients and runtimes that predate the field;
+        /// a client that knows the code draws it as a notice, not as the
+        /// author's message. It is still a message
+        /// ([`ChannelEvent::is_message`]). Omitted when absent, so other
+        /// lines are byte-identical to before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<Notice>,
     },
     /// A principal was invited / joined the channel. Append-only — a
     /// subsequent `MemberLeft` carries the inverse.
@@ -587,6 +638,14 @@ impl ChannelEvent {
     /// posts asks this.
     pub fn is_message(&self) -> bool {
         matches!(self, Self::Posted { react: None, .. })
+    }
+
+    /// ADR-148: the runtime's notice this post shows, if it is one.
+    pub fn notice(&self) -> Option<&Notice> {
+        match self {
+            Self::Posted { notice, .. } => notice.as_ref(),
+            _ => None,
+        }
     }
 
     /// ADR-126: the reaction this post makes, if it is one.
@@ -802,6 +861,7 @@ mod tests {
     fn channel_event_posted_root_round_trip() {
         let ev = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: chan(),
             author: "prin_alice".into(),
             parent: None,
@@ -827,6 +887,7 @@ mod tests {
     fn channel_event_posted_with_parent_round_trip() {
         let ev = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: chan(),
             author: "prin_bob".into(),
             parent: Some("node_xyz12345".into()),
@@ -856,6 +917,7 @@ mod tests {
     fn channel_event_posted_via_attribution() {
         let ev = ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: chan(),
             author: "prin_alice".into(),
             parent: None,
@@ -924,6 +986,7 @@ mod tests {
             (
                 ChannelEvent::Posted {
                     acted_for: None,
+                    notice: None,
                     channel: chan(),
                     author: "p".into(),
                     parent: None,

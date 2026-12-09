@@ -70,6 +70,7 @@ import {
   ListChecks,
 } from "lucide-react";
 import Markdown from "../components/chat/Markdown";
+import NoticeLine from "../components/chat/NoticeLine";
 import { copyText } from "../components/chat/copy";
 import type {
   Answers,
@@ -77,6 +78,7 @@ import type {
   Ask,
   ChatLogAttachment,
   ChatLogMessage,
+  PostNotice,
   RunFailure,
   StreamEvent,
 } from "../types";
@@ -134,6 +136,8 @@ interface ChatItem {
   replyTo?: string;
   /** The emoji on the message (runtime ADR-126). */
   reactions?: Reaction[];
+  /** Set on a line the runtime wrote in the peko's place: drawn as a notice. */
+  notice?: PostNotice;
 }
 
 /**
@@ -767,6 +771,7 @@ export function chatLogMessagesToChatItems(
       ...(answers && { answers }),
       ...(m.replyTo && { replyTo: m.replyTo }),
       ...(m.reactions && m.reactions.length > 0 && { reactions: m.reactions }),
+      ...(!isUser && m.notice && { notice: m.notice }),
     });
   }
   return out;
@@ -1777,6 +1782,13 @@ export default function Chat() {
               // collide — a bubble could vanish (issue #778).
               <Fragment key={item.msgId ?? `${item.event.timestamp ?? ""}#${idx}`}>
                 <div data-msg-id={item.msgId}>
+                {item.notice ? (
+                  <NoticeLine
+                    notice={item.notice}
+                    text={item.event.content ?? ""}
+                    at={item.event.timestamp}
+                  />
+                ) : (
                 <ChatMessage
                   item={item}
                   peko={pekoFace}
@@ -1823,6 +1835,7 @@ export default function Chat() {
                   }
                   waitsForNetwork={!!hostWaits}
                 />
+                )}
                 </div>
               </Fragment>
             ))}

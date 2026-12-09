@@ -40,6 +40,8 @@ const MAX_BACKOFF_SECS: i64 = 3600;
 const BASE_BACKOFF_SECS: i64 = 30;
 
 /// What to (re)build and sign on each attempt.
+// Nearly every item is an event; see `StoreSignal`.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum OutboxItem {
@@ -565,6 +567,7 @@ mod tests {
             channel: ChannelId("chan_test0001".into()),
             event: ChannelEvent::Posted {
                 acted_for: None,
+                notice: None,
                 channel: ChannelId("chan_test0001".into()),
                 author: "prin_a".into(),
                 parent: None,

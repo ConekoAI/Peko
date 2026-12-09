@@ -155,6 +155,12 @@
     "replyingTo": "{{name}} に返信",
     "reactFailed": "リアクションできませんでした: {{reason}}"
   },
+  "notice": {
+    "replyWithheld": "返信は保留されました。オーナーのルールで許可されていません。",
+    "budgetSpent": "この peko は、この会話に使える分を使い切りました。{{when}} から再び返信します。",
+    "pausedUntil": "この会話は {{when}} まで一時停止中です。",
+    "paused": "この会話は一時停止中です。"
+  },
   "select": {
     "select": "選択",
     "pick": "{{name}} のメッセージを選択",

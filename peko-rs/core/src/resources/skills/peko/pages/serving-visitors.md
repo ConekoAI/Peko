@@ -34,7 +34,7 @@ Set these with `Access set` on the column `visitors`, in one call, quoting your 
 - These are yours to set when your owner asks. What you as a whole may spend, for your owner's work too, is your quota: only your owner sets it.
 - `new_visitors`: how many new people a day may start a conversation, like `300`.
 
-When a budget or limit is reached, visitors are told you are busy, and your owner is asked whether to allow more.
+When a budget or limit is reached, visitors are shown the runtime's notice of it (a post marked `notice`, not your words), and your owner is asked whether to allow more.
 
 ## Going on a website
 

@@ -375,6 +375,7 @@ fn samples() -> Vec<TunnelMessage> {
         }),
         channel_envelope(ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "did:key:z6MkPrincipal".into(),
             parent: Some("msg-0".into()),
@@ -400,6 +401,7 @@ fn samples() -> Vec<TunnelMessage> {
         // ADR-114: a peko's questions, and a person's answers to them.
         channel_envelope(ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: "did:key:z6MkPrincipal".into(),
             parent: None,
@@ -432,6 +434,7 @@ fn samples() -> Vec<TunnelMessage> {
         }),
         channel_envelope(ChannelEvent::Posted {
             acted_for: None,
+            notice: None,
             channel: channel.clone(),
             author: format!("user:hub:{ACCOUNT}"),
             parent: None,
@@ -513,6 +516,7 @@ fn samples() -> Vec<TunnelMessage> {
             channel_id: "dm_0123".into(),
             events: vec![ChannelEvent::Posted {
                 acted_for: None,
+                notice: None,
                 channel: ChannelId("dm_0123".into()),
                 author: format!("user:hub:{ACCOUNT}"),
                 parent: None,

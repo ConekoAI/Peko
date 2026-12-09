@@ -211,6 +211,40 @@ describe("ChannelEventRow", () => {
     expect(screen.queryByTestId("runtime-badge-local")).toBeNull();
   });
 
+  // A post the runtime wrote in the peko's place is a line from Peko.
+  it("shows a notice as a line, not as the peko's message", () => {
+    channelInfo.data = undefined;
+    const notice = (code: string, text: string) => ({
+      kind: "posted" as const,
+      channel: "chan_x",
+      author: "principal:local:prin_alice",
+      parent: null,
+      text,
+      at: "2026-12-09T10:00:00Z",
+      msg_id: "msg_n",
+      notice: { code, args: {} },
+    });
+    const { unmount } = render(
+      <ChannelEventRow
+        event={notice("reply_withheld", "I can't share that here.")}
+        onReply={vi.fn()}
+        onReact={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+    const line = screen.getByTestId("notice-line");
+    expect(line).toHaveTextContent("A reply was withheld: the owner's rules don't allow it.");
+    expect(line).not.toHaveTextContent("alice");
+    expect(line).not.toHaveTextContent("I can't share that here.");
+    expect(screen.queryByTestId("channel-event-row-posted")).toBeNull();
+    expect(screen.queryByTestId("channel-event-select")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    unmount();
+    // A code the app has no words for shows the post's own text.
+    render(<ChannelEventRow event={notice("something_new", "Peko says a new thing.")} />);
+    expect(screen.getByTestId("notice-line")).toHaveTextContent("Peko says a new thing.");
+  });
+
   // Runtime ADR-101: a board change is a compact line, not a message.
   it("shows a board change as a line naming its author", () => {
     channelInfo.data = { people: [] };

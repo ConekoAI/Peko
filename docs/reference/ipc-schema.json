@@ -5354,6 +5354,17 @@
                 "null"
               ]
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Notice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ADR-148: this post is the runtime's own notice, written in the\nauthor's conversation in its place (a reply was withheld, a\nbudget is spent, an approval waits). `text` is the same notice\nin English, for clients and runtimes that predate the field;\na client that knows the code draws it as a notice, not as the\nauthor's message. It is still a message\n([`ChannelEvent::is_message`]). Omitted when absent, so other\nlines are byte-identical to before."
+            },
             "options": {
               "description": "Suggested replies (ADR-093): a few short answers a reader\nmay send instead of typing. Text only — a tapped option is\nan ordinary post by whoever taps it and carries no\nauthority. Omitted when empty, so lines without options are\nbyte-identical to before.",
               "items": {
@@ -7096,6 +7107,25 @@
       ],
       "type": "object"
     },
+    "Notice": {
+      "description": "What a runtime's notice says (ADR-148), carried by the post that\nshows it. `code` names the notice; `args` holds what its sentence\nneeds, as strings (times are RFC 3339).",
+      "properties": {
+        "args": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "code": {
+          "description": "One of the `NOTICE_*` codes; a reader shows the post's `text`\nfor a code it does not know.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
     "Path": {
       "description": "How frames to a computer travel now (D9).",
       "oneOf": [
@@ -7461,6 +7491,17 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-148: this row is the runtime's own notice, posted in the\nsender's place. A client draws it as a notice, with its own words\nfor a code it knows and `text` otherwise."
         },
         "options": {
           "description": "ADR-093: suggested replies the sender offered with the message.\nA client shows them only while this is the conversation's last\nmessage; a tap sends the option's text as an ordinary message.",

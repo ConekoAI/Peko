@@ -258,7 +258,7 @@ impl Tool for ChannelReadTool {
 
     fn description(&self) -> String {
         r#"Read a channel you are a member of, search it, or wait for its next post. `channel` is a channel id (`chan_…`) or `group:<slug>`.
-- Read (default): the newest `limit` events (default 50, at most 1000); `before` pages to older ones, `since` catches up on newer ones (and overrides `before`).
+- Read (default): the newest `limit` events (default 50, at most 1000); `before` pages to older ones, `since` catches up on newer ones (and overrides `before`). A post with `notice` was written by the runtime in its author's place.
 - Search: `query` (case-insensitive text) and/or `author` scan back from `before` or the tip and return only matching posts, at most 200 per call.
 - Watch: `watch: true` waits until someone else posts after `since` (default: now) and returns those posts; `query`, `author` and `reply_to` narrow which posts count. This is how you wait for an answer on a DM, since posting there never wakes another principal; in a group, another peko's mention of you or reply to your post reaches you by itself, so don't watch for it there. It has no time limit: a long wait moves to the background and its result arrives with the post. Your own posts never end a watch, nor do reactions or posts that start turns by themselves (a person's post in a DM, an @mention of you, a reply to your post in a group), which reach you as turns.
 

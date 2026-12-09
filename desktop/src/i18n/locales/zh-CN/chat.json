@@ -155,6 +155,12 @@
     "replyingTo": "回复 {{name}}",
     "reactFailed": "无法回应：{{reason}}"
   },
+  "notice": {
+    "replyWithheld": "一条回复已被拦下：主人的规则不允许。",
+    "budgetSpent": "这个 peko 已用完可在此对话中花费的额度。它将在 {{when}} 再次回复。",
+    "pausedUntil": "此对话已暂停至 {{when}}。",
+    "paused": "此对话已暂停。"
+  },
   "select": {
     "select": "选择",
     "pick": "选择 {{name}} 的消息",

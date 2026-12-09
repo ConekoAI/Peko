@@ -443,6 +443,9 @@ fn posted_row(id: String, event: &serde_json::Value) -> Option<serde_json::Value
     Some(serde_json::json!({
         // Runtime ADR-126 D6: the message this one replies to.
         "replyTo": event.get("reply_to").cloned().unwrap_or(serde_json::Value::Null),
+        // A post the runtime wrote in the peko's place: a notice, not a
+        // message.
+        "notice": event.get("notice").cloned().unwrap_or(serde_json::Value::Null),
         "schemaVersion": 1,
         "id": id,
         "sender": event.get("author").and_then(|v| v.as_str()).unwrap_or("unknown"),

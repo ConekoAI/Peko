@@ -277,7 +277,8 @@ impl super::UsageLog {
 }
 
 /// What a visitor is told, once, when their conversation's budget is
-/// spent: in their conversation, as the peko, with no amounts.
+/// spent: in their conversation, as the runtime's notice (ADR-148,
+/// `budget_spent`), with no amounts.
 #[must_use]
 pub fn visitor_notice(until: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let hours = (until - now).num_minutes().max(0) as f64 / 60.0;
@@ -289,8 +290,8 @@ pub fn visitor_notice(until: DateTime<Utc>, now: DateTime<Utc>) -> String {
         format!("in about {} days", (hours / 24.0).round().max(1.0) as i64)
     };
     format!(
-        "I've used what I can spend on our conversation for now, so I'll answer again {when}. \
-         Anything you send meanwhile is kept, and I'll reply to it then."
+        "This peko has used what it may spend on this conversation for now. It answers again \
+         {when}; anything you send meanwhile is kept and answered then."
     )
 }
 

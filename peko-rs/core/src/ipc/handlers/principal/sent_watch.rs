@@ -308,6 +308,7 @@ fn appended(
         ask,
         answers,
         reply_to,
+        notice,
         react: None,
         ..
     } = event
@@ -326,6 +327,7 @@ fn appended(
             ask,
             answers,
             reply_to,
+            notice,
             ..PostCard::default()
         },
         &conversation.me,

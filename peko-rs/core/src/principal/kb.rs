@@ -52,6 +52,8 @@ pub const KB_DIR: &str = "kb";
 pub const MEMORY_MD: &str = "MEMORY.md";
 pub const INDEX_MD: &str = "index.md";
 pub const CONVENTIONS_MD: &str = "CONVENTIONS.md";
+/// How the nightly pass reflects; the pass reads it each night.
+pub const REFLECTION_MD: &str = "REFLECTION.md";
 pub const KB_README_MD: &str = "README.md";
 pub const PEOPLE_README_MD: &str = "people/README.md";
 pub const GROUPS_README_MD: &str = "groups/README.md";
@@ -78,7 +80,7 @@ const MEMORY_README_BODY: &str = include_str!("../resources/kb/memory/README.md"
 /// Seed the ADR-055 kb scaffold under `workspace`.
 ///
 /// Creates `kb/`, `kb/people/`, `kb/groups/`, `kb/roles/`, `kb/journal/`,
-/// `kb/dreams/` and writes the nine convention files — each ONLY when the file does
+/// `kb/dreams/` and writes the ten convention files — each ONLY when the file does
 /// not already exist (an existing file is never overwritten; create-once
 /// semantics, matching `/tmp` + `/trash` seeding). Safe to call
 /// repeatedly. Default bodies live in `resources/kb/` (not inline) —
@@ -100,6 +102,7 @@ pub fn seed_kb_scaffold(workspace: &Path) -> Result<Vec<String>> {
         (MEMORY_MD, MEMORY_BODY),
         (INDEX_MD, INDEX_BODY),
         (CONVENTIONS_MD, CONVENTIONS_BODY),
+        (REFLECTION_MD, crate::principal::genesis::DEFAULT_REFLECTION),
         (KB_README_MD, KB_README_BODY),
         (PEOPLE_README_MD, PEOPLE_README_BODY),
         (GROUPS_README_MD, GROUPS_README_BODY),
@@ -222,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn seeds_all_nine_files_and_directories() {
+    fn seeds_all_ten_files_and_directories() {
         let ws = temp_workspace();
         let created = seed_kb_scaffold(ws.path()).unwrap();
         assert_eq!(
@@ -231,6 +234,7 @@ mod tests {
                 "kb/CONVENTIONS.md",
                 "kb/MEMORY.md",
                 "kb/README.md",
+                "kb/REFLECTION.md",
                 "kb/dreams/README.md",
                 "kb/groups/README.md",
                 "kb/index.md",
@@ -275,7 +279,7 @@ mod tests {
         std::fs::write(ws.path().join("kb").join("MEMORY.md"), "curated").unwrap();
 
         let created = seed_kb_scaffold(ws.path()).unwrap();
-        assert_eq!(created.len(), 8, "only the eight missing files seed");
+        assert_eq!(created.len(), 9, "only the nine missing files seed");
         assert!(!created.contains(&"kb/MEMORY.md".to_string()));
         assert_eq!(
             std::fs::read_to_string(ws.path().join("kb").join("MEMORY.md")).unwrap(),

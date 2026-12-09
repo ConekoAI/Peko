@@ -44,6 +44,7 @@ pub async fn said_here(
                 author,
                 text,
                 acted_for: Some(for_whom),
+                notice: None,
                 react: None,
                 ..
             } if for_whom == "owner"
