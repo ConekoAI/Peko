@@ -4,6 +4,33 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **What the runtime writes for a peko says how the runtime works, not how
+  the peko should behave.** Tool descriptions, tool answers, refusals, the
+  notes the runtime adds to a turn and the `peko` manual no longer tell a
+  peko what to say, how long to make it, when to tell its owner, or what to
+  do first. A refusal ends at the fact ("requests from this conversation are
+  not sent to the owner") without "say you cannot do this here"; a call's
+  answer says what changed without "tell your owner". Those habits are now
+  in the seeded `conversation`, `group`, `root` and `worker` roles, which an
+  owner can change. A peko whose seeded roles were never edited gets the new
+  ones at the next start; a peko whose owner rewrote a role keeps it, and no
+  longer gets those habits from the runtime.
+- **Defaults the runtime still states say they are defaults.** What to do
+  while a call waits for the owner's approval, how to rewrite a reply the
+  reviewer withheld, the first welcome, a reminder's reply and handing work
+  to the owner from a shared group now begin "Unless your owner or your role
+  says otherwise".
+- **The owner's earlier decision no longer overrides the role by order.** A
+  turn is told it is the owner's decision and later than the role, not "it
+  stands whatever your role says… never take it back".
+- **Every conversation turn is told what wakes it in a group and that other
+  pekos' wakes are limited.** This was only in the seeded `group` role.
+- The `## Skills (mandatory)` section of a prompt is now `## Skills` and
+  says what `Skill` does; the open plans and workflows sections say what they
+  are.
+
 ## [0.13.0] - 2026-12-09
 
 ### Changed

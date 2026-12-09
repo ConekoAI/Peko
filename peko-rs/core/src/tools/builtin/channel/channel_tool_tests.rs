@@ -755,7 +755,7 @@ async fn the_board_is_changed_and_read_through_the_tool() {
         .await
         .unwrap();
     assert!(
-        done["note"].as_str().unwrap().contains("follow-up"),
+        done["note"].as_str().unwrap().contains("Follow-up"),
         "{done}"
     );
 

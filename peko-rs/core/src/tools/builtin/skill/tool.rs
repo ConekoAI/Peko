@@ -44,9 +44,7 @@ const SKILL_UNREADABLE: &str = "skill_unreadable";
 /// D3): the page is its owner's to act on, and how to raise it.
 pub const OWNER_PAGE_ANSWER: &str = "This page is for your owner's own work: what it covers is \
 done by your owner, or by you when you work for them, not in this conversation.
-If the person you are talking with needs it, say plainly that you cannot do it here and offer \
-to raise it with your owner.
-How to raise it: Skill with name \"peko\" and page \"standing\".";
+How a request reaches your owner: Skill with name \"peko\" and page \"standing\".";
 
 /// Legacy escape marker retained for source compatibility. The renderer now
 /// scans escapes directly and never inserts this sentinel.
@@ -83,7 +81,7 @@ impl Tool for SkillTool {
 
 A skill may have pages: the body then ends with the pages for you, and `pages` lists them. `page` returns `{name, page, body}`, that page's text (plain, no arguments). A page for your owner's runs read from another run returns a short answer instead.
 
-Asked to learn a skill, or to do something the same way every time: write `skills/<name>/SKILL.md` in your workspace (frontmatter `name` and `description`, which says when to use it, then the instructions) and say you did. A memory note is not a skill.
+Asked to learn a skill, or to do something the same way every time: write `skills/<name>/SKILL.md` in your workspace (frontmatter `name` and `description`, which says when to use it, then the instructions). A memory note is not a skill.
 
 Writing a SKILL.md: `$ARGUMENTS` is all args joined by spaces; `$0`, `$1`, … are positional; `$name` maps by position to the frontmatter `arguments:` list (undeclared names stay as written; `\$` keeps a placeholder literal). `!` plus a backticked command, at a line start or after whitespace, or a fenced block opened with ```!, is replaced by the command's stdout in one pass; a failure appends `stderr: …`, and a command times out after 5000 ms. Frontmatter `allowed-tools: ["git *", …]` limits commands by globs anchored to the whole command (empty: all); `shell: bash` is the only shell."#
             .to_string()
@@ -654,7 +652,7 @@ mod tests {
         let visitor = ask(Trust::Untrusted).await;
         assert_eq!(visitor["body"], OWNER_PAGE_ANSWER);
         assert_eq!(visitor["audience"], "owner");
-        assert_eq!(OWNER_PAGE_ANSWER.lines().count(), 3);
+        assert_eq!(OWNER_PAGE_ANSWER.lines().count(), 2);
         assert!(OWNER_PAGE_ANSWER.contains("\"standing\""));
         let owner = ask(Trust::Owner).await;
         assert!(owner["body"].as_str().unwrap().contains("peko create"));

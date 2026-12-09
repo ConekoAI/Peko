@@ -607,16 +607,12 @@ pub async fn written(
                 report["loaded"] = json!(false);
                 report["waiting_for_confirm"] = json!(card);
                 report["note"] = json!(format!(
-                    "Written, but not loaded until your owner confirms it, because {why}. \
-                     Tell them."
+                    "Written, but not loaded until your owner confirms it, because {why}."
                 ));
             }
             _ => {
                 set_pending(&sessions, &id, None);
-                report["note"] = json!(
-                    "It takes effect at the next turn. Tell your owner what it does and that \
-                     they can undo it."
-                );
+                report["note"] = json!("It takes effect at the next turn. Your owner can undo it.");
             }
         }
         out.push(report);
@@ -966,7 +962,7 @@ pub fn owner_lines(workspace: &Path) -> Option<String> {
     }
     if !failing.is_empty() {
         lines.push(format!(
-            "Hooks that failed in the last day: {}. Tell your owner.",
+            "Hooks that failed in the last day: {}.",
             failing.join("; ")
         ));
     }

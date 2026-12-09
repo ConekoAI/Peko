@@ -618,7 +618,7 @@ fn truncate_with_notice(raw: String, path: &Path, max_bytes: usize) -> String {
     }
     let notice = format!(
         "\n\n<!-- truncated: {} is {len} bytes and only the part above fits \
-         its prompt budget; curate the file — the rest is not in your prompt -->\n",
+         its prompt budget; the rest is not in your prompt -->\n",
         path.display()
     );
     let room = max_bytes.saturating_sub(notice.len());

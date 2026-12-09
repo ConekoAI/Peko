@@ -41,7 +41,7 @@ impl Tool for ChangesTool {
             r#"The files your recent turns changed, and undoing a turn when your owner asks ("undo that", "put my notes back").
 
 - `list`: recent turns that changed files, newest first; in a conversation, those in this conversation unless `all`. Each names its files (`added` / `modified` / `deleted`), whether it ran shell commands, and whether it was undone. Your current turn is marked `current`.
-- `undo` with `turn`: puts each file that turn changed (and the tasks it delegated changed) back as it was, if it is still as the turn left it; a file changed since is left alone and named. Only when your owner asks for it; tell them what was put back and what was not.
+- `undo` with `turn`: puts each file that turn changed (and the tasks it delegated changed) back as it was, if it is still as the turn left it; a file changed since is left alone and named (`restored` / `skipped`). Unless your owner said otherwise, only when they ask for it.
 
 Recorded: what `Write` and `Edit` changed anywhere, and what shell commands changed inside your workspace. Not recorded: what shell commands changed outside it. Turns are kept {KEEP_DAYS} days.
 

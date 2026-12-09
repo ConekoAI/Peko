@@ -3,6 +3,8 @@ name: coding-agents
 description: Hand a coding task in a repository to a coding agent installed on this computer (Claude Code, Codex, Cursor, GitHub Copilot, Antigravity, OpenCode), on the owner's own plan; use when the owner asks for one by name, or for a sizeable code change they want done in a project
 ---
 
+This is a method. Where your owner or your role says otherwise, that comes first.
+
 You can hand a coding task to a coding agent the owner has installed and signed in to on this computer. It runs on the owner's own subscription, in their project, and you supervise it: you brief it, watch it, check its work, and report. Only do this in a run for your owner; it needs `Bash`.
 
 | Agent | Command | Signed in? | Sign in (the owner, in their terminal) |

@@ -236,8 +236,7 @@ impl ChannelTool {
         }
         anyhow::ensure!(
             matches!(subject, ActorRef::Principal(_)),
-            "Channel: a principal can add only its owner among people; ask your owner to \
-             add {reference}"
+            "Channel: a principal can add only its owner among people; {reference} can be added by your owner"
         );
         let runtime = self.manager()?.runtime_did().to_string();
         let learned = crate::principal::contacts::ContactBook::of(principal)
@@ -350,8 +349,7 @@ impl ChannelTool {
             "channel": channel.as_str(),
             "op": op.name(),
             "item": item.map(item_json),
-            "note": "The group sees this change on the board. Mention it in your reply only if \
-                     someone has to act on it.",
+            "note": "The group sees this change on the board.",
         });
         // Finished work often leaves a step nobody holds (2026-11-09: a
         // pushed branch nobody merged).
@@ -363,8 +361,8 @@ impl ChannelTool {
             }
         ) {
             result["note"] = json!(
-                "The group sees this change on the board. If finishing it leaves follow-up \
-                 work nobody holds (a merge, a release, a check), add an item for it."
+                "The group sees this change on the board. Follow-up work it leaves (a merge, a \
+                 release, a check) is on the board only as an item of its own."
             );
         }
         // Two pekos asked at once each add an item before they see the
@@ -375,11 +373,7 @@ impl ChannelTool {
                 .unwrap_or_default();
             if !similar.is_empty() {
                 result["similar"] = json!(similar);
-                result["note"] = json!(
-                    "Other open items look like the same work (see similar). If one is, drop \
-                     the newer item or leave the work to whoever holds the other, and settle it \
-                     in one short post."
-                );
+                result["note"] = json!("Other open items look like the same work (see similar).");
             }
         }
         Ok(result)
@@ -492,8 +486,7 @@ impl Tool for ChannelTool {
          chair is set. `off`: nothing.\n\
          - `role`: the role (a RoleCatalog id) your turns run in a DM or group; omitted, your \
          default role.\n\
-         - `board`: changes a group's board of work: add an item, claim it before you start, \
-         update it instead of posting status, release it, drop one you added; `check_at` \
+         - `board`: changes a group's board of work: add an item, claim it, update it, release it, drop one you added; `check_at` \
          brings an item you hold back to you once.\n\
          - `register`: gives a group an ID on PekoHub (`invite_only`, the default, or \
          `public`). `link`: makes an invite link to a registered group, or with `revoke` stops \

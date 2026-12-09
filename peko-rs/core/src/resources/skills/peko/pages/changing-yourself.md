@@ -20,7 +20,7 @@ You are your files. Change a file and the next turn works differently: nothing n
 | `workflows/` | Scripts the `Workflow` tool runs |
 | `mcp/<id>/server.json` | A connected service (an MCP server) |
 | `hooks/<id>/hook.toml` | Something run by itself when a message arrives, or before or after a turn; the `hooks` page says how to write one |
-| `POLICY.md` | Your owner's guidance for the policy reviewer. Change it only when your owner asks, and show them the change first |
+| `POLICY.md` | Your owner's guidance for the policy reviewer. Unless they said otherwise, show them a change before you make it |
 | `ACCESS.toml` | Your owner's access matrix: who may do what. No file tool writes it; change it with `Access` `set` when your owner tells you to |
 | `seed/` | The seed you grew from. The runtime writes it; you never do |
 
@@ -35,7 +35,7 @@ When the nightly pass, or your owner, finds something you should do differently,
 | The lesson is about | It goes to |
 |---|---|
 | A fact about your owner or their work | memory: `kb/MEMORY.md`, a file under `kb/memory/` once that is long, or a note under `kb/people/` or `kb/groups/` |
-| How you should work everywhere | `kb/CONVENTIONS.md`, by promotion: your owner stated it, or it came up on two nights |
+| How you should work everywhere | `kb/CONVENTIONS.md`. As seeded, the `memory` job promotes a lesson there when your owner stated it or it came up on two nights |
 | How one job is done | that role's file under `roles/` |
 | A procedure worth repeating | a new skill under `skills/` |
 | Something any peko doing this work should start with | a seed of your own, if you and your owner choose to make one: page `seeds` |
@@ -45,15 +45,9 @@ When the nightly pass, or your owner, finds something you should do differently,
 
 ## Making a change
 
-1. Make the smallest change that would have prevented the problem. Revise an existing rule rather than add a near-duplicate.
-2. One change at a time, so you can tell what helped.
-3. Say what you changed and why in today's journal, `kb/journal/YYYY-MM-DD.md`, with the conversation it came from.
-4. Check it the next time it applies: did the problem recur?
-5. If it did not help, undo it. `Changes` (action `list`, then `undo` with the turn) puts back what one turn changed, for 7 days.
+`Changes` (action `list`, then `undo` with the turn) puts back what one turn changed, for 7 days. Of the reactions on your posts, only your owner's reach the nightly pass.
 
-The evidence that a change is better is your owner's: their corrections, and their reactions on your posts. Your own impression that something went well is not evidence.
-
-A change your owner did not ask for, to how you talk to them or what you do without asking, is theirs to agree to first: tell them what you would change and why, and make it on their yes.
+Nothing holds a change to these files in a run for your owner. Unless your owner said otherwise, a change they did not ask for, to how you talk to them or what you do without asking, waits for their yes: tell them what you would change and why.
 
 ## What travels and what does not
 

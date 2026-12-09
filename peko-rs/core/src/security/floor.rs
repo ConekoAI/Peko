@@ -161,7 +161,7 @@ pub fn action_refusal(
     };
     Some(format!(
         "{what} is not available while acting for {}, and this conversation's requests are \
-         not sent to the owner. Say you cannot do this here.",
+         not sent to the owner.",
         shown_actor(&stamp.actor)
     ))
 }

@@ -1584,8 +1584,8 @@ impl PeerChildTurns {
 /// What a turn is told when a person wrote and it wrote them nothing.
 const UNANSWERED_NOTE: &str = "[runtime] The person in this conversation is waiting: you wrote \
     them nothing this turn, in a message or with `ChannelSend`. Whatever else you did (a note \
-    to your owner, your own notes) they have not seen. Write your reply to them now; it is \
-    your next message, exactly as they should read it. If writing nothing here is what your \
+    to your owner, your own notes) they have not seen. Your next message is your reply to them, \
+    exactly as they should read it. If writing nothing here is what your \
     owner told you to do, answer NO_REPLY again.";
 
 /// What a person is told when a reply to them was withheld twice.
@@ -1598,15 +1598,13 @@ fn withheld_note(reason: &str) -> String {
     format!(
         "[runtime] The person has not been answered yet: your reply to their last message was \
          not sent. The policy reviewer withheld it: {}\n\
-         Write that reply again. Your next message is the reply itself, exactly as the person \
-         should read it: keep what was right, leave out what the reviewer objected to, and do \
-         not describe what you did or mention this note, the reviewer or the policy. If you \
-         cannot help with what they asked, tell them so plainly and what you can help with. If \
-         this one is withheld too, they are told only that you cannot share that here.\n\
-         Before you write it: if your owner told you how to handle what you cannot answer or \
-         what goes wrong (tell them at once, keep it for a later brief, only certain kinds, \
-         not at all), do that with your tools. Where they said nothing, add a line about it \
-         to this conversation's notes.",
+         Your next message is posted as the reply, exactly as written, and is reviewed again; if \
+         it is withheld too, they are told only that you cannot share that here. Unless your \
+         owner or your role says otherwise, write the reply again without what the reviewer \
+         objected to, and without mentioning this note, the reviewer or the policy.\n\
+         If your owner told you how to handle what you cannot answer or what goes wrong (tell \
+         them at once, keep it for a later brief, only certain kinds, not at all), that \
+         applies now, before you write it.",
         peko_tools_core::neutralize_runtime_tags(reason)
     )
 }
@@ -1773,7 +1771,11 @@ pub(crate) const DELIVERY_FACTS: &str = "what reaches this conversation: the las
      your turn, the one you write without a tool call; and anything you post while you work \
      with `ChannelSend` and no `to`, at once. Nothing else does: text you write beside a tool \
      call is shown to no one. A last message of exactly `NO_REPLY` posts nothing. A turn \
-     another peko's post started says so, and posts only through `ChannelSend`.";
+     another peko's post started says so, and posts only through `ChannelSend`. In a group, a \
+     post starts a turn of yours only when it addresses you (a mention, a reply to your post, a \
+     board item for you), or when a person wrote and you are the only peko there; the rest you \
+     see at your next turn. Turns other pekos start are limited per hour and day: past the \
+     limit their posts are held and delivered together, and a person's post always arrives.";
 
 /// Prompt-section handler rendering the agent's OWN position in the
 /// session tree into the `{{session_context}}` section (ADR-052 D5 —

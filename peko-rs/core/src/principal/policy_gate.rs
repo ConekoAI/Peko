@@ -291,7 +291,7 @@ impl PrincipalPolicyGate {
                 anyhow::ensure!(
                     waiting < MAX_PEER_TASKS_PER_GROUP,
                     "{waiting} tasks other pekos asked for here already wait for your owner; \
-                     no more are taken until they decide some. Say this one waits for now"
+                     no more are taken until they decide some"
                 );
             }
             // In a group, the item a task serves must be on the board when
@@ -336,7 +336,7 @@ impl PrincipalPolicyGate {
             anyhow::ensure!(
                 waiting < MAX_PENDING_PER_CONVERSATION,
                 "{waiting} requests from this conversation already wait for the owner; no more \
-                 are taken until some are decided. Say this one cannot be done for now"
+                 are taken until some are decided"
             );
             reason.to_string()
         };
@@ -2134,9 +2134,8 @@ pub async fn decide_request_via(
                     manager,
                     &record,
                     &format!(
-                        "The owner approved it, but it did not run: {reason}. Leave that work to \
-                         them: release or drop your item, and say so in one line only if \
-                         someone asked you for it."
+                        "The owner approved it, but it did not run: {reason}. That work is \
+                         with them; your board item stands until it is released or dropped."
                     ),
                 )
                 .await;

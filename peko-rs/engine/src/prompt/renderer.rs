@@ -510,7 +510,7 @@ impl SectionSlot {
             SectionSlot::SessionContext => "## Session context\n",
             SectionSlot::Plans => "## Open plans\n",
             SectionSlot::Roles => "## Available Roles\n",
-            SectionSlot::Skills => "## Skills (mandatory)\n",
+            SectionSlot::Skills => "## Skills\n",
             SectionSlot::Workflows => "## Workflows\n",
         }
     }
@@ -972,12 +972,8 @@ fn format_skills_section(text: &str) -> String {
         return String::new();
     }
     format!(
-        r"## Skills (mandatory)
-Before replying: scan <available_skills> <description> entries.
-- If exactly one skill clearly applies: invoke the `Skill` tool with `name` = the skill name, then follow the returned body.
-- If multiple could apply: choose the most specific one, then invoke `Skill` with that name and follow the returned body.
-- If none clearly apply: do not invoke any skill.
-Constraints: never invoke more than one skill up front; only invoke after selecting.
+        r"## Skills
+`Skill` with `name` returns a skill's body. Each <description> says when the skill applies.
 
 <available_skills>
 {text}
@@ -1010,7 +1006,7 @@ fn format_plans_section(text: &str) -> String {
     }
     format!(
         r"## Open plans
-The principal's unfinished plans, most recently active first. Continue in-progress steps before starting new work, and keep plans current with the `Plan` tool: mark steps as you start, finish, or block on them, and close a plan that no longer applies.
+The principal's unfinished plans, most recently active first. The `Plan` tool changes them.
 
 <open_plans>
 {text}
@@ -1024,7 +1020,7 @@ fn format_workflows_section(text: &str) -> String {
     }
     format!(
         r"## Workflows
-Procedural scripts this principal has saved under `workflows/`. Run one with the `Workflow` tool (`path` = the listed file) instead of re-deriving the procedure turn by turn; a workflow can call tools back through the runtime with this principal's attribution. When a task matches an existing workflow, prefer running it; when you repeat a procedure twice, consider writing it as a workflow.
+Procedural scripts this principal has saved under `workflows/`. The `Workflow` tool runs one (`path` = the listed file); a workflow can call tools back through the runtime with this principal's attribution.
 
 <available_workflows>
 {text}
@@ -1070,8 +1066,8 @@ fn format_runtime_section(ctx: &TurnPromptContext) -> String {
     format!(
         "## Runtime\nAgent: {}\nHost: {hostname}\nOS: {}\nModel: {}\nChannel: {}\n\
          Principal workspace: {}\nPrincipal knowledge base: {}\n\
-         Use absolute paths under the principal knowledge base for shared memory, \
-         including MEMORY.md and index.md. Relative paths in the file tools \
+         Shared memory, including MEMORY.md and index.md, is under the principal knowledge \
+         base and is named by absolute path. Relative paths in the file tools \
          and Bash's working directory are the principal workspace.",
         ctx.role_name,
         std::env::consts::OS,
@@ -1096,10 +1092,7 @@ fn format_model_aliases_section(ctx: &TurnPromptContext) -> String {
         return String::new();
     }
     let mut lines = vec!["## Model Aliases".to_string()];
-    lines.push(
-        "Prefer aliases when specifying model overrides; full provider/model is also accepted."
-            .to_string(),
-    );
+    lines.push("A model override takes an alias or a full provider/model id.".to_string());
     for alias in &ctx.model_aliases {
         lines.push(format!("- {alias}"));
     }
@@ -1167,7 +1160,7 @@ fn format_memory_list_section(hot: &HotKb) -> String {
     if list.hidden > 0 {
         text.push_str(&format!(
             "\n_{} more memories do not fit this list. `Grep \"^description:\" kb/memory/` \
-             lists them all. Merge or retire some so the list fits._\n",
+             lists them all._\n",
             list.hidden
         ));
     }
@@ -1257,7 +1250,7 @@ fn format_role_note_section(ctx: &TurnPromptContext, hot: &HotKb) -> String {
     format!(
         "## Your standing notes ({})\n\n\
          Durable per-role memory from the principal's knowledge base \
-         (`kb/roles/{}.md`) — yours to keep current.\n\n\
+         (`kb/roles/{}.md`).\n\n\
          {trimmed}\n",
         ctx.role_name, ctx.role_name
     )
@@ -1309,8 +1302,7 @@ fn format_session_context_section(ctx: &TurnPromptContext, text: &str) -> String
 
 fn render_soft_cancel_section() -> String {
     "## Cancellation requested\n\
-     The user has signalled cancellation. Finish the current step cleanly,\
-     return a concise final answer, and do not start a new tool round.\n"
+     The user has signalled cancellation: they want this turn to end now.\n"
         .to_string()
 }
 
@@ -1562,7 +1554,7 @@ mod tests {
         ctx.quota_tripped = true;
         let rendered = renderer.render_for_iteration(&ctx).await;
         assert!(rendered.contains("## Quota tripped"));
-        assert!(rendered.contains("non-essential"));
+        assert!(rendered.contains("refused until it"));
     }
 
     #[tokio::test]
@@ -1649,10 +1641,7 @@ mod tests {
             !prefix.contains("## Available Roles"),
             "prefix was: {prefix}"
         );
-        assert!(
-            !prefix.contains("## Skills (mandatory)"),
-            "prefix was: {prefix}"
-        );
+        assert!(!prefix.contains("## Skills"), "prefix was: {prefix}");
         assert!(
             prefix.contains("You are test-agent."),
             "prefix was: {prefix}"
@@ -1688,7 +1677,7 @@ mod tests {
             "prefix was: {prefix}"
         );
         assert!(
-            prefix.contains("Use absolute paths"),
+            prefix.contains("named by absolute path"),
             "prefix was: {prefix}"
         );
         assert!(
@@ -1774,7 +1763,7 @@ mod tests {
             "got: {first}"
         );
         assert!(first.contains("## Available Roles"), "got: {first}");
-        assert!(first.contains("## Skills (mandatory)"), "got: {first}");
+        assert!(first.contains("## Skills"), "got: {first}");
 
         // Iteration 2: unchanged inputs → the heavy sections are NOT
         // re-injected; only the fresh iteration-budget line rides.
@@ -1787,7 +1776,7 @@ mod tests {
         assert!(!second.contains("Current time:"), "got: {second}");
         assert!(!second.contains("remember this"), "got: {second}");
         assert!(!second.contains("## Available Roles"), "got: {second}");
-        assert!(!second.contains("## Skills (mandatory)"), "got: {second}");
+        assert!(!second.contains("## Skills"), "got: {second}");
 
         // Iteration 3: memory changed → only memory is re-injected.
         write_memory(&mut ctx, &dir, Some("remember this AND that"));
@@ -1904,7 +1893,7 @@ mod tests {
             body.contains("- Reviewer (id: reviewer): reviews code"),
             "got: {body}"
         );
-        assert!(body.contains("## Skills (mandatory)"), "got: {body}");
+        assert!(body.contains("## Skills"), "got: {body}");
         assert!(body.contains("<available_skills>"), "got: {body}");
         assert!(body.contains("- docker: Docker ops"), "got: {body}");
     }
@@ -1926,10 +1915,7 @@ mod tests {
             !prefix.contains("## Available Roles"),
             "prefix was: {prefix}"
         );
-        assert!(
-            !prefix.contains("## Skills (mandatory)"),
-            "prefix was: {prefix}"
-        );
+        assert!(!prefix.contains("## Skills"), "prefix was: {prefix}");
         assert!(!prefix.contains("reviewer"), "prefix was: {prefix}");
         assert!(!prefix.contains("docker"), "prefix was: {prefix}");
         assert!(
@@ -1951,7 +1937,7 @@ mod tests {
             .await
             .expect("iteration budget is always due");
         assert!(!body.contains("## Available Roles"), "got: {body}");
-        assert!(!body.contains("## Skills (mandatory)"), "got: {body}");
+        assert!(!body.contains("## Skills"), "got: {body}");
     }
 
     /// Prompt identity: the `SessionContextBuild` hook receives the
@@ -2648,7 +2634,7 @@ mod tests {
             "remember this",
             "conversation channel: chan_abc123",
             "## Available Roles",
-            "## Skills (mandatory)",
+            "## Skills",
             "Updated — replaces",
             "no longer applies",
         ] {
@@ -2690,7 +2676,7 @@ mod tests {
             "got: {second}"
         );
         assert!(!second.contains("## Available Roles"), "got: {second}");
-        assert!(!second.contains("## Skills (mandatory)"), "got: {second}");
+        assert!(!second.contains("## Skills"), "got: {second}");
 
         // A third turn after the change sends nothing again: the
         // newest copy in the history is the changed one.

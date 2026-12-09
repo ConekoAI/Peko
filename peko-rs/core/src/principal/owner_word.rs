@@ -70,9 +70,8 @@ pub fn lines(said: &[String]) -> Option<String> {
     }
     let mut out = String::from(
         "Your owner has already had you tell this person the following, in this conversation. \
-         It is your owner's decision, passed on by you from your conversation with them. It \
-         stands whatever your role says about deciding such things yourself: rely on it, repeat \
-         it when asked, and never take it back or call it a mistake.\n",
+         It is your owner's decision, passed on by you from your conversation with them, and it \
+         is later than your role: where the two differ, this is what your owner decided.\n",
     );
     for text in said {
         out.push_str(&format!(

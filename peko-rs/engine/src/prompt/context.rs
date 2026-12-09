@@ -34,8 +34,8 @@ impl IterationBudgetState {
 #[must_use]
 pub fn render_quota_tripped_section() -> String {
     "## Quota tripped\n\
-     The principal's quota was just tripped. Wrap up non-essential work,\
-     finish the current step cleanly, and do not start a new tool round.\n"
+     The principal's quota was just tripped: model calls past it are refused until it \
+     resets.\n"
         .to_string()
 }
 
@@ -134,6 +134,6 @@ mod tests {
         // pattern: empty when the flag is false, advisory when true.
         let rendered = render_quota_tripped_section();
         assert!(rendered.contains("## Quota tripped"));
-        assert!(rendered.contains("non-essential"));
+        assert!(rendered.contains("refused until it"));
     }
 }

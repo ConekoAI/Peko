@@ -108,8 +108,8 @@ impl OwnerNames {
             .collect::<Vec<_>>()
             .join(" or ");
         line.push_str(&format!(
-            ". Notes, memories and messages that call them {names} mean them; call them \
-             \"{current}\".\n"
+            ". Notes, memories and messages that call them {names} mean them; their \
+             name is now \"{current}\".\n"
         ));
         Some(line)
     }
@@ -157,8 +157,8 @@ mod tests {
         assert_eq!(
             first,
             "Your owner is now called \"Maya\"; until 2026-12-02 they were called \"Alex\". \
-             Notes, memories and messages that call them \"Alex\" mean them; call them \
-             \"Maya\".\n"
+             Notes, memories and messages that call them \"Alex\" mean them; their \
+             name is now \"Maya\".\n"
         );
         // The same text on later turns: the tail sends it once.
         assert_eq!(
