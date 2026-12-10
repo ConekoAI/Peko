@@ -3252,7 +3252,7 @@
           "type": "object"
         },
         {
-          "description": "Create a new group channel owned by `creator_name` (DMs are\nopened by `ChannelSend`, ADR-082).\n\nADR-149 D1: without `creator_name` (absent or empty) the group is\ncreated by, and belongs to, the person calling: this computer's\nlocal user, with no peko in it. Local callers only.\n\n`id` (ADR-049 Phase 2, D5) is the optional explicit channel id\n(e.g. `group:<slug>`), validated by the handler via\n`ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients\ndecode as `None` (the store mints a fresh `chan_<8 base36>`).",
+          "description": "Create a new group channel owned by `creator_name` (DMs are\nopened by `ChannelSend`, ADR-082).\n\nADR-150 D1: without `creator_name` (absent or empty) the group is\ncreated by, and belongs to, the person calling: this computer's\nlocal user, with no peko in it. Local callers only.\n\n`id` (ADR-049 Phase 2, D5) is the optional explicit channel id\n(e.g. `group:<slug>`), validated by the handler via\n`ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients\ndecode as `None` (the store mints a fresh `chan_<8 base36>`).",
           "properties": {
             "creator_name": {
               "default": "",
@@ -3286,7 +3286,7 @@
           "type": "object"
         },
         {
-          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-149 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner or an admin (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
+          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-150 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner or an admin (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
           "properties": {
             "channel": {
               "type": "string"
@@ -4215,7 +4215,7 @@
           "type": "object"
         },
         {
-          "description": "Make `member` an admin of a group, or (`remove`) stop them being\none (ADR-149 D2). As the group's owner peko when the caller owns\nit, else as the caller. In a group with a signed roster it is a\nlink the caller's computer signs, from any of their computers;\nin any other group only its owner does this, at its home.\nAnswered with `Done`.",
+          "description": "Make `member` an admin of a group, or (`remove`) stop them being\none (ADR-150 D2). As the group's owner peko when the caller owns\nit, else as the caller. In a group with a signed roster it is a\nlink the caller's computer signs, from any of their computers;\nin any other group only its owner does this, at its home.\nAnswered with `Done`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -4246,7 +4246,7 @@
           "type": "object"
         },
         {
-          "description": "Hand a group to another of its members (ADR-149 D10): `to`\nbecomes its owner, the caller stays a member. Only the owner, and\nonly a group with a signed roster. Answered with `Done`.",
+          "description": "Hand a group to another of its members (ADR-150 D10): `to`\nbecomes its owner, the caller stays a member. Only the owner, and\nonly a group with a signed roster. Answered with `Done`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -4274,7 +4274,7 @@
           "type": "object"
         },
         {
-          "description": "Rename a group (ADR-149 D2): its owner or an admin, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
+          "description": "Rename a group (ADR-150 D2): its owner or an admin, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -5432,7 +5432,7 @@
                   "type": "null"
                 }
               ],
-              "description": "ADR-149 D4: the computer a group post was written on and that\ncomputer's own count of its posts in this group, from 1. Set\ntogether with `proof`, on new group posts only. Omitted when\nabsent, so other lines are byte-identical to before."
+              "description": "ADR-150 D4: the computer a group post was written on and that\ncomputer's own count of its posts in this group, from 1. Set\ntogether with `proof`, on new group posts only. Omitted when\nabsent, so other lines are byte-identical to before."
             },
             "kind": {
               "const": "posted",
@@ -5477,7 +5477,7 @@
               ]
             },
             "proof": {
-              "description": "ADR-149 D3: the author proof of a group post, kept with it in\nevery copy: a base64url Ed25519 signature over\n[`canonical_post_bytes`], by the key of the computer it was\nwritten on (`from.device`) for a person's post, or by the\npeko's own key for a peko's. Any member's computer may pass a\npost that carries one on. Omitted when absent.",
+              "description": "ADR-150 D3: the author proof of a group post, kept with it in\nevery copy: a base64url Ed25519 signature over\n[`canonical_post_bytes`], by the key of the computer it was\nwritten on (`from.device`) for a person's post, or by the\npeko's own key for a peko's. Any member's computer may pass a\npost that carries one on. Omitted when absent.",
               "type": [
                 "string",
                 "null"
@@ -5612,7 +5612,7 @@
           "type": "array"
         },
         "home_here": {
-          "description": "The group is managed on this computer: its settings, roster and\ninvite links. For a group with a signed roster (ADR-149) that is\nany computer of its owner or an admin, since it has no home;\notherwise the group's home.",
+          "description": "The group is managed on this computer: its settings, roster and\ninvite links. For a group with a signed roster (ADR-150) that is\nany computer of its owner or an admin, since it has no home;\notherwise the group's home.",
           "type": "boolean"
         },
         "hub_id": {
@@ -5634,7 +5634,7 @@
           ]
         },
         "signed": {
-          "description": "The group has a signed roster (ADR-149 D2), so it can be renamed\nand handed over, and its admins manage it from their computers.",
+          "description": "The group has a signed roster (ADR-150 D2), so it can be renamed\nand handed over, and its admins manage it from their computers.",
           "type": "boolean"
         },
         "visibility": {
@@ -6225,7 +6225,7 @@
           "type": "boolean"
         },
         "roster": {
-          "description": "The group's roster chain as the invitation carried it (ADR-149\nD6); empty for a group without one. Checked when it arrives and\nagain when the person answers.",
+          "description": "The group's roster chain as the invitation carried it (ADR-150\nD6); empty for a group without one. Checked when it arrives and\nagain when the person answers.",
           "items": {
             "$ref": "#/$defs/RosterLink"
           },
@@ -7567,7 +7567,7 @@
       ]
     },
     "PostFrom": {
-      "description": "ADR-149 D4: the computer a group post was written on (`device`, its\nruntime id) and that computer's own count of its posts in the group\n(`n`, from 1, never repeated). A copy that holds `n = 5` and `n = 7`\nfrom one device knows it lacks 6.",
+      "description": "ADR-150 D4: the computer a group post was written on (`device`, its\nruntime id) and that computer's own count of its posts in the group\n(`n`, from 1, never repeated). A copy that holds `n = 5` and `n = 7`\nfrom one device knows it lacks 6.",
       "properties": {
         "device": {
           "type": "string"
@@ -10902,7 +10902,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Create a new group channel owned by `creator_name` (DMs are\nopened by `ChannelSend`, ADR-082).\n\nADR-149 D1: without `creator_name` (absent or empty) the group is\ncreated by, and belongs to, the person calling: this computer's\nlocal user, with no peko in it. Local callers only.\n\n`id` (ADR-049 Phase 2, D5) is the optional explicit channel id\n(e.g. `group:<slug>`), validated by the handler via\n`ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients\ndecode as `None` (the store mints a fresh `chan_<8 base36>`).",
+          "description": "Create a new group channel owned by `creator_name` (DMs are\nopened by `ChannelSend`, ADR-082).\n\nADR-150 D1: without `creator_name` (absent or empty) the group is\ncreated by, and belongs to, the person calling: this computer's\nlocal user, with no peko in it. Local callers only.\n\n`id` (ADR-049 Phase 2, D5) is the optional explicit channel id\n(e.g. `group:<slug>`), validated by the handler via\n`ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients\ndecode as `None` (the store mints a fresh `chan_<8 base36>`).",
           "properties": {
             "creator_name": {
               "default": "",
@@ -10937,7 +10937,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-149 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner or an admin (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
+          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-150 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner or an admin (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
           "properties": {
             "channel": {
               "type": "string"
@@ -11898,7 +11898,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Make `member` an admin of a group, or (`remove`) stop them being\none (ADR-149 D2). As the group's owner peko when the caller owns\nit, else as the caller. In a group with a signed roster it is a\nlink the caller's computer signs, from any of their computers;\nin any other group only its owner does this, at its home.\nAnswered with `Done`.",
+          "description": "Make `member` an admin of a group, or (`remove`) stop them being\none (ADR-150 D2). As the group's owner peko when the caller owns\nit, else as the caller. In a group with a signed roster it is a\nlink the caller's computer signs, from any of their computers;\nin any other group only its owner does this, at its home.\nAnswered with `Done`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -11930,7 +11930,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Hand a group to another of its members (ADR-149 D10): `to`\nbecomes its owner, the caller stays a member. Only the owner, and\nonly a group with a signed roster. Answered with `Done`.",
+          "description": "Hand a group to another of its members (ADR-150 D10): `to`\nbecomes its owner, the caller stays a member. Only the owner, and\nonly a group with a signed roster. Answered with `Done`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -11959,7 +11959,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Rename a group (ADR-149 D2): its owner or an admin, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
+          "description": "Rename a group (ADR-150 D2): its owner or an admin, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -17122,7 +17122,7 @@
       ]
     },
     "RosterLink": {
-      "description": "ADR-149 D2: one link of a group's roster chain, as it travels and is\nstored. `signed` is a compact JWS over the link's payload\n(`{ v, group, seq, prev, op…, by, device?, at }`). A person's link is\nsigned by the key of one of their computers (`device`, a `did:key`,\nwhich must be on `by`'s device list); a peko's by its own key (`by`\nis its `did:key`, and `device` is absent).",
+      "description": "ADR-150 D2: one link of a group's roster chain, as it travels and is\nstored. `signed` is a compact JWS over the link's payload\n(`{ v, group, seq, prev, op…, by, device?, at }`). A person's link is\nsigned by the key of one of their computers (`device`, a `did:key`,\nwhich must be on `by`'s device list); a peko's by its own key (`by`\nis its `did:key`, and `device` is absent).",
       "properties": {
         "by": {
           "description": "Who signed it: `user:hub:<account>`, or a peko's `did:key`.",

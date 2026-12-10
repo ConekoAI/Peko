@@ -2394,7 +2394,7 @@ impl IpcClient {
     }
 
     /// Make `member` an admin of a group, or (`remove`) stop them being
-    /// one (runtime ADR-149 D2). Answered with `done`.
+    /// one (runtime ADR-150 D2). Answered with `done`.
     pub async fn channel_admin(
         &self,
         channel: &str,
@@ -2413,7 +2413,7 @@ impl IpcClient {
         self.request_response(req).await
     }
 
-    /// Hand a group to another of its members (runtime ADR-149 D10).
+    /// Hand a group to another of its members (runtime ADR-150 D10).
     /// Answered with `done`.
     pub async fn channel_transfer(&self, channel: &str, to: &str) -> Result<serde_json::Value> {
         ensure_daemon().await?;
@@ -2427,7 +2427,7 @@ impl IpcClient {
         self.request_response(req).await
     }
 
-    /// Rename a group (runtime ADR-149 D2). Answered with `done`.
+    /// Rename a group (runtime ADR-150 D2). Answered with `done`.
     pub async fn channel_rename(&self, channel: &str, name: &str) -> Result<serde_json::Value> {
         ensure_daemon().await?;
         let req = serde_json::json!({
@@ -3081,7 +3081,7 @@ impl IpcClient {
     ) -> Result<serde_json::Value> {
         ensure_daemon().await?;
         // With no peko named, the person creates and owns the group
-        // (runtime ADR-149 D1).
+        // (runtime ADR-150 D1).
         let mut req = serde_json::json!({
             "type": "channel_create",
             "protocol_version": PROTOCOL_VERSION,
@@ -3109,7 +3109,7 @@ impl IpcClient {
         invitee_name: &str,
     ) -> Result<serde_json::Value> {
         ensure_daemon().await?;
-        // With no peko named, the person invites (runtime ADR-149 D1).
+        // With no peko named, the person invites (runtime ADR-150 D1).
         let mut req = serde_json::json!({
             "type": "channel_invite",
             "protocol_version": PROTOCOL_VERSION,

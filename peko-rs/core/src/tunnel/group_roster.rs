@@ -1,4 +1,4 @@
-//! A group's roster chain on this computer (ADR-149 D2, D6, D10). A
+//! A group's roster chain on this computer (ADR-150 D2, D6, D10). A
 //! child module of `tunnel_channel_port` so it shares the port's store
 //! and tunnel context. The chain itself, and the one function that
 //! decides whether a chain is taken, are in [`crate::tunnel::roster_chain`].
@@ -16,7 +16,7 @@
 //!   `tunnel_group_roster`; an invitation carries it too.
 //!
 //! A group a person owns and a group a peko owns both have a chain
-//! (ADR-149 D9, phase 4): the owner's computer starts it, signed on that
+//! (ADR-150 D9, phase 4): the owner's computer starts it, signed on that
 //! computer for a person and with the peko's own key for a peko. A group
 //! with a member no chain can name (a signed-out person, a visitor)
 //! keeps its home-signed roster.
@@ -396,7 +396,7 @@ impl TunnelChannelPort {
                 "another branch of the roster chain won; this copy follows it"
             );
             self.sign_again(channel, dropped).await;
-            // ADR-149 D7: PekoHub's copy follows the branch that won.
+            // ADR-150 D7: PekoHub's copy follows the branch that won.
             self.publish_chain_if_registered(channel).await;
         }
         taken
@@ -651,7 +651,7 @@ impl TunnelChannelPort {
     }
 
     /// Links this computer signed were on a branch that lost a fork
-    /// (ADR-149 D2: "its signer's computer is told to try again on the
+    /// (ADR-150 D2: "its signer's computer is told to try again on the
     /// new head"): sign each again on the chain that won, when it still
     /// applies there.
     async fn sign_again(&self, channel: &ChannelId, dropped: Vec<RosterLink>) {
@@ -742,7 +742,7 @@ impl TunnelChannelPort {
             .0
         {
             RosterTaken::Taken => {
-                // ADR-149 D7: PekoHub keeps a registered group's chain.
+                // ADR-150 D7: PekoHub keeps a registered group's chain.
                 self.publish_chain_if_registered(channel).await;
                 self.roster(channel)
                     .await
@@ -1011,7 +1011,7 @@ impl TunnelChannelPort {
         Ok(())
     }
 
-    /// A group whose owner is on this computer starts its chain (ADR-149
+    /// A group whose owner is on this computer starts its chain (ADR-150
     /// D2, D9): the `create` link, then an `add` for everyone already on
     /// this copy and an `admin` for each of its admins (a new group has
     /// neither). A person's group is signed on this computer's key, in
@@ -1063,7 +1063,7 @@ impl TunnelChannelPort {
             );
             (owner, payload, Arc::clone(&ctx.signing_key), false)
         } else {
-            // ADR-149 D9: a peko hosted here signs with its own key. A
+            // ADR-150 D9: a peko hosted here signs with its own key. A
             // group that never left this computer and is not on PekoHub
             // needs no chain: it may hold people no chain can name (a
             // signed-out person, another local user).
@@ -1149,7 +1149,7 @@ impl TunnelChannelPort {
         started
     }
 
-    /// ADR-149 D9: a group whose owner is on this computer and that was
+    /// ADR-150 D9: a group whose owner is on this computer and that was
     /// made before chains gets one, from its current roster: `create`,
     /// an `add` per member, an `admin` per admin. Only on the owner's
     /// computer (the home its members know), only for a group that has
@@ -1271,7 +1271,7 @@ impl TunnelChannelPort {
         }
     }
 
-    /// Another computer handed over a roster chain (ADR-149 D2). It is
+    /// Another computer handed over a roster chain (ADR-150 D2). It is
     /// taken only for a group held here, and only through
     /// [`Self::take_roster`]. A sender whose chain lost a fork, or is
     /// behind, is handed this copy's.
@@ -1374,7 +1374,7 @@ impl TunnelChannelPort {
             .collect()
     }
 
-    /// ADR-149 D10: `by` hands a chain-backed group to `to`.
+    /// ADR-150 D10: `by` hands a chain-backed group to `to`.
     ///
     /// # Errors
     ///

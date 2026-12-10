@@ -145,7 +145,7 @@ computer (a resend of the same `requestId` keeps its number). The receiver
 holds a frame that arrives ahead of the one before it for up to 2 s. An
 older runtime ignores the field; a frame without it is never held.
 
-## Group posts that prove their author (ADR-149 D3–D5)
+## Group posts that prove their author (ADR-150 D3–D5)
 
 **`from` and `proof` on a `posted` line.** Every new post in a group
 (messages, reactions, board changes, answers) is written with two more
@@ -259,7 +259,7 @@ only posts `accept_forwarded_post` takes are kept; the home is believed
 for what a post says, as before, and a proof it serves is kept only when
 it checks out.
 
-## A group's roster chain (ADR-149 D2, D6, D10)
+## A group's roster chain (ADR-150 D2, D6, D10)
 
 Who is in a group, who owns it, who its admins are, its name and whether
 it is public are one chain of signed links per group. A group a person
@@ -363,7 +363,7 @@ person or peko may sign the `add` admits.
 
 **Mixed versions.** The computer older runtimes know as a group's home
 (the owner's, where it was created) keeps sending them the roster snapshot
-and `member_left` events of ADR-149 phase 1. A runtime that holds a chain
+and `member_left` events of ADR-150 phase 1. A runtime that holds a chain
 for a group confirms those and changes nothing by them; a member's own
 `member_left` from an older runtime is put on the chain as a `remove` by
 whoever on the receiving computer may sign one. A group made before chains
@@ -371,7 +371,7 @@ gets its chain from its owner's computer when that computer starts
 (`create`, an `add` per member, an `admin` per admin); a peko's group the
 same way, signed by the peko.
 
-**A registered group has no home (ADR-149 D6, D7, D9).**
+**A registered group has no home (ADR-150 D6, D7, D9).**
 
 *A chain for a group held without one* (rule 3 of `accept_roster_links`,
 `roster_chain::legacy_chain_allowed`). It is taken once, only from the
@@ -3409,8 +3409,8 @@ channels.
   read_marks.json # per-session digest read positions (HashMap<session-id, TaskId>)
   attention.json  # per-session waiting lists (HashMap<session-id, [AttentionItem]>)
   board_check_ins.json # per-principal fired board check-ins (HashMap<principal-id, ["<item>@<check_at>"]>, ADR-101 D6)
-  post_counts.json # groups: this computer's count of its own posts ({"<device>": n}, ADR-149 D4)
-  roster.json     # groups with a roster chain: {"links": [RosterLink]} (ADR-149 D2)
+  post_counts.json # groups: this computer's count of its own posts ({"<device>": n}, ADR-150 D4)
+  roster.json     # groups with a roster chain: {"links": [RosterLink]} (ADR-150 D2)
 ```
 
 **Event-line provenance envelope (ADR-058 D7).** New `events.jsonl`
@@ -3709,7 +3709,7 @@ same as the `Channel` tool's `wake` action.
 "admins": ["principal:hub:6f1c…"]
 ```
 
-**A group a person owns (ADR-149 D1).** A group this computer's person made
+**A group a person owns (ADR-150 D1).** A group this computer's person made
 has `"creator": "user:local:local"`, the person as its first row in
 `members.json`, no `bindings` until a peko joins, no `account` (that key
 marks a copy joined from another computer), and, once the computer has a

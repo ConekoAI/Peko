@@ -1,4 +1,4 @@
-//! ADR-149 D3–D5 end to end, three runtimes in process: posts prove
+//! ADR-150 D3–D5 end to end, three runtimes in process: posts prove
 //! their author, any member's computer passes them on, and copies bring
 //! each other up to date. Uses the rig of the tests around it.
 
@@ -193,7 +193,7 @@ fn id_of(post: &ChannelEvent) -> String {
     }
 }
 
-/// The order `rt`'s copy shows its posts in (ADR-149 D4), by `msg_id`.
+/// The order `rt`'s copy shows its posts in (ADR-150 D4), by `msg_id`.
 async fn order_on(rt: &DmRuntime, channel: &ChannelId) -> Vec<String> {
     let (page, _) = rt
         .app
@@ -297,7 +297,7 @@ pub(super) async fn security_refusals(rt: &DmRuntime) -> usize {
         .count()
 }
 
-/// ADR-149 D3–D5: A posts while C cannot be reached. Later B and C meet
+/// ADR-150 D3–D5: A posts while C cannot be reached. Later B and C meet
 /// without A: C gets A's post from B, with A's proof, in the order A and
 /// B hold it. When A's own copy of it finally arrives, C keeps one line
 /// and is told of it once.
@@ -382,7 +382,7 @@ async fn a_member_carries_a_post_to_one_who_missed_it() {
     );
 }
 
-/// ADR-149 D3: every way a forwarded post can be forged is refused, and
+/// ADR-150 D3: every way a forwarded post can be forged is refused, and
 /// nothing forged is stored. The same post handed over twice is stored
 /// once.
 #[tokio::test]
@@ -527,7 +527,7 @@ async fn a_forged_forward_is_refused() {
     );
 }
 
-/// ADR-149 D3: a person's forwarded post is taken only once this
+/// ADR-150 D3: a person's forwarded post is taken only once this
 /// computer holds their device list. Until then it is not stored; the
 /// list is asked for, and the post again when the list arrives.
 #[tokio::test]
@@ -589,7 +589,7 @@ async fn a_forwarded_post_waits_for_its_authors_device_list() {
     .await;
 }
 
-/// ADR-149 D3: a peko's forwarded post verifies against the key this
+/// ADR-150 D3: a peko's forwarded post verifies against the key this
 /// copy's roster holds for it; a post signed with any other key is
 /// refused, whoever hands it over.
 #[tokio::test]
@@ -683,7 +683,7 @@ async fn a_pekos_forwarded_post_is_checked_against_the_rosters_key() {
     );
 }
 
-/// ADR-149 D4, D5: a copy that holds a computer's first and third post
+/// ADR-150 D4, D5: a copy that holds a computer's first and third post
 /// knows it lacks the second, asks another member's copy, and gets it.
 #[tokio::test]
 async fn a_copy_asks_for_the_post_it_knows_it_lacks() {
@@ -720,7 +720,7 @@ async fn a_copy_asks_for_the_post_it_knows_it_lacks() {
     assert_eq!(order_on(&c, &channel).await, order_on(&a, &channel).await);
 }
 
-/// ADR-149 D5: with the group's home off, a member's computer serves its
+/// ADR-150 D5: with the group's home off, a member's computer serves its
 /// history to another member's computer, and what it serves is checked
 /// post by post.
 #[tokio::test]
@@ -751,7 +751,7 @@ async fn history_comes_from_a_member_when_the_home_is_off() {
     assert!(held(&c, &channel, "one").await.unwrap().proof().is_some());
 }
 
-/// ADR-149 D5: a computer that is no member's learns nothing: its heads
+/// ADR-150 D5: a computer that is no member's learns nothing: its heads
 /// get an empty answer, for a group that exists and for one that does
 /// not alike, and its history request an empty page.
 #[tokio::test]

@@ -609,13 +609,13 @@ pub enum ChannelEvent {
         /// lines are byte-identical to before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notice: Option<Notice>,
-        /// ADR-149 D4: the computer a group post was written on and that
+        /// ADR-150 D4: the computer a group post was written on and that
         /// computer's own count of its posts in this group, from 1. Set
         /// together with `proof`, on new group posts only. Omitted when
         /// absent, so other lines are byte-identical to before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<PostFrom>,
-        /// ADR-149 D3: the author proof of a group post, kept with it in
+        /// ADR-150 D3: the author proof of a group post, kept with it in
         /// every copy: a base64url Ed25519 signature over
         /// [`canonical_post_bytes`], by the key of the computer it was
         /// written on (`from.device`) for a person's post, or by the
@@ -649,7 +649,7 @@ pub enum ChannelEvent {
     },
 }
 
-/// ADR-149 D4: the computer a group post was written on (`device`, its
+/// ADR-150 D4: the computer a group post was written on (`device`, its
 /// runtime id) and that computer's own count of its posts in the group
 /// (`n`, from 1, never repeated). A copy that holds `n = 5` and `n = 7`
 /// from one device knows it lacks 6.
@@ -660,7 +660,7 @@ pub struct PostFrom {
     pub n: u64,
 }
 
-/// ADR-149 D2: one link of a group's roster chain, as it travels and is
+/// ADR-150 D2: one link of a group's roster chain, as it travels and is
 /// stored. `signed` is a compact JWS over the link's payload
 /// (`{ v, group, seq, prev, op…, by, device?, at }`). A person's link is
 /// signed by the key of one of their computers (`device`, a `did:key`,
@@ -678,7 +678,7 @@ pub struct RosterLink {
     pub signed: String,
 }
 
-/// ADR-149 D2: where a copy's roster chain ends. `hash` is base64url of
+/// ADR-150 D2: where a copy's roster chain ends. `hash` is base64url of
 /// SHA-256 over the last link's `signed`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -779,7 +779,7 @@ pub fn post_body_bytes(event: &ChannelEvent, author: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// ADR-149 D3: the bytes a group post's author proof signs, the same on
+/// ADR-150 D3: the bytes a group post's author proof signs, the same on
 /// the computer that signs and on every computer that checks.
 ///
 /// `"peko-group-post-v1"`, a zero byte, then `from.device` and `from.n`,
@@ -816,7 +816,7 @@ impl ChannelEvent {
         matches!(self, Self::Posted { react: None, .. })
     }
 
-    /// ADR-149 D4: where a group post was written, when it says.
+    /// ADR-150 D4: where a group post was written, when it says.
     pub fn post_from(&self) -> Option<&PostFrom> {
         match self {
             Self::Posted { from, .. } => from.as_ref(),
@@ -824,7 +824,7 @@ impl ChannelEvent {
         }
     }
 
-    /// ADR-149 D3: a group post's author proof, when it carries one.
+    /// ADR-150 D3: a group post's author proof, when it carries one.
     pub fn proof(&self) -> Option<&str> {
         match self {
             Self::Posted { proof, .. } => proof.as_deref(),
@@ -1545,7 +1545,7 @@ mod tests {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// ADR-149 D3: the bytes an author proof signs never change. A proof
+    /// ADR-150 D3: the bytes an author proof signs never change. A proof
     /// made by one version must verify on every later one, so this vector
     /// is fixed: a change here is a new domain prefix, not an edit.
     #[test]

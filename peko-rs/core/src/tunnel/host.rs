@@ -53,7 +53,7 @@ pub struct DmChannelInviteBootstrap {
     /// binds its mirror to its own peer child; bindings never cross
     /// runtimes.
     pub kind: peko_protocol::channel::ConversationKind,
-    /// ADR-149 D1: the dispatcher's person-owned group check passed
+    /// ADR-150 D1: the dispatcher's person-owned group check passed
     /// (`dispatcher::check_person_owned_group_invite`). A group invite
     /// whose creator is a person is bootstrapped only with this set.
     pub person_owned: bool,

@@ -1,4 +1,4 @@
-//! ADR-149 D2, D6, D10 end to end, runtimes in process: a person's group
+//! ADR-150 D2, D6, D10 end to end, runtimes in process: a person's group
 //! keeps its roster as a signed chain, any member's computer hands it
 //! on, and whoever the chain allows admits people. Uses the rig of the
 //! tests around it.
@@ -446,7 +446,7 @@ async fn a_phone_manages_a_chain_backed_group() {
     assert_eq!(info["can"], can(true, true, true));
 }
 
-/// ADR-149 D6: an admin admits someone from their own computer while
+/// ADR-150 D6: an admin admits someone from their own computer while
 /// the owner's computer is off. The new member's computer takes the
 /// chain, whose last link is the admin's, and the three talk; the
 /// owner's computer learns of it when it is back.
@@ -526,7 +526,7 @@ async fn an_admins_computer_admits_someone_while_the_owners_is_off() {
     .await;
 }
 
-/// ADR-149 D6: in a public group any member's computer admits a person;
+/// ADR-150 D6: in a public group any member's computer admits a person;
 /// in a group that is not public a plain member's invitation is refused.
 #[tokio::test]
 async fn in_a_public_group_a_plain_member_admits_someone() {
@@ -585,7 +585,7 @@ async fn in_a_public_group_a_plain_member_admits_someone() {
     assert!(held(&b, &channel, "found the door").await.is_some());
 }
 
-/// ADR-149 D10: once a member is removed, their computer is handed no
+/// ADR-150 D10: once a member is removed, their computer is handed no
 /// more posts, its heads get the answer a stranger gets, and a post
 /// they write afterwards is refused whoever passes it on.
 #[tokio::test]
@@ -722,7 +722,7 @@ async fn a_removed_members_computer_gets_nothing_more() {
     assert_eq!(security_refusals(&b).await, 0, "refused, not forged");
 }
 
-/// ADR-149 D2: two admins change the roster at once. Every computer
+/// ADR-150 D2: two admins change the roster at once. Every computer
 /// ends on the same chain: the link with the lower hash stays (they
 /// rank alike), and the other admin's computer signs its change again
 /// on the new head, or drops it when it no longer applies.
@@ -861,7 +861,7 @@ async fn two_admins_append_at_once_and_every_copy_converges() {
     assert_eq!(end.name(), "the admin's");
 }
 
-/// ADR-149 D2: a link signed on a computer whose device list this
+/// ADR-150 D2: a link signed on a computer whose device list this
 /// computer does not hold is not taken, and not refused: the list is
 /// asked for, and the chain is taken when it arrives.
 #[tokio::test]
@@ -927,7 +927,7 @@ async fn a_link_waits_for_its_signers_device_list() {
     );
 }
 
-/// ADR-149 D2: nobody takes a held group over. A member hands another
+/// ADR-150 D2: nobody takes a held group over. A member hands another
 /// member a different chain for the same group that names themself its
 /// owner; a link signed "as the owner" on a computer that is not the
 /// owner's; a link the chain does not allow its signer. Each changes
@@ -1018,7 +1018,7 @@ async fn a_chain_that_would_take_a_held_group_over_is_refused() {
     assert!(held(&c, &channel, "all well").await.is_some());
 }
 
-/// ADR-149 D6: an invitation that carries a chain holds only when the
+/// ADR-150 D6: an invitation that carries a chain holds only when the
 /// chain checks out and names the invited person. One whose chain does
 /// not is dropped before the person ever sees it.
 #[tokio::test]
@@ -1082,7 +1082,7 @@ async fn an_invitation_holds_only_with_a_chain_that_names_the_invitee() {
     );
 }
 
-/// ADR-149 phase 3: a group a person made before chains keeps working
+/// ADR-150 phase 3: a group a person made before chains keeps working
 /// by the old rules, and gets its chain from its owner's computer,
 /// which every member's copy takes from the computer it knew as the
 /// home, and from no other.

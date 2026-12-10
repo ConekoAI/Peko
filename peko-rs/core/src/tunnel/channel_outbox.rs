@@ -65,7 +65,7 @@ pub(crate) enum OutboxItem {
         channel: ChannelId,
         invitee: PrincipalId,
     },
-    /// A person-owned group's roster for one member's runtime (ADR-149
+    /// A person-owned group's roster for one member's runtime (ADR-150
     /// D1): signed by this runtime only, as its person's computer.
     /// `invitee` is the member it is addressed to there (a peko's signing
     /// DID, or a person's `user:hub:<account>`).

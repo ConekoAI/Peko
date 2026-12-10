@@ -1,4 +1,4 @@
-//! A group a person owns (ADR-149 D1, phase 1). A child module of
+//! A group a person owns (ADR-150 D1, phase 1). A child module of
 //! `tunnel_channel_port` so it shares the port's store, outbox and tunnel
 //! context.
 //!
@@ -47,7 +47,7 @@ impl TunnelChannelPort {
     }
 
     /// This computer's person (`inviter`) adds `invitee` to a group they
-    /// own or are an admin of (ADR-149 D1): a peko or person on this
+    /// own or are an admin of (ADR-150 D1): a peko or person on this
     /// computer at once; a person elsewhere by their PekoHub account, a
     /// peko elsewhere by its PekoHub ID.
     pub(super) async fn invite_as_person(
@@ -194,7 +194,7 @@ impl TunnelChannelPort {
     }
 
     /// Build and sign a person-owned group's roster for `invitee` on
-    /// `invitee_runtime_id` (ADR-149 D1): creator, creator DID and source
+    /// `invitee_runtime_id` (ADR-150 D1): creator, creator DID and source
     /// are the owner's PekoHub address; the owner is named on this
     /// computer; signed by this computer only.
     pub(super) async fn person_roster_envelope(
@@ -297,7 +297,7 @@ impl TunnelChannelPort {
     }
 
     /// A peko on another runtime asks to join a registered group this
-    /// computer's person owns (ADR-098 D2, ADR-149 D1). As
+    /// computer's person owns (ADR-098 D2, ADR-150 D1). As
     /// `admit_peko`, with the owner's computer asking the directory for
     /// its person and no peko signing the roster.
     #[allow(clippy::too_many_arguments)]

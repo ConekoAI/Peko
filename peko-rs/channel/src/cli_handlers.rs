@@ -87,7 +87,7 @@ impl ChannelCliRouter {
         Ok(CreateResponse { channel })
     }
 
-    /// ADR-149 D1: [`Self::handle_create`] as a peko or as this
+    /// ADR-150 D1: [`Self::handle_create`] as a peko or as this
     /// computer's person, who owns the group with no peko in it.
     pub async fn handle_create_as(
         &self,
@@ -101,7 +101,7 @@ impl ChannelCliRouter {
         Ok(CreateResponse { channel })
     }
 
-    /// ADR-149 D1: [`Self::handle_invite`] with a peko or a person as
+    /// ADR-150 D1: [`Self::handle_invite`] with a peko or a person as
     /// the inviter.
     pub async fn handle_invite_as(
         &self,

@@ -371,7 +371,7 @@ impl ChannelHandler {
                             .filter(|p| !p.is_empty()),
                         None => None,
                     };
-                    // ADR-149 D7: a group with a roster chain has no home;
+                    // ADR-150 D7: a group with a roster chain has no home;
                     // it is managed wherever its owner or an admin is.
                     let managed_here = match self.host.tunnel_channel_port() {
                         Some(tunnel) => tunnel.managed_here(&ch).await,
@@ -1243,7 +1243,7 @@ impl ChannelHandler {
 
     /// Who manages `channel` for the caller: the group's owner peko when
     /// the caller owns that peko, or the caller themself when this
-    /// computer's person owns the group (ADR-149 D1; local callers only).
+    /// computer's person owns the group (ADR-150 D1; local callers only).
     async fn group_manager_for_caller(
         &self,
         channel: &ChannelId,
@@ -1269,7 +1269,7 @@ impl ChannelHandler {
         }
     }
 
-    /// ADR-149 D1: `person` invites into `channel` only as its owner or
+    /// ADR-150 D1: `person` invites into `channel` only as its owner or
     /// an admin.
     async fn person_manages(&self, channel: &ChannelId, person: &ActorRef) -> Result<(), String> {
         let port = self.host.channel_port();
@@ -1279,7 +1279,7 @@ impl ChannelHandler {
             .map_err(|e| format!("{e}"))?
             .ok_or_else(|| format!("[bad_request] {channel} is not a group"))?;
         let me = port.actor_info(person).await.address;
-        // ADR-149 D6: in a public group any member adds a person; the
+        // ADR-150 D6: in a public group any member adds a person; the
         // roster chain refuses whoever else a plain member names.
         let mut member = false;
         if port.members_admit_people(channel).await {
@@ -1505,7 +1505,7 @@ impl ChannelHandler {
         }
     }
 
-    /// ADR-149 D2: the caller renames a group they own or are an admin
+    /// ADR-150 D2: the caller renames a group they own or are an admin
     /// of. The chain decides whether they may.
     async fn channel_rename(
         &self,
@@ -2049,7 +2049,7 @@ impl RequestHandler for ChannelHandler {
                 {
                     return Ok(());
                 }
-                // ADR-149 D1: no creator named means the person calling
+                // ADR-150 D1: no creator named means the person calling
                 // creates the group and owns it, with no peko in it.
                 let as_person = creator_name.trim().is_empty();
                 if as_person && !caller.is_local() {
@@ -2163,7 +2163,7 @@ impl RequestHandler for ChannelHandler {
                 {
                     return Ok(());
                 }
-                // ADR-149 D1: no inviter named means the person calling
+                // ADR-150 D1: no inviter named means the person calling
                 // invites, as the group's owner or an admin.
                 let as_person = inviter_name.trim().is_empty();
                 if as_person && !caller.is_local() {
@@ -2430,7 +2430,7 @@ impl RequestHandler for ChannelHandler {
                 {
                     return Ok(());
                 }
-                // ADR-149 D5: opening a group (a read of its newest end)
+                // ADR-150 D5: opening a group (a read of its newest end)
                 // catches it up with its members' copies, in the
                 // background and at most once a minute per computer.
                 if tail.is_some()
@@ -3446,7 +3446,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // ADR-149 D1 — a person creates and manages a group of their own
+    // ADR-150 D1 — a person creates and manages a group of their own
     // -----------------------------------------------------------------
 
     async fn ask(

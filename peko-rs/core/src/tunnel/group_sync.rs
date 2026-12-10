@@ -1,5 +1,5 @@
 //! A group's posts prove their author, so any member's computer can pass
-//! them on, and members bring each other up to date (ADR-149 D3–D5). A
+//! them on, and members bring each other up to date (ADR-150 D3–D5). A
 //! child module of `tunnel_channel_port` so it shares the port's store
 //! and tunnel context.
 //!
@@ -70,7 +70,7 @@ pub struct GroupHeadsStatement {
     pub heads: Vec<DeviceHead>,
     /// The sender asks for the recipient's heads too.
     pub want: bool,
-    /// ADR-149 D2: where the sender's roster chain of the group ends,
+    /// ADR-150 D2: where the sender's roster chain of the group ends,
     /// when it holds one. A recipient whose chain ends elsewhere hands
     /// its own over (`tunnel_group_roster`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,7 +92,7 @@ pub struct GroupPostsStatement {
     pub iat: i64,
 }
 
-/// Sign `post`'s author proof with `key` (ADR-149 D3): a detached
+/// Sign `post`'s author proof with `key` (ADR-150 D3): a detached
 /// Ed25519 signature over its canonical bytes, base64url. `None` when
 /// `post` is not a post with a `msg_id` and a `from`.
 #[must_use]
@@ -224,7 +224,7 @@ impl TunnelChannelPort {
     /// is on their device list (or the list is not held yet: the rule
     /// live posts are sent by, [`Self::routes_allowed`]).
     pub(crate) async fn is_member_computer(&self, channel: &ChannelId, runtime: &str) -> bool {
-        // ADR-149 D2: a chain-backed group's members are its chain's.
+        // ADR-150 D2: a chain-backed group's members are its chain's.
         if let Some(roster) = self.roster(channel).await {
             return self.chain_member_computer(channel, &roster, runtime).await;
         }
@@ -267,7 +267,7 @@ impl TunnelChannelPort {
             .parse::<ActorRef>()
             .map_err(|_| "its author is not an actor address")?;
         let actor = self.local.actor_info(&subject).await;
-        // ADR-149 D2: a chain-backed group's members are its chain's,
+        // ADR-150 D2: a chain-backed group's members are its chain's,
         // and a peko's key is the one its `add` link names.
         if let Some(roster) = self.roster(channel).await {
             let address = self
@@ -373,7 +373,7 @@ impl TunnelChannelPort {
         }
     }
 
-    /// ADR-149 D3: whether a post of group `channel` that the computer
+    /// ADR-150 D3: whether a post of group `channel` that the computer
     /// `forwarder` handed over, and that `forwarder` did not write, is
     /// taken into this copy. This is the only way such a post gets in.
     /// The caller has already checked the envelope: sealed to this
@@ -873,7 +873,7 @@ impl TunnelChannelPort {
         }
     }
 
-    /// ADR-149 D5: bring this copy of group `channel` and the other
+    /// ADR-150 D5: bring this copy of group `channel` and the other
     /// members' copies up to date: tell each member's computer (or only
     /// `only`) what is held here and ask for its heads. Each computer is
     /// told at most once per [`HEADS_EVERY`] unless `force`.
@@ -930,7 +930,7 @@ impl TunnelChannelPort {
             .unwrap()
             .remove(account)
             .unwrap_or_default();
-        // ADR-149 D2: and for the roster chains held back for it.
+        // ADR-150 D2: and for the roster chains held back for it.
         waiting.extend(self.roster_on_device_list(account).await);
         for (peer, channel) in waiting {
             if let Some(channel) = ChannelId::parse(&channel) {
@@ -967,7 +967,7 @@ impl TunnelChannelPort {
         true
     }
 
-    /// Another computer told its heads for a group (ADR-149 D5): answer
+    /// Another computer told its heads for a group (ADR-150 D5): answer
     /// with the proven posts it lacks, and with this copy's heads when it
     /// asked. A computer that is not a current member's, or a group not
     /// held here, gets the same empty answer, so a probe learns nothing.
@@ -1011,7 +1011,7 @@ impl TunnelChannelPort {
             }
             return;
         };
-        // ADR-149 D2: a member's computer whose roster chain ends
+        // ADR-150 D2: a member's computer whose roster chain ends
         // elsewhere is handed this copy's; a computer this copy had no
         // route to is reached from now on.
         if let Some(roster) = self.roster(&channel).await {
@@ -1039,7 +1039,7 @@ impl TunnelChannelPort {
         }
     }
 
-    /// Another computer handed over posts of a group (ADR-149 D5): each
+    /// Another computer handed over posts of a group (ADR-150 D5): each
     /// is taken only by [`Self::accept_forwarded_post`]. When the sender
     /// holds more and this page added something, it is told the new
     /// heads, which asks for the next page.

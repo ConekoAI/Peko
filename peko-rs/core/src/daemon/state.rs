@@ -803,7 +803,7 @@ impl AppState {
                 .as_ref()
                 .expect("channel port initialized")
                 .set_device_lists(manager.device_lists());
-            // ADR-149 D3: forged forwards are logged at Security severity.
+            // ADR-150 D3: forged forwards are logged at Security severity.
             tunnel_channel_port
                 .as_ref()
                 .expect("channel port initialized")
@@ -2221,7 +2221,7 @@ impl crate::tunnel::TunnelHost for AppState {
     ) -> anyhow::Result<()> {
         // ADR-090 D3: the dispatcher let a person's DM invite through.
         if invite.creator.starts_with("user:") {
-            // ADR-149 D1: a person's group, let through only by the
+            // ADR-150 D1: a person's group, let through only by the
             // dispatcher's person-owned check.
             if invite.kind == peko_channel::ConversationKind::Group {
                 anyhow::ensure!(
@@ -2857,7 +2857,7 @@ impl AppState {
         Ok(())
     }
 
-    /// ADR-149 D1: a peko hosted here is added to a group a person owns.
+    /// ADR-150 D1: a peko hosted here is added to a group a person owns.
     /// The dispatcher checked the roster comes from a computer on the
     /// owner's device list and names the owner there
     /// (`invite.person_owned`). The person is to this peko what a peko

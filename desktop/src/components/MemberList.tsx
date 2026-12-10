@@ -323,7 +323,7 @@ function RemoveMember({ channelId, address, name }: { channelId: string; address
 
 /**
  * What the group's owner or an admin may change about a member (runtime
- * ADR-149): make them an admin or stop them being one, and, for the
+ * ADR-150): make them an admin or stop them being one, and, for the
  * owner, hand the group to them. Only what the engine would allow is
  * listed; a refusal shows in its own words.
  */

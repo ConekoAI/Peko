@@ -241,7 +241,7 @@ hold the entries (`ChannelPort::answering`); `PeerChildTurns::drive_turn`
 makes one per conversation turn; `tunnel::tunnel_channel_port::activity`
 signs, sends and checks the `tunnel_channel_activity` frame.
 
-**Group posts that prove their author (ADR-149 D3–D5).**
+**Group posts that prove their author (ADR-150 D3–D5).**
 `peko_protocol::channel::{PostFrom, canonical_post_bytes, post_body_bytes,
 GROUP_POST_DOMAIN}`: a post's `from { device, n }`, and the bytes its
 `proof` signs. `peko_channel::PostProver` (the store calls it for each new
@@ -258,7 +258,7 @@ computer that did not write it), `group_catch_up`, `on_group_heads`,
 `tunnel_group_posts` (sealed; `docs/reference/DATA_MODEL.md`). No IPC
 request is added: `channel_peek` and `channel_events_watch` carry the two
 new fields on `posted` events (`docs/reference/ipc-schema.json`).
-**A group's roster chain (ADR-149 D2, D6, D10).**
+**A group's roster chain (ADR-150 D2, D6, D10).**
 `peko_protocol::channel::{RosterLink, RosterHead}`. `tunnel::roster_chain`
 (pure): `Roster` (a verified chain and its fold: `owner`, `admins`,
 `members`, `rank`, `may`, `successor`, `head`, `next_payload`, `replay`),
@@ -278,7 +278,7 @@ member, remove? }` and `channel_transfer { channel, to }` (both `stable`,
 answered with `Done`). CLI: `peko channel admin <channel> <who>
 [--remove]`, `peko channel transfer <channel> <who>`.
 
-**A registered group has no home (ADR-149 D6, D7, D9).**
+**A registered group has no home (ADR-150 D6, D7, D9).**
 `tunnel::roster_chain`: `Held::Legacy { owner, owner_key, home }` and
 `legacy_chain_allowed` (rule 3 of `accept_roster_links`, for a person's
 group and a peko's), `InviteLinkToken`, `INVITE_LINK_VERSION`,
@@ -336,7 +336,7 @@ and for chats with people (ADR-108 D14, ADR-095 D6) `requests` →
 `open_dm { account, name? }` → `{ channel, peer, created }`. Each is carried
 out as `channel_dm_requests`, `channel_dm_request_answer` and
 `channel_open_person_dm` from the local user. `group_create { name }` →
-`{ channel, name }` (ADR-149 D8, ADR-108 D15) creates a group the person
+`{ channel, name }` (ADR-150 D8, ADR-108 D15) creates a group the person
 owns, with no peko in it, as `channel_create` without a creator does; the
 computer holds it and signs its roster, the phone holds no copy.
 For a group's controls and profile cards (ADR-108 D16):
@@ -412,7 +412,7 @@ it is answered.
 | `RequestPacket::{ChannelPekoApprovals, ChannelPekoApprovalDecide}` / `ResponsePacket::ChannelPekoApprovalsResult` (decisions answer `ApprovalDecided`) | `ipc::packet` | ✅ New (ADR-099 D3) | The desktop's Approve / Deny for one of your pekos on another computer |
 | `ChannelHandler` caller registration | `ipc::handlers::channel` | ⚠️ Changed | Registers only an unknown caller; no longer drops the local user's Hub account on every request |
 
-## A group a person owns (ADR-149 D1)
+## A group a person owns (ADR-150 D1)
 
 | Item | Where | Status | Notes |
 |---|---|---|---|

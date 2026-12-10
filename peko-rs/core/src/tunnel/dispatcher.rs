@@ -1163,7 +1163,7 @@ impl TunnelDispatcher {
                     port.sync_remote_dms(Some(&runtime_id)).await;
                     // ADR-094: files it holds that did not arrive yet.
                     port.retry_wanted(Some(&runtime_id)).await;
-                    // ADR-149 D5: the groups shared with it catch up.
+                    // ADR-150 D5: the groups shared with it catch up.
                     port.catch_up_groups(Some(&runtime_id), false).await;
                     // ADR-095 D6: a person asked while it was away.
                     port.resend_person_dm_invites().await;
@@ -1317,7 +1317,7 @@ impl TunnelDispatcher {
                     port.resend_person_dm_invites().await;
                     // ADR-094: files that did not arrive yet.
                     port.retry_wanted(None).await;
-                    // ADR-149 D5: groups catch up with their members' copies.
+                    // ADR-150 D5: groups catch up with their members' copies.
                     port.catch_up_groups(None, false).await;
                 });
                 // ADR-111: the owner's device list, current from here on.
@@ -1954,7 +1954,7 @@ impl TunnelDispatcher {
                     )
                     .await;
             }
-            // ADR-149 D7: PekoHub's copy of a group's roster chain ends
+            // ADR-150 D7: PekoHub's copy of a group's roster chain ends
             // somewhere new. Its links are taken only through
             // `take_hub_chain`, so `accept_roster_links`.
             TunnelMessage::GroupChainHead {
@@ -1966,7 +1966,7 @@ impl TunnelDispatcher {
                 let port = self.host.tunnel_channel_port();
                 tokio::spawn(async move { port.on_chain_head(&channel_id, seq, &hash).await });
             }
-            // ADR-149 D6: PekoHub hands over a request to join a group.
+            // ADR-150 D6: PekoHub hands over a request to join a group.
             // It admits nobody: the chain held here decides.
             TunnelMessage::GroupJoinAsk {
                 request_id,
@@ -1993,7 +1993,7 @@ impl TunnelDispatcher {
                     .await;
                 });
             }
-            // ADR-092 D4/D5, ADR-149 D7: PekoHub's answers to this
+            // ADR-092 D4/D5, ADR-150 D7: PekoHub's answers to this
             // runtime's group requests.
             answer @ (TunnelMessage::GroupRegistered { .. }
             | TunnelMessage::GroupRegisterRejected { .. }
@@ -2100,7 +2100,7 @@ impl TunnelDispatcher {
                 if let Some(sync) = self.host.device_sync() {
                     let listed = account.clone();
                     let outcome = sync.on_list(account, from, links).await;
-                    // ADR-149 D3: posts held back for this list are asked
+                    // ADR-150 D3: posts held back for this list are asked
                     // for again.
                     self.host
                         .tunnel_channel_port()
@@ -2168,7 +2168,7 @@ impl TunnelDispatcher {
                 statement,
                 ..
             } => {
-                // ADR-149 D5: what that computer holds of a group.
+                // ADR-150 D5: what that computer holds of a group.
                 self.host
                     .tunnel_channel_port()
                     .on_group_heads(&source_runtime_id, &statement)
@@ -2179,7 +2179,7 @@ impl TunnelDispatcher {
                 statement,
                 ..
             } => {
-                // ADR-149 D5: posts of a group this copy lacks, each
+                // ADR-150 D5: posts of a group this copy lacks, each
                 // taken only by its own author proof.
                 self.host
                     .tunnel_channel_port()
@@ -2191,7 +2191,7 @@ impl TunnelDispatcher {
                 statement,
                 ..
             } => {
-                // ADR-149 D2: a group's roster chain, taken only link by
+                // ADR-150 D2: a group's roster chain, taken only link by
                 // link through `accept_roster_links`.
                 self.host
                     .tunnel_channel_port()
@@ -3238,7 +3238,7 @@ impl TunnelDispatcher {
 
     /// [`Self::handle_inbound_tunnel_channel_event`]'s pipeline, with the
     /// `from` and `proof` of a group post that ride beside the event
-    /// (ADR-149 D3, D4).
+    /// (ADR-150 D3, D4).
     #[allow(clippy::too_many_arguments)]
     async fn handle_inbound_proven_channel_event(
         &self,
@@ -3250,7 +3250,7 @@ impl TunnelDispatcher {
         event: peko_protocol::channel::ChannelEvent,
         signature: String,
         author_signature: String,
-        // ADR-149 D3, D4: a group post's `from` and `proof`, which ride
+        // ADR-150 D3, D4: a group post's `from` and `proof`, which ride
         // beside the event (see `TunnelMessage::TunnelChannelEvent`).
         proof: (Option<peko_protocol::channel::PostFrom>, Option<String>),
     ) -> anyhow::Result<()> {
@@ -3470,7 +3470,7 @@ impl TunnelDispatcher {
                 return Ok(());
             }
         }
-        // ADR-149 D2: a group this computer holds a roster chain for
+        // ADR-150 D2: a group this computer holds a roster chain for
         // loses a member only by a link. A `MemberLeft` an older runtime
         // sends is confirmed and never applied as it is; a member's own
         // leave is put on the chain by whoever here may sign it.
@@ -3546,7 +3546,7 @@ impl TunnelDispatcher {
             }
         }
 
-        // 3b. ADR-149 D3: a group post's author proof is kept with it
+        // 3b. ADR-150 D3: a group post's author proof is kept with it
         // only when it checks out here, so this copy never passes on one
         // others would refuse. A post without a proof is untouched. The
         // event verified above as it was signed; what rode beside it goes
@@ -3859,7 +3859,7 @@ impl TunnelDispatcher {
         } else if kind == peko_protocol::channel::ConversationKind::Group
             && payload.creator.starts_with("user:")
         {
-            // ADR-149 D1: a group a person owns. A person has no key, so
+            // ADR-150 D1: a group a person owns. A person has no key, so
             // the roster is taken only from a computer on their device
             // list that the roster names as their own, and never over a
             // copy this computer knows under another owner or home.
@@ -3912,7 +3912,7 @@ impl TunnelDispatcher {
                 .await;
             return Ok(());
         }
-        // ADR-149 D2: a group this computer holds a roster chain for
+        // ADR-150 D2: a group this computer holds a roster chain for
         // takes its members from the chain alone. The roster older
         // runtimes follow is confirmed, so it is not sent again, and
         // changes nothing here.
@@ -4517,7 +4517,7 @@ impl TunnelDispatcher {
         channel: &peko_channel::ChannelId,
     ) -> anyhow::Result<crate::tunnel::HistoryPage> {
         let port = self.host.tunnel_channel_port();
-        // ADR-149 D5: any member's computer serves what it holds, to
+        // ADR-150 D5: any member's computer serves what it holds, to
         // another member's computer. Away from the group's home the
         // asker must be a member this copy routes at the computer that
         // asks: there is no PekoHub check of its account to lean on.
@@ -4674,7 +4674,7 @@ struct PersonOwnedGroupInvite<'a> {
     initial_members: &'a [peko_protocol::channel::InitialMember],
 }
 
-/// Whether a group invite or roster in a person's name is taken (ADR-149
+/// Whether a group invite or roster in a person's name is taken (ADR-150
 /// D1, phase 1). A person has no key of their own, so the sending
 /// computer's signature (verified by the caller) stands for them only
 /// when ALL of these hold; the error says which did not:
@@ -9021,7 +9021,7 @@ mod tests {
         registering.await.unwrap().unwrap();
         let _ = h.sent();
 
-        // A registered group has a roster chain (ADR-149 D9): a person's
+        // A registered group has a roster chain (ADR-150 D9): a person's
         // own links are signed on their computer, which is on their
         // device list.
         holds_device_list(&h, &owner_account, &[&h]);
@@ -9156,7 +9156,7 @@ mod tests {
         let hub = registering.await.unwrap().unwrap();
         assert_eq!(hub.id, group_id);
         // The old report and the old "tell my other devices", for
-        // runtimes and a PekoHub that do not know chains (ADR-149 D9);
+        // runtimes and a PekoHub that do not know chains (ADR-150 D9);
         // and the group's roster chain, handed to PekoHub (D7).
         let sent = h.sent();
         let old: Vec<&TunnelMessage> = sent
@@ -12869,7 +12869,7 @@ mod tests {
         assert!(super::person_dm_post(&post("principal:hub:rex", None, None)).is_none());
     }
 
-    // ── ADR-149 D1: a group a person owns ───────────────────────────────
+    // ── ADR-150 D1: a group a person owns ───────────────────────────────
 
     /// A runtime whose local user is signed in as `account`.
     async fn person_runtime(account: &str) -> DmRuntime {
@@ -12990,7 +12990,7 @@ mod tests {
         channel
     }
 
-    /// ADR-149 D1 end to end: a person creates a group with no peko on
+    /// ADR-150 D1 end to end: a person creates a group with no peko on
     /// computer A and owns it; A is its home. They invite a person on
     /// computer B by account; B accepts; both post, and both copies hold
     /// both posts. The owner then removes them, and B's copy hears it.
@@ -13124,7 +13124,7 @@ mod tests {
         );
     }
 
-    /// ADR-149 D1: a person invites a peko hosted on another computer by
+    /// ADR-150 D1: a person invites a peko hosted on another computer by
     /// its PekoHub ID. That computer takes the roster (signed by the
     /// owner's computer alone) because the computer is on the owner's
     /// device list, and the peko talks in the group. A private peko the
@@ -13301,7 +13301,7 @@ mod tests {
         rows
     }
 
-    /// ADR-149 D1, the receiving side: a roster in a person's name is
+    /// ADR-150 D1, the receiving side: a roster in a person's name is
     /// taken only from a computer on that person's device list that the
     /// roster names as theirs, and never over a copy this computer knows
     /// under another owner or home.
@@ -13591,7 +13591,7 @@ mod tests {
         let _ = x.sent();
     }
 
-    /// ADR-149 D1: signed out, a person's group works on their computer;
+    /// ADR-150 D1: signed out, a person's group works on their computer;
     /// sharing it with someone elsewhere is refused in words that say why.
     #[tokio::test]
     async fn a_signed_out_persons_group_stays_on_their_computer() {
@@ -13646,7 +13646,7 @@ mod tests {
         assert!(a.sent().is_empty(), "nothing left this computer");
     }
 
-    /// ADR-149 D1: a person's group registers on PekoHub under their
+    /// ADR-150 D1: a person's group registers on PekoHub under their
     /// account, mints a link, and admits a person who joins with it, on
     /// the owner's computer and with no peko.
     #[tokio::test]
@@ -13830,13 +13830,13 @@ mod tests {
         }
     }
 
-    // ADR-149 D3–D5: proofs, order and catching up, in
+    // ADR-150 D3–D5: proofs, order and catching up, in
     // `dispatcher/tests/group_sync.rs`.
     mod group_sync;
-    // ADR-149 D2, D6: the roster chain and admission, in
+    // ADR-150 D2, D6: the roster chain and admission, in
     // `dispatcher/tests/group_roster.rs`.
     mod group_roster;
-    // ADR-149 D6, D7, D9: no home computer, PekoHub's copy of the chain,
+    // ADR-150 D6, D7, D9: no home computer, PekoHub's copy of the chain,
     // and groups a peko owns, in `dispatcher/tests/group_chain_hub.rs`.
     mod group_chain_hub;
 }

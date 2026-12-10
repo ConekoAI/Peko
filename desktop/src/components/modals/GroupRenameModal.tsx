@@ -9,7 +9,7 @@ import { useModalA11y } from "../../hooks/useModalA11y";
 const NAME_MAX = 128;
 
 /**
- * Rename a group (runtime ADR-149 D2): its owner or an admin. Everyone's
+ * Rename a group (runtime ADR-150 D2): its owner or an admin. Everyone's
  * copy follows. A refusal shows in the engine's own words, and the dialog
  * stays open to try again.
  */

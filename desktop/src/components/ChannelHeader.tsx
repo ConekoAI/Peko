@@ -80,7 +80,7 @@ export default function ChannelHeader({
   const isGuest = isMember === false;
   // Runtime ADR-092 D5: a group is shared from its home.
   const share = kind === "group" && isMember !== false && info?.group?.homeHere ? info.group : null;
-  // A renamed group goes by its new name (runtime ADR-149 D2); the name
+  // A renamed group goes by its new name (runtime ADR-150 D2); the name
   // it was made with is only where it started.
   const name = (kind === "group" && info?.name) || detail.name;
   const canRename = !title && isMember !== false && mayRename(info);

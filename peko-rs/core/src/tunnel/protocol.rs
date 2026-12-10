@@ -506,7 +506,7 @@ pub enum TunnelMessage {
         /// authors on the runtime's say-so, but requires this
         /// signature plus remote-membership for `did:key` authors).
         author_signature: String,
-        /// ADR-149 D4: where a group post was written (`event`'s `from`),
+        /// ADR-150 D4: where a group post was written (`event`'s `from`),
         /// carried beside the event, not in it: the runtime signature
         /// covers `event` as the receiver re-serializes it, and a runtime
         /// that predates proofs would re-serialize it without fields it
@@ -515,7 +515,7 @@ pub enum TunnelMessage {
         /// absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         post_from: Option<peko_protocol::channel::PostFrom>,
-        /// ADR-149 D3: the post's author proof (`event`'s `proof`),
+        /// ADR-150 D3: the post's author proof (`event`'s `proof`),
         /// carried the same way. It needs no cover from the envelope: it
         /// is itself a signature over the post and `post_from`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -622,7 +622,7 @@ pub enum TunnelMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<String>,
         limit: u32,
-        /// ADR-149 D3: the asker knows author proofs, so the page may
+        /// ADR-150 D3: the asker knows author proofs, so the page may
         /// carry each post's `from` and `proof`. A runtime that predates
         /// them leaves this out and is served posts without them, which
         /// it can verify. Signed with the rest; omitted when false.
@@ -959,7 +959,7 @@ pub enum TunnelMessage {
         statement: String,
     },
 
-    /// ADR-149 D5: what the source computer holds of a group, told to
+    /// ADR-150 D5: what the source computer holds of a group, told to
     /// another member's computer. `statement` is the source runtime's
     /// compact JWS over
     /// `{ v: "peko-group-heads/1", runtime_id, recipient_runtime_id, channel_id, heads, want, iat }`
@@ -977,7 +977,7 @@ pub enum TunnelMessage {
         statement: String,
     },
 
-    /// ADR-149 D5: posts of a group the recipient lacks, each with its
+    /// ADR-150 D5: posts of a group the recipient lacks, each with its
     /// author proof (D3), from any member's computer that holds them.
     /// `statement` is the source runtime's compact JWS over
     /// `{ v: "peko-group-posts/1", runtime_id, recipient_runtime_id, channel_id, posts, more, iat }`
@@ -993,7 +993,7 @@ pub enum TunnelMessage {
         statement: String,
     },
 
-    /// ADR-149 D2: links of a group's roster chain, from any member's
+    /// ADR-150 D2: links of a group's roster chain, from any member's
     /// computer to another's. `statement` is the source runtime's compact
     /// JWS over
     /// `{ v: "peko-group-roster/1", runtime_id, recipient_runtime_id, channel_id, links, routes, iat }`
@@ -1180,7 +1180,7 @@ pub enum TunnelMessage {
         inviter: String,
         initial_members: Vec<InitialMember>,
         signature: String,
-        /// ADR-149 D2: the group's roster chain, when it has one. Not
+        /// ADR-150 D2: the group's roster chain, when it has one. Not
         /// under `signature`: every link carries its own. The invitation
         /// holds only when the chain checks out and names the invited
         /// person a member.
@@ -1282,7 +1282,7 @@ pub enum TunnelMessage {
         group: Option<AccountGroup>,
     },
 
-    // --- ADR-149 D7: PekoHub's copy of a registered group's roster chain ---
+    // --- ADR-150 D7: PekoHub's copy of a registered group's roster chain ---
     /// A member's computer hands PekoHub the roster chain of a registered
     /// group, from its first link. PekoHub keeps what it lacks. It checks
     /// each link only as a filter (the signature, `seq`, `prev`, who may)
@@ -1351,7 +1351,7 @@ pub enum TunnelMessage {
         seq: u64,
         hash: String,
     },
-    /// ADR-149 D6: a person (or a peko, for itself) asks to join a
+    /// ADR-150 D6: a person (or a peko, for itself) asks to join a
     /// registered group with an invite link, or a public one without.
     /// No computer is the group's home: PekoHub hands the request, as it
     /// is, to a connected computer of the group's owner or an admin (any
@@ -1481,13 +1481,13 @@ pub struct RuntimeKeyEntry {
 pub struct AccountGroup {
     pub group_id: String,
     pub name: String,
-    /// Deprecated (ADR-149 D7): the computer that registered the group,
+    /// Deprecated (ADR-150 D7): the computer that registered the group,
     /// for runtimes that still ask a home. Nothing new reads it once
     /// `chain` is set; PekoHub stops sending it after one minor release.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_runtime: Option<String>,
     pub channel_id: String,
-    /// ADR-149 D7: PekoHub holds a roster chain for the group, so it has
+    /// ADR-150 D7: PekoHub holds a roster chain for the group, so it has
     /// no home: a join is asked with `group_join_ask`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chain: bool,

@@ -21,7 +21,7 @@ use peko_protocol::channel::{
     Attachment, ChannelEvent, ChannelId, ConversationKind, InitialMember,
 };
 
-/// A roster link as PekoHub stores one (ADR-149 D7).
+/// A roster link as PekoHub stores one (ADR-150 D7).
 fn roster_link() -> peko_protocol::channel::RosterLink {
     peko_protocol::channel::RosterLink {
         by: format!("user:hub:{ACCOUNT}"),

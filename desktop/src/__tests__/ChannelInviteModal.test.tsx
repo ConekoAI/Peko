@@ -156,7 +156,7 @@ describe("ChannelInviteModal", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  // Runtime ADR-149 D1: with no peko of yours in the group, you invite,
+  // Runtime ADR-150 D1: with no peko of yours in the group, you invite,
   // as its owner or an admin; and the people you chat with can be added.
   it("invites a person as you when no peko of yours is in the group", async () => {
     usePrincipalsMock.mockReturnValue({ data: [{ name: "eve" }] });

@@ -127,7 +127,7 @@ describe("ChannelHeader", () => {
     expect(screen.getByTestId("channel-leave-button")).toBeInTheDocument();
   });
 
-  // Runtime ADR-149 D2: the owner or an admin renames a group that has a
+  // Runtime ADR-150 D2: the owner or an admin renames a group that has a
   // signed member list; everyone sees the name it has now.
   describe("renaming the group", () => {
     const you = { address: "user:hub:6666", aliases: [], kind: "user", name: "maya", you: true, here: true };

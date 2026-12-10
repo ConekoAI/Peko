@@ -136,7 +136,7 @@ describe("ChannelCreateModal", () => {
     expect(screen.getByText(/creator not loaded/)).toBeInTheDocument();
   });
 
-  // Runtime ADR-149 D1: you start a group yourself; no peko is needed.
+  // Runtime ADR-150 D1: you start a group yourself; no peko is needed.
   it("starts the group as you unless a peko is chosen", () => {
     const mutateMock = vi.fn();
     useChannelCreateMock.mockReturnValue({ ...idleMut, mutate: mutateMock });

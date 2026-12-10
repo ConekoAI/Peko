@@ -1212,7 +1212,7 @@ pub enum RequestPacket {
     /// Create a new group channel owned by `creator_name` (DMs are
     /// opened by `ChannelSend`, ADR-082).
     ///
-    /// ADR-149 D1: without `creator_name` (absent or empty) the group is
+    /// ADR-150 D1: without `creator_name` (absent or empty) the group is
     /// created by, and belongs to, the person calling: this computer's
     /// local user, with no peko in it. Local callers only.
     ///
@@ -1232,7 +1232,7 @@ pub enum RequestPacket {
 
     /// Add `invitee_name` to `channel` (invited by `inviter_name`).
     ///
-    /// ADR-149 D1: without `inviter_name` (absent or empty) the person
+    /// ADR-150 D1: without `inviter_name` (absent or empty) the person
     /// calling invites, as the group's owner or an admin (local callers
     /// only). `invitee_name` is a peko's name, a peko elsewhere
     /// (`peko:hub:<id>`), or a person by PekoHub account
@@ -1617,7 +1617,7 @@ pub enum RequestPacket {
     },
 
     /// Make `member` an admin of a group, or (`remove`) stop them being
-    /// one (ADR-149 D2). As the group's owner peko when the caller owns
+    /// one (ADR-150 D2). As the group's owner peko when the caller owns
     /// it, else as the caller. In a group with a signed roster it is a
     /// link the caller's computer signs, from any of their computers;
     /// in any other group only its owner does this, at its home.
@@ -1632,7 +1632,7 @@ pub enum RequestPacket {
         remove: bool,
     },
 
-    /// Hand a group to another of its members (ADR-149 D10): `to`
+    /// Hand a group to another of its members (ADR-150 D10): `to`
     /// becomes its owner, the caller stays a member. Only the owner, and
     /// only a group with a signed roster. Answered with `Done`.
     #[serde(rename = "channel_transfer")]
@@ -1643,7 +1643,7 @@ pub enum RequestPacket {
         to: String,
     },
 
-    /// Rename a group (ADR-149 D2): its owner or an admin, on any of
+    /// Rename a group (ADR-150 D2): its owner or an admin, on any of
     /// their computers. Only a group with a signed roster: the new name
     /// is a link on it, which every member's computer follows. Answered
     /// with `Done`.
@@ -4388,7 +4388,7 @@ impl std::fmt::Debug for ModelDiscoverArgs {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ChannelGroupSummary {
     /// The group is managed on this computer: its settings, roster and
-    /// invite links. For a group with a signed roster (ADR-149) that is
+    /// invite links. For a group with a signed roster (ADR-150) that is
     /// any computer of its owner or an admin, since it has no home;
     /// otherwise the group's home.
     pub home_here: bool,
@@ -4407,7 +4407,7 @@ pub struct ChannelGroupSummary {
     /// a group with a signed roster, else the home's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub admins: Vec<String>,
-    /// The group has a signed roster (ADR-149 D2), so it can be renamed
+    /// The group has a signed roster (ADR-150 D2), so it can be renamed
     /// and handed over, and its admins manage it from their computers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed: bool,

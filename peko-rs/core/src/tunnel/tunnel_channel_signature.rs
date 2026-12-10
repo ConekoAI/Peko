@@ -441,7 +441,7 @@ pub struct ChannelHistoryRequestPayload {
     pub before: Option<String>,
     pub after: Option<String>,
     pub limit: u32,
-    /// ADR-149 D3: the asker knows author proofs. Omitted when false, so
+    /// ADR-150 D3: the asker knows author proofs. Omitted when false, so
     /// a request without it is byte-identical to before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub proofs: bool,
@@ -574,13 +574,13 @@ pub const GROUP_JOIN_REQUEST_VERSION: &str = "peko-group-join-request/1";
 /// checks it too.
 pub const GROUP_INVITE_TOKEN_VERSION: &str = "peko-group-invite/1";
 
-/// Version tag of a `GroupJoinAsk`'s signed payload (ADR-149 D6).
+/// Version tag of a `GroupJoinAsk`'s signed payload (ADR-150 D6).
 pub const GROUP_JOIN_ASK_VERSION: &str = "peko-group-join-ask/1";
 /// How long a join request may wait on PekoHub for a computer that
 /// admits (seconds): as long as an invite link lasts by default.
 pub const GROUP_JOIN_ASK_SECS: i64 = 7 * 86_400;
 
-/// The signed payload of a `GroupJoinAsk` (ADR-149 D6). It names no
+/// The signed payload of a `GroupJoinAsk` (ADR-150 D6). It names no
 /// recipient: whichever computer admits checks it. It lives for
 /// [`GROUP_JOIN_ASK_SECS`], because it may wait on PekoHub; admitting
 /// the same asker twice changes nothing.

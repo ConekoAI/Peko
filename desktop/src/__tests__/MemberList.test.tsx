@@ -195,7 +195,7 @@ describe("MemberList", () => {
     expect(screen.queryByTestId("remove-member-user:hub:7777")).toBeNull();
   });
 
-  // Runtime ADR-149: who owns a group, who its admins are, and what the
+  // Runtime ADR-150: who owns a group, who its admins are, and what the
   // owner and an admin may change, as the engine would allow it.
   describe("who runs the group", () => {
     const frank = { address: "user:hub:6666", aliases: ["user:local:local"], kind: "user", name: "Frank", you: true, here: true };

@@ -49,7 +49,7 @@ export function namedMentions(text: string, people: ChannelPerson[] | undefined)
 
 /**
  * The group's owner when you manage it from here: you own it yourself
- * (runtime ADR-149 D1), or this computer is its home and the owner is one
+ * (runtime ADR-150 D1), or this computer is its home and the owner is one
  * of your pekos (runtime ADR-092 D1). Only then can you take members out
  * (ADR-133 D11).
  */
@@ -79,7 +79,7 @@ export function isGroupAdmin(info: ChannelInfo | undefined, person: ChannelPerso
  * Whether you run this group from here: as its owner (yourself, or
  * through a peko of yours that owns it), or as one of its admins. An
  * admin runs a group only when it has a signed member list (runtime
- * ADR-149); in an older group everything is its owner's, at its home.
+ * ADR-150); in an older group everything is its owner's, at its home.
  */
 export function yourStanding(info: ChannelInfo | undefined): GroupStanding {
   if (managedHere(info)) return "owner";

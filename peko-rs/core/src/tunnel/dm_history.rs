@@ -142,7 +142,7 @@ impl TunnelChannelPort {
 
     /// Who asks for `channel`'s history, and the computers to ask, in
     /// order: the one [`Self::history_requester`] names (a group's home),
-    /// then, for a group, the other members' computers (ADR-149 D5: any
+    /// then, for a group, the other members' computers (ADR-150 D5: any
     /// member's computer serves what it holds).
     async fn history_hosts(
         &self,
@@ -163,7 +163,7 @@ impl TunnelChannelPort {
 
     /// One page of `channel` from the first computer that has one: the
     /// computer `sticky` names when set, else the group's home, else each
-    /// other member's computer in turn (ADR-149 D5). The home's answer
+    /// other member's computer in turn (ADR-150 D5). The home's answer
     /// settles it, as before; another member's does when it holds
     /// something. A page from a computer that is not the group's home is
     /// only what [`Self::accept_forwarded_post`] accepts of it. Returns
@@ -261,7 +261,7 @@ impl TunnelChannelPort {
         let request_id = uuid::Uuid::new_v4().to_string();
         let iat = chrono::Utc::now().timestamp();
         let payload = ChannelHistoryRequestPayload {
-            // ADR-149 D3: this runtime checks and keeps author proofs.
+            // ADR-150 D3: this runtime checks and keeps author proofs.
             proofs: true,
             v: CHANNEL_HISTORY_REQUEST_VERSION.into(),
             request_id: request_id.clone(),
@@ -575,7 +575,7 @@ impl TunnelChannelPort {
         let Some(ctx) = self.ctx.read().await.clone() else {
             return;
         };
-        // ADR-149 D3: proofs only to an asker that knows them; a runtime
+        // ADR-150 D3: proofs only to an asker that knows them; a runtime
         // that predates them could not verify a page that carries them.
         let mut events = Vec::with_capacity(page.events.len());
         for event in page.events {
@@ -647,7 +647,7 @@ impl TunnelChannelPort {
     /// address, as live envelopes name it; no session path (`via`), no
     /// line-number `parent` (it is the host's own); attachments without
     /// their path on the host's disk. With `proofs`, a post that carries
-    /// an author proof keeps it and what it signs (ADR-149 D3).
+    /// an author proof keeps it and what it signs (ADR-150 D3).
     pub(super) async fn served(&self, event: ChannelEvent, proofs: bool) -> ChannelEvent {
         let ChannelEvent::Posted { author, .. } = &event else {
             return event;

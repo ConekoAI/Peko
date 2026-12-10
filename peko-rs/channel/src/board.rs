@@ -156,7 +156,7 @@ enum Mode {
 
 impl Board {
     /// Fold a channel's events (in any order). Ops apply in
-    /// `(at, msg_id)` order (ADR-149 D4), so every copy that holds the
+    /// `(at, msg_id)` order (ADR-150 D4), so every copy that holds the
     /// same posts folds the same board, however they arrived. An op on
     /// an item whose `add` sorts after it (the two computers' clocks
     /// disagree) applies right after that `add`, in the same order.
@@ -945,7 +945,7 @@ mod tests {
         assert_eq!(two.items[0].state, BoardState::Doing);
     }
 
-    /// ADR-149 D4: two claims made at the same instant are settled by
+    /// ADR-150 D4: two claims made at the same instant are settled by
     /// `msg_id`, the same on every copy; and an op whose item's `add`
     /// carries a later time (the two computers' clocks disagree) still
     /// applies, right after it.

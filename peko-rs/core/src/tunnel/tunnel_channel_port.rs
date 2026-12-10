@@ -80,10 +80,10 @@ mod person_group;
 
 #[path = "group_sync.rs"]
 pub(crate) mod group_sync;
-// ADR-149 D2: a group's roster chain on this computer.
+// ADR-150 D2: a group's roster chain on this computer.
 #[path = "group_roster.rs"]
 pub(crate) mod group_roster;
-// ADR-149 D6/D7: a registered group has no home computer.
+// ADR-150 D6/D7: a registered group has no home computer.
 #[path = "group_chain_hub.rs"]
 pub(crate) mod group_chain_hub;
 
@@ -196,12 +196,12 @@ pub struct TunnelChannelPort {
     /// How long a history request waits for its answer, in milliseconds
     /// (`dm_history::HISTORY_WAIT`; tests shorten it).
     history_wait_ms: Arc<std::sync::atomic::AtomicU64>,
-    /// ADR-149 D5: limits and what waits, for groups catching up.
+    /// ADR-150 D5: limits and what waits, for groups catching up.
     group_sync: Arc<group_sync::GroupSync>,
-    /// ADR-149 D2: the roster chains held here.
+    /// ADR-150 D2: the roster chains held here.
     group_rosters: Arc<group_roster::GroupRosters>,
     /// The daemon's audit log, for refusals logged at Security severity
-    /// (ADR-149: a forwarded post that contradicts one held).
+    /// (ADR-150: a forwarded post that contradicts one held).
     observability: Arc<std::sync::OnceLock<Arc<peko_observability::Observability>>>,
 }
 
@@ -474,7 +474,7 @@ impl TunnelChannelPort {
     }
 
     pub async fn set_ctx(&self, ctx: Arc<CrossRuntimeChannelCtx>) {
-        // ADR-149 D3: new group posts are signed with this context's keys.
+        // ADR-150 D3: new group posts are signed with this context's keys.
         self.local
             .set_post_prover(Arc::new(group_sync::RuntimePostProver {
                 store: Arc::downgrade(&self.local),
@@ -511,16 +511,16 @@ impl TunnelChannelPort {
         });
         // ADR-140 D3: who is answering here, told to the other computers.
         runtime.spawn(self.clone().run_activity());
-        // ADR-149 D5: groups catch up with their members' copies hourly.
+        // ADR-150 D5: groups catch up with their members' copies hourly.
         runtime.spawn(self.clone().run_group_catch_up());
     }
 
     /// The tunnel (re)connected: resend everything pending now.
     pub(crate) async fn on_tunnel_ready(&self) {
-        // ADR-149 D9: groups from before chains whose owner is here.
+        // ADR-150 D9: groups from before chains whose owner is here.
         self.mint_rosters().await;
         self.flush(true).await;
-        // ADR-149 D9b: PekoHub keeps the chain of each registered group.
+        // ADR-150 D9b: PekoHub keeps the chain of each registered group.
         let port = self.clone();
         tokio::spawn(async move { port.publish_chains().await });
     }
@@ -1120,7 +1120,7 @@ impl TunnelChannelPort {
                 attachment.path.clear();
             }
         }
-        // ADR-149 D3, D4: `from` and `proof` ride beside the event, so a
+        // ADR-150 D3, D4: `from` and `proof` ride beside the event, so a
         // runtime that predates them still verifies what it is sent.
         let (post_from, post_proof) = match &mut wire_event {
             ChannelEvent::Posted { from, proof, .. } => (from.take(), proof.take()),
@@ -1346,7 +1346,7 @@ impl TunnelChannelPort {
             // An admin elsewhere is not hosted here: the home tells the
             // copies as the group's owner.
             let owner = match self.local.group_owner(channel).await {
-                // A peko hosted here, or this computer's person (ADR-149 D1).
+                // A peko hosted here, or this computer's person (ADR-150 D1).
                 Ok(owner) => self
                     .local
                     .resolve_actor(&owner)
@@ -1566,7 +1566,7 @@ impl TunnelChannelPort {
         actor: &ActorRef,
         ctx: Option<&CrossRuntimeChannelCtx>,
     ) -> Result<()> {
-        // ADR-149 D2, D6: a chain-backed group's roster is changed by
+        // ADR-150 D2, D6: a chain-backed group's roster is changed by
         // whoever its chain allows, on any of their computers. Who is
         // added decides whether a plain member of a public group may;
         // the link is checked when it is signed.
@@ -1630,11 +1630,11 @@ impl TunnelChannelPort {
         let Some(ctx) = self.ctx.read().await.clone() else {
             return Ok(());
         };
-        // ADR-149 D9: a group that now reaches another computer gets
+        // ADR-150 D9: a group that now reaches another computer gets
         // its chain, when its owner is here.
         let minted =
             self.roster(channel).await.is_none() && Box::pin(self.start_roster(channel)).await;
-        // ADR-149 D2: whoever was just added gets their link.
+        // ADR-150 D2: whoever was just added gets their link.
         let chain = self.roster(channel).await.is_some();
         if chain {
             self.roster_settle(channel, Some(&ActorRef::from(inviter)), None)
@@ -1644,14 +1644,14 @@ impl TunnelChannelPort {
                 return Ok(());
             }
         }
-        // ADR-149 D1: a person's group sends its roster as its owner.
+        // ADR-150 D1: a person's group sends its roster as its owner.
         if self.person_owner_here(channel).await.is_some() {
             return self
                 .sync_person_roster(&ctx, channel)
                 .await
                 .map_err(|e| peko_channel::ChannelError::Adapter(e.to_string()));
         }
-        // Deprecated (ADR-149 D9): the home-signed roster, for runtimes
+        // Deprecated (ADR-150 D9): the home-signed roster, for runtimes
         // that do not know chains. A copy that holds the chain confirms
         // it and changes nothing by it.
         for member in self.local.list_remote_members(channel).await? {
@@ -2099,7 +2099,7 @@ impl ChannelPort for TunnelChannelPort {
         actor: &ActorRef,
         admin: bool,
     ) -> Result<()> {
-        // ADR-149 D2: in a chain-backed group it is a link `by` signs,
+        // ADR-150 D2: in a chain-backed group it is a link `by` signs,
         // on any of their computers.
         if let Some(roster) = self.roster(channel).await {
             let member = self
@@ -2148,7 +2148,7 @@ impl ChannelPort for TunnelChannelPort {
         self.transfer_group_here(channel, by, to).await
     }
     async fn rename_group(&self, channel: &ChannelId, by: &ActorRef, name: &str) -> Result<()> {
-        // ADR-149 D2: the name is on the roster chain; a group without
+        // ADR-150 D2: the name is on the roster chain; a group without
         // one keeps the name it was made with.
         if self.roster(channel).await.is_none() {
             return Err(peko_channel::ChannelError::Adapter(
@@ -2180,7 +2180,7 @@ impl ChannelPort for TunnelChannelPort {
         // another computer asks the home with the same `MemberLeft`; the
         // home checks they are one.
         let ctx = self.ctx.read().await.clone();
-        // ADR-149 D2: in a chain-backed group a removal is a link `by`
+        // ADR-150 D2: in a chain-backed group a removal is a link `by`
         // signs, on any of their computers. The computer older runtimes
         // know as the home also tells them the way they understand.
         if let Some(roster) = self.roster(channel).await {
@@ -2329,7 +2329,7 @@ impl ChannelPort for TunnelChannelPort {
 
     async fn create_as(&self, creator: &ActorRef, opts: CreateOpts) -> Result<ChannelId> {
         let channel = self.local.create_as(creator, opts).await?;
-        // ADR-092 D1: a group's home is where it is created. ADR-149 D1:
+        // ADR-092 D1: a group's home is where it is created. ADR-150 D1:
         // its owner is whoever created it, a peko or this computer's person.
         if self.local.conversation_kind(&channel).await? == peko_channel::ConversationKind::Group {
             if let Some(ctx) = self.ctx.read().await.clone() {
@@ -2343,7 +2343,7 @@ impl ChannelPort for TunnelChannelPort {
                         },
                     )
                     .await?;
-                // ADR-149 D2: a person's group starts its roster chain.
+                // ADR-150 D2: a person's group starts its roster chain.
                 self.start_roster(&channel).await;
             }
         }
@@ -2358,11 +2358,11 @@ impl ChannelPort for TunnelChannelPort {
     ) -> Result<()> {
         match peko_channel::local_principal(inviter) {
             Some(peko) => self.invite(channel, &peko, invitee).await?,
-            // ADR-149 D1: this computer's person invites, as the group's
+            // ADR-150 D1: this computer's person invites, as the group's
             // owner or an admin.
             None => self.invite_as_person(channel, inviter, invitee).await?,
         }
-        // ADR-149 D2: whoever was added has their link, or is not added.
+        // ADR-150 D2: whoever was added has their link, or is not added.
         self.roster_settle(channel, Some(inviter), None)
             .await
             .map_err(peko_channel::ChannelError::Adapter)
@@ -2625,7 +2625,7 @@ impl ChannelPort for TunnelChannelPort {
         else {
             return Ok(());
         };
-        // ADR-149 D10: in a chain-backed group leaving is a link the
+        // ADR-150 D10: in a chain-backed group leaving is a link the
         // leaver signs; an owner's names who takes the group over.
         if let Some(roster) = self.roster(channel).await {
             if let Some(address) = self
@@ -3121,7 +3121,7 @@ mod tests {
     /// assertion shape.
     /// The next frame an older runtime follows: a group that reaches
     /// another computer also hands over its roster chain
-    /// (`tunnel_group_roster`, ADR-149 D9), which these tests skip.
+    /// (`tunnel_group_roster`, ADR-150 D9), which these tests skip.
     async fn recv_legacy(
         rx: &mut mpsc::Receiver<crate::tunnel::TunnelMessage>,
     ) -> crate::tunnel::TunnelMessage {

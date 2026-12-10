@@ -681,7 +681,7 @@ fn a_group_held_without_a_chain_keeps_its_owner() {
     assert!(why.contains("does not come from the computer"), "{why}");
 }
 
-/// ADR-149 D9: a group a peko owns gets its chain from the computer its
+/// ADR-150 D9: a group a peko owns gets its chain from the computer its
 /// members know as the home, signed by the key they already hold for it.
 #[test]
 fn a_peko_owned_group_held_without_a_chain_keeps_its_owner_and_home() {
@@ -1039,7 +1039,7 @@ fn invite(roster: &Roster, by: &Who, nonce: &str, exp: i64, uses: Option<u64>) -
     )
 }
 
-/// ADR-149 D6: a join PekoHub relays admits nobody by itself. The
+/// ADR-150 D6: a join PekoHub relays admits nobody by itself. The
 /// admitting computer judges the link by the chain.
 #[test]
 fn an_invite_link_admits_only_as_the_chain_allows() {

@@ -40,7 +40,7 @@ All notable changes to Peko.
   this: `admins` (their addresses) and `signed` (the group has a roster
   chain); older clients ignore them.
 - **A registered group has no home computer: PekoHub keeps its signed
-  member list, and any admin's computer lets people in** (ADR-149, phase
+  member list, and any admin's computer lets people in** (ADR-150, phase
   4). **Wire change**: a minor version; PekoHub must be updated first.
   A member's computer hands PekoHub the group's roster chain
   (`group_chain_publish`) when it connects and after each change it signs,
@@ -75,7 +75,7 @@ All notable changes to Peko.
   links, `group_roster` reports, the home-signed roster of a peko's group,
   and `homeRuntime` in PekoHub's answers.
 - **A group's member list is a chain its owner and admins sign, and any
-  admin's computer admits people** (ADR-149, phase 3). **Wire change**: a
+  admin's computer admits people** (ADR-150, phase 3). **Wire change**: a
   minor version, and PekoHub must relay one new frame. A group a person
   owns keeps who is in it, who owns it, who its admins are, its name and
   whether it is public as a chain of signed links (`create`, `add`,
@@ -106,7 +106,7 @@ All notable changes to Peko.
   computer is still added from the owner's. `docs/reference/DATA_MODEL.md`
   has the link format and the rules.
 - **A group's posts prove who wrote them, and members' computers bring each
-  other up to date** (ADR-149, phase 2). **Wire change**: a minor version,
+  other up to date** (ADR-150, phase 2). **Wire change**: a minor version,
   and PekoHub must relay two new frames (it drops types it does not know).
   Every new post in a group carries `from { device, n }` (the computer it
   was written on and that computer's count of its posts there) and a
@@ -137,7 +137,7 @@ All notable changes to Peko.
   `docs/reference/DATA_MODEL.md` has the encoding and the rules.
   `peko_protocol`'s `ChannelEvent::Posted` gains two fields: Peko Desktop's
   protocol contract test needs them added (`from: None, proof: None`).
-- **A person can create a group with no peko in it, and own it** (ADR-149,
+- **A person can create a group with no peko in it, and own it** (ADR-150,
   phase 1). `channel_create` without `creator_name` makes the group as the
   person on this computer: they are its owner and only member, and their
   computer is its home, as a peko's computer is for a group a peko makes.

@@ -1,4 +1,4 @@
-//! ADR-149 D6, D7, D9 end to end, runtimes in process: PekoHub's copy of
+//! ADR-150 D6, D7, D9 end to end, runtimes in process: PekoHub's copy of
 //! a roster chain is checked like any other; a join PekoHub hands over
 //! is admitted by the chain alone, on any admin's computer; and a group
 //! a peko owns gets a chain its members take only from its home. The
@@ -348,7 +348,7 @@ async fn a_new_computer_joins_from_pekohubs_chain_only_when_it_checks_out() {
         .unwrap());
 }
 
-/// ADR-149 D6: no computer is a group's home. PekoHub hands a request
+/// ADR-150 D6: no computer is a group's home. PekoHub hands a request
 /// to join to an admin's computer while the owner's is off; that
 /// computer admits by the chain it holds: the link's signer, its
 /// revocation and its count, or the chain's public flag. PekoHub's
@@ -636,7 +636,7 @@ async fn a_join_pekohub_hands_over_is_admitted_by_the_chain_alone() {
     assert!(!Box::pin(admitted(&mut c, &mut g, &channel, &stranger, request)).await);
 }
 
-/// ADR-149 D9: a group a peko owns gets a roster chain the peko signs
+/// ADR-150 D9: a group a peko owns gets a roster chain the peko signs
 /// with its own key. Its members take that chain once, only from the
 /// computer they know as the group's home, and only when it is signed
 /// with the key they already hold for its owner.

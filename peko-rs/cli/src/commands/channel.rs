@@ -530,7 +530,7 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
         } => {
             let packet = RequestPacket::ChannelCreate {
                 request_id: 0,
-                // No peko named: the person creates it (ADR-149 D1).
+                // No peko named: the person creates it (ADR-150 D1).
                 creator_name: if creator == "me" {
                     String::new()
                 } else {
@@ -577,7 +577,7 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
             let packet = RequestPacket::ChannelInvite {
                 request_id: 0,
                 channel: channel.clone(),
-                // No peko named: the person invites (ADR-149 D1).
+                // No peko named: the person invites (ADR-150 D1).
                 inviter_name: if inviter == "me" {
                     String::new()
                 } else {

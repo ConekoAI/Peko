@@ -1,4 +1,4 @@
-//! A registered group has no home computer (ADR-149 D6, D7, D9; phase
+//! A registered group has no home computer (ADR-150 D6, D7, D9; phase
 //! 4). A child module of `tunnel_channel_port` so it shares the port's
 //! store, outbox and tunnel context.
 //!
@@ -25,7 +25,7 @@
 //!
 //! The old protocol (a home that signs the roster, `tunnel_group_join_request`
 //! to that home) stays served for one minor release for runtimes that do
-//! not know chains (ADR-149 D9); it is in `group_hub.rs` and
+//! not know chains (ADR-150 D9); it is in `group_hub.rs` and
 //! `group_people.rs`, marked deprecated there.
 
 use std::sync::Arc;
@@ -69,7 +69,7 @@ fn person_address(account: &str) -> String {
 impl TunnelChannelPort {
     // ── PekoHub's copy of the chain ─────────────────────────────────────
 
-    /// Hand PekoHub this computer's chain of `channel` (ADR-149 D7).
+    /// Hand PekoHub this computer's chain of `channel` (ADR-150 D7).
     /// PekoHub keeps what it lacks; a group it does not know, or a chain
     /// it will not take from this computer, is only logged. If PekoHub's
     /// copy ends elsewhere, its chain is asked for and checked like any
@@ -156,7 +156,7 @@ impl TunnelChannelPort {
     }
 
     /// The tunnel is up: hand PekoHub the chain of every group this
-    /// computer holds one for (ADR-149 D9b). A chain PekoHub already has
+    /// computer holds one for (ADR-150 D9b). A chain PekoHub already has
     /// changes nothing there.
     pub(crate) async fn publish_chains(&self) {
         let Ok(groups) = self.local.groups().await else {
@@ -196,7 +196,7 @@ impl TunnelChannelPort {
         }
     }
 
-    /// ADR-149 D7: take `links`, PekoHub's copy of the roster chain of
+    /// ADR-150 D7: take `links`, PekoHub's copy of the roster chain of
     /// `channel` from its first link. This is the only way a link
     /// PekoHub serves gets into a group this computer holds, and it is
     /// [`Self::take_roster`], so `roster_chain::accept_roster_links`,
@@ -253,7 +253,7 @@ impl TunnelChannelPort {
     }
 
     /// PekoHub says its copy of a group's chain ends at `seq`, `hash`
-    /// (ADR-149 D7). A computer that holds another end asks for the
+    /// (ADR-150 D7). A computer that holds another end asks for the
     /// chain and checks it ([`Self::take_hub_chain`]); one that still
     /// holds more than PekoHub afterwards hands PekoHub its own.
     pub(crate) async fn on_chain_head(&self, channel_id: &str, seq: u64, hash: &str) {
@@ -306,7 +306,7 @@ impl TunnelChannelPort {
 
     // ── A person's new computer ─────────────────────────────────────────
 
-    /// ADR-149 D7: a group PekoHub lists for this computer's account,
+    /// ADR-150 D7: a group PekoHub lists for this computer's account,
     /// which is not here yet. PekoHub's copy of its chain is checked as
     /// a chain from anyone is (`accept_roster_links`, nothing held, the
     /// strict device-list rule); the group is joined only when the chain
@@ -406,7 +406,7 @@ impl TunnelChannelPort {
         self.adopt_roster(channel, roster, PEKOHUB, &[]).await?;
         self.note_hub_group(channel, group).await;
         info!(%channel, "joined a group of this account from its roster chain");
-        // ADR-149 D5: what was said comes from any member.
+        // ADR-150 D5: what was said comes from any member.
         let port = self.clone();
         let joined = channel.clone();
         tokio::spawn(async move {
@@ -458,7 +458,7 @@ impl TunnelChannelPort {
 
     // ── Invite links ────────────────────────────────────────────────────
 
-    /// ADR-149 D6: an invite link to a chain-backed group, signed by
+    /// ADR-150 D6: an invite link to a chain-backed group, signed by
     /// whoever on this computer is its owner or an admin: this
     /// computer's person on this computer's key, or a peko hosted here
     /// on its own. Any admin's computer admits with it
@@ -520,7 +520,7 @@ impl TunnelChannelPort {
         Ok((format!("{page}?invite={compact}"), exp))
     }
 
-    /// ADR-149 D6: stop the invite links to a chain-backed group this
+    /// ADR-150 D6: stop the invite links to a chain-backed group this
     /// computer knows of: the ones made here, and every one the chain
     /// shows admitted someone. One `settings` link, so every computer
     /// that admits refuses them alike. Returns how many were live.
@@ -569,7 +569,7 @@ impl TunnelChannelPort {
 
     // ── Joining: the asker ──────────────────────────────────────────────
 
-    /// ADR-149 D6: ask to join a registered group that has no home.
+    /// ADR-150 D6: ask to join a registered group that has no home.
     /// PekoHub hands the request to a computer that admits, or keeps it
     /// until one connects. `peko` is the peko hosted here that asks for
     /// itself; otherwise this computer's person asks.
@@ -630,7 +630,7 @@ impl TunnelChannelPort {
 
     // ── Joining: the computer that admits ───────────────────────────────
 
-    /// ADR-149 D6: PekoHub handed this computer a request to join a
+    /// ADR-150 D6: PekoHub handed this computer a request to join a
     /// group. PekoHub's handing it over admits nobody: the request must
     /// be signed by the computer it names, and
     /// [`Self::admit_by_chain`] decides by the chain held here.
@@ -707,7 +707,7 @@ impl TunnelChannelPort {
         }
     }
 
-    /// ADR-149 D6: admit `joiner`, who asked from the computer `route`
+    /// ADR-150 D6: admit `joiner`, who asked from the computer `route`
     /// with `invite` (or without one), to the chain-backed group
     /// `channel`, by the chain this computer holds. The caller verified
     /// that `route` signed the request. Nothing PekoHub said is used.

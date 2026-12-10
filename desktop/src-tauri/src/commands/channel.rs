@@ -495,7 +495,7 @@ pub struct ChannelGroupSummary {
     pub visibility: Option<String>,
     /// The admins' addresses. Empty from runtimes before it.
     pub admins: Vec<String>,
-    /// The group has a signed roster (runtime ADR-149): it can be renamed
+    /// The group has a signed roster (runtime ADR-150): it can be renamed
     /// and handed over, and its admins manage it too.
     pub signed: bool,
 }
@@ -2303,7 +2303,7 @@ pub async fn group_remove_member(channel_id: String, member: String) -> Result<(
 }
 
 /// Make `member` an admin of a group, or (`remove`) stop them being one
-/// (runtime ADR-149 D2). The runtime decides whether you may.
+/// (runtime ADR-150 D2). The runtime decides whether you may.
 #[tauri::command]
 pub async fn group_set_admin(
     channel_id: String,
@@ -2321,7 +2321,7 @@ pub async fn group_set_admin(
 }
 
 /// Hand a group to another of its members, who becomes its owner (runtime
-/// ADR-149 D10). Only its owner, and only a group with a signed roster.
+/// ADR-150 D10). Only its owner, and only a group with a signed roster.
 #[tauri::command]
 pub async fn group_transfer(channel_id: String, to: String) -> Result<(), String> {
     let client = crate::ipc::IpcClient::new()
@@ -2334,7 +2334,7 @@ pub async fn group_transfer(channel_id: String, to: String) -> Result<(), String
     done_from(&value, "channel_transfer")
 }
 
-/// Rename a group (runtime ADR-149 D2): its owner or an admin, and only a
+/// Rename a group (runtime ADR-150 D2): its owner or an admin, and only a
 /// group with a signed roster.
 #[tauri::command]
 pub async fn group_rename(channel_id: String, name: String) -> Result<(), String> {

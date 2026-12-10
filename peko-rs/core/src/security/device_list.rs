@@ -166,7 +166,7 @@ pub struct DeviceList {
     removed: BTreeMap<String, i64>,
 }
 
-/// Whether a computer is on a person's device list (ADR-149 D2: what a
+/// Whether a computer is on a person's device list (ADR-150 D2: what a
 /// roster link signed on it needs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComputerStanding {

@@ -188,7 +188,7 @@ const META_FILE: &str = "meta.json";
 /// Per-channel member set. Authoritative "who is currently a member"
 /// answer; `peek`'s `MemberJoined - MemberLeft` walk is for replay only.
 const MEMBERS_FILE: &str = "members.json";
-/// A group's roster chain (ADR-149 D2), beside `meta.json`.
+/// A group's roster chain (ADR-150 D2), beside `meta.json`.
 const ROSTER_FILE: &str = "roster.json";
 
 /// Per-channel append-only event log. One [`ChannelEvent`] per line,
@@ -460,7 +460,7 @@ pub struct GroupInvitation {
     /// for an answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requested: bool,
-    /// The group's roster chain as the invitation carried it (ADR-149
+    /// The group's roster chain as the invitation carried it (ADR-150
     /// D6); empty for a group without one. Checked when it arrives and
     /// again when the person answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -534,14 +534,14 @@ pub struct GroupInfo {
     pub visibility: Option<GroupVisibility>,
 }
 
-/// `roster.json`: a group's roster chain as it is kept (ADR-149 D2).
+/// `roster.json`: a group's roster chain as it is kept (ADR-150 D2).
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct RosterFile {
     #[serde(default)]
     links: Vec<peko_protocol::channel::RosterLink>,
 }
 
-/// What a group's roster chain folds to (ADR-149 D2), for
+/// What a group's roster chain folds to (ADR-150 D2), for
 /// [`ChannelStore::apply_group_roster`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupRosterView {
@@ -877,17 +877,17 @@ pub struct ChannelStore {
     /// `peko-session`'s paging) and the append lands in a fresh
     /// current page. Override with [`Self::with_rotate_bytes`].
     rotate_bytes: u64,
-    /// ADR-149 D3: signs the author proof of each new group post. `None`
+    /// ADR-150 D3: signs the author proof of each new group post. `None`
     /// until the runtime installs one ([`Self::set_post_prover`]); posts
     /// written without it carry no `from` and no `proof`.
     post_prover: ProverSlot,
-    /// ADR-149 D4: this computer's count of its own posts in each group
+    /// ADR-150 D4: this computer's count of its own posts in each group
     /// (the last `n` it gave), and the lock new group posts are counted
     /// and appended under, so no `n` is given twice.
     own_counts: Arc<tokio::sync::Mutex<HashMap<String, u64>>>,
 }
 
-/// ADR-149 D3: what signs a new group post's author proof. The store
+/// ADR-150 D3: what signs a new group post's author proof. The store
 /// counts the post (`from`) and asks for the proof before it appends.
 #[async_trait]
 pub trait PostProver: Send + Sync {
@@ -908,7 +908,7 @@ impl std::fmt::Debug for ProverSlot {
     }
 }
 
-/// ADR-149 D4: what a copy holds of one computer's posts in a group.
+/// ADR-150 D4: what a copy holds of one computer's posts in a group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceHead {
     /// The writing computer.
@@ -997,7 +997,7 @@ impl DeviceHead {
     }
 }
 
-/// The order every copy shows and folds a group's posts in (ADR-149 D4):
+/// The order every copy shows and folds a group's posts in (ADR-150 D4):
 /// by `at`, then by `msg_id`.
 #[must_use]
 pub fn post_order(a: &ChannelEvent, b: &ChannelEvent) -> std::cmp::Ordering {
@@ -1402,7 +1402,7 @@ impl ChannelStore {
         Ok(leaving.address)
     }
 
-    /// The links of a group's roster chain as stored (ADR-149 D2); empty
+    /// The links of a group's roster chain as stored (ADR-150 D2); empty
     /// when the group has none. The store keeps them and does not check
     /// them: whoever takes a chain checks it first.
     pub async fn roster_links(
@@ -1422,7 +1422,7 @@ impl ChannelStore {
         }
     }
 
-    /// Replace a group's stored roster chain (ADR-149 D2).
+    /// Replace a group's stored roster chain (ADR-150 D2).
     pub async fn write_roster_links(
         &self,
         channel: &ChannelId,
@@ -1447,7 +1447,7 @@ impl ChannelStore {
     }
 
     /// Make this copy of a group say what its roster chain folds to
-    /// (ADR-149 D2): its name, owner and admins, and nobody on it who is
+    /// (ADR-150 D2): its name, owner and admins, and nobody on it who is
     /// not a member of the chain. A row of someone the chain does not
     /// name goes (their member row, their routes, a local peko's
     /// binding), with a `MemberLeft` line. Rows are never added here:
@@ -2308,7 +2308,7 @@ impl ChannelStore {
     }
 
     /// `channel`'s posts that carry a `msg_id`, oldest first by `at`, ties
-    /// by `msg_id` (ADR-149 D4), so every copy that holds the same posts
+    /// by `msg_id` (ADR-150 D4), so every copy that holds the same posts
     /// orders them the same.
     async fn posts_by_time(&self, channel: &ChannelId) -> Result<Vec<ChannelEvent>> {
         let tier = self.resolve_tier(channel).await?;
@@ -2324,7 +2324,7 @@ impl ChannelStore {
     }
 
     // -----------------------------------------------------------------
-    // ADR-149 D3–D5: proofs, counts and what a copy lacks
+    // ADR-150 D3–D5: proofs, counts and what a copy lacks
     // -----------------------------------------------------------------
 
     /// Sign the author proof of every new group post with `prover`.
@@ -2343,7 +2343,7 @@ impl ChannelStore {
             .is_ok_and(|meta| meta.kind == ConversationKind::Group)
     }
 
-    /// Count a new group post and sign it (ADR-149 D3, D4): sets `from`
+    /// Count a new group post and sign it (ADR-150 D3, D4): sets `from`
     /// and `proof` on `ev`, or neither. The caller holds `counts` until
     /// the post is appended and [`Self::keep_own_count`] ran.
     async fn stamp_group_post(
@@ -2434,7 +2434,7 @@ impl ChannelStore {
     }
 
     /// The counts of each computer's proven posts this copy of `channel`
-    /// holds (ADR-149 D4), by writing device.
+    /// holds (ADR-150 D4), by writing device.
     pub async fn proven_counts(
         &self,
         channel: &ChannelId,
@@ -2451,7 +2451,7 @@ impl ChannelStore {
     }
 
     /// What this copy of `channel` holds of each computer's proven posts
-    /// (ADR-149 D4): per writing device, how far its counts run without a
+    /// (ADR-150 D4): per writing device, how far its counts run without a
     /// gap and which it holds beyond one. Sorted by device; at most
     /// [`MAX_HEAD_DEVICES`].
     pub async fn group_heads(&self, channel: &ChannelId) -> Result<Vec<DeviceHead>> {
@@ -2459,7 +2459,7 @@ impl ChannelStore {
     }
 
     /// The proven posts of `channel` this copy holds that a copy with
-    /// `heads` lacks (ADR-149 D5), oldest first by `(at, msg_id)`: at
+    /// `heads` lacks (ADR-150 D5), oldest first by `(at, msg_id)`: at
     /// most `limit` posts and about `max_bytes` of them, and whether more
     /// remain. Posts without a proof are never among them: they cannot
     /// be passed on.
@@ -4917,7 +4917,7 @@ impl ChannelStore {
         let mut ev = ev;
         let prover = self.post_prover.0.read().expect("post prover").clone();
         let line = match prover {
-            // ADR-149 D3, D4: a new group post is counted and signed,
+            // ADR-150 D3, D4: a new group post is counted and signed,
             // then appended, under one lock.
             Some(prover) if self.is_group(tier, channel).await => {
                 let mut counts = self.own_counts.lock().await;
@@ -5705,7 +5705,7 @@ impl ChannelPort for ChannelStore {
         // A peko's `creator` is stored as its principal id (as it always
         // was); a person's as their address here, `user:local:local`,
         // which the registry maps to their PekoHub account once this
-        // computer is registered (ADR-149 D1).
+        // computer is registered (ADR-150 D1).
         let creator_row = match (crate::port::local_principal(creator), creator) {
             (Some(id), _) => id.to_string(),
             (None, ActorRef::User(_)) if creator.route().is_some_and(|r| !r.is_hub()) => {
@@ -7656,7 +7656,7 @@ mod tests {
         assert_eq!(ids, ["m1", "m2"]);
     }
 
-    // ── ADR-149 D3–D5 ───────────────────────────────────────────────────
+    // ── ADR-150 D3–D5 ───────────────────────────────────────────────────
 
     /// Signs with a fixed word; refuses authors named `unproven`.
     struct WordProver;
@@ -7687,7 +7687,7 @@ mod tests {
         post
     }
 
-    /// ADR-149 D4: posts made at the same instant sort by `msg_id`, so
+    /// ADR-150 D4: posts made at the same instant sort by `msg_id`, so
     /// two copies that took them in different orders page them the same.
     #[tokio::test]
     async fn posts_with_equal_times_sort_the_same_on_every_copy() {
@@ -7720,7 +7720,7 @@ mod tests {
         assert_eq!(pages[0], pages[1]);
     }
 
-    /// ADR-149 D3, D4: each new group post is counted from 1 by the
+    /// ADR-150 D3, D4: each new group post is counted from 1 by the
     /// computer it is written on and signed; the count survives a restart
     /// and the loss of its file, and is never given twice. A DM's posts,
     /// and a post whose author cannot be proven, carry neither.
@@ -7789,7 +7789,7 @@ mod tests {
         assert!(stored.post_from().is_none());
     }
 
-    /// ADR-149 D4, D5: a copy knows what it holds of each computer's
+    /// ADR-150 D4, D5: a copy knows what it holds of each computer's
     /// posts and where the gaps are, and hands another copy exactly the
     /// proven posts that copy lacks, in `(at, msg_id)` order and in pages.
     #[tokio::test]
@@ -10158,7 +10158,7 @@ mod tests {
         }
     }
 
-    /// ADR-149 D2: a group's roster chain is kept beside it, and the
+    /// ADR-150 D2: a group's roster chain is kept beside it, and the
     /// copy is made to say what the chain folds to: nobody on it the
     /// chain does not name, and the chain's owner, admins and name.
     #[tokio::test]
@@ -10264,7 +10264,7 @@ mod tests {
         );
     }
 
-    /// ADR-149 D1: this computer's person creates a group, owns it and
+    /// ADR-150 D1: this computer's person creates a group, owns it and
     /// manages it, with no peko in it; a peko's group is stored as before.
     #[tokio::test]
     async fn a_person_creates_and_manages_a_group_with_no_peko() {

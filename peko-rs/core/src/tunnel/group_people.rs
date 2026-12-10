@@ -92,7 +92,7 @@ impl TunnelChannelPort {
             )
             .await?;
         self.local.invite_as(channel, inviter, person).await?;
-        // ADR-149 D6: the `add` link first; the invitation carries the
+        // ADR-150 D6: the `add` link first; the invitation carries the
         // chain with it.
         self.roster_settle(channel, Some(inviter), None)
             .await
@@ -244,7 +244,7 @@ impl TunnelChannelPort {
             self.local.conversation_kind(channel).await? == ConversationKind::Group,
             "not a group"
         );
-        // ADR-149 D6: a chain-backed group's invitation is answered to
+        // ADR-150 D6: a chain-backed group's invitation is answered to
         // whichever member's computer sent it; the chain says who was
         // invited.
         let roster = self.roster(channel).await;
@@ -298,7 +298,7 @@ impl TunnelChannelPort {
             }
             self.sync_group_roster(ctx, channel).await
         } else {
-            // ADR-149 D2: declined: whoever here may takes them off the
+            // ADR-150 D2: declined: whoever here may takes them off the
             // chain again.
             if roster.is_some() {
                 if let Err(e) = self
@@ -327,10 +327,10 @@ impl TunnelChannelPort {
         ctx: &Arc<CrossRuntimeChannelCtx>,
         channel: &ChannelId,
     ) -> anyhow::Result<()> {
-        // ADR-149 D2: a chain-backed group hands every member's computer
+        // ADR-150 D2: a chain-backed group hands every member's computer
         // its chain. Only the computer older runtimes know as its home
         // also sends them the roster they understand.
-        // ADR-149 D9: a group that now reaches another computer, or is
+        // ADR-150 D9: a group that now reaches another computer, or is
         // on PekoHub, gets its chain when its owner is here.
         if self.roster(channel).await.is_none() {
             // Boxed: this rarely-taken path would otherwise grow every
@@ -348,7 +348,7 @@ impl TunnelChannelPort {
                 return Ok(());
             }
         }
-        // ADR-149 D1: a person's group sends its roster as its owner,
+        // ADR-150 D1: a person's group sends its roster as its owner,
         // signed by this computer.
         if self.person_owner_here(channel).await.is_some() {
             self.sync_person_roster(ctx, channel).await?;
@@ -360,7 +360,7 @@ impl TunnelChannelPort {
             self.report_group_roster(ctx, channel).await;
             return Ok(());
         }
-        // Deprecated (ADR-149 D9): a peko's group at its home also sends
+        // Deprecated (ADR-150 D9): a peko's group at its home also sends
         // the home-signed roster below, for runtimes that do not know
         // chains; a copy that holds the chain confirms it and changes
         // nothing by it.
@@ -368,7 +368,7 @@ impl TunnelChannelPort {
         let owner = self.local.resolve_actor(&owner).await?;
         let Some(local_id) = owner.local_id.filter(|_| owner.kind == "principal") else {
             // A chain-backed group handed to an owner elsewhere: older
-            // runtimes get no more home-signed rosters (ADR-149 §4.2).
+            // runtimes get no more home-signed rosters (ADR-150 §4.2).
             if chain {
                 self.push_roster(channel, &[]).await;
                 self.report_group_roster(ctx, channel).await;
@@ -446,7 +446,7 @@ impl TunnelChannelPort {
             warn!(request_id, "group invitation failed verification; dropped");
             return;
         }
-        // ADR-149 D1: an invitation in a person's name comes from one of
+        // ADR-150 D1: an invitation in a person's name comes from one of
         // that person's computers (ADR-111 D5), as their posts do. One
         // that carries a roster chain is vouched for by the chain
         // instead: it must come from a member's computer (checked when
@@ -478,7 +478,7 @@ impl TunnelChannelPort {
             // Already in it: the home resends until an answer reaches it.
             return;
         }
-        // ADR-149 D6: an invitation that carries a roster chain holds
+        // ADR-150 D6: an invitation that carries a roster chain holds
         // only when the chain checks out and names this person a member.
         // A chain that waits for a device list is kept: the list was
         // asked for, and the chain is checked again when they answer.
@@ -512,7 +512,7 @@ impl TunnelChannelPort {
             requested: false,
             roster,
         };
-        // ADR-149 D6: the person asked to join this group (by link or
+        // ADR-150 D6: the person asked to join this group (by link or
         // ID) and a computer admitted them: its invitation, with the
         // chain, is the yes. The chain is checked again as they join.
         let asked = !invitation.roster.is_empty()
@@ -621,7 +621,7 @@ impl TunnelChannelPort {
         .map_err(|e| anyhow::anyhow!(e))
     }
 
-    /// ADR-149 D6: join a group from an invitation that carries its
+    /// ADR-150 D6: join a group from an invitation that carries its
     /// roster chain. The chain is checked as any chain is
     /// (`roster_chain::accept_roster_links`) and must name this person a
     /// member; who is in the group is then what the chain says, and the
@@ -710,7 +710,7 @@ impl TunnelChannelPort {
             &invitation.initial_members,
         )
         .await?;
-        // ADR-149 D5: what was said before comes from any member.
+        // ADR-150 D5: what was said before comes from any member.
         let port = self.clone();
         let joined = channel.clone();
         tokio::spawn(async move {

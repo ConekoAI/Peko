@@ -209,7 +209,7 @@ export function useChannelCreate(runtimeId?: RuntimeId) {
       try {
         const channelId = await channelCreate(vars.creatorName, vars.name, rid);
         // A group one of your pekos starts has you in it too. One you
-        // start yourself already does (runtime ADR-149 D1).
+        // start yourself already does (runtime ADR-150 D1).
         if (vars.creatorName) await channelInvite(channelId, vars.creatorName, LOCAL_USER, rid);
         return channelId;
       } catch (e) {
@@ -370,7 +370,7 @@ export function useRemoveGroupMember(channelId: string | undefined) {
   });
 }
 
-// ─── Who runs a group (runtime ADR-149) ──────────────────────────
+// ─── Who runs a group (runtime ADR-150) ──────────────────────────
 
 /** Read a group again everywhere it is shown, after its roster changed. */
 function useGroupChanged(channelId: string | undefined) {

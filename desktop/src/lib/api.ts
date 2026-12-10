@@ -2463,7 +2463,7 @@ export async function groupRemoveMember(channelId: string, member: string): Prom
 
 /**
  * Make a member an admin of a group, or (`remove`) stop them being one
- * (runtime ADR-149 D2). The engine decides whether you may.
+ * (runtime ADR-150 D2). The engine decides whether you may.
  */
 export async function groupSetAdmin(channelId: string, member: string, remove: boolean): Promise<void> {
   return invoke<void>("group_set_admin", { channelId, member, remove });
@@ -2471,13 +2471,13 @@ export async function groupSetAdmin(channelId: string, member: string, remove: b
 
 /**
  * Hand a group to another of its members, who becomes its owner (runtime
- * ADR-149 D10). Only its owner can, and they cannot take it back.
+ * ADR-150 D10). Only its owner can, and they cannot take it back.
  */
 export async function groupTransfer(channelId: string, to: string): Promise<void> {
   return invoke<void>("group_transfer", { channelId, to });
 }
 
-/** Rename a group (runtime ADR-149 D2): its owner or an admin. */
+/** Rename a group (runtime ADR-150 D2): its owner or an admin. */
 export async function groupRename(channelId: string, name: string): Promise<void> {
   return invoke<void>("group_rename", { channelId, name });
 }
@@ -2958,7 +2958,7 @@ export interface ChannelInfo {
     /** The admins' addresses. Absent from older engines. */
     admins?: string[];
     /**
-     * The group has a signed member list (runtime ADR-149): it can be
+     * The group has a signed member list (runtime ADR-150): it can be
      * renamed and handed over, and its admins manage it too.
      */
     signed?: boolean;

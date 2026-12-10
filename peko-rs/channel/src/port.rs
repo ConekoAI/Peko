@@ -307,7 +307,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-149 D1: [`Self::set_group_admin`] by a peko or a person.
+    /// ADR-150 D1: [`Self::set_group_admin`] by a peko or a person.
     async fn set_group_admin_as(
         &self,
         channel: &ChannelId,
@@ -323,14 +323,14 @@ pub trait ChannelPort: Send + Sync + 'static {
         }
     }
 
-    /// ADR-149 D6: whether any member of `channel` may add a person (a
+    /// ADR-150 D6: whether any member of `channel` may add a person (a
     /// public group with a signed roster).
     async fn members_admit_people(&self, channel: &ChannelId) -> bool {
         let _ = channel;
         false
     }
 
-    /// ADR-149 D10: a group's owner (`by`) hands it to another member.
+    /// ADR-150 D10: a group's owner (`by`) hands it to another member.
     async fn transfer_group(
         &self,
         channel: &ChannelId,
@@ -343,7 +343,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-149 D2: a group's owner or an admin (`by`) renames it.
+    /// ADR-150 D2: a group's owner or an admin (`by`) renames it.
     async fn rename_group(&self, channel: &ChannelId, by: &ActorRef, name: &str) -> Result<()> {
         let _ = (channel, by, name);
         Err(ChannelError::Adapter(
@@ -351,7 +351,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-149 D1: [`Self::register_group`] by a peko or a person.
+    /// ADR-150 D1: [`Self::register_group`] by a peko or a person.
     async fn register_group_as(
         &self,
         channel: &ChannelId,
@@ -366,7 +366,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         }
     }
 
-    /// ADR-149 D1: [`Self::group_invite_link`] by a peko or a person.
+    /// ADR-150 D1: [`Self::group_invite_link`] by a peko or a person.
     async fn group_invite_link_as(
         &self,
         channel: &ChannelId,
@@ -381,7 +381,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         }
     }
 
-    /// ADR-149 D1: [`Self::revoke_group_links`] by a peko or a person.
+    /// ADR-150 D1: [`Self::revoke_group_links`] by a peko or a person.
     async fn revoke_group_links_as(&self, channel: &ChannelId, by: &ActorRef) -> Result<usize> {
         match local_principal(by) {
             Some(id) => self.revoke_group_links(channel, &id).await,
@@ -419,7 +419,7 @@ pub trait ChannelPort: Send + Sync + 'static {
     /// first member. Returns the generated [`ChannelId`].
     async fn create(&self, creator: &PrincipalId, opts: CreateOpts) -> Result<ChannelId>;
 
-    /// ADR-149 D1: create a group as `creator`, a peko hosted here or
+    /// ADR-150 D1: create a group as `creator`, a peko hosted here or
     /// this computer's person (`user:local`). The person's group has no
     /// peko in it and needs none. [`Self::create`] is this for a peko.
     async fn create_as(&self, creator: &ActorRef, opts: CreateOpts) -> Result<ChannelId> {
@@ -431,7 +431,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         }
     }
 
-    /// ADR-149 D1: [`Self::invite`] with a peko or a person as the
+    /// ADR-150 D1: [`Self::invite`] with a peko or a person as the
     /// inviter. The inviter must be a member.
     async fn invite_as(
         &self,
@@ -1264,7 +1264,7 @@ pub fn portable_post(event: ChannelEvent, author: String) -> ChannelEvent {
     portable(event, author, false)
 }
 
-/// [`portable_post`] for a reader that knows author proofs (ADR-149 D3):
+/// [`portable_post`] for a reader that knows author proofs (ADR-150 D3):
 /// a post that carries one keeps it and everything it signs (`parent`,
 /// `acted_for`, `notice`, `from`), so the copy that takes it can check it
 /// and pass it on. A post without one is as [`portable_post`] makes it.

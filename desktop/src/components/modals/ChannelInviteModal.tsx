@@ -85,7 +85,7 @@ export default function ChannelInviteModal({
         label: `${r.principalName} (${r.hubUrl})`,
       };
     });
-    // The people you chat with, by account (runtime ADR-149 D1).
+    // The people you chat with, by account (runtime ADR-150 D1).
     const peopleRows = (people ?? [])
       .filter((p) => !p.waiting)
       .map((p) => ({ kind: "person" as const, name: p.peer, label: personLabel(p) }));

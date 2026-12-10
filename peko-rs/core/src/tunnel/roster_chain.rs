@@ -1,4 +1,4 @@
-//! A group's roster as a chain its owner and admins sign (ADR-149 D2).
+//! A group's roster as a chain its owner and admins sign (ADR-150 D2).
 //!
 //! Who is in a group, who owns it, who its admins are, its name and its
 //! settings are one chain of links per group, built like an account's
@@ -761,7 +761,7 @@ pub enum ChainVerdict {
     Forged(String),
 }
 
-/// ADR-149 D2: whether `offered`, a roster chain of `group` from its
+/// ADR-150 D2: whether `offered`, a roster chain of `group` from its
 /// first link that the computer `from` handed over, is taken by this
 /// computer. This is the only way a roster chain, or more of one, gets
 /// in: an invitation's chain, a member's catch-up, and a link this
@@ -944,7 +944,7 @@ pub fn accept_roster_links(
     }
 }
 
-/// ADR-149 D9, rule 3 of [`accept_roster_links`]: whether `first`, the
+/// ADR-150 D9, rule 3 of [`accept_roster_links`]: whether `first`, the
 /// first link of a chain that already passed every signature and rule,
 /// may become the chain of a group this computer holds without one.
 /// `owner` is the owner this copy records, `owner_key` the signing key
@@ -1001,10 +1001,10 @@ pub fn legacy_chain_allowed(
 }
 
 /// Version tag of an invite link a chain-backed group's owner or admin
-/// signs (ADR-149 D6).
+/// signs (ADR-150 D6).
 pub const INVITE_LINK_VERSION: &str = "peko-group-invite/2";
 
-/// An invite link to a chain-backed group (ADR-149 D6): a compact JWS by
+/// An invite link to a chain-backed group (ADR-150 D6): a compact JWS by
 /// the owner or an admin (`by`), on a person's computer (`device`) or
 /// with a peko's own key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1042,7 +1042,7 @@ pub fn sign_invite_link(key: &SigningKey, token: &InviteLinkToken) -> String {
     )
 }
 
-/// ADR-149 D6: whether the invite link `compact` admits one more member
+/// ADR-150 D6: whether the invite link `compact` admits one more member
 /// to the group of `roster`, judged by the chain alone. Returns its
 /// nonce, which the `add` it admits must name.
 ///
@@ -1108,7 +1108,7 @@ pub fn link_admits(
     Ok(token.n)
 }
 
-/// ADR-149 D6: whether `joiner` (a person's `user:hub:<account>` or a
+/// ADR-150 D6: whether `joiner` (a person's `user:hub:<account>` or a
 /// peko's signing `did:key`), who asked to join with `invite` or without
 /// one, is let in, judged by the chain this computer holds and nothing
 /// else. PekoHub relaying the request says nothing: it is not asked

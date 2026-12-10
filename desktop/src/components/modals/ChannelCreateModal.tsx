@@ -35,7 +35,7 @@ export default function ChannelCreateModal({
   onCreated?: (channelId: string) => void;
 }) {
   const { t } = useTranslation();
-  // You start the group and own it (runtime ADR-149 D1). One of your
+  // You start the group and own it (runtime ADR-150 D1). One of your
   // pekos on this computer can start it instead, and then owns it.
   const { data: principals } = usePrincipals();
   const [name, setName] = useState("");

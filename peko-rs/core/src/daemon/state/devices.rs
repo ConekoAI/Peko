@@ -605,7 +605,7 @@ impl AppState {
         }
     }
 
-    /// ADR-149 D8 (ADR-108 D15): the person creates a group from their
+    /// ADR-150 D8 (ADR-108 D15): the person creates a group from their
     /// phone, as the desktop does: owned by them, with no peko in it.
     /// The computer holds the group and signs for it; the phone holds no
     /// copy and signs no roster link.
@@ -687,7 +687,7 @@ impl AppState {
                 }
             }
         }
-        // ADR-149 D2: a signed roster lets admins manage too, and is what
+        // ADR-150 D2: a signed roster lets admins manage too, and is what
         // a rename or a hand-over is written on.
         let signed = group.signed;
         let manages = acting == "owner" || (signed && acting == "admin");
@@ -3315,7 +3315,7 @@ mod tests {
             .await
             .expect_err("nor is the person's own account");
 
-        // ADR-149 D8: a group the phone creates is the person's own, on
+        // ADR-150 D8: a group the phone creates is the person's own, on
         // their computer, with no peko in it.
         for args in [
             json!({}),
