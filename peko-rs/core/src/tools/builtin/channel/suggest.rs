@@ -147,7 +147,7 @@ A tapped reply grants no permission: the runtime asks the owner itself, and a ta
             .as_deref()
             .filter(|p| !p.is_empty())
             .map(|p| PrincipalId(p.to_string()))
-            .ok_or_else(|| anyhow::anyhow!("Suggest requires a principal"))?;
+            .ok_or_else(|| anyhow::anyhow!("Suggest requires a peko"))?;
         let channel = ctx
             .acting_for()
             .compartment

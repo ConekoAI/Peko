@@ -89,6 +89,12 @@ All notable changes to Peko.
 - **The page your browser shows after signing in from Peko Desktop looks
   like Peko.** "Sign-in complete" and "Sign-in failed" were bare text; they
   now carry the Peko mark on a card, in light and dark.
+- **Errors say "peko" again.** Messages that had crept back to the internal
+  word "principal" now say "peko": refusals from the engine to the CLI and
+  desktop (Chat permission, stopping a turn, unregistering, transferring an
+  online peko), tool errors, and cron and MCP errors. `peko block --help`
+  shows `peko:hub:<id>` addresses. A test keeps "principal" out of every
+  `--help` page. Addresses on the wire keep `principal:`.
 
 ### Fixed
 
@@ -99,6 +105,11 @@ All notable changes to Peko.
   went to the owner's direct conversation and the group saw nothing. Such a
   turn is now told its owner is a member, reads the conversation, and that
   `ChannelSend` to `owner` is their separate direct conversation.
+- **Disconnecting the desktop from PekoHub takes your pekos offline first
+  again.** The desktop looked for the runtime's old wording ("Unregister
+  these principals first"), so after the runtime started saying "pekos" the
+  disconnect stopped at the refusal instead of making registered pekos
+  local-only and retrying.
 - **Your chats with your pekos stay in view when you sign in.** Signing in
   to PekoHub keys your conversations by your account, but they were only
   moved there once the connection to PekoHub came up or the engine

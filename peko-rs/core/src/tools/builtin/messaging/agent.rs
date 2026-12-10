@@ -685,7 +685,7 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                 "current_concurrent": current,
                 "max_concurrent": max,
                 "error": spawn_err.to_string(),
-                "note": "Principal concurrent agent run limit reached. Try again after an existing run finishes."
+                "note": "Concurrent agent run limit reached for this peko. Try again after an existing run finishes."
             }),
             crate::tools::builtin::messaging::dto::SpawnError::Timeout { seconds } => json!({
                 "status": "timeout",
@@ -710,7 +710,7 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                 "ceiling_cost_usd": ceiling,
                 "model_id": model_id,
                 "error": spawn_err.to_string(),
-                "note": "Per-spawn cost ceiling exceeded. The chosen model is too expensive for this principal."
+                "note": "Per-spawn cost ceiling exceeded. The chosen model is too expensive for this peko."
             }),
             crate::tools::builtin::messaging::dto::SpawnError::SpecGateFailed {
                 model_id,

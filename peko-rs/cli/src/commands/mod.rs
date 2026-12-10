@@ -465,6 +465,36 @@ mod tests {
         assert_eq!(super::shown_address("user:local:local"), "user:local");
     }
 
+    /// People know pekos as pekos: no `--help` page says "principal"
+    /// (`principal` stays the wire and storage word).
+    #[test]
+    fn help_never_says_principal() {
+        fn walk(cmd: &mut clap::Command, path: &str, found: &mut Vec<String>) {
+            let help = cmd.render_long_help().to_string();
+            for line in help.lines() {
+                let lower = line.to_lowercase();
+                let says = lower.match_indices("principal").any(|(at, _)| {
+                    let before = lower[..at].chars().next_back();
+                    let after = lower[at + "principal".len()..].chars().next();
+                    !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                        && !after.is_some_and(|c| c.is_alphanumeric() && c != 's' || c == '_')
+                });
+                if says {
+                    found.push(format!("{path}: {}", line.trim()));
+                }
+            }
+            for sub in cmd.get_subcommands_mut() {
+                let sub_path = format!("{path} {}", sub.get_name());
+                walk(sub, &sub_path, found);
+            }
+        }
+        let mut cmd = <super::Cli as clap::CommandFactory>::command();
+        cmd.build();
+        let mut found = Vec::new();
+        walk(&mut cmd, "peko", &mut found);
+        assert!(found.is_empty(), "help says principal:\n{}", found.join("\n"));
+    }
+
     use super::{parse_recipient, Recipient};
 
     #[test]

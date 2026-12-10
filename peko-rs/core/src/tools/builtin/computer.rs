@@ -181,7 +181,7 @@ On the screen, when controls are not enough. It takes the screen from your owner
             .principal_id
             .as_deref()
             .filter(|p| !p.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("Computer requires a principal"))?
+            .ok_or_else(|| anyhow::anyhow!("Computer requires a peko"))?
             .to_string();
         let request = Request::parse(&params)?;
 

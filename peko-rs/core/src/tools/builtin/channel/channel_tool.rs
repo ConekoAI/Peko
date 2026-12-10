@@ -47,7 +47,7 @@ impl ChannelTool {
             .cross_runtime_a2a_ctx()
             .and_then(|ctx| Arc::downcast(ctx).ok())
             .ok_or_else(|| {
-                anyhow::anyhow!("Channel: principals are unavailable on this runtime")
+                anyhow::anyhow!("Channel: pekos are unavailable on this runtime")
             })?;
         Ok(Arc::clone(&ctx.principal_manager))
     }
@@ -56,7 +56,7 @@ impl ChannelTool {
         self.manager()?
             .get(id.clone())
             .await
-            .ok_or_else(|| anyhow::anyhow!("Channel: principal {id} is not loaded"))
+            .ok_or_else(|| anyhow::anyhow!("Channel: peko {id} is not loaded"))
     }
 
     fn tool_parameters() -> Value {
@@ -236,7 +236,7 @@ impl ChannelTool {
         }
         anyhow::ensure!(
             matches!(subject, ActorRef::Principal(_)),
-            "Channel: a principal can add only its owner among people; {reference} can be added by your owner"
+            "Channel: a peko can add only its owner among people; {reference} can be added by your owner"
         );
         let runtime = self.manager()?.runtime_did().to_string();
         let learned = crate::principal::contacts::ContactBook::of(principal)
@@ -506,7 +506,7 @@ impl Tool for ChannelTool {
 
     async fn execute(&self, params: Value) -> anyhow::Result<Value> {
         Self::validate_params(&params)?;
-        anyhow::bail!("Channel requires principal context")
+        anyhow::bail!("Channel requires peko context")
     }
 
     async fn execute_with_context(
@@ -518,7 +518,7 @@ impl Tool for ChannelTool {
         let id = PrincipalId(
             ctx.principal_id
                 .clone()
-                .ok_or_else(|| anyhow::anyhow!("Channel requires principal context"))?,
+                .ok_or_else(|| anyhow::anyhow!("Channel requires peko context"))?,
         );
         let stamp = ctx.acting_for();
         match params["action"].as_str() {

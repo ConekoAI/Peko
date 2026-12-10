@@ -19,7 +19,7 @@ A caller override or missing runtime context fails instead of becoming null.
 
 Runtime fields: principal_id, principal_name, session_id, agent_id, workspace,
 run_id and tool_call_id. Credential slots resolve only inside the bound owner's
-`mcp:principal:<local-id>:<server-id>` namespace. Secret values are not logged by the
+`mcp:peko:<local-id>:<server-id>` namespace (stored as `mcp:principal:…`). Secret values are not logged by the
 host injection path. Legacy arbitrary `vault` and `env` sources require migration.
 
 Configuration/schema changes invalidate unsent catalog-bound calls. Started calls

@@ -126,13 +126,13 @@ Up to 8 files per call, each up to 20 MB — or, when someone in the conversatio
             .principal_id
             .as_deref()
             .filter(|p| !p.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("Attach requires a principal"))?;
+            .ok_or_else(|| anyhow::anyhow!("Attach requires a peko"))?;
         let workspace = ctx
             .workspace
             .as_deref()
             .filter(|w| !w.is_empty())
             .map(PathBuf::from)
-            .ok_or_else(|| anyhow::anyhow!("Attach requires the principal's workspace"))?;
+            .ok_or_else(|| anyhow::anyhow!("Attach requires the peko's workspace"))?;
         let stamp = ctx.acting_for();
         let channel = stamp
             .compartment

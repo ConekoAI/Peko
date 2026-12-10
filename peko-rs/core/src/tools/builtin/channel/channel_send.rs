@@ -129,7 +129,7 @@ pub struct ChannelSendResult {
 const DELIVERY_CONFIRM_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// What a principal-branch send tells the caller about answers.
-const REPLY_NOTE: &str = "Posted. Posting does not wake the other principal; it sees the \
+const REPLY_NOTE: &str = "Posted. Posting does not wake the other peko; it sees the \
      message the next time it reads the channel. Its answer, if any, arrives on dm_channel: \
      read it later with ChannelRead, or call ChannelRead with watch: true to wait for the next \
      post there.";
@@ -265,12 +265,12 @@ impl ChannelSendTool {
         let Some(target) = target else {
             return Ok(self.error_value(
                 "principal",
-                "target principal is not loaded on this runtime",
+                "target peko is not loaded on this runtime",
             ));
         };
         anyhow::ensure!(
             target.did().await.0 == target_did,
-            "Directory instance does not match the resolved principal identity"
+            "Directory instance does not match the resolved peko identity"
         );
 
         {
@@ -749,7 +749,7 @@ impl ChannelSendTool {
             .as_deref()
             .filter(|p| !p.is_empty())
             .map(|p| peko_subject::PrincipalId(p.to_string()))
-            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires a principal"))?;
+            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires a peko"))?;
         anyhow::ensure!(
             super::suggest::is_conversation_session(self.port.as_ref(), &channel, &principal, ctx)
                 .await?,
@@ -877,7 +877,7 @@ impl ChannelSendTool {
         let principal_str = ctx
             .principal_id
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires a principal context"))?;
+            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires a peko context"))?;
 
         // `via` attribution: the calling session's slug path, stamped
         // onto every post this call makes (audit metadata only — never
@@ -1242,7 +1242,7 @@ impl ChannelSendTool {
         let principal_str = ctx
             .principal_id
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires a principal context"))?;
+            .ok_or_else(|| anyhow::anyhow!("ChannelSend requires a peko context"))?;
         let to = self.msg_id_of(channel_id, parent).await?;
         let mut msg = PostMsg::reaction(to, emoji, remove);
         msg.via = via_for_ctx(ctx).await;
@@ -1480,18 +1480,18 @@ impl ChannelSendTool {
         let Some(caller) = cross_runtime
             .principal_manager
             .get(PrincipalId(ctx.principal_id.clone().ok_or_else(|| {
-                anyhow::anyhow!("ChannelSend requires a principal context")
+                anyhow::anyhow!("ChannelSend requires a peko context")
             })?))
             .await
         else {
             return Ok(self.error_value(
                 "principal",
-                "ChannelSend: caller principal is not loaded on this runtime",
+                "ChannelSend: caller peko is not loaded on this runtime",
             ));
         };
         anyhow::ensure!(
             caller.did().await.0 == self.caller_principal_did,
-            "ChannelSend caller identity does not match its principal context"
+            "ChannelSend caller identity does not match its peko context"
         );
         let (scope, identifier) = reference
             .split_once(':')
@@ -1508,7 +1508,7 @@ impl ChannelSendTool {
                         .get(PrincipalId(local_id.clone()))
                         .await
                         .is_some(),
-                    "Local principal is not hosted by this runtime"
+                    "Local peko is not hosted by this runtime"
                 );
                 cross_runtime
                     .directory
@@ -1573,7 +1573,7 @@ impl ChannelSendTool {
                     .hub_id_of(&caller)
                     .await
                     .is_some(),
-                "Register the sending principal before using Hub transport"
+                "Register the sending peko before using Hub transport"
             );
         }
         if resolution.runtime_id == cross_runtime.caller_runtime_id {
@@ -2182,7 +2182,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("principal context"), "{error}");
+        assert!(error.to_string().contains("peko context"), "{error}");
 
         let error = fx
             .tool

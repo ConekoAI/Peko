@@ -181,7 +181,7 @@ It carries several questions at once, a choice among a few, or a question that n
             .as_deref()
             .filter(|p| !p.is_empty())
             .map(|p| PrincipalId(p.to_string()))
-            .ok_or_else(|| anyhow::anyhow!("Ask requires a principal"))?;
+            .ok_or_else(|| anyhow::anyhow!("Ask requires a peko"))?;
 
         // The conversation's own session: the questions ride its reply.
         let channel = ctx

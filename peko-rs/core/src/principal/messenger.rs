@@ -104,7 +104,7 @@ impl PeerMessenger for PrincipalPeerMessenger {
             &peko_subject::PrincipalId(principal_id.to_string()),
         )
         .await
-        .ok_or_else(|| anyhow::anyhow!("Principal '{principal_id}' not loaded"))?;
+        .ok_or_else(|| anyhow::anyhow!("Peko '{principal_id}' not loaded"))?;
         let mut session_manager = peko_session::manager::SessionManager::new()
             .with_sessions_dir_internal(principal.memory.sessions_dir().clone());
         let metas = session_manager.list_all_sessions(false).await?;
@@ -142,7 +142,7 @@ impl PeerMessenger for PrincipalPeerMessenger {
             &peko_subject::PrincipalId(principal_id.to_string()),
         )
         .await
-        .ok_or_else(|| anyhow::anyhow!("Principal '{principal_id}' not loaded"))?;
+        .ok_or_else(|| anyhow::anyhow!("Peko '{principal_id}' not loaded"))?;
         let sessions_dir = principal.memory.sessions_dir().clone();
         let mut session_manager = peko_session::manager::SessionManager::new()
             .with_sessions_dir_internal(sessions_dir.clone());

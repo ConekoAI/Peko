@@ -2337,7 +2337,7 @@ impl TunnelDispatcher {
             None => {
                 warn!("Proxied request for unknown principal: {}", principal_name);
                 return self
-                    .send_error_response(&handle, &request_id, 404, "Principal not found", false)
+                    .send_error_response(&handle, &request_id, 404, "Peko not found", false)
                     .await;
             }
         };
@@ -2725,18 +2725,18 @@ impl TunnelDispatcher {
         let principal = manager
             .get_by_name(name)
             .await
-            .ok_or_else(|| anyhow::anyhow!("Principal '{name}' not found"))?;
+            .ok_or_else(|| anyhow::anyhow!("Peko '{name}' not found"))?;
         let hub_id = manager_hub_id(&self.host, &principal)
             .await
-            .ok_or_else(|| anyhow::anyhow!("the principal is not registered with PekoHub"))?;
+            .ok_or_else(|| anyhow::anyhow!("the peko is not registered with PekoHub"))?;
         let handle = {
             let state = self.state.read().await;
             anyhow::ensure!(
                 state.ready,
-                "Transferring an online principal needs a connected PekoHub tunnel"
+                "Transferring an online peko needs a connected PekoHub tunnel"
             );
             state.tunnel_handle.clone().ok_or_else(|| {
-                anyhow::anyhow!("Transferring an online principal needs a connected PekoHub tunnel")
+                anyhow::anyhow!("Transferring an online peko needs a connected PekoHub tunnel")
             })?
         };
         let request_id = uuid::Uuid::new_v4().to_string();
@@ -2799,7 +2799,7 @@ impl TunnelDispatcher {
         let principal = manager
             .get_by_name(name)
             .await
-            .ok_or_else(|| anyhow::anyhow!("principal not loaded"))?;
+            .ok_or_else(|| anyhow::anyhow!("peko not loaded"))?;
         if exposure == InstanceExposure::LocalOnly {
             if let Some(handle) = self.state.read().await.tunnel_handle.clone() {
                 handle.send(TunnelMessage::InstanceDeregister {
@@ -2833,9 +2833,9 @@ impl TunnelDispatcher {
             // ADR-081 D4: only a principal with a Hub owner goes online.
             anyhow::ensure!(
                 self.hub_owner(&principal).await.is_some(),
-                "An online principal needs a Hub owner: register this runtime \
+                "An online peko needs a Hub owner: register this runtime \
                  (peko runtime register) so its local user has a Hub account, \
-                 or transfer the principal to a Hub user"
+                 or transfer the peko to a Hub user"
             );
             let old = principal.config.read().await.exposure;
             let id = uuid::Uuid::new_v4().to_string();
@@ -3812,7 +3812,7 @@ impl TunnelDispatcher {
             .principal_manager()
             .get_by_name(agent_name)
             .await
-            .ok_or_else(|| anyhow::anyhow!("Principal not loaded"))?;
+            .ok_or_else(|| anyhow::anyhow!("Peko not loaded"))?;
         let actor = self
             .host
             .tunnel_channel_port()
@@ -5888,7 +5888,7 @@ mod tests {
             .await;
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
-        assert!(err.contains("Principal not loaded"));
+        assert!(err.contains("Peko not loaded"));
     }
 
     // PR #2: `Unlisted` is reachable via the public URL with no

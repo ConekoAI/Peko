@@ -143,7 +143,7 @@ impl ServerRequestHandler for SamplingRequestHandler {
             .clone()
             .ok_or_else(|| JsonRpcError {
                 code: JsonRpcError::INTERNAL_ERROR,
-                message: "No principal model configured for MCP sampling".to_string(),
+                message: "No peko model configured for MCP sampling".to_string(),
                 data: None,
             })?;
         let (provider, choice) = self

@@ -128,7 +128,7 @@ impl WorkflowTool {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 anyhow!(
-                    "Workflow requires a calling-principal context \
+                    "Workflow requires a calling-peko context \
                      (ToolContext.principal_name is unset); refusing to spawn an \
                      unattributed process"
                 )
@@ -140,7 +140,7 @@ impl WorkflowTool {
             )
         })?;
         manager.get_by_name(name).await.ok_or_else(|| {
-            anyhow!("Workflow: unknown principal '{name}'; refusing an unattributed spawn")
+            anyhow!("Workflow: unknown peko '{name}'; refusing an unattributed spawn")
         })
     }
 }
@@ -467,7 +467,7 @@ pub(crate) fn resolve_workflow_path(workspace: &Path, rel: &str) -> anyhow::Resu
     let root = workspace.join("workflows");
     let canonical_root = root.canonicalize().map_err(|_| {
         anyhow!(
-            "Workflow: no workflows/ directory in the principal workspace ({})",
+            "Workflow: no workflows/ directory in the peko workspace ({})",
             root.display()
         )
     })?;
@@ -1209,7 +1209,7 @@ mod tests {
             .execute_with_context(json!({"path": "ok.py"}), &ctx)
             .await
             .expect_err("missing principal context must error");
-        assert!(format!("{err:#}").contains("principal"), "got: {err:#}");
+        assert!(format!("{err:#}").contains("peko"), "got: {err:#}");
     }
 
     // ── Interpreter resolution ───────────────────────────────────────

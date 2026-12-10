@@ -309,7 +309,7 @@ pub enum PrincipalCommands {
         /// Peko name
         name: String,
         /// Whom to stop: an address such as `visitor:local:+15550199`,
-        /// `user:hub:<account>` or `principal:hub:<id>`
+        /// `user:hub:<account>` or `peko:hub:<id>`
         actor: String,
         /// For a while only: `30m`, `6h`, `2d` (at most 7 days). Without
         /// it, until you lift it

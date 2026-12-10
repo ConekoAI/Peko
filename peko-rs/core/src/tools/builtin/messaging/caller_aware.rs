@@ -38,7 +38,7 @@ impl Tool for CallerAwareAgentTool {
         AgentTool::tool_parameters()
     }
     async fn execute(&self, _: Value) -> anyhow::Result<Value> {
-        anyhow::bail!("Agent requires a calling-principal context")
+        anyhow::bail!("Agent requires a calling-peko context")
     }
     async fn execute_with_context(
         &self,
@@ -54,11 +54,11 @@ impl Tool for CallerAwareAgentTool {
             .principal_name
             .as_deref()
             .filter(|name| !name.trim().is_empty())
-            .ok_or_else(|| anyhow::anyhow!("Agent requires a calling-principal context"))?;
+            .ok_or_else(|| anyhow::anyhow!("Agent requires a calling-peko context"))?;
         let principal = manager
             .get_by_name(name)
             .await
-            .ok_or_else(|| anyhow::anyhow!("Agent: unknown principal '{name}'"))?;
+            .ok_or_else(|| anyhow::anyhow!("Agent: unknown peko '{name}'"))?;
         let resolver = manager
             .llm_resolver()
             .ok_or_else(|| anyhow::anyhow!("Agent: no LLM resolver bound"))?;
@@ -120,7 +120,7 @@ mod tests {
 
         let error = tool.execute(new_args()).await.unwrap_err();
         assert!(
-            error.to_string().contains("calling-principal context"),
+            error.to_string().contains("calling-peko context"),
             "{error}"
         );
 
@@ -132,7 +132,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            error.to_string().contains("calling-principal context"),
+            error.to_string().contains("calling-peko context"),
             "{error}"
         );
         let error = tool
@@ -140,7 +140,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            error.to_string().contains("unknown principal 'alice'"),
+            error.to_string().contains("unknown peko 'alice'"),
             "{error}"
         );
     }

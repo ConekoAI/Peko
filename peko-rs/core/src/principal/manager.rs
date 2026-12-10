@@ -2225,7 +2225,7 @@ impl PrincipalManager {
         let principal = self
             .get(principal_id.clone())
             .await
-            .ok_or_else(|| anyhow::anyhow!("principal {principal_id} is not loaded"))?;
+            .ok_or_else(|| anyhow::anyhow!("peko {principal_id} is not loaded"))?;
         let port = self
             .channel_port
             .clone()

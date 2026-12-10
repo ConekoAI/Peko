@@ -85,7 +85,7 @@ impl Tool for MethodTool {
         true
     }
     async fn execute(&self, _: Value) -> Result<Value> {
-        anyhow::bail!("MCP requires principal invocation context")
+        anyhow::bail!("MCP requires peko invocation context")
     }
     async fn execute_with_context(
         &self,

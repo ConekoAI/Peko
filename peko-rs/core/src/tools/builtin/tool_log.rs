@@ -221,7 +221,7 @@ impl ToolLogTool {
             .iter()
             .find(|call| call.call_id == call_id && read::reachable(call, &reader))
         else {
-            bail!("no call {call_id} in this principal's tool ledger");
+            bail!("no call {call_id} in this peko's tool ledger");
         };
         let tree = read::Sessions::load(&self.sessions_dir).await;
         let path_of = |id: &str| tree.path_of(id);

@@ -251,7 +251,7 @@ impl BashTool {
         let (Some(ctx), Some(spawner)) = (ctx, ctx.and_then(|c| c.background.spawner.clone()))
         else {
             anyhow::bail!(
-                "Bash run_in_background needs the calling principal's Async runtime; \
+                "Bash run_in_background needs the calling peko's Async runtime; \
                  none is available for this call"
             );
         };

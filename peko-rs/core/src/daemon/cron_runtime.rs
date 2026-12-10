@@ -131,7 +131,7 @@ impl CronRuntime for DaemonCronAdapter {
         .await;
         let Some(p) = principal else {
             return Err(anyhow::anyhow!(
-                "Principal '{}' is not loaded",
+                "Peko '{}' is not loaded",
                 job.principal_id.0
             ));
         };

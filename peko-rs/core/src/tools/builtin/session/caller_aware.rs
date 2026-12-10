@@ -106,7 +106,7 @@ impl CallerAwareSessionTool {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "session: requires a calling-principal context \
+                    "session: requires a calling-peko context \
                      (ToolContext.principal_name is unset)"
                 )
             })?;
@@ -116,7 +116,7 @@ impl CallerAwareSessionTool {
         manager
             .get_by_name(name)
             .await
-            .ok_or_else(|| anyhow::anyhow!("session: unknown principal '{name}'"))
+            .ok_or_else(|| anyhow::anyhow!("session: unknown peko '{name}'"))
     }
 
     /// Build a fresh per-call `SessionTool` over the principal's store

@@ -428,7 +428,7 @@ async fn sdk_sampling_uses_the_explicit_owner_model_and_meter() {
     assert!(result["structuredContent"]["sampling"]["message"]
         .as_str()
         .unwrap()
-        .contains("No principal model"));
+        .contains("No peko model"));
     assert_eq!(meter.snapshot().output_tokens, used);
     fixture.runtime.shutdown().await;
 }

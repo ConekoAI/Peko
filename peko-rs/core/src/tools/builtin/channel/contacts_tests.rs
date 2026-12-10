@@ -312,7 +312,7 @@ async fn strict_arguments_and_principal_context_are_required() {
         .await
         .unwrap_err()
         .to_string()
-        .contains("principal context"));
+        .contains("peko context"));
     assert!(tool
         .execute_with_context(
             json!({"action":"list"}),
@@ -322,7 +322,7 @@ async fn strict_arguments_and_principal_context_are_required() {
         .await
         .unwrap_err()
         .to_string()
-        .contains("principal context"));
+        .contains("peko context"));
     let empty = h
         .call_as(
             &Caller::principal("prin_empty"),
@@ -778,7 +778,7 @@ async fn same_runtime_directory_claims_must_match_a_hosted_identity() {
         .resolve(&fx.caller.id, "principal:hub:remote-hub")
         .await
         .unwrap_err();
-    assert!(unknown.to_string().contains("unknown local principal"));
+    assert!(unknown.to_string().contains("unknown local peko"));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     fx.directory.response.lock().unwrap().local_id = fx.other.id.0.clone();
     let mismatched = fx
@@ -787,7 +787,7 @@ async fn same_runtime_directory_claims_must_match_a_hosted_identity() {
         .unwrap_err();
     assert!(mismatched
         .to_string()
-        .contains("does not match the hosted principal"));
+        .contains("does not match the hosted peko"));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(book(&fx.caller).is_empty());
 }

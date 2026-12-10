@@ -277,7 +277,7 @@ impl PrincipalPolicyGate {
         let (manager, principal) = self
             .principal(&call.principal_id)
             .await
-            .context("principal not loaded")?;
+            .context("peko not loaded")?;
         let dir = approvals_dir(&principal);
         // ADR-100 D2: the owner learns where the task was asked for.
         let reason = if is_owner_task(call) {
@@ -596,7 +596,7 @@ impl PolicyGate for PrincipalPolicyGate {
         use crate::security::memory_gate::{self, ClaimCheck};
         let unchecked = |reason: String| vec![ClaimCheck::Unchecked(reason); claims.len()];
         let Some((manager, principal)) = self.principal(principal_id).await else {
-            return unchecked("the principal is not loaded".into());
+            return unchecked("the peko is not loaded".into());
         };
         let channels = manager.channel_port();
         let policy = policy::load(&principal.workspace_path).unwrap_or_default();

@@ -118,7 +118,7 @@ impl ModelCallTool {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 anyhow!(
-                    "ModelCall requires a calling-principal context \
+                    "ModelCall requires a calling-peko context \
                      (ToolContext.principal_name is unset); refusing to run an \
                      unmetered LLM call"
                 )
@@ -130,7 +130,7 @@ impl ModelCallTool {
             )
         })?;
         let principal = manager.get_by_name(name).await.ok_or_else(|| {
-            anyhow!("ModelCall: unknown principal '{name}'; refusing an unattributed LLM call")
+            anyhow!("ModelCall: unknown peko '{name}'; refusing an unattributed LLM call")
         })?;
         let resolver = manager.llm_resolver().ok_or_else(|| {
             anyhow!("ModelCall: no LlmResolver is bound to this runtime; cannot resolve models")
@@ -1370,7 +1370,7 @@ mod tests {
             .execute_with_context(json!({"prompt": "hi"}), &ctx)
             .await
             .expect_err("missing principal context must error");
-        assert!(format!("{err:#}").contains("principal"));
+        assert!(format!("{err:#}").contains("peko"));
 
         // An empty principal name (the funnel's unset placeholder) fails
         // closed too.
@@ -1379,7 +1379,7 @@ mod tests {
             .execute_with_context(json!({"prompt": "hi"}), &ctx)
             .await
             .expect_err("empty principal name must error");
-        assert!(format!("{err:#}").contains("principal"));
+        assert!(format!("{err:#}").contains("peko"));
     }
 
     /// Unknown principal name → fail closed (the identity is

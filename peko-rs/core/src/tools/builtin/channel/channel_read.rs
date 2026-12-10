@@ -406,7 +406,7 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
         let principal_str = ctx
             .principal_id
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("ChannelRead requires a principal context"))?;
+            .ok_or_else(|| anyhow::anyhow!("ChannelRead requires a peko context"))?;
 
         // Resolve membership: a missing channel or a non-member caller is
         // a tool error naming the channel.
@@ -868,7 +868,7 @@ mod tests {
             .execute_with_context(json!({ "channel": fx.channel.as_str() }), &no_principal)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("principal context"), "{error}");
+        assert!(error.to_string().contains("peko context"), "{error}");
         assert!(fx
             .tool
             .execute(json!({ "channel": fx.channel.as_str() }))

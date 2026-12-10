@@ -80,12 +80,12 @@ impl CrossRuntimeA2aCtx {
             .principal_manager
             .get(peko_subject::PrincipalId(resolved.local_id.clone()))
             .await
-            .ok_or_else(|| anyhow::anyhow!("Directory returned an unknown local principal"))?;
+            .ok_or_else(|| anyhow::anyhow!("Directory returned an unknown local peko"))?;
         let config = principal.config.read().await;
         anyhow::ensure!(
             config.did.as_ref().map(|did| did.0.as_str()) == Some(resolved.agent_did.as_str())
                 && config.actor_key.as_deref() == Some(resolved.identity_key.as_str()),
-            "Directory local identity does not match the hosted principal"
+            "Directory local identity does not match the hosted peko"
         );
         Ok(peko_subject::ActorRef::from(&principal.id))
     }

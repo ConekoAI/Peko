@@ -1110,7 +1110,7 @@ impl TunnelChannelPort {
                 .await
                 .hub_address()
                 .ok_or_else(|| "Human sender has no Hub identity".to_string())?,
-            None => return Err("Principal signing key is unavailable".into()),
+            None => return Err("Peko signing key is unavailable".into()),
         };
 
         let request_id = request_id.to_string();
@@ -2144,7 +2144,7 @@ impl ChannelPort for TunnelChannelPort {
             })
             .ok_or_else(|| {
                 peko_channel::ChannelError::Adapter(
-                    "Unknown principal; use Contacts.resolve with its Hub ID".into(),
+                    "Unknown peko; use Contacts.resolve with its Hub ID".into(),
                 )
             })?;
         let creator_did = ctx
@@ -2175,7 +2175,7 @@ impl ChannelPort for TunnelChannelPort {
                     != Some(resolution.agent_did.as_str())
             {
                 return Err(peko_channel::ChannelError::Adapter(
-                    "Directory local identity does not match the hosted principal".into(),
+                    "Directory local identity does not match the hosted peko".into(),
                 ));
             }
             ActorRef::from(&id)

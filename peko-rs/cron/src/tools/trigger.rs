@@ -69,7 +69,7 @@ impl Tool for CronTriggerAction {
 
     async fn execute(&self, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         Err(anyhow::anyhow!(
-            "Cron action trigger requires a Principal context; use execute_with_context"
+            "Cron action trigger requires a peko context; use execute_with_context"
         ))
     }
 
@@ -81,7 +81,7 @@ impl Tool for CronTriggerAction {
         let principal_id = ctx
             .principal_id
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Cron action trigger requires a Principal context"))?
+            .ok_or_else(|| anyhow::anyhow!("Cron action trigger requires a peko context"))?
             .clone();
 
         let runtime = self.runtime.resolve().ok_or_else(|| {
