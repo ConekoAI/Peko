@@ -9,7 +9,9 @@
     "missingTitle": "{{name}} didn't arrive from the other computer yet",
     "missing": "not received yet",
     "pageFull": "Open {{name}} full size",
-    "pageBrowser": "Open {{name}} in your browser"
+    "pageBrowser": "Open {{name}} in your browser",
+    "pageSends": "Click sends:",
+    "pageSendsHint": "Point at a button in this page to see what it sends."
   },
   "imageViewer": {
     "fit": "Fit to window",

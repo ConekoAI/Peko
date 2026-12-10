@@ -60,6 +60,8 @@ impl Tool for AttachTool {
 
 An `.html` file shows in the conversation as a page in Peko Desktop (a chart, a comparison table, a timeline, a diagram, a mockup). It must be one self-contained file up to 2 MB: styles and scripts inline, images as `data:` URLs, nothing loaded from the network (it is blocked), readable in light and dark (`prefers-color-scheme`). Links inside it don't open. Write it with `Write`, then attach it.
 
+A page can have buttons that answer you. An element with `data-peko-send="text"` sends that text as the reader's own message, in reply to yours, when they click it (up to 500 characters; a form keeps the attribute on its button up to date as its fields change). Peko Desktop shows the reader the text before they click, so write it as they would say it. It works only there: add the style `html:not([data-peko]) [data-peko-send] { display: none }` so the buttons show only where they send, and never make a button the only way to answer. Not for permission: that is the approval request.
+
 Up to 8 files per call, each up to 20 MB — or, when someone in the conversation is on another computer, each up to 10 MB and 25 MB in all. Only in a conversation (not in cron or internal work).
 
 ## Result

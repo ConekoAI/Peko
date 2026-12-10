@@ -37,6 +37,41 @@ function whatsNew(): Plugin {
   };
 }
 
+/**
+ * `npm run dev:mock` only: the pages in `src/dev/pages/`, served as the
+ * app's `pekopage:` protocol serves a peko's page (`serve_page` in
+ * `src-tauri/src/commands/attachments.rs`): the same policy, and the gate
+ * for page sends ahead of the page's own content.
+ */
+function mockPages(): Plugin {
+  const root = new URL(".", import.meta.url);
+  const policy =
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+    "img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'";
+  return {
+    name: "peko-mock-pages",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/mock-pekopage/", (request, response) => {
+        const name = decodeURIComponent((request.url ?? "").split("?")[0]).split(/[\\/]/).pop() ?? "";
+        try {
+          if (!/^[\w-]+\.html$/.test(name)) throw new Error("not a page");
+          const page = readFileSync(new URL(`src/dev/pages/${name}`, root), "utf8");
+          const gate = readFileSync(new URL("src-tauri/src/commands/page_gate.js", root), "utf8");
+          const at = /^\s*<!doctype[^>]*>/i.exec(page)?.[0].length ?? 0;
+          response.setHeader("Content-Type", "text/html; charset=utf-8");
+          response.setHeader("Content-Security-Policy", policy);
+          response.setHeader("Cache-Control", "no-store");
+          response.end(`${page.slice(0, at)}<script>${gate}</script>${page.slice(at)}`);
+        } catch {
+          response.statusCode = 404;
+          response.end("no such page");
+        }
+      });
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [
@@ -52,6 +87,8 @@ export default defineConfig(async () => ({
     react(),
     tailwindcss(),
     whatsNew(),
+    // @ts-expect-error process is a nodejs global
+    ...(process.env.VITE_MOCK_IPC ? [mockPages()] : []),
   ],
   // Two pages: the app, and the strip shown while a peko uses this
   // computer (runtime ADR-123).

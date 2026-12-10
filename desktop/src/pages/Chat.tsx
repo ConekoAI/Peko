@@ -31,6 +31,7 @@ import {
   MessageAttachments,
   baseName,
 } from "../components/chat/Attachments";
+import { PageSendContext } from "../components/chat/pageSend";
 import { useFileDrop } from "../hooks/useFileDrop";
 import { useStickToBottom } from "../hooks/useStickToBottom";
 import { useDraft } from "../hooks/useDraft";
@@ -211,6 +212,7 @@ function ChatMessage({
   peko,
   onRetry,
   onPick,
+  onPageSend,
   waitingFor,
   waitsForNetwork,
   card,
@@ -267,6 +269,11 @@ function ChatMessage({
    * suggested replies as your own message.
    */
   onPick?: (reply: string) => void;
+  /**
+   * Send what a button in one of this message's pages holds, as your
+   * reply to it (runtime ADR-149); absent where you can't.
+   */
+  onPageSend?: (text: string) => void;
 }) {
   const { event, isUser } = item;
   const isError = event.type === "error";
@@ -343,9 +350,13 @@ function ChatMessage({
           ) : isError ? (
             <p className="whitespace-pre-wrap break-words text-danger">{text}</p>
           ) : (
-            <Markdown>{text}</Markdown>
+            // A page may be named in the text or attached.
+            <PageSendContext.Provider value={onPageSend ?? null}>
+              <Markdown>{text}</Markdown>
+              {item.attachments && <MessageAttachments attachments={item.attachments} />}
+            </PageSendContext.Provider>
           )}
-          {item.attachments && <MessageAttachments attachments={item.attachments} />}
+          {(isUser || isError) && item.attachments && <MessageAttachments attachments={item.attachments} />}
         </div>
         {waitingFor && (
           <p
@@ -1761,6 +1772,11 @@ export default function Chat() {
                       : undefined
                   }
                   onPick={idx === pickIdx ? (reply) => void sendText(reply) : undefined}
+                  onPageSend={
+                    item.msgId && !item.isUser
+                      ? (text) => void sendText(text, [], undefined, item.msgId)
+                      : undefined
+                  }
                   card={cardStates[idx]}
                   onAnswer={
                     cardStates[idx]?.open && !isStreaming

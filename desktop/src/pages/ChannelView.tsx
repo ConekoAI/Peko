@@ -262,6 +262,10 @@ export default function ChannelView() {
   async function answer(text: string, answers: Answers) {
     await answerPost.mutateAsync({ channelId, senderName: null, text, parent: null, answers });
   }
+  /** A button in a peko's page: its text, as your reply to that post (runtime ADR-149). */
+  function pageSend(msgId: string, text: string) {
+    answerPost.mutate({ channelId, senderName: null, text, parent: null, replyTo: msgId });
+  }
   const oldestId = useMemo(() => {
     for (const e of shown) {
       if (e.kind === "posted" && e.msg_id) return e.msg_id;
@@ -440,6 +444,11 @@ export default function ChannelView() {
                                 author: directory.resolve(e.author).label,
                                 text: e.text,
                               })
+                          : undefined
+                      }
+                      onPageSend={
+                        canPost && e.kind === "posted" && e.msg_id && !e.board
+                          ? (text) => pageSend(e.msg_id!, text)
                           : undefined
                       }
                       onReact={

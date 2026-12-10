@@ -129,6 +129,11 @@ then through two separate doors:
   checkpoints together. Nothing outside your account anchors the chain yet.
 - **PekoHub sees metadata.** Who talks to whom and when is visible to it, and
   so is chat that a visitor types into PekoHub's website.
+- **A button in a peko's page sends your words.** A page a peko answers
+  with can mark a button that sends a message as you. Peko Desktop shows the
+  exact text under the page before you click and sends nothing it did not
+  show, but the button's own label is the page's. Read the strip, as you
+  would read a suggested reply.
 - **The reviewer is a model.** It can be wrong. The limits in "What a visitor
   can reach" do not depend on it; the judgment calls in `POLICY.md` do.
 
