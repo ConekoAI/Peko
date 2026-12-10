@@ -1958,13 +1958,15 @@ impl TunnelDispatcher {
             // somewhere new. Its links are taken only through
             // `take_hub_chain`, so `accept_roster_links`.
             TunnelMessage::GroupChainHead {
+                group_id,
                 channel_id,
                 seq,
                 hash,
-                ..
             } => {
                 let port = self.host.tunnel_channel_port();
-                tokio::spawn(async move { port.on_chain_head(&channel_id, seq, &hash).await });
+                tokio::spawn(async move {
+                    port.on_chain_head(&group_id, &channel_id, seq, &hash).await;
+                });
             }
             // ADR-150 D6: PekoHub hands over a request to join a group.
             // It admits nobody: the chain held here decides.
@@ -3448,13 +3450,23 @@ impl TunnelDispatcher {
             }
             let port = self.host.tunnel_channel_port();
             // ADR-111 D5: a person writes from a computer on their list.
-            if !port
+            let reached = port
                 .is_remote_member(
                     &channel_id_typed,
                     &source_runtime_id,
                     &payload.source_principal_did,
                 )
                 .await?
+                // ADR-150 D2: another computer of a member the roster
+                // chain names, on their device list as held here.
+                || port
+                    .learn_person_computer(
+                        &channel_id_typed,
+                        &payload.source_principal_did,
+                        &source_runtime_id,
+                    )
+                    .await;
+            if !reached
                 || !port
                     .person_route_allowed(&payload.source_principal_did, &source_runtime_id)
                     .await
@@ -9161,7 +9173,15 @@ mod tests {
         let sent = h.sent();
         let old: Vec<&TunnelMessage> = sent
             .iter()
-            .filter(|m| !matches!(m, TunnelMessage::GroupChainPublish { .. }))
+            .filter(|m| {
+                // Also asked: the device lists of the people the chain
+                // names, to reach them at every computer of theirs.
+                !matches!(
+                    m,
+                    TunnelMessage::GroupChainPublish { .. }
+                        | TunnelMessage::DeviceListRequest { .. }
+                )
+            })
             .collect();
         assert!(
             matches!(&old[..], [TunnelMessage::GroupRoster { group_id: g, accounts }, TunnelMessage::TunnelAccountDmsRequest { .. }]

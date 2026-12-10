@@ -531,8 +531,24 @@ impl TunnelChannelPort {
             let port = self.clone();
             let channel = invitation.channel.clone();
             tokio::spawn(async move {
-                if let Err(e) = port.answer_group_invitation(&channel, true).await {
-                    warn!(%channel, "a group this person asked to join was not joined: {e}");
+                // The chain's signers' device lists were asked for above
+                // and may still be on their way: the chain is checked
+                // again on each try, and nothing is joined until it
+                // checks out.
+                let mut tries = 0;
+                loop {
+                    match port.answer_group_invitation(&channel, true).await {
+                        Ok(()) => break,
+                        Err(e) if tries < 10 => {
+                            tries += 1;
+                            debug!(%channel, "a group this person asked to join is not joined yet: {e}");
+                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                        }
+                        Err(e) => {
+                            warn!(%channel, "a group this person asked to join was not joined: {e}");
+                            break;
+                        }
+                    }
                 }
             });
         }

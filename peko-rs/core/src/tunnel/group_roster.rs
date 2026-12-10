@@ -72,7 +72,7 @@ pub(super) struct GroupRosters {
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Chains held back for a signer's device list: by account, the
     /// `(computer, group)` to ask again once it is here.
-    waiting: Mutex<HashMap<String, HashSet<(String, String)>>>,
+    pub(super) waiting: Mutex<HashMap<String, HashSet<(String, String)>>>,
 }
 
 /// What became of a chain handed to [`TunnelChannelPort::take_roster`].
@@ -572,6 +572,7 @@ impl TunnelChannelPort {
             Err(e) => warn!(%channel, "this copy could not follow its roster chain: {e}"),
         }
         self.take_routes(channel, roster, from, routes).await;
+        self.reach_roster_people(channel, roster).await;
     }
 
     /// Record where members are reached. A peko member is reached where

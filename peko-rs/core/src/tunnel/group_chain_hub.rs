@@ -256,7 +256,13 @@ impl TunnelChannelPort {
     /// (ADR-150 D7). A computer that holds another end asks for the
     /// chain and checks it ([`Self::take_hub_chain`]); one that still
     /// holds more than PekoHub afterwards hands PekoHub its own.
-    pub(crate) async fn on_chain_head(&self, channel_id: &str, seq: u64, hash: &str) {
+    pub(crate) async fn on_chain_head(
+        &self,
+        group_id: &str,
+        channel_id: &str,
+        seq: u64,
+        hash: &str,
+    ) {
         let Some(channel) = ChannelId::parse(channel_id).filter(|c| c.as_str() == channel_id)
         else {
             return;
@@ -264,6 +270,39 @@ impl TunnelChannelPort {
         let Some(roster) = self.roster(&channel).await else {
             return;
         };
+        // A member's computer learns here that its group is on PekoHub,
+        // and under which ID: an admin needs it to make invite links, and
+        // every member's computer hands PekoHub the chain from then on.
+        // The ID is PekoHub's own name for the group; nothing about who is
+        // in it is taken from this.
+        if !group_id.is_empty()
+            && self
+                .local
+                .hub_group(&channel)
+                .await
+                .ok()
+                .flatten()
+                .is_none()
+        {
+            let visibility = if roster.public() {
+                GroupVisibility::Public
+            } else {
+                GroupVisibility::InviteOnly
+            };
+            let id = group_id.to_string();
+            let _ = self
+                .local
+                .update_hub_group(&channel, |old| {
+                    old.unwrap_or(HubGroup {
+                        id,
+                        page: String::new(),
+                        visibility,
+                        links: Vec::new(),
+                    })
+                })
+                .await;
+            self.publish_chain_soon(&channel);
+        }
         let head = roster.head();
         if head.seq == seq && head.hash == hash {
             return;
@@ -292,6 +331,11 @@ impl TunnelChannelPort {
     /// A chain from PekoHub's copy waited for a signer's device list,
     /// which is here now: read PekoHub's copy again and check it.
     pub(super) async fn retake_hub_chain(&self, channel: &ChannelId) {
+        // A group of this account that is not here yet: join it now.
+        if self.local.conversation_kind(channel).await.is_err() {
+            self.sync_account_groups().await;
+            return;
+        }
         let group_id = self
             .local
             .hub_group(channel)
@@ -330,6 +374,14 @@ impl TunnelChannelPort {
                 account: signer, ..
             } => {
                 self.ask_device_list(&signer).await;
+                // Tried again when that list arrives (`retake_hub_chain`).
+                self.group_rosters
+                    .waiting
+                    .lock()
+                    .unwrap()
+                    .entry(signer.clone())
+                    .or_default()
+                    .insert((PEKOHUB.to_string(), channel.as_str().to_string()));
                 anyhow::bail!("waiting for {signer}'s device list");
             }
             other => {
