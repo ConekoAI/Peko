@@ -3385,6 +3385,30 @@ same as the `Channel` tool's `wake` action.
 "admins": ["principal:hub:6f1c…"]
 ```
 
+**A group a person owns (ADR-149 D1).** A group this computer's person made
+has `"creator": "user:local:local"`, the person as its first row in
+`members.json`, no `bindings` until a peko joins, no `account` (that key
+marks a copy joined from another computer), and, once the computer has a
+PekoHub connection, `"home": { "runtime": <this computer>, "owner":
+"user:local:local" }`. The address is the local user's; the actor registry
+maps it to `user:hub:<account>` while the computer is signed in, which is how
+the owner is named to other computers, so nothing is rewritten when the
+person signs in or out. A copy on another computer has `"creator":
+"user:hub:<account>"` and `"home": { "runtime": <owner's computer> }`.
+
+Its roster crosses computers as a `tunnel_channel_invite` whose `creator`,
+`creator_did` and `source_principal_did` are all `user:hub:<account>`, `kind`
+is `group`, and `author_signature` is empty: the owner's computer signs
+alone. `initial_members` always holds a row `{principal_did:
+"user:hub:<account>", runtime_id: <the sending computer>}`. A receiver takes
+it only when all of these hold (`dispatcher::check_person_owned_group_invite`):
+the runtime signature verifies; the sending computer is on that account's
+device list (ADR-111 D5, the check a person's post gets); the roster names
+the owner on the sending computer; and, where the receiver already holds the
+channel, its recorded home is that computer and its recorded owner that
+person. Any other unsigned group invite is refused. The outbox entry is
+`{"kind": "person_roster", "channel", "invitee"}`.
+
 Every member reads the whole group (ADR-101 D8). A `history` key written
 before then (`"shared"` / `"joined"`) is ignored on load and dropped on the
 next save.

@@ -162,15 +162,14 @@ impl TunnelChannelPort {
         let ctx = self.hub_ctx().await?;
         self.is_home_of(&ctx, channel).await?;
         let owner = self.local.group_owner(channel).await?;
-        let owner_address = self
-            .local
-            .resolve_actor(&owner)
-            .await
-            .ok()
-            .and_then(|a| a.hub_address())
-            .ok_or_else(|| {
-                anyhow::anyhow!("The group's owner ({owner}) must be registered with PekoHub first")
-            })?;
+        let owner_address = match self.local.resolve_actor(&owner).await.ok() {
+            Some(a) if a.hub_address().is_some() => a.hub_address().expect("checked"),
+            // ADR-149 D1: a signed-out person's group stays on their computer.
+            Some(a) if a.kind == "user" => anyhow::bail!(super::person_group::NOT_SIGNED_IN),
+            _ => {
+                anyhow::bail!("The group's owner ({owner}) must be registered with PekoHub first")
+            }
+        };
         let name = self.local.channel_name(channel).await?;
         let request_id = uuid::Uuid::new_v4().to_string();
         let answer = self
@@ -477,14 +476,17 @@ impl TunnelChannelPort {
                 .await?;
         }
         if !member {
+            // The owner admits them: a peko hosted here, or this
+            // computer's person (ADR-149 D1).
             let owner = self.local.group_owner(channel).await?;
             let owner = self.local.resolve_actor(&owner).await?;
-            let inviter = owner
-                .local_id
-                .filter(|_| owner.kind == "principal")
-                .map(PrincipalId)
-                .ok_or_else(|| anyhow::anyhow!("the group's owner is not a peko hosted here"))?;
-            self.local.invite(channel, &inviter, &person).await?;
+            anyhow::ensure!(
+                owner.local_id.is_some() && matches!(owner.kind.as_str(), "principal" | "user"),
+                "the group's owner is not on this computer"
+            );
+            self.local
+                .invite_as(channel, &owner.subject(), &person)
+                .await?;
         }
         if !self
             .local
@@ -500,7 +502,7 @@ impl TunnelChannelPort {
 
     /// Whether `invite` is a live link this home minted for `channel`, or,
     /// without one, whether the group is public.
-    fn link_admits(
+    pub(super) fn link_admits(
         ctx: &CrossRuntimeChannelCtx,
         channel: &ChannelId,
         hub: &HubGroup,
@@ -568,6 +570,22 @@ impl TunnelChannelPort {
             .hub_group(channel)
             .await?
             .ok_or_else(|| anyhow::anyhow!("not registered"))?;
+        // ADR-149 D1: a person's group admits a peko as its owner, with
+        // no peko of its own to ask the directory or sign the roster.
+        if let Some(owner) = self.person_owner_here(channel).await {
+            return self
+                .admit_peko_as_person(
+                    ctx,
+                    channel,
+                    &owner,
+                    signing_did,
+                    hub_id,
+                    route,
+                    &hub,
+                    invite,
+                )
+                .await;
+        }
         let (inviter, owner_did) = self.owning_peko(ctx, channel).await?;
         let resolved = ctx
             .directory
@@ -680,8 +698,11 @@ impl TunnelChannelPort {
                 Self::link_admits(&ctx, &channel, &hub, invite.as_deref())?,
                 "The invite link no longer works, and the group is not public"
             );
-            let (inviter, _) = self.owning_peko(&ctx, &channel).await?;
-            ChannelPort::invite(self, &channel, &inviter, &ActorRef::from(peko))
+            let inviter = match self.person_owner_here(&channel).await {
+                Some(owner) => owner,
+                None => ActorRef::from(&self.owning_peko(&ctx, &channel).await?.0),
+            };
+            ChannelPort::invite_as(self, &channel, &inviter, &ActorRef::from(peko))
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             return Ok((channel, group.name));

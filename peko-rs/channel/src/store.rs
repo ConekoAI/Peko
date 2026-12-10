@@ -2602,6 +2602,14 @@ impl ChannelStore {
         Ok(meta.name)
     }
 
+    /// When the channel began (its own start, or the one its source
+    /// signed, [`Self::adopt_created_at`]).
+    pub async fn channel_created_at(&self, channel: &ChannelId) -> Result<chrono::DateTime<Utc>> {
+        let tier = self.resolve_tier(channel).await?;
+        let meta = MetaJson::load(&self.channel_dir_for_tier(tier, channel), channel).await?;
+        Ok(meta.created_at)
+    }
+
     /// Drop the local user's Hub alias (ADR-081 D3). The account stops
     /// resolving to the local user at once — it is not kept as a historical
     /// alias, so a remote caller using it is no longer the local user.
@@ -5005,8 +5013,19 @@ impl ChannelPort for ChannelStore {
         actor: &ActorRef,
         admin: bool,
     ) -> Result<()> {
+        self.set_group_admin_as(channel, &ActorRef::from(by), actor, admin)
+            .await
+    }
+
+    async fn set_group_admin_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        actor: &ActorRef,
+        admin: bool,
+    ) -> Result<()> {
         let owner = self.group_owner(channel).await?;
-        if self.actor_info(&ActorRef::from(by)).await.address != owner {
+        if self.actor_info(by).await.address != owner {
             return Err(ChannelError::Adapter(format!(
                 "Only the group's owner ({owner}) chooses its admins"
             )));
@@ -5149,17 +5168,35 @@ impl ChannelPort for ChannelStore {
     }
 
     async fn create(&self, creator: &PrincipalId, opts: CreateOpts) -> Result<ChannelId> {
-        let actor = self.actor_info(&ActorRef::from(creator)).await;
+        self.create_as(&ActorRef::from(creator), opts).await
+    }
+
+    async fn create_as(&self, creator: &ActorRef, opts: CreateOpts) -> Result<ChannelId> {
+        // A peko's `creator` is stored as its principal id (as it always
+        // was); a person's as their address here, `user:local:local`,
+        // which the registry maps to their PekoHub account once this
+        // computer is registered (ADR-149 D1).
+        let creator_row = match (crate::port::local_principal(creator), creator) {
+            (Some(id), _) => id.to_string(),
+            (None, ActorRef::User(_)) if creator.route().is_some_and(|r| !r.is_hub()) => {
+                if opts.kind != ConversationKind::Group {
+                    return Err(ChannelError::Adapter(
+                        "a person creates a group this way; a DM is opened with its other member"
+                            .into(),
+                    ));
+                }
+                member_row(creator)
+            }
+            _ => {
+                return Err(ChannelError::Adapter(format!(
+                    "a channel is created by a peko or the person on this computer, not {creator}"
+                )))
+            }
+        };
+        let actor = self.actor_info(creator).await;
         if actor.identity_key == actor.address {
-            self.register_actor(
-                &ActorRef::from(creator),
-                None,
-                None,
-                None,
-                None,
-                Registration::LocalOnly,
-            )
-            .await?;
+            self.register_actor(creator, None, None, None, None, Registration::LocalOnly)
+                .await?;
         }
         // Sprint 4: honor `opts.id` (set by the peer-DM auto-provisioning
         // path) when supplied; otherwise mint a fresh `chan_<8 base36>`
@@ -5188,7 +5225,7 @@ impl ChannelPort for ChannelStore {
         // `peek` doesn't NPE on a missing file.
         let now = Utc::now();
         let meta = MetaJson {
-            creator: creator.to_string(),
+            creator: creator_row.clone(),
             name: opts.name.clone(),
             created_at: now,
             tier: opts.tier,
@@ -5204,14 +5241,14 @@ impl ChannelPort for ChannelStore {
         meta.save(&chan_dir).await?;
 
         let members = MembersJson {
-            members: vec![member_row(&ActorRef::from(creator))],
+            members: vec![member_row(creator)],
             remote_members: Vec::new(),
         };
         members.save(&chan_dir).await?;
 
         let event = ChannelEvent::Created {
             channel: channel.clone(),
-            creator: creator.to_string(),
+            creator: creator_row,
             name: opts.name,
             at: now.to_rfc3339(),
         };
@@ -5225,6 +5262,16 @@ impl ChannelPort for ChannelStore {
         &self,
         channel: &ChannelId,
         inviter: &PrincipalId,
+        invitee: &ActorRef,
+    ) -> Result<()> {
+        self.invite_as(channel, &ActorRef::from(inviter), invitee)
+            .await
+    }
+
+    async fn invite_as(
+        &self,
+        channel: &ChannelId,
+        inviter: &ActorRef,
         invitee: &ActorRef,
     ) -> Result<()> {
         let info = self.actor_info(invitee).await;
@@ -5262,7 +5309,7 @@ impl ChannelPort for ChannelStore {
             ));
         }
         let mut members = MembersJson::load(&chan_dir).await?;
-        let inviter_subject = ActorRef::from(inviter);
+        let inviter_subject = inviter.clone();
         if !members.members.iter().any(|m| {
             self.canonical_address(&member_subject(m).to_string())
                 == self.canonical_address(&inviter_subject.to_string())
@@ -9289,5 +9336,110 @@ mod tests {
             }
             other => panic!("expected NotFound; got {other:?}"),
         }
+    }
+
+    /// ADR-149 D1: this computer's person creates a group, owns it and
+    /// manages it, with no peko in it; a peko's group is stored as before.
+    #[tokio::test]
+    async fn a_person_creates_and_manages_a_group_with_no_peko() {
+        let store = ChannelStore::new(tmp_cfg("person-group"));
+        let me = ActorRef::User("local".into());
+        let channel = store
+            .create_as(&me, CreateOpts::runtime("book club"))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.group_owner(&channel).await.unwrap(),
+            "user:local:local"
+        );
+        assert_eq!(
+            store.list_members(&channel).await.unwrap(),
+            vec![me.clone()]
+        );
+        assert!(store.may_manage_group(&channel, &me).await.unwrap());
+        assert_eq!(
+            store.remote_dm_account(&channel).await.unwrap(),
+            None,
+            "a group made here is no account's copy"
+        );
+        let meta = MetaJson::load(&store.cfg.channel_dir(&channel), &channel)
+            .await
+            .unwrap();
+        assert_eq!(meta.creator, "user:local:local");
+        assert!(meta.bindings.is_empty(), "no peko, so no wake rules");
+
+        // They invite, choose admins and remove, as the owner.
+        let bob = ActorRef::User("bob".into());
+        let peko = pid("prin_ada");
+        store.invite_as(&channel, &me, &bob).await.unwrap();
+        store
+            .invite_as(&channel, &me, &ActorRef::from(&peko))
+            .await
+            .unwrap();
+        store
+            .set_group_admin_as(&channel, &me, &bob, true)
+            .await
+            .unwrap();
+        assert!(store.may_manage_group(&channel, &bob).await.unwrap());
+        assert!(
+            store
+                .set_group_admin(&channel, &peko, &bob, false)
+                .await
+                .is_err(),
+            "a member peko is not the owner"
+        );
+        store
+            .remove_group_member(&channel, &me, &ActorRef::from(&peko))
+            .await
+            .unwrap();
+        assert!(
+            store
+                .remove_group_member(&channel, &bob, &me)
+                .await
+                .is_err(),
+            "the owner is never removed"
+        );
+        // Someone who is not a member invites no one.
+        let stranger = ActorRef::User("carol".into());
+        assert!(matches!(
+            store.invite_as(&channel, &stranger, &stranger).await,
+            Err(ChannelError::NotMember)
+        ));
+
+        // Only someone on this computer creates; a person opens no DM this way.
+        for creator in [
+            ActorRef::User(peko_subject::Route::hub("5b0f4c9e")),
+            ActorRef::Visitor(peko_subject::Route::hub("v1")),
+            ActorRef::Principal(peko_subject::Route::hub("6f1c2a52")),
+        ] {
+            assert!(
+                store
+                    .create_as(&creator, CreateOpts::runtime("x"))
+                    .await
+                    .is_err(),
+                "{creator}"
+            );
+        }
+        assert!(store
+            .create_as(
+                &me,
+                CreateOpts::runtime("dm").with_kind(ConversationKind::Dm)
+            )
+            .await
+            .is_err());
+
+        // A peko's group is stored as it always was.
+        let by_peko = store
+            .create(&peko, CreateOpts::runtime("repo"))
+            .await
+            .unwrap();
+        let meta = MetaJson::load(&store.cfg.channel_dir(&by_peko), &by_peko)
+            .await
+            .unwrap();
+        assert_eq!(meta.creator, "prin_ada");
+        assert_eq!(
+            store.group_owner(&by_peko).await.unwrap(),
+            "principal:local:prin_ada"
+        );
     }
 }

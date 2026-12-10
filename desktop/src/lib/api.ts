@@ -3056,7 +3056,8 @@ export async function channelPost(
  * effect — the IPC response only acknowledges the local channel.
  */
 export async function channelCreate(
-  creatorName: string,
+  /** The peko that starts the group; `null` when you start it yourself. */
+  creatorName: string | null,
   name: string,
   runtimeId?: RuntimeId,
 ): Promise<string> {
@@ -3077,7 +3078,8 @@ export async function channelCreate(
  */
 export async function channelInvite(
   channelId: string,
-  inviterName: string,
+  /** The peko that invites; `null` when you do, as the group's owner or an admin. */
+  inviterName: string | null,
   inviteeName: string,
   runtimeId?: RuntimeId,
 ): Promise<ChannelInviteResult> {

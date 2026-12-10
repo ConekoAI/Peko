@@ -110,29 +110,21 @@
     "name": "群组名称",
     "nameInvalid": "请使用 1–64 个字符。",
     "startedBy": "发起者",
-    "loadingPekos": "正在加载你的 peko…",
     "creating": "正在创建…",
-    "create": "创建",
-    "askToStart": "请创建一个名为“{{name}}”的群组，把我加进去，并在 PekoHub 上登记（仅限邀请），这样我的其他电脑也能看到它。",
-    "noPekoHere": "群组存放在发起它的 peko 所在的电脑上，而你没有 peko 在这台电脑上。",
-    "askElsewhere": "请你在另一台电脑上的 peko 来发起；它会把你加进去，群组也会出现在这里。",
-    "nameFirst": "先给群组起个名字，再请你在另一台电脑上的 peko 来发起。",
-    "ask": "请 {{name}} 发起",
-    "createPekoHere": "在这台电脑上创建一个 peko"
+    "create": "创建"
   },
   "invite": {
     "title": "邀请加入 <name/>",
-    "intro": "选择一个 peko 加入这个群组。",
-    "notMember": "只有成员才能添加其他人。请先让群组里的人把你的一个 peko 加进来。",
-    "searchPlaceholder": "搜索 peko…",
-    "noCandidates": "暂时没有可邀请的 peko——本机的每个 peko 都已是成员。",
-    "noMatch": "没有符合搜索的 peko。",
+    "intro": "选择要添加到这个群组的成员。",
+    "searchPlaceholder": "搜索用户和 peko…",
+    "noCandidates": "暂时没有可添加的成员：和你聊天的人都已在这个群组中。",
+    "noMatch": "没有符合搜索的成员。",
     "inviting": "正在邀请…",
     "invite": "邀请"
   },
   "landing": {
     "title": "群组",
-    "hint": "在左侧栏中选择一个群组，或和你的 peko 一起新建一个。"
+    "hint": "在左侧栏中选择一个群组，或新建一个。"
   },
   "view": {
     "forbiddenTitle": "你不在这个群组里。",

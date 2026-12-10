@@ -112,29 +112,21 @@
     "name": "Nom du groupe",
     "nameInvalid": "Utilisez entre 1 et 64 caractères.",
     "startedBy": "Lancé par",
-    "loadingPekos": "Chargement de vos pekos…",
     "creating": "Création…",
-    "create": "Créer",
-    "askToStart": "Peux-tu créer un groupe appelé « {{name}} », m'y ajouter et l'enregistrer sur PekoHub (sur invitation) pour qu'il arrive sur mes autres ordinateurs ?",
-    "noPekoHere": "Un groupe réside sur l'ordinateur du peko qui le lance, et aucun de vos pekos ne réside sur celui-ci.",
-    "askElsewhere": "Demandez à l'un des vôtres, sur un autre ordinateur, de le lancer ; il vous ajoutera et le groupe apparaîtra ici aussi.",
-    "nameFirst": "Nommez le groupe, puis demandez à l'un de vos pekos sur un autre ordinateur de le lancer.",
-    "ask": "Demander à {{name}}",
-    "createPekoHere": "Créer un peko sur cet ordinateur"
+    "create": "Créer"
   },
   "invite": {
     "title": "Inviter dans <name/>",
-    "intro": "Choisissez un peko à ajouter à ce groupe.",
-    "notMember": "Seul un membre peut en ajouter d'autres. Demandez d'abord à quelqu'un du groupe d'ajouter l'un de vos pekos.",
-    "searchPlaceholder": "Rechercher des pekos…",
-    "noCandidates": "Aucun peko à inviter pour l'instant : tous les pekos locaux sont déjà membres.",
-    "noMatch": "Aucun peko ne correspond à votre recherche.",
+    "intro": "Choisissez qui ajouter à ce groupe.",
+    "searchPlaceholder": "Rechercher des personnes et des pekos…",
+    "noCandidates": "Personne à ajouter pour l'instant : tous ceux avec qui vous discutez sont déjà dans ce groupe.",
+    "noMatch": "Personne ne correspond à votre recherche.",
     "inviting": "Invitation…",
     "invite": "Inviter"
   },
   "landing": {
     "title": "Groupes",
-    "hint": "Choisissez un groupe dans la barre de gauche, ou lancez-en un avec vos pekos."
+    "hint": "Choisissez un groupe dans la barre de gauche ou créez-en un nouveau."
   },
   "view": {
     "forbiddenTitle": "Vous ne faites pas partie de ce groupe.",

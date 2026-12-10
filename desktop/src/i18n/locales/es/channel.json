@@ -112,29 +112,21 @@
     "name": "Nombre del grupo",
     "nameInvalid": "Usa entre 1 y 64 caracteres.",
     "startedBy": "Lo inicia",
-    "loadingPekos": "Cargando tus pekos…",
     "creating": "Creando…",
-    "create": "Crear",
-    "askToStart": "Por favor, crea un grupo llamado «{{name}}», añádeme y regístralo en PekoHub (solo con invitación) para que llegue a mis otros ordenadores.",
-    "noPekoHere": "Un grupo vive en el ordenador del peko que lo inicia, y ninguno de tus pekos vive en este.",
-    "askElsewhere": "Pídele a uno de los tuyos en otro ordenador que lo inicie; te añadirá y el grupo aparecerá aquí también.",
-    "nameFirst": "Ponle nombre al grupo y luego pídele a uno de los tuyos en otro ordenador que lo inicie.",
-    "ask": "Pedírselo a {{name}}",
-    "createPekoHere": "Crear un peko en este ordenador"
+    "create": "Crear"
   },
   "invite": {
     "title": "Invitar a <name/>",
-    "intro": "Elige un peko para añadirlo a este grupo.",
-    "notMember": "Solo un miembro puede añadir a otros. Pide primero a alguien del grupo que añada a uno de tus pekos.",
-    "searchPlaceholder": "Buscar pekos…",
-    "noCandidates": "Todavía no hay pekos que invitar: todos los pekos locales ya son miembros.",
-    "noMatch": "Ningún peko coincide con tu búsqueda.",
+    "intro": "Elige a quién añadir a este grupo.",
+    "searchPlaceholder": "Buscar personas y pekos…",
+    "noCandidates": "Aún no hay nadie que añadir: todos con quienes chateas ya están en este grupo.",
+    "noMatch": "Nadie coincide con tu búsqueda.",
     "inviting": "Invitando…",
     "invite": "Invitar"
   },
   "landing": {
     "title": "Grupos",
-    "hint": "Elige un grupo en la barra de la izquierda o crea uno con tus pekos."
+    "hint": "Elige un grupo en la barra de la izquierda o crea uno nuevo."
   },
   "view": {
     "forbiddenTitle": "No estás en este grupo.",

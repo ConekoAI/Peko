@@ -3029,17 +3029,21 @@ impl IpcClient {
     /// frontend as the freshly minted `ChannelId` string.
     pub async fn channel_create(
         &self,
-        creator_name: &str,
+        creator_name: Option<&str>,
         name: &str,
     ) -> Result<serde_json::Value> {
         ensure_daemon().await?;
-        let req = serde_json::json!({
+        // With no peko named, the person creates and owns the group
+        // (runtime ADR-149 D1).
+        let mut req = serde_json::json!({
             "type": "channel_create",
             "protocol_version": PROTOCOL_VERSION,
             "request_id": 1u64,
-            "creator_name": creator_name,
             "name": name,
         });
+        if let Some(creator) = creator_name {
+            req["creator_name"] = serde_json::json!(creator);
+        }
         self.request_response(req).await
     }
 
@@ -3054,18 +3058,21 @@ impl IpcClient {
     pub async fn channel_invite(
         &self,
         channel: &str,
-        inviter_name: &str,
+        inviter_name: Option<&str>,
         invitee_name: &str,
     ) -> Result<serde_json::Value> {
         ensure_daemon().await?;
-        let req = serde_json::json!({
+        // With no peko named, the person invites (runtime ADR-149 D1).
+        let mut req = serde_json::json!({
             "type": "channel_invite",
             "protocol_version": PROTOCOL_VERSION,
             "request_id": 1u64,
             "channel": channel,
-            "inviter_name": inviter_name,
             "invitee_name": invitee_name,
         });
+        if let Some(inviter) = inviter_name {
+            req["inviter_name"] = serde_json::json!(inviter);
+        }
         self.request_response(req).await
     }
 

@@ -75,6 +75,9 @@ mod group_people;
 #[path = "group_hub.rs"]
 mod group_hub;
 
+#[path = "person_group.rs"]
+mod person_group;
+
 #[path = "attachment_transfer.rs"]
 mod attachment_transfer;
 
@@ -228,12 +231,8 @@ impl TunnelChannelPort {
     }
 
     /// ADR-092 D5: only a group's owner or an admin `does` this.
-    async fn may_manage(&self, channel: &ChannelId, by: &PrincipalId, does: &str) -> Result<()> {
-        if self
-            .local
-            .may_manage_group(channel, &ActorRef::from(by))
-            .await?
-        {
+    async fn may_manage(&self, channel: &ChannelId, by: &ActorRef, does: &str) -> Result<()> {
+        if self.local.may_manage_group(channel, by).await? {
             return Ok(());
         }
         let owner = self.local.group_owner(channel).await?;
@@ -719,6 +718,16 @@ impl TunnelChannelPort {
             }
             OutboxItem::UserInvite { channel, invitee } => {
                 self.user_invite_envelope(
+                    ctx,
+                    &entry.request_id,
+                    channel,
+                    invitee,
+                    &entry.recipient_runtime_id,
+                )
+                .await
+            }
+            OutboxItem::PersonRoster { channel, invitee } => {
+                self.person_roster_envelope(
                     ctx,
                     &entry.request_id,
                     channel,
@@ -1267,14 +1276,16 @@ impl TunnelChannelPort {
             // An admin elsewhere is not hosted here: the home tells the
             // copies as the group's owner.
             let owner = match self.local.group_owner(channel).await {
+                // A peko hosted here, or this computer's person (ADR-149 D1).
                 Ok(owner) => self
                     .local
                     .resolve_actor(&owner)
                     .await
                     .ok()
-                    .filter(|o| o.kind == "principal")
-                    .and_then(|o| o.local_id)
-                    .map(|id| ActorRef::from(&PrincipalId(id))),
+                    .filter(|o| {
+                        o.local_id.is_some() && matches!(o.kind.as_str(), "principal" | "user")
+                    })
+                    .map(|o| o.subject()),
                 Err(_) => None,
             };
             let source = owner.unwrap_or_else(|| by.clone());
@@ -1482,11 +1493,10 @@ impl TunnelChannelPort {
     pub(crate) async fn check_roster_change(
         &self,
         channel: &ChannelId,
-        actor: &PrincipalId,
+        actor: &ActorRef,
         ctx: Option<&CrossRuntimeChannelCtx>,
     ) -> Result<()> {
-        let subject = ActorRef::from(actor);
-        if !self.local.may_manage_group(channel, &subject).await? {
+        if !self.local.may_manage_group(channel, actor).await? {
             let owner = self.local.group_owner(channel).await?;
             return Err(peko_channel::ChannelError::Adapter(format!(
                 "Only the group's owner ({owner}) or an admin changes who is in it; ask them"
@@ -1530,6 +1540,13 @@ impl TunnelChannelPort {
         let Some(ctx) = self.ctx.read().await.clone() else {
             return Ok(());
         };
+        // ADR-149 D1: a person's group sends its roster as its owner.
+        if self.person_owner_here(channel).await.is_some() {
+            return self
+                .sync_person_roster(&ctx, channel)
+                .await
+                .map_err(|e| peko_channel::ChannelError::Adapter(e.to_string()));
+        }
         for member in self.local.list_remote_members(channel).await? {
             if !member.principal_id.starts_with("did:key:") {
                 continue;
@@ -1960,6 +1977,16 @@ impl ChannelPort for TunnelChannelPort {
         actor: &ActorRef,
         admin: bool,
     ) -> Result<()> {
+        self.set_group_admin_as(channel, &ActorRef::from(by), actor, admin)
+            .await
+    }
+    async fn set_group_admin_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        actor: &ActorRef,
+        admin: bool,
+    ) -> Result<()> {
         // ADR-092 D1: admins are kept, and checked, at the home.
         let ctx = self.ctx.read().await.clone();
         if let (Some(ctx), Some(home)) = (ctx, self.local.group_home(channel).await?) {
@@ -1970,7 +1997,9 @@ impl ChannelPort for TunnelChannelPort {
                 )));
             }
         }
-        self.local.set_group_admin(channel, by, actor, admin).await
+        self.local
+            .set_group_admin_as(channel, by, actor, admin)
+            .await
     }
     async fn remove_member(
         &self,
@@ -2015,6 +2044,15 @@ impl ChannelPort for TunnelChannelPort {
         by: &PrincipalId,
         visibility: peko_channel::GroupVisibility,
     ) -> Result<peko_channel::HubGroup> {
+        self.register_group_as(channel, &ActorRef::from(by), visibility)
+            .await
+    }
+    async fn register_group_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        visibility: peko_channel::GroupVisibility,
+    ) -> Result<peko_channel::HubGroup> {
         self.may_manage(channel, by, "registers it").await?;
         self.register_group_at_home(channel, visibility)
             .await
@@ -2031,12 +2069,25 @@ impl ChannelPort for TunnelChannelPort {
         by: &PrincipalId,
         days: u32,
     ) -> Result<(String, i64)> {
+        self.group_invite_link_as(channel, &ActorRef::from(by), days)
+            .await
+    }
+    async fn group_invite_link_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        days: u32,
+    ) -> Result<(String, i64)> {
         self.may_manage(channel, by, "makes invite links").await?;
         self.invite_link_at_home(channel, days)
             .await
             .map_err(|e| peko_channel::ChannelError::Adapter(e.to_string()))
     }
     async fn revoke_group_links(&self, channel: &ChannelId, by: &PrincipalId) -> Result<usize> {
+        self.revoke_group_links_as(channel, &ActorRef::from(by))
+            .await
+    }
+    async fn revoke_group_links_as(&self, channel: &ChannelId, by: &ActorRef) -> Result<usize> {
         self.may_manage(channel, by, "revokes invite links").await?;
         self.revoke_links_at_home(channel)
             .await
@@ -2065,15 +2116,16 @@ impl ChannelPort for TunnelChannelPort {
         self.local.restore_dm_copy(channel, remote, posts).await
     }
     async fn create(&self, creator: &PrincipalId, opts: CreateOpts) -> Result<ChannelId> {
-        let channel = self.local.create(creator, opts).await?;
-        // ADR-092 D1: a group's home is where it is created.
+        self.create_as(&ActorRef::from(creator), opts).await
+    }
+
+    async fn create_as(&self, creator: &ActorRef, opts: CreateOpts) -> Result<ChannelId> {
+        let channel = self.local.create_as(creator, opts).await?;
+        // ADR-092 D1: a group's home is where it is created. ADR-149 D1:
+        // its owner is whoever created it, a peko or this computer's person.
         if self.local.conversation_kind(&channel).await? == peko_channel::ConversationKind::Group {
             if let Some(ctx) = self.ctx.read().await.clone() {
-                let owner = self
-                    .local
-                    .actor_info(&ActorRef::from(creator))
-                    .await
-                    .address;
+                let owner = self.local.actor_info(creator).await.address;
                 self.local
                     .set_group_home(
                         &channel,
@@ -2088,6 +2140,20 @@ impl ChannelPort for TunnelChannelPort {
         Ok(channel)
     }
 
+    async fn invite_as(
+        &self,
+        channel: &ChannelId,
+        inviter: &ActorRef,
+        invitee: &ActorRef,
+    ) -> Result<()> {
+        match peko_channel::local_principal(inviter) {
+            Some(peko) => self.invite(channel, &peko, invitee).await,
+            // ADR-149 D1: this computer's person invites, as the group's
+            // owner or an admin.
+            None => self.invite_as_person(channel, inviter, invitee).await,
+        }
+    }
+
     async fn invite(
         &self,
         channel: &ChannelId,
@@ -2096,7 +2162,7 @@ impl ChannelPort for TunnelChannelPort {
     ) -> Result<()> {
         let ctx = self.ctx.read().await.clone();
         if self.local.conversation_kind(channel).await? == peko_channel::ConversationKind::Group {
-            self.check_roster_change(channel, inviter, ctx.as_deref())
+            self.check_roster_change(channel, &ActorRef::from(inviter), ctx.as_deref())
                 .await?;
         }
         let Some(ctx) = ctx else {
@@ -2106,7 +2172,9 @@ impl ChannelPort for TunnelChannelPort {
         if self.local.conversation_kind(channel).await? == peko_channel::ConversationKind::Group
             && self.is_remote_person(invitee).await
         {
-            return self.invite_person(&ctx, channel, inviter, invitee).await;
+            return self
+                .invite_person(&ctx, channel, &ActorRef::from(inviter), invitee)
+                .await;
         }
         let known = self.local.actor_info(invitee).await;
         let hosted = if let Some(local_id) = &known.local_id {

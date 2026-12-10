@@ -94,8 +94,8 @@ pub use cli_handlers::ChannelCliRouter;
 pub use cost::{audit_meter, AuditChannelMeter, ChannelMeter, NoopChannelMeter};
 pub use cursors::ChannelCursors;
 pub use port::{
-    dm_channel_id, portable_post, short_name_unambiguous, ActorInfo, Binding, CoveredBy,
-    MemberRemoval, OwnerTaskItem, PortKeys, Registration, WakePolicy,
+    dm_channel_id, local_principal, portable_post, short_name_unambiguous, ActorInfo, Binding,
+    CoveredBy, MemberRemoval, OwnerTaskItem, PortKeys, Registration, WakePolicy,
 };
 pub use port::{
     global_channel_port, render_answers, set_global_channel_port, validate_answers, validate_ask,

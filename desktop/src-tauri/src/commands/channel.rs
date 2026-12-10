@@ -757,7 +757,7 @@ pub async fn channel_post(
 #[tauri::command]
 pub async fn channel_create(
     state: tauri::State<'_, AppState>,
-    creator_name: String,
+    creator_name: Option<String>,
     name: String,
     runtime_id: Option<String>,
 ) -> Result<String, String> {
@@ -769,7 +769,7 @@ pub async fn channel_create(
         .await
         .map_err(|e| format!("IpcClient::new failed: {e}"))?;
     let value = client
-        .channel_create(&creator_name, &name)
+        .channel_create(creator_name.as_deref(), &name)
         .await
         .map_err(|e| format!("channel_create failed: {e}"))?;
 
@@ -788,7 +788,7 @@ pub async fn channel_create(
 pub async fn channel_invite(
     state: tauri::State<'_, AppState>,
     channel_id: String,
-    inviter_name: String,
+    inviter_name: Option<String>,
     invitee_name: String,
     runtime_id: Option<String>,
 ) -> Result<ChannelInviteResult, String> {
@@ -800,7 +800,7 @@ pub async fn channel_invite(
         .await
         .map_err(|e| format!("IpcClient::new failed: {e}"))?;
     let value = client
-        .channel_invite(&channel_id, &inviter_name, &invitee_name)
+        .channel_invite(&channel_id, inviter_name.as_deref(), &invitee_name)
         .await
         .map_err(|e| format!("channel_invite failed: {e}"))?;
 

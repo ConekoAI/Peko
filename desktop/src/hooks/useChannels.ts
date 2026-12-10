@@ -201,11 +201,13 @@ export const LOCAL_USER = "user:local";
 export function useChannelCreate(runtimeId?: RuntimeId) {
   const qc = useQueryClient();
   const rid = effectiveRuntimeId(runtimeId);
-  return useMutation<string, ChannelError, { creatorName: string; name: string }>({
+  return useMutation<string, ChannelError, { creatorName: string | null; name: string }>({
     mutationFn: async (vars) => {
       try {
         const channelId = await channelCreate(vars.creatorName, vars.name, rid);
-        await channelInvite(channelId, vars.creatorName, LOCAL_USER, rid);
+        // A group one of your pekos starts has you in it too. One you
+        // start yourself already does (runtime ADR-149 D1).
+        if (vars.creatorName) await channelInvite(channelId, vars.creatorName, LOCAL_USER, rid);
         return channelId;
       } catch (e) {
         return rethrowAsChannelError(e);
@@ -229,7 +231,7 @@ export function useChannelCreate(runtimeId?: RuntimeId) {
 export function useChannelInvite(channelId: string | undefined, runtimeId?: RuntimeId) {
   const qc = useQueryClient();
   const rid = effectiveRuntimeId(runtimeId);
-  return useMutation<ChannelInviteResult, ChannelError, { inviterName: string; inviteeName: string }>({
+  return useMutation<ChannelInviteResult, ChannelError, { inviterName: string | null; inviteeName: string }>({
     mutationFn: (vars) => {
       if (!channelId) {
         return Promise.reject(new Error("channelId is required for invite"));

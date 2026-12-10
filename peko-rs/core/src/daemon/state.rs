@@ -2216,6 +2216,15 @@ impl crate::tunnel::TunnelHost for AppState {
     ) -> anyhow::Result<()> {
         // ADR-090 D3: the dispatcher let a person's DM invite through.
         if invite.creator.starts_with("user:") {
+            // ADR-149 D1: a person's group, let through only by the
+            // dispatcher's person-owned check.
+            if invite.kind == peko_channel::ConversationKind::Group {
+                anyhow::ensure!(
+                    invite.person_owned,
+                    "A group invite in a person's name did not pass the person-owned check"
+                );
+                return self.person_group_mirror_bootstrap(invite).await;
+            }
             return self.human_dm_mirror_bootstrap(invite).await;
         }
         // 1. WHICH local principal was invited: the invitee row (the
@@ -2293,62 +2302,8 @@ impl crate::tunnel::TunnelHost for AppState {
                 },
             )
             .await?;
-        for member in invite
-            .initial_members
-            .iter()
-            .filter(|m| m.runtime_id.is_some())
-        {
-            if member.principal_did.starts_with("did:key:") {
-                let hub = member.hub_id.as_deref().ok_or_else(|| {
-                    anyhow::anyhow!("A peko in a group on PekoHub needs a PekoHub ID")
-                })?;
-                let resolved = directory
-                    .directory
-                    .resolve_by_hub_id_as(hub, &principal.did().await.0)
-                    .await?;
-                anyhow::ensure!(
-                    resolved.agent_did == member.principal_did && resolved.hub_id == hub,
-                    "Membership Hub identity does not match its signing key"
-                );
-                self.tunnel_channel_port
-                    .register_actor(
-                        &directory.actor_subject(&resolved).await?,
-                        Some(hub),
-                        Some(&resolved.agent_did),
-                        Some(&resolved.identity_key),
-                        member.name.as_deref(),
-                        if resolved.exposure
-                            == crate::tunnel::hub_directory::ResolvedExposure::Public
-                        {
-                            peko_channel::Registration::Public
-                        } else {
-                            peko_channel::Registration::Private
-                        },
-                    )
-                    .await?;
-            } else if let Ok(subject) = member.principal_did.parse::<ActorRef>() {
-                if matches!(subject, ActorRef::User(_) | ActorRef::Visitor(_)) {
-                    let hub = subject
-                        .route()
-                        .filter(|r| r.is_hub())
-                        .map(|r| r.id())
-                        .ok_or_else(|| {
-                            anyhow::anyhow!("Remote human membership requires a Hub reference")
-                        })?;
-                    let remote = subject.clone();
-                    self.tunnel_channel_port
-                        .register_actor(
-                            &remote,
-                            Some(hub),
-                            None,
-                            None,
-                            member.name.as_deref(),
-                            peko_channel::Registration::Registered,
-                        )
-                        .await?;
-                }
-            }
-        }
+        self.register_invite_members(&invite, &directory, &principal.did().await.0)
+            .await?;
         let pair_id = peko_channel::ChannelId(invite.channel_id.clone()).is_pair_id();
         anyhow::ensure!(
             pair_id == (invite.kind == peko_channel::ConversationKind::Dm),
@@ -2830,6 +2785,247 @@ impl AppState {
             }
         }
         out
+    }
+
+    /// Record the other members of an invite's roster (the rows with a
+    /// runtime): each peko as the directory names it, asked as `asker`
+    /// (the invited peko's signing DID); each person by their account.
+    async fn register_invite_members(
+        &self,
+        invite: &crate::tunnel::DmChannelInviteBootstrap,
+        directory: &crate::tunnel::CrossRuntimeA2aCtx,
+        asker: &str,
+    ) -> anyhow::Result<()> {
+        for member in invite
+            .initial_members
+            .iter()
+            .filter(|m| m.runtime_id.is_some())
+        {
+            if member.principal_did.starts_with("did:key:") {
+                let hub = member.hub_id.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("A peko in a group on PekoHub needs a PekoHub ID")
+                })?;
+                let resolved = directory.directory.resolve_by_hub_id_as(hub, asker).await?;
+                anyhow::ensure!(
+                    resolved.agent_did == member.principal_did && resolved.hub_id == hub,
+                    "Membership Hub identity does not match its signing key"
+                );
+                self.tunnel_channel_port
+                    .register_actor(
+                        &directory.actor_subject(&resolved).await?,
+                        Some(hub),
+                        Some(&resolved.agent_did),
+                        Some(&resolved.identity_key),
+                        member.name.as_deref(),
+                        if resolved.exposure
+                            == crate::tunnel::hub_directory::ResolvedExposure::Public
+                        {
+                            peko_channel::Registration::Public
+                        } else {
+                            peko_channel::Registration::Private
+                        },
+                    )
+                    .await?;
+            } else if let Ok(subject) = member.principal_did.parse::<ActorRef>() {
+                if matches!(subject, ActorRef::User(_) | ActorRef::Visitor(_)) {
+                    let hub = subject
+                        .route()
+                        .filter(|r| r.is_hub())
+                        .map(|r| r.id())
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("Remote human membership requires a Hub reference")
+                        })?;
+                    let remote = subject.clone();
+                    self.tunnel_channel_port
+                        .register_actor(
+                            &remote,
+                            Some(hub),
+                            None,
+                            None,
+                            member.name.as_deref(),
+                            peko_channel::Registration::Registered,
+                        )
+                        .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// ADR-149 D1: a peko hosted here is added to a group a person owns.
+    /// The dispatcher checked the roster comes from a computer on the
+    /// owner's device list and names the owner there
+    /// (`invite.person_owned`). The person is to this peko what a peko
+    /// inviting it is: admitted to a private peko only with a `Chat`
+    /// grant, as a contact its owner added, or when the peko asked to
+    /// join.
+    async fn person_group_mirror_bootstrap(
+        &self,
+        invite: crate::tunnel::DmChannelInviteBootstrap,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            invite.person_owned && invite.kind == peko_channel::ConversationKind::Group,
+            "Not a person-owned group invite"
+        );
+        let channel = peko_channel::ChannelId(invite.channel_id.clone());
+        anyhow::ensure!(
+            !channel.is_pair_id(),
+            "Only a DM invite may carry a pair id"
+        );
+        let human: ActorRef = invite
+            .creator
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Invalid human creator"))?;
+        let account = human
+            .route()
+            .filter(|r| r.is_hub() && matches!(human, ActorRef::User(_)))
+            .map(|r| r.id().to_string())
+            .ok_or_else(|| anyhow::anyhow!("A person's invite needs a Hub account"))?;
+        anyhow::ensure!(
+            invite.creator == invite.creator_did
+                && invite.initial_members.iter().any(|m| {
+                    m.principal_did == invite.creator
+                        && m.runtime_id.as_deref() == Some(invite.source_runtime_id.as_str())
+                }),
+            "A person's group roster names its owner on the computer that sent it"
+        );
+        let Some(addressed) = invite
+            .initial_members
+            .iter()
+            .find(|m| m.runtime_id.is_none())
+        else {
+            tracing::warn!(channel = %channel, "group mirror: invite carries no invitee row; skipping");
+            return Ok(());
+        };
+        let Some(principal) = self
+            .principal_manager
+            .find_by_did(&addressed.principal_did)
+            .await
+        else {
+            tracing::warn!(
+                channel = %channel,
+                invitee_did = %addressed.principal_did,
+                "group mirror: invitee DID matches no loaded principal; skipping"
+            );
+            return Ok(());
+        };
+        let port = &self.tunnel_channel_port;
+        let me = ActorRef::from(&principal.id);
+        let target = port.actor_info(&me).await;
+        anyhow::ensure!(
+            target.hub_id.is_some()
+                && addressed.hub_id == target.hub_id
+                && addressed.identity_key.as_deref() == Some(target.identity_key.as_str()),
+            "Invite target is not this registered actor"
+        );
+        let person_actor = port
+            .register_actor(
+                &human,
+                Some(&account),
+                None,
+                None,
+                None,
+                peko_channel::Registration::Registered,
+            )
+            .await?;
+        let directory = self
+            .tool_runtime
+            .tooling()
+            .services()
+            .cross_runtime_a2a_ctx()
+            .and_then(|ctx| Arc::downcast::<crate::tunnel::CrossRuntimeA2aCtx>(ctx).ok())
+            .ok_or_else(|| anyhow::anyhow!("Hub directory unavailable"))?;
+        self.register_invite_members(&invite, &directory, &principal.did().await.0)
+            .await?;
+
+        // A roster for a group this peko is already in asks nothing
+        // again. Another peko's membership of the same copy does not
+        // count: each peko is admitted for itself.
+        let already_member = {
+            // The members on this computer, not the roster's routes.
+            let mine = port.key_of(&me);
+            peko_channel::ChannelPort::list_members(port.local().as_ref(), &channel)
+                .await
+                .is_ok_and(|members| members.iter().any(|m| port.key_of(m) == mine))
+        };
+        let requested = port
+            .local()
+            .take_peko_join_request(&principal.id.0, &channel, &invite.source_runtime_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some();
+        {
+            let config = principal.config.read().await;
+            anyhow::ensure!(
+                config.exposure != peko_auth::Exposure::LocalOnly,
+                "Channel target is local-only"
+            );
+            if config.exposure == peko_auth::Exposure::Private && !already_member {
+                let granted = peko_auth::ownership::check_permission(
+                    &peko_auth::ownership::principal_resource(&*config),
+                    peko_auth::ownership::Permission::Chat,
+                    &person_actor.subject(),
+                    &peko_channel::PortKeys(port.as_ref()),
+                );
+                if let Err(denied) = granted {
+                    let reason = if requested {
+                        Some("its own join request")
+                    } else {
+                        let runtime = self.principal_manager.runtime_did().to_string();
+                        let contacts: Vec<ActorRef> =
+                            crate::principal::contacts::ContactBook::of(&principal)
+                                .list()
+                                .unwrap_or_default()
+                                .iter()
+                                .filter_map(|c| c.subject_on(&runtime))
+                                .collect();
+                        crate::principal::first_contact::admits(
+                            port.local(),
+                            &crate::principal::first_contact::FirstContact {
+                                me: &me,
+                                my_owner: &config.owner,
+                                contacts: &contacts,
+                                sender: &person_actor.subject(),
+                                sender_owner_account: None,
+                            },
+                            invite.kind,
+                        )
+                        .await
+                    };
+                    match reason {
+                        Some(reason) => tracing::info!(
+                            channel = %channel,
+                            sender = %person_actor.address,
+                            "Group invite admitted without a Chat grant: {reason}"
+                        ),
+                        None => anyhow::bail!("Channel invite denied: {denied}"),
+                    }
+                }
+            }
+        }
+
+        port.join_remote(
+            &channel,
+            &invite.creator,
+            &invite.name,
+            &invite.initial_members,
+            &principal.id,
+            &invite.source_runtime_id,
+            invite.kind,
+            None,
+        )
+        .await?;
+        if let Err(e) = self
+            .principal_manager
+            .ensure_group_binding(&principal, &channel)
+            .await
+        {
+            tracing::warn!(%channel, "group mirror: no group session bound: {e:#}");
+        }
+        self.channel_binding_supervisor()
+            .ensure_subscriber(principal.id.clone(), channel);
+        Ok(())
     }
 
     /// ADR-090 D3–D4: bootstrap the mirror of a DM a person on another

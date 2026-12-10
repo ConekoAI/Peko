@@ -3603,6 +3603,7 @@ impl TunnelDispatcher {
         // 3. ADR-058 D2 author gate: a `did:key` creator must prove
         // possession of its key and be the principal the envelope
         // names as source. Anything else is runtime-vouched (legacy).
+        let mut person_owned = false;
         if payload.creator_did.starts_with("did:key:") {
             if author_signature.is_empty() {
                 warn!(
@@ -3656,6 +3657,36 @@ impl TunnelDispatcher {
             // A human has no key; the runtime signature and the Hub's
             // binding of that runtime to the account vouch for it, and the
             // host accepts only the two-member shape.
+        } else if kind == peko_protocol::channel::ConversationKind::Group
+            && payload.creator.starts_with("user:")
+        {
+            // ADR-149 D1: a group a person owns. A person has no key, so
+            // the roster is taken only from a computer on their device
+            // list that the roster names as their own, and never over a
+            // copy this computer knows under another owner or home.
+            let claim = PersonOwnedGroupInvite {
+                creator: &payload.creator,
+                creator_did: &payload.creator_did,
+                source_principal_did: &payload.source_principal_did,
+                kind,
+                author_signature: &author_signature,
+                source_runtime_id: &source_runtime_id,
+                channel: &peko_protocol::channel::ChannelId(channel_id.clone()),
+                initial_members: &initial_members,
+            };
+            if let Err(reason) =
+                check_person_owned_group_invite(&self.host.tunnel_channel_port(), &claim).await
+            {
+                warn!(
+                    request_id,
+                    channel_id,
+                    creator = %payload.creator,
+                    source_runtime_id,
+                    "inbound TunnelChannelInvite: dropping a group roster in a person's name: {reason}"
+                );
+                return Ok(());
+            }
+            person_owned = true;
         } else {
             warn!(request_id, "Principal invites require a signing key proof");
             return Ok(());
@@ -3748,6 +3779,7 @@ impl TunnelDispatcher {
                 initial_members: initial_members.clone(),
                 source_runtime_id: source_runtime_id.clone(),
                 kind,
+                person_owned,
             })
             .await
         {
@@ -4399,6 +4431,97 @@ fn is_human_dm_invite(
             Ok(human @ ActorRef::User(_)) if human.is_hub_route()
                 && human.canonical_address() == creator
         )
+}
+
+/// What a group invite says of itself, for
+/// [`check_person_owned_group_invite`]. Every field is from the envelope
+/// after its runtime signature verified and its fields were matched
+/// against the signed payload.
+struct PersonOwnedGroupInvite<'a> {
+    creator: &'a str,
+    creator_did: &'a str,
+    source_principal_did: &'a str,
+    kind: peko_protocol::channel::ConversationKind,
+    author_signature: &'a str,
+    source_runtime_id: &'a str,
+    channel: &'a peko_protocol::channel::ChannelId,
+    initial_members: &'a [peko_protocol::channel::InitialMember],
+}
+
+/// Whether a group invite or roster in a person's name is taken (ADR-149
+/// D1, phase 1). A person has no key of their own, so the sending
+/// computer's signature (verified by the caller) stands for them only
+/// when ALL of these hold; the error says which did not:
+///
+/// 1. It is a `group` invite with no author signature whose creator,
+///    creator DID and source are one PekoHub person (`user:hub:<account>`).
+/// 2. The sending computer is on that person's device list: the check a
+///    person's post gets (`TunnelChannelPort::person_route_allowed`).
+/// 3. The roster names that person on the sending computer: the owner's
+///    computer is the group's home, and it is the one that sent this.
+/// 4. If this computer already holds the channel, it is a group whose
+///    recorded home is the sending computer and whose recorded owner is
+///    that person. A copy known under another owner or home is never
+///    taken over.
+///
+/// Nothing here applies to a peko's invite or to a DM.
+async fn check_person_owned_group_invite(
+    port: &crate::tunnel::TunnelChannelPort,
+    invite: &PersonOwnedGroupInvite<'_>,
+) -> Result<(), &'static str> {
+    use peko_protocol::channel::ConversationKind;
+    // 1. The shape.
+    if invite.kind != ConversationKind::Group {
+        return Err("it is not a group invite");
+    }
+    if !invite.author_signature.is_empty() {
+        return Err("a person's roster carries no author signature");
+    }
+    if invite.creator != invite.creator_did || invite.creator != invite.source_principal_did {
+        return Err("its creator, creator DID and source are not one person");
+    }
+    let owner = match invite.creator.parse::<ActorRef>() {
+        Ok(person @ ActorRef::User(_))
+            if person.is_hub_route() && person.canonical_address() == invite.creator =>
+        {
+            person
+        }
+        _ => return Err("its owner is not a person on PekoHub (user:hub:<account>)"),
+    };
+    // 2. The sender is one of the owner's computers (ADR-111 D5).
+    if !port
+        .person_route_allowed(invite.creator, invite.source_runtime_id)
+        .await
+    {
+        return Err("the sending computer is not on its owner's device list");
+    }
+    // 3. The home is the sender, and the owner is on it.
+    if !invite.initial_members.iter().any(|m| {
+        m.principal_did == invite.creator
+            && m.runtime_id.as_deref() == Some(invite.source_runtime_id)
+    }) {
+        return Err("its roster does not name the owner on the computer that sent it");
+    }
+    // 4. A copy this computer holds keeps its owner and home.
+    let local = port.local();
+    match ChannelPort::conversation_kind(local.as_ref(), invite.channel).await {
+        Err(peko_channel::ChannelError::NotFound(_)) => Ok(()),
+        Err(_) => Err("this computer's copy of the channel cannot be read"),
+        Ok(ConversationKind::Dm) => Err("this computer holds the channel as a DM"),
+        Ok(ConversationKind::Group) => {
+            let home = local.group_home(invite.channel).await.ok().flatten();
+            if home.map(|h| h.runtime).as_deref() != Some(invite.source_runtime_id) {
+                return Err("this computer knows the group at another home");
+            }
+            let claimed = ChannelPort::actor_info(local.as_ref(), &owner)
+                .await
+                .address;
+            match local.group_owner(invite.channel).await {
+                Ok(stored) if stored == claimed => Ok(()),
+                _ => Err("this computer knows the group under another owner"),
+            }
+        }
+    }
 }
 
 /// The status and message a failed principal turn goes back with. A
@@ -12453,5 +12576,964 @@ mod tests {
         assert!(super::person_dm_post(&post("user:hub:maya", Some("3"), None)).is_some());
         assert!(super::person_dm_post(&post("user:hub:maya", Some("3"), Some(thumbs()))).is_none());
         assert!(super::person_dm_post(&post("principal:hub:rex", None, None)).is_none());
+    }
+
+    // ── ADR-149 D1: a group a person owns ───────────────────────────────
+
+    /// A runtime whose local user is signed in as `account`.
+    async fn person_runtime(account: &str) -> DmRuntime {
+        let rt = DmRuntime::new(Arc::new(
+            crate::tunnel::hub_directory::FakeAgentDirectory::new(),
+        ))
+        .await;
+        rt.app
+            .tunnel_channel_port()
+            .local()
+            .link_local_user(&rt.app.runtime_did(), account)
+            .await
+            .unwrap();
+        rt
+    }
+
+    /// `holder` holds `account`'s device list, with `computers` on it.
+    fn holds_device_list(holder: &DmRuntime, account: &str, computers: &[&DmRuntime]) {
+        holder
+            .dispatcher
+            .host
+            .principal_manager()
+            .device_lists()
+            .accept(
+                &format!("user:hub:{account}"),
+                device_chain(computers, account),
+            )
+            .unwrap();
+    }
+
+    async fn create_as_person(rt: &DmRuntime, name: &str) -> peko_channel::ChannelId {
+        // No `creator_name`: the shape Peko Desktop sends for a group
+        // with no peko.
+        let request: RequestPacket = serde_json::from_value(serde_json::json!({
+            "type": "channel_create", "protocol_version": 1, "request_id": 1, "name": name,
+        }))
+        .unwrap();
+        match rt.ipc(request).await {
+            ResponsePacket::ChannelCreated { channel, .. } => channel,
+            other => panic!("expected a group, got {other:?}"),
+        }
+    }
+
+    async fn invite_as_person(
+        rt: &DmRuntime,
+        channel: &peko_channel::ChannelId,
+        invitee: &str,
+    ) -> ResponsePacket {
+        rt.ipc(RequestPacket::ChannelInvite {
+            request_id: 2,
+            channel: channel.as_str().into(),
+            inviter_name: String::new(),
+            invitee_name: invitee.into(),
+        })
+        .await
+    }
+
+    async fn post_as_person(rt: &DmRuntime, channel: &peko_channel::ChannelId, text: &str) {
+        let posted = rt
+            .ipc(RequestPacket::ChannelPost {
+                request_id: 4,
+                channel: channel.as_str().into(),
+                sender_name: None,
+                text: text.into(),
+                parent: None,
+                attachments: Vec::new(),
+                model: None,
+                answers: None,
+                reply_to: None,
+                react: None,
+            })
+            .await;
+        assert!(
+            matches!(posted, ResponsePacket::ChannelPosted { .. }),
+            "{posted:?}"
+        );
+    }
+
+    async fn texts(rt: &DmRuntime, channel: &peko_channel::ChannelId) -> Vec<String> {
+        use peko_channel::ChannelPort;
+        posts(
+            &rt.app
+                .tunnel_channel_port()
+                .peek(channel, &peko_channel::Checkpoint::zero())
+                .await
+                .unwrap(),
+        )
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect()
+    }
+
+    /// A person's group, made on A and joined by the person on B.
+    async fn person_group_joined_on(
+        a: &mut DmRuntime,
+        b: &mut DmRuntime,
+        account_b: &str,
+    ) -> peko_channel::ChannelId {
+        let channel = create_as_person(a, "book club").await;
+        let invited = invite_as_person(a, &channel, &format!("user:hub:{account_b}")).await;
+        assert!(
+            matches!(invited, ResponsePacket::ChannelInvited { .. }),
+            "{invited:?}"
+        );
+        relay(a, b).await;
+        let answered = b
+            .ipc(RequestPacket::ChannelInvitationAnswer {
+                request_id: 3,
+                channel: channel.as_str().into(),
+                accept: true,
+            })
+            .await;
+        assert!(
+            matches!(answered, ResponsePacket::Done { success: true, .. }),
+            "{answered:?}"
+        );
+        relay(a, b).await;
+        channel
+    }
+
+    /// ADR-149 D1 end to end: a person creates a group with no peko on
+    /// computer A and owns it; A is its home. They invite a person on
+    /// computer B by account; B accepts; both post, and both copies hold
+    /// both posts. The owner then removes them, and B's copy hears it.
+    #[tokio::test]
+    async fn a_person_owns_a_group_with_no_peko_and_another_person_joins() {
+        use peko_channel::ChannelPort;
+
+        let account_a = uuid::Uuid::new_v4().to_string();
+        let account_b = uuid::Uuid::new_v4().to_string();
+        let mut a = person_runtime(&account_a).await;
+        let mut b = person_runtime(&account_b).await;
+        // Each holds the other's device list (ADR-111).
+        holds_device_list(&b, &account_a, &[&a]);
+        holds_device_list(&a, &account_b, &[&b]);
+        let (a_port, b_port) = (a.app.tunnel_channel_port(), b.app.tunnel_channel_port());
+
+        let channel = create_as_person(&a, "book club").await;
+        let info = a_port.group_info(&channel).await.unwrap().unwrap();
+        assert_eq!(info.owner, "user:local:local", "the person owns it");
+        assert_eq!(
+            info.home.as_ref().map(|h| h.runtime.as_str()),
+            Some(a.app.runtime_did().as_str()),
+            "the owner's computer is its home"
+        );
+        assert_eq!(
+            a_port.list_members(&channel).await.unwrap(),
+            vec![ActorRef::User("local".into())],
+            "no peko is in it"
+        );
+        assert_eq!(
+            a_port.local().remote_dm_account(&channel).await.unwrap(),
+            None,
+            "a group made here is not a copy joined from elsewhere"
+        );
+
+        let invited = invite_as_person(&a, &channel, &format!("user:hub:{account_b}")).await;
+        assert!(
+            matches!(invited, ResponsePacket::ChannelInvited { .. }),
+            "{invited:?}"
+        );
+        relay(&mut a, &mut b).await;
+        let ResponsePacket::ChannelInvitationsResult { invitations, .. } = b
+            .ipc(RequestPacket::ChannelInvitations { request_id: 1 })
+            .await
+        else {
+            panic!("expected invitations");
+        };
+        assert_eq!(invitations.len(), 1);
+        assert_eq!(invitations[0].channel, channel);
+        assert!(b_port.conversation_kind(&channel).await.is_err());
+
+        let answered = b
+            .ipc(RequestPacket::ChannelInvitationAnswer {
+                request_id: 3,
+                channel: channel.as_str().into(),
+                accept: true,
+            })
+            .await;
+        assert!(
+            matches!(answered, ResponsePacket::Done { success: true, .. }),
+            "{answered:?}"
+        );
+        relay(&mut a, &mut b).await;
+        assert!(a_port
+            .local()
+            .is_remote_member(
+                &channel,
+                &b.app.runtime_did(),
+                &format!("user:hub:{account_b}")
+            )
+            .await
+            .unwrap());
+        // The roster A sent (signed by A alone) reached B's copy: it
+        // routes the owner at A, and knows A as the home and them as owner.
+        assert!(b_port
+            .local()
+            .is_remote_member(
+                &channel,
+                &a.app.runtime_did(),
+                &format!("user:hub:{account_a}")
+            )
+            .await
+            .unwrap());
+        assert!(b_port.is_group_home(&channel, &a.app.runtime_did()).await);
+        assert_eq!(
+            b_port.local().group_owner(&channel).await.unwrap(),
+            format!("user:hub:{account_a}")
+        );
+
+        post_as_person(&a, &channel, "welcome").await;
+        relay(&mut a, &mut b).await;
+        post_as_person(&b, &channel, "glad to be here").await;
+        relay(&mut a, &mut b).await;
+        for (rt, label) in [(&a, "owner's computer"), (&b, "member's computer")] {
+            assert_eq!(
+                texts(rt, &channel).await,
+                ["welcome", "glad to be here"],
+                "{label}"
+            );
+        }
+
+        // The owner removes them; B's copy takes the home's word.
+        let removed = a
+            .ipc(RequestPacket::ChannelRemove {
+                request_id: 5,
+                channel: channel.as_str().into(),
+                member: format!("user:hub:{account_b}"),
+            })
+            .await;
+        assert!(
+            matches!(
+                removed,
+                ResponsePacket::ChannelMemberLeft {
+                    asked_home: false,
+                    ..
+                }
+            ),
+            "{removed:?}"
+        );
+        assert_eq!(
+            a_port.list_members(&channel).await.unwrap(),
+            vec![ActorRef::User("local".into())]
+        );
+        relay(&mut a, &mut b).await;
+        post_as_person(&a, &channel, "after they left").await;
+        relay(&mut a, &mut b).await;
+        assert_eq!(
+            texts(&b, &channel).await,
+            ["welcome", "glad to be here"],
+            "nothing new reaches a removed member's computer"
+        );
+    }
+
+    /// ADR-149 D1: a person invites a peko hosted on another computer by
+    /// its PekoHub ID. That computer takes the roster (signed by the
+    /// owner's computer alone) because the computer is on the owner's
+    /// device list, and the peko talks in the group. A private peko the
+    /// person has no `Chat` grant on is not pulled in, even into a copy
+    /// its host already holds for another peko.
+    #[tokio::test]
+    async fn a_person_invites_a_peko_on_another_computer() {
+        use crate::tunnel::hub_directory::FakeAgentDirectory;
+        use peko_channel::ChannelPort;
+
+        let account_a = uuid::Uuid::new_v4().to_string();
+        let directory = Arc::new(FakeAgentDirectory::new());
+        let mut a = DmRuntime::new(Arc::clone(&directory)).await;
+        a.app
+            .tunnel_channel_port()
+            .local()
+            .link_local_user(&a.app.runtime_did(), &account_a)
+            .await
+            .unwrap();
+        let mut b = DmRuntime::new(Arc::clone(&directory)).await;
+        let (ada, ada_hub) = hub_peko(&b, &directory, "ada", peko_auth::Exposure::Public).await;
+        let (zed, zed_hub) = hub_peko(&b, &directory, "zed", peko_auth::Exposure::Private).await;
+        holds_device_list(&b, &account_a, &[&a]);
+        let (a_port, b_port) = (a.app.tunnel_channel_port(), b.app.tunnel_channel_port());
+
+        let channel = create_as_person(&a, "repo").await;
+        let invited = invite_as_person(&a, &channel, &format!("peko:hub:{ada_hub}")).await;
+        assert!(
+            matches!(invited, ResponsePacket::ChannelInvited { .. }),
+            "{invited:?}"
+        );
+        relay(&mut a, &mut b).await;
+        assert_eq!(
+            b_port.conversation_kind(&channel).await.unwrap(),
+            peko_channel::ConversationKind::Group
+        );
+        assert!(b_port
+            .list_members(&channel)
+            .await
+            .unwrap()
+            .contains(&ActorRef::from(&ada.id)));
+        assert!(b_port.is_group_home(&channel, &a.app.runtime_did()).await);
+        assert_eq!(
+            b_port.local().group_owner(&channel).await.unwrap(),
+            format!("user:hub:{account_a}")
+        );
+
+        b_port
+            .post(
+                &channel,
+                &ActorRef::from(&ada.id),
+                peko_channel::PostMsg::root("ada here"),
+            )
+            .await
+            .unwrap();
+        relay(&mut a, &mut b).await;
+        assert_eq!(texts(&a, &channel).await, ["ada here"]);
+
+        // zed is private and gave the person nothing.
+        let invited = invite_as_person(&a, &channel, &format!("peko:hub:{zed_hub}")).await;
+        assert!(
+            matches!(invited, ResponsePacket::ChannelInvited { .. }),
+            "{invited:?}"
+        );
+        relay(&mut a, &mut b).await;
+        assert!(
+            b_port
+                .binding_for(&channel, &ada.id)
+                .await
+                .unwrap()
+                .is_some(),
+            "ada has its group session"
+        );
+        assert!(
+            b_port
+                .binding_for(&channel, &zed.id)
+                .await
+                .unwrap()
+                .is_none()
+                && !b_port
+                    .local()
+                    .list_members(&channel)
+                    .await
+                    .unwrap()
+                    .contains(&ActorRef::from(&zed.id)),
+            "a private peko is not pulled into a person's group: it is no member of its \
+             host's copy and has no session there"
+        );
+        assert!(a_port
+            .list_members(&channel)
+            .await
+            .unwrap()
+            .iter()
+            .any(|m| m.is_hub_route()));
+    }
+
+    /// A forged person-owned roster, signed by `signer`'s runtime key.
+    fn person_roster_from(
+        signer: &DmRuntime,
+        to: &DmRuntime,
+        channel: &peko_channel::ChannelId,
+        owner: &str,
+        owner_on: &str,
+        addressed: &str,
+    ) -> TunnelMessage {
+        let source = signer.app.runtime_did();
+        let recipient = to.app.runtime_did();
+        let initial_members = vec![
+            peko_protocol::channel::InitialMember {
+                principal_did: owner.into(),
+                runtime_id: Some(owner_on.into()),
+                hub_id: None,
+                identity_key: None,
+                name: None,
+            },
+            peko_protocol::channel::InitialMember {
+                principal_did: addressed.into(),
+                runtime_id: None,
+                hub_id: None,
+                identity_key: None,
+                name: None,
+            },
+        ];
+        let bytes = serde_json::to_vec(&initial_members).unwrap();
+        let request_id = format!("forged_{}", uuid::Uuid::new_v4().simple());
+        let iat = chrono::Utc::now().timestamp();
+        let (signature, author_signature) = crate::tunnel::sign_channel_invite(
+            &signer.app.runtime_signing_key,
+            None,
+            crate::tunnel::ChannelInviteSignedFields {
+                request_id: &request_id,
+                source_runtime_id: &source,
+                recipient_runtime_id: &recipient,
+                source_principal_did: owner,
+                channel_id: channel.as_str(),
+                creator: owner,
+                creator_did: owner,
+                name: "book club",
+                kind: "group",
+                initial_members_bytes: &bytes,
+                created_at: None,
+            },
+            iat,
+            iat + 300,
+        );
+        TunnelMessage::TunnelChannelInvite {
+            request_id,
+            source_runtime_id: source,
+            recipient_runtime_id: recipient,
+            source_principal_did: owner.into(),
+            channel_id: channel.as_str().into(),
+            creator: owner.into(),
+            creator_did: owner.into(),
+            name: "book club".into(),
+            kind: peko_protocol::channel::ConversationKind::Group,
+            initial_members,
+            signature,
+            author_signature,
+        }
+    }
+
+    async fn routes_of(rt: &DmRuntime, channel: &peko_channel::ChannelId) -> Vec<(String, String)> {
+        let mut rows: Vec<_> = rt
+            .app
+            .tunnel_channel_port()
+            .local()
+            .list_remote_members(channel)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.runtime_id, m.principal_id))
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    /// ADR-149 D1, the receiving side: a roster in a person's name is
+    /// taken only from a computer on that person's device list that the
+    /// roster names as theirs, and never over a copy this computer knows
+    /// under another owner or home.
+    #[tokio::test]
+    async fn a_forged_person_owned_group_roster_is_refused() {
+        use peko_protocol::channel::{ConversationKind, InitialMember};
+
+        let account_a = uuid::Uuid::new_v4().to_string();
+        let account_b = uuid::Uuid::new_v4().to_string();
+        let account_x = uuid::Uuid::new_v4().to_string();
+        let mut a = person_runtime(&account_a).await;
+        let mut b = person_runtime(&account_b).await;
+        let mut x = person_runtime(&account_x).await;
+        holds_device_list(&b, &account_a, &[&a]);
+        holds_device_list(&a, &account_b, &[&b]);
+        // X is a real computer of its own account, which B also knows.
+        holds_device_list(&b, &account_x, &[&x]);
+        let (owner_a, owner_x) = (
+            format!("user:hub:{account_a}"),
+            format!("user:hub:{account_x}"),
+        );
+        let me_b = format!("user:hub:{account_b}");
+        let (a_did, x_did) = (a.app.runtime_did(), x.app.runtime_did());
+        let b_port = b.app.tunnel_channel_port();
+
+        // ── The predicate, condition by condition, for a channel B does
+        //    not hold.
+        let fresh = peko_channel::ChannelId::generate();
+        let row = |who: &str, on: Option<&str>| InitialMember {
+            principal_did: who.into(),
+            runtime_id: on.map(str::to_string),
+            hub_id: None,
+            identity_key: None,
+            name: None,
+        };
+        let honest = vec![row(&owner_a, Some(&a_did)), row(&me_b, None)];
+        let claim =
+            |creator: &'static str,
+             creator_did: &'static str,
+             source: &'static str,
+             kind: ConversationKind,
+             author_signature: &'static str,
+             from: &'static str,
+             channel: &'static peko_channel::ChannelId,
+             members: &'static [InitialMember]| PersonOwnedGroupInvite {
+                creator,
+                creator_did,
+                source_principal_did: source,
+                kind,
+                author_signature,
+                source_runtime_id: from,
+                channel,
+                initial_members: members,
+            };
+        // The test leaks its few strings so one closure can build every claim.
+        let s = |v: &str| -> &'static str { Box::leak(v.to_string().into_boxed_str()) };
+        let (oa, ox, ad, xd) = (s(&owner_a), s(&owner_x), s(&a_did), s(&x_did));
+        let fresh: &'static peko_channel::ChannelId = Box::leak(Box::new(fresh));
+        let honest: &'static [InitialMember] = Box::leak(honest.into_boxed_slice());
+        let group = ConversationKind::Group;
+
+        assert_eq!(
+            check_person_owned_group_invite(
+                &b_port,
+                &claim(oa, oa, oa, group, "", ad, fresh, honest)
+            )
+            .await,
+            Ok(()),
+            "the owner's own computer, named in the roster, is taken"
+        );
+        let refused = [
+            (
+                claim(oa, oa, oa, group, "", xd, fresh, honest),
+                "device list",
+                "a computer that is not on the owner's device list",
+            ),
+            (
+                claim(
+                    oa,
+                    oa,
+                    oa,
+                    group,
+                    "",
+                    ad,
+                    fresh,
+                    Box::leak(
+                        vec![row(&owner_a, Some(&x_did)), row(&me_b, None)].into_boxed_slice(),
+                    ),
+                ),
+                "does not name the owner on the computer that sent it",
+                "a roster whose owner (its home) is on another computer than the sender",
+            ),
+            (
+                claim(
+                    oa,
+                    oa,
+                    oa,
+                    group,
+                    "",
+                    ad,
+                    fresh,
+                    Box::leak(vec![row(&me_b, None)].into_boxed_slice()),
+                ),
+                "does not name the owner on the computer that sent it",
+                "a roster that does not name its owner at all",
+            ),
+            (
+                claim(oa, oa, oa, ConversationKind::Dm, "", ad, fresh, honest),
+                "not a group invite",
+                "a DM",
+            ),
+            (
+                claim(oa, oa, oa, group, "sig", ad, fresh, honest),
+                "author signature",
+                "an author signature",
+            ),
+            (
+                claim(oa, ox, oa, group, "", ad, fresh, honest),
+                "not one person",
+                "another creator DID",
+            ),
+            (
+                claim(oa, oa, ox, group, "", ad, fresh, honest),
+                "not one person",
+                "another source",
+            ),
+            (
+                claim(
+                    "user:local:local",
+                    "user:local:local",
+                    "user:local:local",
+                    group,
+                    "",
+                    ad,
+                    fresh,
+                    honest,
+                ),
+                "not a person on PekoHub",
+                "a local user address",
+            ),
+            (
+                claim(
+                    "principal:hub:rex",
+                    "principal:hub:rex",
+                    "principal:hub:rex",
+                    group,
+                    "",
+                    ad,
+                    fresh,
+                    honest,
+                ),
+                "not a person on PekoHub",
+                "a peko without a key proof",
+            ),
+        ];
+        for (forged, reason, label) in &refused {
+            let got = check_person_owned_group_invite(&b_port, forged).await;
+            assert!(
+                matches!(got, Err(why) if why.contains(reason)),
+                "{label}: {got:?}"
+            );
+        }
+
+        // ── A group B already holds: A's person owns it, A is its home.
+        let channel = person_group_joined_on(&mut a, &mut b, &account_b).await;
+        let before = routes_of(&b, &channel).await;
+        assert_eq!(
+            before,
+            vec![(a_did.clone(), owner_a.clone())],
+            "B routes the owner at A"
+        );
+        let held: &'static peko_channel::ChannelId = Box::leak(Box::new(channel.clone()));
+        assert_eq!(
+            check_person_owned_group_invite(
+                &b_port,
+                &claim(oa, oa, oa, group, "", ad, held, honest)
+            )
+            .await,
+            Ok(()),
+            "the home's next roster for a group B holds is taken"
+        );
+        // X, a real computer of another account, claims the group as its own.
+        let takeover: &'static [InitialMember] =
+            Box::leak(vec![row(&owner_x, Some(&x_did)), row(&me_b, None)].into_boxed_slice());
+        let got = check_person_owned_group_invite(
+            &b_port,
+            &claim(ox, ox, ox, group, "", xd, held, takeover),
+        )
+        .await;
+        assert!(
+            matches!(got, Err(why) if why.contains("another home")),
+            "another person's computer cannot take over a group B holds: {got:?}"
+        );
+        // The same computer under another account's name: B is told A's
+        // computer is also on account X's list. The home matches; the
+        // owner does not.
+        let account_y = uuid::Uuid::new_v4().to_string();
+        holds_device_list(&b, &account_y, &[&a]);
+        let owner_y = s(&format!("user:hub:{account_y}"));
+        let renamed: &'static [InitialMember] =
+            Box::leak(vec![row(owner_y, Some(&a_did)), row(&me_b, None)].into_boxed_slice());
+        let got = check_person_owned_group_invite(
+            &b_port,
+            &claim(owner_y, owner_y, owner_y, group, "", ad, held, renamed),
+        )
+        .await;
+        assert!(
+            matches!(got, Err(why) if why.contains("another owner")),
+            "the owner of a group B holds cannot be changed: {got:?}"
+        );
+        // A group B holds that a peko owns is not a person's to claim,
+        // even from its own home.
+        let peko_group = peko_channel::ChannelId::generate();
+        b_port
+            .local()
+            .join_remote_person(
+                &peko_group,
+                "peko club",
+                "principal:hub:rex",
+                &[],
+                &account_b,
+                &a_did,
+            )
+            .await
+            .unwrap();
+        let peko_group: &'static peko_channel::ChannelId = Box::leak(Box::new(peko_group));
+        let got = check_person_owned_group_invite(
+            &b_port,
+            &claim(oa, oa, oa, group, "", ad, peko_group, honest),
+        )
+        .await;
+        assert!(
+            matches!(got, Err(why) if why.contains("another owner")),
+            "a peko's group is not taken over in a person's name: {got:?}"
+        );
+
+        // ── The same through the dispatcher, as PekoHub would deliver it.
+        // (1) X signs a roster in A's name (X is not on A's device list),
+        //     for the group B holds and for one B was only invited to.
+        let invited_only = create_as_person(&a, "second club").await;
+        let invited = invite_as_person(&a, &invited_only, &me_b).await;
+        assert!(
+            matches!(invited, ResponsePacket::ChannelInvited { .. }),
+            "{invited:?}"
+        );
+        relay(&mut a, &mut b).await;
+        b.sent();
+        for target in [&channel, &invited_only] {
+            b.receive(person_roster_from(&x, &b, target, &owner_a, &x_did, &me_b))
+                .await;
+        }
+        // (2) A's computer signs, but the roster puts the owner (the home)
+        //     on X.
+        b.receive(person_roster_from(
+            &a, &b, &channel, &owner_a, &x_did, &me_b,
+        ))
+        .await;
+        // (3) X claims the group B holds as its own person's.
+        b.receive(person_roster_from(
+            &x, &b, &channel, &owner_x, &x_did, &me_b,
+        ))
+        .await;
+        assert_eq!(
+            routes_of(&b, &channel).await,
+            before,
+            "B's copy is unchanged"
+        );
+        assert_eq!(
+            b_port.local().group_owner(&channel).await.unwrap(),
+            owner_a,
+            "and so is its owner"
+        );
+        assert!(b_port.is_group_home(&channel, &a_did).await);
+        {
+            use peko_channel::ChannelPort;
+            assert!(
+                b_port.conversation_kind(&invited_only).await.is_err(),
+                "an invitation B has not answered joins nothing"
+            );
+        }
+        assert!(
+            !b.sent()
+                .iter()
+                .any(|m| matches!(m, TunnelMessage::TunnelChannelEvent { .. })),
+            "a refused roster is not confirmed"
+        );
+        let _ = x.sent();
+    }
+
+    /// ADR-149 D1: signed out, a person's group works on their computer;
+    /// sharing it with someone elsewhere is refused in words that say why.
+    #[tokio::test]
+    async fn a_signed_out_persons_group_stays_on_their_computer() {
+        use peko_channel::ChannelPort;
+
+        let mut a = DmRuntime::new(Arc::new(
+            crate::tunnel::hub_directory::FakeAgentDirectory::new(),
+        ))
+        .await;
+        let channel = create_as_person(&a, "notes").await;
+        post_as_person(&a, &channel, "to self").await;
+        assert_eq!(texts(&a, &channel).await, ["to self"]);
+        let a_port = a.app.tunnel_channel_port();
+        assert_eq!(
+            a_port.group_info(&channel).await.unwrap().unwrap().owner,
+            "user:local:local"
+        );
+
+        let someone = format!("user:hub:{}", uuid::Uuid::new_v4());
+        for (what, answer) in [
+            (
+                "inviting a person elsewhere",
+                invite_as_person(&a, &channel, &someone).await,
+            ),
+            (
+                "inviting a peko elsewhere",
+                invite_as_person(&a, &channel, &format!("peko:hub:{}", uuid::Uuid::new_v4())).await,
+            ),
+            (
+                "registering it on PekoHub",
+                a.ipc(RequestPacket::ChannelGroupRegister {
+                    request_id: 6,
+                    channel: channel.as_str().into(),
+                    visibility: "invite_only".into(),
+                })
+                .await,
+            ),
+        ] {
+            match answer {
+                ResponsePacket::Error { message, .. } => assert!(
+                    message.starts_with("[not_registered] Sign in to PekoHub"),
+                    "{what}: {message}"
+                ),
+                other => panic!("{what}: expected a refusal, got {other:?}"),
+            }
+        }
+        assert_eq!(
+            a_port.list_members(&channel).await.unwrap(),
+            vec![ActorRef::User("local".into())],
+            "nobody was added"
+        );
+        assert!(a.sent().is_empty(), "nothing left this computer");
+    }
+
+    /// ADR-149 D1: a person's group registers on PekoHub under their
+    /// account, mints a link, and admits a person who joins with it, on
+    /// the owner's computer and with no peko.
+    #[tokio::test]
+    async fn a_persons_group_registers_and_admits_by_link() {
+        let account_a = uuid::Uuid::new_v4().to_string();
+        let account_b = uuid::Uuid::new_v4().to_string();
+        let group_id = "1234567890123456777".to_string();
+        let mut a = person_runtime(&account_a).await;
+        let mut b = person_runtime(&account_b).await;
+        holds_device_list(&b, &account_a, &[&a]);
+        holds_device_list(&a, &account_b, &[&b]);
+        let (a_port, b_port) = (a.app.tunnel_channel_port(), b.app.tunnel_channel_port());
+        let channel = create_as_person(&a, "book club").await;
+        post_as_person(&a, &channel, "welcome, readers").await;
+
+        let registering = {
+            let app = a.app.clone();
+            let channel = channel.clone();
+            tokio::spawn(async move {
+                use crate::ipc::handlers::RequestHandler;
+                struct Sink(std::sync::Mutex<Vec<ResponsePacket>>);
+                #[async_trait::async_trait]
+                impl crate::ipc::response_sink::ResponseSink for Sink {
+                    async fn send_bytes(&self, bytes: &[u8]) -> std::io::Result<()> {
+                        self.0
+                            .lock()
+                            .unwrap()
+                            .push(serde_json::from_slice(bytes).map_err(std::io::Error::other)?);
+                        Ok(())
+                    }
+                }
+                let sink = Sink(std::sync::Mutex::new(Vec::new()));
+                crate::ipc::handlers::channel::ChannelHandler::new(Arc::new(app))
+                    .handle(
+                        RequestPacket::ChannelGroupRegister {
+                            request_id: 6,
+                            channel: channel.as_str().into(),
+                            visibility: "invite_only".into(),
+                        },
+                        &peko_auth::caller::CallerContext::local(),
+                        &sink,
+                        &crate::ipc::server::PeerAddr::Ip("127.0.0.1:0".parse().unwrap()),
+                    )
+                    .await
+                    .unwrap();
+                sink.0.into_inner().unwrap().pop().expect("one response")
+            })
+        };
+        let (gid, owner) = (group_id.clone(), format!("user:hub:{account_a}"));
+        hub_answers(
+            &mut a,
+            |m| match m {
+                TunnelMessage::GroupRegister {
+                    request_id,
+                    owner_address,
+                    ..
+                } => {
+                    assert_eq!(
+                        owner_address, &owner,
+                        "registered under the person's account"
+                    );
+                    Some(request_id.clone())
+                }
+                _ => None,
+            },
+            |request_id| TunnelMessage::GroupRegistered {
+                request_id,
+                group_id: gid.clone(),
+                page_url: format!("https://hub.test/g/{gid}"),
+            },
+        )
+        .await;
+        let registered = registering.await.unwrap();
+        assert!(
+            matches!(&registered, ResponsePacket::ChannelGroupRegistered { id, .. } if *id == group_id),
+            "{registered:?}"
+        );
+        assert!(
+            a.sent().iter().any(
+                |m| matches!(m, TunnelMessage::GroupRoster { group_id: g, accounts }
+                if *g == group_id && *accounts == vec![account_a.clone()])
+            ),
+            "PekoHub hears the owner's account is in it, so their other computers find it"
+        );
+
+        let link = match a
+            .ipc(RequestPacket::ChannelGroupLink {
+                request_id: 7,
+                channel: channel.as_str().into(),
+                days: None,
+                revoke: false,
+            })
+            .await
+        {
+            ResponsePacket::ChannelGroupLinkResult {
+                link: Some(link), ..
+            } => link,
+            other => panic!("expected a link, got {other:?}"),
+        };
+
+        // B joins with the link; A admits them with no peko.
+        let joining = {
+            let port = Arc::clone(&b_port);
+            let link = link.clone();
+            tokio::spawn(async move { port.join_group(&link).await })
+        };
+        let (home, chan, gid) = (
+            a.app.runtime_did(),
+            channel.as_str().to_string(),
+            group_id.clone(),
+        );
+        hub_answers(
+            &mut b,
+            |m| match m {
+                TunnelMessage::GroupLookupRequest { request_id, .. } => Some(request_id.clone()),
+                _ => None,
+            },
+            move |request_id| TunnelMessage::GroupLookup {
+                request_id,
+                group: Some(crate::tunnel::AccountGroup {
+                    group_id: gid,
+                    name: "book club".into(),
+                    home_runtime: home,
+                    channel_id: chan,
+                }),
+            },
+        )
+        .await;
+        joining.await.unwrap().unwrap();
+        route(&mut [&mut a, &mut b]).await;
+        assert!(a_port
+            .local()
+            .is_remote_member(
+                &channel,
+                &b.app.runtime_did(),
+                &format!("user:hub:{account_b}")
+            )
+            .await
+            .unwrap());
+        assert_eq!(
+            b_port
+                .local()
+                .remote_dm_account(&channel)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(account_b.as_str()),
+            "the owner's roster completes the join"
+        );
+        // …and B catches up from the owner's computer, the group's home.
+        let mut caught_up = false;
+        for _ in 0..100 {
+            route(&mut [&mut a, &mut b]).await;
+            if texts(&b, &channel)
+                .await
+                .contains(&"welcome, readers".to_string())
+            {
+                caught_up = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(caught_up, "history comes from the home");
+
+        // Revoking stops the link.
+        match a
+            .ipc(RequestPacket::ChannelGroupLink {
+                request_id: 8,
+                channel: channel.as_str().into(),
+                days: None,
+                revoke: true,
+            })
+            .await
+        {
+            ResponsePacket::ChannelGroupLinkResult {
+                revoked: Some(1), ..
+            } => {}
+            other => panic!("expected one revoked link, got {other:?}"),
+        }
     }
 }

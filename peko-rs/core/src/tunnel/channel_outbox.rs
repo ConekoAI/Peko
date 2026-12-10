@@ -65,6 +65,11 @@ pub(crate) enum OutboxItem {
         channel: ChannelId,
         invitee: PrincipalId,
     },
+    /// A person-owned group's roster for one member's runtime (ADR-149
+    /// D1): signed by this runtime only, as its person's computer.
+    /// `invitee` is the member it is addressed to there (a peko's signing
+    /// DID, or a person's `user:hub:<account>`).
+    PersonRoster { channel: ChannelId, invitee: String },
     /// A group's invitation to a person (ADR-092 D2); the entry's
     /// recipient is their account (`user:hub:<id>`), which PekoHub
     /// delivers to each of their runtimes. Confirmed by their answer.
@@ -91,6 +96,7 @@ impl OutboxItem {
             Self::Event { channel, .. }
             | Self::Invite { channel, .. }
             | Self::UserInvite { channel, .. }
+            | Self::PersonRoster { channel, .. }
             | Self::GroupInvitation { channel, .. }
             | Self::GroupJoin { channel, .. }
             | Self::GroupJoinRequest { channel, .. } => channel,

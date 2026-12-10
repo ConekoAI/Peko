@@ -1212,6 +1212,10 @@ pub enum RequestPacket {
     /// Create a new group channel owned by `creator_name` (DMs are
     /// opened by `ChannelSend`, ADR-082).
     ///
+    /// ADR-149 D1: without `creator_name` (absent or empty) the group is
+    /// created by, and belongs to, the person calling: this computer's
+    /// local user, with no peko in it. Local callers only.
+    ///
     /// `id` (ADR-049 Phase 2, D5) is the optional explicit channel id
     /// (e.g. `group:<slug>`), validated by the handler via
     /// `ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients
@@ -1219,6 +1223,7 @@ pub enum RequestPacket {
     #[serde(rename = "channel_create")]
     ChannelCreate {
         request_id: u64,
+        #[serde(default)]
         creator_name: String,
         name: String,
         #[serde(default)]
@@ -1226,10 +1231,17 @@ pub enum RequestPacket {
     },
 
     /// Add `invitee_name` to `channel` (invited by `inviter_name`).
+    ///
+    /// ADR-149 D1: without `inviter_name` (absent or empty) the person
+    /// calling invites, as the group's owner or an admin (local callers
+    /// only). `invitee_name` is a peko's name, a peko elsewhere
+    /// (`peko:hub:<id>`), or a person by PekoHub account
+    /// (`user:hub:<account>`).
     #[serde(rename = "channel_invite")]
     ChannelInvite {
         request_id: u64,
         channel: String,
+        #[serde(default)]
         inviter_name: String,
         invitee_name: String,
     },

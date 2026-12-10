@@ -27,6 +27,9 @@ vi.mock("../hooks/useRemotePrincipals", () => ({
   useRemotePrincipals: (...args: unknown[]) => useRemotePrincipalsMock(...args),
 }));
 
+const personDmsMock = vi.fn(async (): Promise<unknown[]> => []);
+vi.mock("../lib/api", () => ({ personDms: () => personDmsMock() }));
+
 import ChannelInviteModal from "../components/modals/ChannelInviteModal";
 
 const idleMut = {
@@ -153,28 +156,29 @@ describe("ChannelInviteModal", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("shows an amber hint when no local peko is a member", () => {
+  // Runtime ADR-149 D1: with no peko of yours in the group, you invite,
+  // as its owner or an admin; and the people you chat with can be added.
+  it("invites a person as you when no peko of yours is in the group", async () => {
     usePrincipalsMock.mockReturnValue({ data: [{ name: "eve" }] });
-    // Detail says creator is "alice" but the members list has no one
-    // local — so the inviter-derivation falls back to "no one".
+    personDmsMock.mockResolvedValue([
+      { channelId: "dm_rin", peer: "user:hub:rin-id", account: "rin-id", name: "Rin", waiting: false },
+      { channelId: "dm_sam", peer: "user:hub:sam-id", account: "sam-id", name: "Sam", waiting: true },
+      { channelId: "dm_kai", peer: "user:hub:kai-id", account: "kai-id", name: "Kai", waiting: false },
+    ]);
+    const mutateMock = vi.fn();
+    useChannelInviteMock.mockReturnValue({ ...idleMut, mutate: mutateMock });
     renderModal({
-      detail: {
-        channelId: "chan_alpha",
-        runtimeId: "local",
-        name: "alpha",
-        creator: "alice",
-        createdAt: "2026-08-06T12:00:00Z",
-        memberCount: 1,
-      },
-      members: {
-        channelId: "chan_alpha",
-        runtimeId: "local",
-        members: ["alice"],
-      },
+      members: { channelId: "chan_alpha", runtimeId: "local", members: ["user:local", "user:hub:kai-id"] },
     });
-    expect(
-      screen.getByText(/Only a member can add others/i),
-    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId("channel-invite-row-user:hub:rin-id"));
+    // Someone who has not accepted your chat yet, and someone already in, are not offered.
+    expect(screen.queryByTestId("channel-invite-row-user:hub:sam-id")).toBeNull();
+    expect(screen.queryByTestId("channel-invite-row-user:hub:kai-id")).toBeNull();
+    fireEvent.click(screen.getByTestId("channel-invite-submit"));
+    expect(mutateMock).toHaveBeenCalledWith(
+      { inviterName: null, inviteeName: "user:hub:rin-id" },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
   });
 
   it("recognizes members listed by address, as the runtime sends them", () => {

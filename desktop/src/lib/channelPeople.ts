@@ -48,13 +48,15 @@ export function namedMentions(text: string, people: ChannelPerson[] | undefined)
 }
 
 /**
- * The group's owner when you manage it from here: this computer is its
- * home and the owner is one of your pekos (runtime ADR-092 D1). Only then
- * can you take members out (ADR-133 D11).
+ * The group's owner when you manage it from here: you own it yourself
+ * (runtime ADR-149 D1), or this computer is its home and the owner is one
+ * of your pekos (runtime ADR-092 D1). Only then can you take members out
+ * (ADR-133 D11).
  */
 export function managedHere(info: ChannelInfo | undefined): string | null {
   const group = info?.group;
   if (!info || info.kind !== "group" || !group?.homeHere) return null;
+  if (findPerson(group.owner, info.people)?.you) return group.owner;
   const ownerId = group.owner.match(/^principal:(?:local:)?(.+)$/)?.[1];
   return ownerId && info.pekos.some((p) => p.localId === ownerId) ? group.owner : null;
 }

@@ -6,6 +6,27 @@ All notable changes to Peko.
 
 ### Added
 
+- **A person can create a group with no peko in it, and own it** (ADR-149,
+  phase 1). `channel_create` without `creator_name` makes the group as the
+  person on this computer: they are its owner and only member, and their
+  computer is its home, as a peko's computer is for a group a peko makes.
+  `channel_invite` without `inviter_name` invites as that person, when they
+  own the group or are an admin of it: a peko by name, a peko elsewhere by
+  `peko:hub:<id>`, or a person by `user:hub:<account>`. They register the
+  group on PekoHub, make and revoke invite links, and remove members the same
+  way (`channel_group_register`, `channel_group_link`, `channel_remove`); a
+  person who joins by link is admitted on the owner's computer with no peko.
+  A person has no key of their own, so the group's roster is signed by their
+  computer alone. Another computer takes it only when the sender is on the
+  owner's device list, the roster names the owner on that sender, and it does
+  not change the owner or home of a group that computer already holds.
+  Signed out, the group works on your computer; inviting someone elsewhere or
+  registering it answers `[not_registered] Sign in to PekoHub on this
+  computer…`. Both request fields stay accepted as before; groups made by
+  pekos are unchanged. The command line and Peko Desktop follow.
+  Peko Desktop: New group starts the group as you, with no peko needed (one
+  of your pekos can still be chosen to start it), and Invite lists the people
+  you chat with beside the pekos.
 - **Peko Desktop: first-run setup offers a PekoHub account.** Once the
   engine starts, a new step says what an account is for (chatting with other
   people, joining their groups, reaching your pekos from your phone and other

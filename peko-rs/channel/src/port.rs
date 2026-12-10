@@ -61,6 +61,16 @@ impl MemberRemoval {
     }
 }
 
+/// The local principal `actor` names, if it is one: a peko hosted on
+/// this runtime, by its storage id.
+#[must_use]
+pub fn local_principal(actor: &ActorRef) -> Option<PrincipalId> {
+    match actor {
+        ActorRef::Principal(Route::Local { id, runtime: None }) => Some(PrincipalId(id.clone())),
+        _ => None,
+    }
+}
+
 /// Port trait for the multi-principal chat primitive.
 ///
 /// `peko-rs/core` and `peko-rs/cli` hold `Arc<dyn ChannelPort>` on
@@ -297,6 +307,62 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
+    /// ADR-149 D1: [`Self::set_group_admin`] by a peko or a person.
+    async fn set_group_admin_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        actor: &ActorRef,
+        admin: bool,
+    ) -> Result<()> {
+        match local_principal(by) {
+            Some(id) => self.set_group_admin(channel, &id, actor, admin).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port does not keep group admins".into(),
+            )),
+        }
+    }
+
+    /// ADR-149 D1: [`Self::register_group`] by a peko or a person.
+    async fn register_group_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        visibility: crate::store::GroupVisibility,
+    ) -> Result<crate::store::HubGroup> {
+        match local_principal(by) {
+            Some(id) => self.register_group(channel, &id, visibility).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port does not register groups".into(),
+            )),
+        }
+    }
+
+    /// ADR-149 D1: [`Self::group_invite_link`] by a peko or a person.
+    async fn group_invite_link_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        days: u32,
+    ) -> Result<(String, i64)> {
+        match local_principal(by) {
+            Some(id) => self.group_invite_link(channel, &id, days).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port does not make invite links".into(),
+            )),
+        }
+    }
+
+    /// ADR-149 D1: [`Self::revoke_group_links`] by a peko or a person.
+    async fn revoke_group_links_as(&self, channel: &ChannelId, by: &ActorRef) -> Result<usize> {
+        match local_principal(by) {
+            Some(id) => self.revoke_group_links(channel, &id).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port does not make invite links".into(),
+            )),
+        }
+    }
+
     /// Ensure an opaque pair DM and its principal-local session binding.
     async fn ensure_dm(
         &self,
@@ -324,6 +390,34 @@ pub trait ChannelPort: Send + Sync + 'static {
     /// Create a new channel. The creator is automatically added as the
     /// first member. Returns the generated [`ChannelId`].
     async fn create(&self, creator: &PrincipalId, opts: CreateOpts) -> Result<ChannelId>;
+
+    /// ADR-149 D1: create a group as `creator`, a peko hosted here or
+    /// this computer's person (`user:local`). The person's group has no
+    /// peko in it and needs none. [`Self::create`] is this for a peko.
+    async fn create_as(&self, creator: &ActorRef, opts: CreateOpts) -> Result<ChannelId> {
+        match local_principal(creator) {
+            Some(id) => self.create(&id, opts).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port creates channels only for pekos".into(),
+            )),
+        }
+    }
+
+    /// ADR-149 D1: [`Self::invite`] with a peko or a person as the
+    /// inviter. The inviter must be a member.
+    async fn invite_as(
+        &self,
+        channel: &ChannelId,
+        inviter: &ActorRef,
+        invitee: &ActorRef,
+    ) -> Result<()> {
+        match local_principal(inviter) {
+            Some(id) => self.invite(channel, &id, invitee).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port invites only as a peko".into(),
+            )),
+        }
+    }
 
     /// Add an invitee to a channel. Returns [`ChannelError::NotMember`]
     /// if `inviter` isn't already a member; [`ChannelError::FanOutCap`]

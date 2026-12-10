@@ -3252,9 +3252,10 @@
           "type": "object"
         },
         {
-          "description": "Create a new group channel owned by `creator_name` (DMs are\nopened by `ChannelSend`, ADR-082).\n\n`id` (ADR-049 Phase 2, D5) is the optional explicit channel id\n(e.g. `group:<slug>`), validated by the handler via\n`ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients\ndecode as `None` (the store mints a fresh `chan_<8 base36>`).",
+          "description": "Create a new group channel owned by `creator_name` (DMs are\nopened by `ChannelSend`, ADR-082).\n\nADR-149 D1: without `creator_name` (absent or empty) the group is\ncreated by, and belongs to, the person calling: this computer's\nlocal user, with no peko in it. Local callers only.\n\n`id` (ADR-049 Phase 2, D5) is the optional explicit channel id\n(e.g. `group:<slug>`), validated by the handler via\n`ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients\ndecode as `None` (the store mints a fresh `chan_<8 base36>`).",
           "properties": {
             "creator_name": {
+              "default": "",
               "type": "string"
             },
             "id": {
@@ -3280,13 +3281,12 @@
           "required": [
             "type",
             "request_id",
-            "creator_name",
             "name"
           ],
           "type": "object"
         },
         {
-          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).",
+          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-149 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner or an admin (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
           "properties": {
             "channel": {
               "type": "string"
@@ -3295,6 +3295,7 @@
               "type": "string"
             },
             "inviter_name": {
+              "default": "",
               "type": "string"
             },
             "request_id": {
@@ -3311,7 +3312,6 @@
             "type",
             "request_id",
             "channel",
-            "inviter_name",
             "invitee_name"
           ],
           "type": "object"
@@ -10761,9 +10761,10 @@
           "x-stability": "stable"
         },
         {
-          "description": "Create a new group channel owned by `creator_name` (DMs are\nopened by `ChannelSend`, ADR-082).\n\n`id` (ADR-049 Phase 2, D5) is the optional explicit channel id\n(e.g. `group:<slug>`), validated by the handler via\n`ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients\ndecode as `None` (the store mints a fresh `chan_<8 base36>`).",
+          "description": "Create a new group channel owned by `creator_name` (DMs are\nopened by `ChannelSend`, ADR-082).\n\nADR-149 D1: without `creator_name` (absent or empty) the group is\ncreated by, and belongs to, the person calling: this computer's\nlocal user, with no peko in it. Local callers only.\n\n`id` (ADR-049 Phase 2, D5) is the optional explicit channel id\n(e.g. `group:<slug>`), validated by the handler via\n`ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients\ndecode as `None` (the store mints a fresh `chan_<8 base36>`).",
           "properties": {
             "creator_name": {
+              "default": "",
               "type": "string"
             },
             "id": {
@@ -10789,14 +10790,13 @@
           "required": [
             "type",
             "request_id",
-            "creator_name",
             "name"
           ],
           "type": "object",
           "x-stability": "stable"
         },
         {
-          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).",
+          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-149 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner or an admin (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
           "properties": {
             "channel": {
               "type": "string"
@@ -10805,6 +10805,7 @@
               "type": "string"
             },
             "inviter_name": {
+              "default": "",
               "type": "string"
             },
             "request_id": {
@@ -10821,7 +10822,6 @@
             "type",
             "request_id",
             "channel",
-            "inviter_name",
             "invitee_name"
           ],
           "type": "object",

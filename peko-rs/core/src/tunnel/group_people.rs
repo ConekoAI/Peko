@@ -33,7 +33,7 @@ fn person_address(account: &str) -> String {
 }
 
 /// The Hub account of a person on the tunnel, if `address` is one.
-fn hub_person(address: &str) -> Option<(ActorRef, String)> {
+pub(super) fn hub_person(address: &str) -> Option<(ActorRef, String)> {
     match address.parse::<ActorRef>() {
         Ok(person @ ActorRef::User(_))
             if person.is_hub_route() && person.canonical_address() == address =>
@@ -71,7 +71,7 @@ impl TunnelChannelPort {
         &self,
         ctx: &Arc<CrossRuntimeChannelCtx>,
         channel: &ChannelId,
-        inviter: &PrincipalId,
+        inviter: &ActorRef,
         person: &ActorRef,
     ) -> peko_channel::Result<()> {
         let account = person
@@ -91,7 +91,7 @@ impl TunnelChannelPort {
                 Registration::Registered,
             )
             .await?;
-        self.local.invite(channel, inviter, person).await?;
+        self.local.invite_as(channel, inviter, person).await?;
         self.send_queued(
             ctx,
             &person_address(&account),
@@ -291,6 +291,13 @@ impl TunnelChannelPort {
         ctx: &Arc<CrossRuntimeChannelCtx>,
         channel: &ChannelId,
     ) -> anyhow::Result<()> {
+        // ADR-149 D1: a person's group sends its roster as its owner,
+        // signed by this computer.
+        if self.person_owner_here(channel).await.is_some() {
+            self.sync_person_roster(ctx, channel).await?;
+            self.report_group_roster(ctx, channel).await;
+            return Ok(());
+        }
         let owner = self.local.group_owner(channel).await?;
         let owner = self.local.resolve_actor(&owner).await?;
         let Some(local_id) = owner.local_id.filter(|_| owner.kind == "principal") else {
@@ -358,6 +365,19 @@ impl TunnelChannelPort {
         });
         if !agrees {
             warn!(request_id, "group invitation failed verification; dropped");
+            return;
+        }
+        // ADR-149 D1: an invitation in a person's name comes from one of
+        // that person's computers (ADR-111 D5), as their posts do.
+        if hub_person(&inviter).is_some()
+            && !self
+                .person_route_allowed(&inviter, &source_runtime_id)
+                .await
+        {
+            warn!(
+                request_id,
+                "group invitation from a computer not on its inviter's device list; dropped"
+            );
             return;
         }
         let Some(channel) = ChannelId::parse(&channel_id) else {

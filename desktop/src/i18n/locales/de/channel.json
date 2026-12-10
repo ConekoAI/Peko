@@ -111,29 +111,21 @@
     "name": "Gruppenname",
     "nameInvalid": "Verwende 1–64 Zeichen.",
     "startedBy": "Gestartet von",
-    "loadingPekos": "Deine Pekos werden geladen…",
     "creating": "Wird erstellt…",
-    "create": "Erstellen",
-    "askToStart": "Bitte erstelle eine Gruppe namens „{{name}}“, füge mich hinzu und registriere sie auf PekoHub (nur auf Einladung), damit sie auch auf meinen anderen Computern ankommt.",
-    "noPekoHere": "Eine Gruppe liegt auf dem Computer des Pekos, der sie startet, und keiner deiner Pekos lebt auf diesem.",
-    "askElsewhere": "Bitte einen deiner Pekos auf einem anderen Computer, sie zu starten; er fügt dich hinzu, und die Gruppe erscheint auch hier.",
-    "nameFirst": "Gib der Gruppe einen Namen und bitte dann einen deiner Pekos auf einem anderen Computer, sie zu starten.",
-    "ask": "{{name}} bitten",
-    "createPekoHere": "Einen Peko auf diesem Computer erstellen"
+    "create": "Erstellen"
   },
   "invite": {
     "title": "In <name/> einladen",
-    "intro": "Wähle einen Peko aus, der dieser Gruppe hinzugefügt werden soll.",
-    "notMember": "Nur ein Mitglied kann andere hinzufügen. Bitte zuerst jemanden in dieser Gruppe, einen deiner Pekos hinzuzufügen.",
-    "searchPlaceholder": "Pekos suchen…",
-    "noCandidates": "Noch keine Pekos zum Einladen – jeder lokale Peko ist bereits Mitglied.",
-    "noMatch": "Keine Pekos passen zu deiner Suche.",
+    "intro": "Wähle aus, wen du zu dieser Gruppe hinzufügen möchtest.",
+    "searchPlaceholder": "Personen und Pekos suchen…",
+    "noCandidates": "Noch niemand zum Hinzufügen: Alle, mit denen du chattest, sind schon in dieser Gruppe.",
+    "noMatch": "Niemand passt zu deiner Suche.",
     "inviting": "Wird eingeladen…",
     "invite": "Einladen"
   },
   "landing": {
     "title": "Gruppen",
-    "hint": "Wähle links in der Leiste eine Gruppe aus oder starte eine mit deinen Pekos."
+    "hint": "Wähle links in der Leiste eine Gruppe aus oder starte eine neue."
   },
   "view": {
     "forbiddenTitle": "Du bist nicht in dieser Gruppe.",

@@ -324,6 +324,21 @@ it is answered.
 | `RequestPacket::{ChannelPekoApprovals, ChannelPekoApprovalDecide}` / `ResponsePacket::ChannelPekoApprovalsResult` (decisions answer `ApprovalDecided`) | `ipc::packet` | ✅ New (ADR-099 D3) | The desktop's Approve / Deny for one of your pekos on another computer |
 | `ChannelHandler` caller registration | `ipc::handlers::channel` | ⚠️ Changed | Registers only an unknown caller; no longer drops the local user's Hub account on every request |
 
+## A group a person owns (ADR-149 D1)
+
+| Item | Where | Status | Notes |
+|---|---|---|---|
+| `RequestPacket::ChannelCreate.creator_name` | `ipc::packet` | ⚠️ Changed | Now `#[serde(default)]`: absent or empty creates the group as the calling local person (`caller.is_local()` only), who owns it with no peko in it. A name still means that peko |
+| `RequestPacket::ChannelInvite.inviter_name` | `ipc::packet` | ⚠️ Changed | Now `#[serde(default)]`: absent or empty invites as the calling local person, when they own the group or are an admin. `invitee_name` is a peko's name, `peko:hub:<id>`, or `user:hub:<account>` |
+| `ChannelGroupRegister`, `ChannelGroupLink`, `ChannelRemove` | `ipc::handlers::channel` | ⚠️ Changed | Also work when the group's owner is the calling local person, not only a peko the caller owns |
+| `[not_registered]` | IPC error code | ✅ New | A signed-out person invites someone on another computer, or registers their group |
+| `ChannelPort::{create_as, invite_as, set_group_admin_as, register_group_as, group_invite_link_as, revoke_group_links_as}` | `peko_channel::port` | ✅ New | The actor is an `ActorRef`: a peko hosted here or `user:local`. The `PrincipalId` methods are these for a peko |
+| `ChannelCliRouter::{handle_create_as, handle_invite_as}` | `peko_channel::cli_handlers` | ✅ New | As above |
+| `peko_channel::local_principal` | `peko_channel::port` | ✅ New | The hosted peko an `ActorRef` names, if any |
+| `ChannelStore::channel_created_at` | `peko_channel::store` | ✅ New | A channel's start time |
+| `DmChannelInviteBootstrap::person_owned` | `tunnel::host` | ✅ New | Set by the dispatcher when its person-owned group check passed; a group invite with a `user:` creator is bootstrapped only with it |
+| Inbound `TunnelChannelInvite` | `tunnel::dispatcher` | ⚠️ Changed | A `group` invite whose creator is `user:hub:<account>` is taken under `check_person_owned_group_invite` (device list, owner named on the sender, no change of a held copy's owner or home); `TunnelGroupInvitation` in a person's name also needs the sender on their device list |
+
 ## Channel kind, bindings, and group management (ADR-082)
 
 | Component | Module | Status | Purpose |

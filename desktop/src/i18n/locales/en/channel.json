@@ -111,29 +111,21 @@
     "name": "Group name",
     "nameInvalid": "Use 1–64 characters.",
     "startedBy": "Started by",
-    "loadingPekos": "Loading your pekos…",
     "creating": "Creating…",
-    "create": "Create",
-    "askToStart": "Please start a group called \"{{name}}\", add me to it, and register it on PekoHub (invite only) so it reaches my other computers.",
-    "noPekoHere": "A group lives on the computer of the peko that starts it, and none of your pekos live on this one.",
-    "askElsewhere": "Ask one of yours on another computer to start it; it adds you, and the group shows up here too.",
-    "nameFirst": "Name the group, then ask one of yours on another computer to start it.",
-    "ask": "Ask {{name}}",
-    "createPekoHere": "Create a peko on this computer"
+    "create": "Create"
   },
   "invite": {
     "title": "Invite to <name/>",
-    "intro": "Pick a peko to add to this group.",
-    "notMember": "Only a member can add others. Ask someone in this group to add one of your pekos first.",
-    "searchPlaceholder": "Search pekos…",
-    "noCandidates": "No inviteable pekos yet — every local peko is already a member.",
-    "noMatch": "No pekos match your search.",
+    "intro": "Pick someone to add to this group.",
+    "searchPlaceholder": "Search people and pekos…",
+    "noCandidates": "No one to add yet: everyone you chat with is already in this group.",
+    "noMatch": "No one matches your search.",
     "inviting": "Inviting…",
     "invite": "Invite"
   },
   "landing": {
     "title": "Groups",
-    "hint": "Pick a group in the bar on the left, or start one with your pekos."
+    "hint": "Pick a group in the bar on the left, or start a new one."
   },
   "view": {
     "forbiddenTitle": "You aren't in this group.",

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Globe, Hash, Monitor, UserPlus, X } from "lucide-react";
+import { Check, Globe, Hash, Monitor, User, UserPlus, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
 
 import { useChannelInvite } from "../../hooks/useChannels";
 import { usePrincipals } from "../../hooks/usePrincipals";
 import { useRemotePrincipals } from "../../hooks/useRemotePrincipals";
 import { useModalA11y } from "../../hooks/useModalA11y";
+import { personDms } from "../../lib/api";
+import { personLabel } from "../../lib/people";
 import type { ChannelDetail, ChannelMembers } from "../../types";
 
 /**
@@ -42,6 +45,7 @@ export default function ChannelInviteModal({
   const { t } = useTranslation();
   const { data: principals } = usePrincipals();
   const { data: remotes } = useRemotePrincipals();
+  const { data: people } = useQuery({ queryKey: ["person-dms"], queryFn: personDms });
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
 
@@ -81,8 +85,12 @@ export default function ChannelInviteModal({
         label: `${r.principalName} (${r.hubUrl})`,
       };
     });
-    return [...locals, ...remoteRows].filter((c) => !memberSet.has(c.name));
-  }, [principals, remotes, memberSet, isLocalMember]);
+    // The people you chat with, by account (runtime ADR-149 D1).
+    const peopleRows = (people ?? [])
+      .filter((p) => !p.waiting)
+      .map((p) => ({ kind: "person" as const, name: p.peer, label: personLabel(p) }));
+    return [...peopleRows, ...locals, ...remoteRows].filter((c) => !memberSet.has(c.name));
+  }, [people, principals, remotes, memberSet, isLocalMember]);
 
   const filtered = useMemo(() => {
     if (!search.trim()) return candidates;
@@ -94,9 +102,9 @@ export default function ChannelInviteModal({
     );
   }, [candidates, search]);
 
-  // Pick a sensible inviter. The runtime requires the inviter to be
-  // a current local member. Creator is the natural default when the
-  // creator is local; otherwise the first local member.
+  // Who invites: a peko of yours that is in the group (its creator
+  // first), else you, as the group's owner or an admin. The engine
+  // refuses an inviter who may not.
   const inviterName = useMemo(() => {
     const creator = detail?.creator;
     const localMembers = (principals ?? []).filter(isLocalMember);
@@ -124,7 +132,7 @@ export default function ChannelInviteModal({
   }, [open]);
 
   function handleSubmit() {
-    if (!selected || !inviterName) return;
+    if (!selected) return;
     inviteMut.mutate(
       { inviterName, inviteeName: selected },
       {
@@ -155,7 +163,7 @@ export default function ChannelInviteModal({
 
   if (!open) return null;
 
-  const canSubmit = !!selected && !!inviterName && !inviteMut.isPending;
+  const canSubmit = !!selected && !inviteMut.isPending;
 
   return (
     <div
@@ -197,12 +205,6 @@ export default function ChannelInviteModal({
             {t("channel.invite.intro")}
           </p>
 
-          {!inviterName && (
-            <div className="rounded-lg border border-warn/25 bg-warn-soft px-3 py-2 text-xs text-warn">
-              {t("channel.invite.notMember")}
-            </div>
-          )}
-
           <div>
             <input
               autoFocus
@@ -240,12 +242,14 @@ export default function ChannelInviteModal({
                       ].join(" ")}
                       data-testid={`channel-invite-row-${c.name}`}
                     >
-                      {c.kind === "local" ? (
+                      {c.kind === "person" ? (
+                        <User className="h-3.5 w-3.5 text-fg-subtle" />
+                      ) : c.kind === "local" ? (
                         <Monitor className="h-3.5 w-3.5 text-fg-subtle" />
                       ) : (
                         <Globe className="h-3.5 w-3.5 text-fg-subtle" />
                       )}
-                      <span className="min-w-0 flex-1 truncate font-mono">
+                      <span className={`min-w-0 flex-1 truncate ${c.kind === "person" ? "" : "font-mono"}`}>
                         {c.label}
                       </span>
                       <Hash className="hidden h-3.5 w-3.5 text-fg-subtle" />
