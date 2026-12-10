@@ -11,7 +11,8 @@
     "joinGroup": "加入群組",
     "joinHint": "貼上邀請連結，或公開群組的 ID。",
     "joinAsked": "已申請加入 {{name}}。群組擁有者的電腦放行後，它會出現在這裡。",
-    "asking": "正在申請…"
+    "asking": "正在申請…",
+    "joinSignIn": "登入 PekoHub 後才能加入其他電腦上的群組。"
   },
   "titleBar": {
     "minimize": "最小化",

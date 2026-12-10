@@ -29,6 +29,16 @@ vi.mock("../components/FirstRunWalkthrough", () => ({
   ),
 }));
 
+// PekoHub sign-in: signed out until a test signs in.
+const hub = vi.hoisted(() => ({ bundle: null as unknown, signIn: vi.fn(), handle: null as string | null }));
+vi.mock("../hooks/useRuntimes", () => ({ usePekohubBundle: () => ({ data: hub.bundle }) }));
+vi.mock("../hooks/usePekohubSignIn", () => ({
+  usePekohubSignIn: () => ({ signIn: hub.signIn, signingIn: false, error: null }),
+}));
+vi.mock("../hooks/useYourProfile", () => ({
+  useYourProfile: () => ({ profile: hub.handle ? { onHub: true, handle: hub.handle } : null }),
+}));
+
 const api = vi.hoisted(() => ({
   appSetupStatus: vi.fn(),
   appSetupCheckFolder: vi.fn(),
@@ -77,6 +87,9 @@ describe("SetupGate", () => {
     api.principalList.mockResolvedValue([]);
     navigate.mockReset();
     localStorage.clear();
+    hub.bundle = null;
+    hub.handle = null;
+    hub.signIn.mockReset();
   });
 
   /** Through welcome, the default folder and privacy, then "Start Peko". */
@@ -118,7 +131,9 @@ describe("SetupGate", () => {
     expect(api.appSetupFinish).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByTestId("setup-finish"));
 
-    // The engine runs; the first peko comes next, in the same window.
+    // The engine runs; an account is offered, then the first peko, in
+    // the same window.
+    fireEvent.click(await screen.findByTestId("setup-account-skip"));
     fireEvent.click(await screen.findByTestId("stub-model"));
     expect(api.privacySet).toHaveBeenCalledWith({ crashReports: true, usageEvents: false, acknowledged: true });
     expect(api.privacySet.mock.invocationCallOrder[0]).toBeLessThan(
@@ -143,11 +158,48 @@ describe("SetupGate", () => {
     api.appSetupStatus.mockResolvedValue(status());
     renderGate();
     await startWithDefaults();
+    fireEvent.click(await screen.findByTestId("setup-account-skip"));
     expect(await screen.findByTestId("stub-model")).toBeTruthy();
+    expect(screen.getByText("You can add a model and pekos any time.")).toBeTruthy();
     fireEvent.click(screen.getByTestId("setup-skip"));
     expect(await screen.findByText("the app")).toBeTruthy();
     expect(navigate).not.toHaveBeenCalled();
     expect(localStorage.getItem("peko.onboarding.seen")).toBe("1");
+  });
+
+  it("offers a PekoHub account once the engine runs, and signing in is enough to finish", async () => {
+    api.appSetupStatus.mockResolvedValue(status());
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const gate = () => (
+      <QueryClientProvider client={qc}>
+        <SetupGate>
+          <p>the app</p>
+        </SetupGate>
+      </QueryClientProvider>
+    );
+    const view = render(gate());
+    await startWithDefaults();
+    // Signed out: what an account is for, a way to get one, and a way past.
+    expect(await screen.findByRole("heading", { name: "Sign in to chat with people" })).toBeTruthy();
+    expect(screen.getByText(/stay on this computer/)).toBeTruthy();
+    expect(screen.getByTestId("setup-account-skip")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("setup-account-sign-in"));
+    expect(hub.signIn).toHaveBeenCalledTimes(1);
+
+    // The browser sent you back: signed in, the step says so and goes on.
+    hub.bundle = { access_token: "t" };
+    hub.handle = "maya";
+    view.rerender(gate());
+    expect(await screen.findByTestId("setup-account-signed-in")).toHaveTextContent("Signed in as @maya");
+    expect(screen.queryByTestId("setup-account-skip")).toBeNull();
+    fireEvent.click(screen.getByTestId("setup-account-continue"));
+
+    // No model, no peko: Peko is a messenger, and skipping says so.
+    expect(await screen.findByTestId("stub-model")).toBeTruthy();
+    expect(screen.getByText(/Chatting with people needs neither/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("setup-skip"));
+    expect(await screen.findByText("the app")).toBeTruthy();
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it("goes straight to the app when the folder already has pekos", async () => {

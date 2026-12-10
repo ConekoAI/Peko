@@ -1956,6 +1956,32 @@ pub struct GroupHistoryPage {
     pub has_more: bool,
 }
 
+/// Your posts in `channel_id` that have not reached every computer they
+/// go to yet, by message id (the other person's computer is asleep or
+/// off). Empty for a conversation kept on this computer alone.
+#[tauri::command]
+pub async fn channel_undelivered(channel_id: String) -> Result<Vec<String>, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .channel_undelivered(&channel_id)
+        .await
+        .map_err(|e| format!("channel_undelivered failed: {e}"))?;
+    if let Some(message) = refusal_of(&value) {
+        return Err(message);
+    }
+    Ok(value
+        .get("msg_ids")
+        .and_then(|v| v.as_array())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 #[tauri::command]
 pub async fn group_history_older(
     channel_id: String,

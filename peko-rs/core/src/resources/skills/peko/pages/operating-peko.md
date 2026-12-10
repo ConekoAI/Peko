@@ -35,6 +35,8 @@ Reading commands (`list`, `show`, `status`, `log`, `audit`) change nothing.
 
 **Talk to a peko.** `peko send <name> "<message>"`, `peko stop <name>`.
 
+**Talk to a person.** `peko send user:hub:<account> "<message>"` posts as your owner in their DM with that person, opening it when there is none (the person gets a message request first); `--attach <path>` sends a file. `peko log user:hub:<account>` reads it, and `peko channel dms` lists the people your owner has a DM with (`waiting`: they have not accepted yet). Both commands take a DM's or a group's channel id too.
+
 **Who reaches a peko.** What visitors may use is in the peko's `ACCESS.toml` (Peko Desktop: the peko's profile, Sharing). Who may talk to it: `peko permissions <name>`, `peko permit`, `peko revoke`. A link for one person: `peko invite <name>`, cancelled with `peko revoke-invite`. Online on PekoHub: `peko register <name>` (private unless `--public`), `peko unregister <name>`.
 
 **Approvals.** `peko approvals <name>` lists what waits for your owner; they decide with `peko approve` or `peko deny`. They are your owner's decisions: do not decide one yourself.

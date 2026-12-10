@@ -20,7 +20,7 @@ import {
 import { useChannelInfo, useRemoveGroupMember } from "../hooks/useChannels";
 import { findPerson, managedHere } from "../lib/channelPeople";
 import CreatePrincipalModal from "../components/modals/CreatePrincipalModal";
-import { requestPekohubSignIn } from "../lib/pekohubSignIn";
+import { requestMessagePerson, requestPekohubSignIn } from "../lib/pekohubSignIn";
 import { usePekohubBundle } from "../hooks/useRuntimes";
 import Composer from "../components/chat/Composer";
 import ScheduledMessages from "../components/chat/ScheduledMessages";
@@ -37,6 +37,7 @@ import { useDraft } from "../hooks/useDraft";
 import { useTypeToFocus } from "../hooks/useTypeToFocus";
 import JumpToLatest from "../components/chat/JumpToLatest";
 import { attachmentStage, pickAttachments } from "../lib/api";
+import { usePeople } from "../components/PeopleSection";
 import { useModels } from "../hooks/useModels";
 import {
   useRemotePeko,
@@ -52,7 +53,7 @@ import SetupPanel from "../components/peko/SetupPanel";
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
 import UsageMeter from "../components/peko/UsageMeter";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
-import { shownAddress, timeAgo } from "../lib/format";
+import { messageTime, shownAddress, timeAgo } from "../lib/format";
 import {
   Loader2,
   MessageCircle,
@@ -195,17 +196,6 @@ function liveExchange(items: ChatItem[], queued: ChatItem[]): LiveExchange {
  */
 const HANDOFF_LOOKS_MS = [0, 1000, 3000];
 
-function formatTime(ts?: string) {
-  if (!ts) return "";
-  const ms = Number(ts);
-  if (!isNaN(ms) && ms > 1000000000000) {
-    return new Date(ms).toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" });
-  }
-  const d = new Date(ts);
-  if (isNaN(d.getTime())) return ts;
-  return d.toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" });
-}
-
 function ChatMessage({
   item,
   peko,
@@ -333,7 +323,7 @@ function ChatMessage({
         <div className="flex items-baseline gap-2">
           <span className="text-sm font-semibold text-fg">{author}</span>
           <span className="text-2xs text-fg-subtle">
-            {formatTime(event.timestamp)}
+            {messageTime(event.timestamp, currentLocale())}
           </span>
         </div>
         {quote !== undefined && <QuotedLine quoted={quote} onJump={onJumpToQuote} />}
@@ -931,6 +921,27 @@ export default function Chat() {
     }
   }, [pathname, selectedPrincipal, navigate, runtimeId]);
 
+  // With no peko to open, the app opens on a chat with a person, if you
+  // have one: it is a messenger then, and nothing asks for a peko.
+  const people = usePeople("");
+  const firstPerson =
+    (pathname === "/" || pathname === "/chat") &&
+    !!principals &&
+    principals.length === 0 &&
+    !!remotePrincipals &&
+    remotePrincipals.length === 0
+      ? people[0]?.channelId
+      : undefined;
+  useEffect(() => {
+    if (!firstPerson) return;
+    navigate({
+      to: "/people/$channelId",
+      params: { channelId: firstPerson },
+      search: { runtimeId: "local" },
+      replace: true,
+    });
+  }, [firstPerson, navigate]);
+
   // Each chat keeps its own unsent text, across switches and restarts.
   const [input, setInput] = useDraft(
     selectedPrincipal ? `chat:${runtimeId ?? "local"}:${selectedPrincipal}` : null,
@@ -1518,7 +1529,7 @@ export default function Chat() {
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
-  if (isLoading) {
+  if (isLoading || firstPerson) {
     return (
       <div className="flex h-full items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-fg-subtle" />
@@ -1583,6 +1594,17 @@ export default function Chat() {
           <Plus className="h-4 w-4" />
           {t("chat.createPeko")}
         </button>
+        {signedInToHub && (
+          <button
+            type="button"
+            onClick={requestMessagePerson}
+            className="btn-secondary"
+            data-testid="empty-message-person"
+          >
+            <MessageCircle className="h-4 w-4" />
+            {t("sidebar.menu.messagePerson")}
+          </button>
+        )}
         {!signedInToHub && (
           <p className="text-xs text-fg-subtle">
             <Trans
@@ -1879,6 +1901,7 @@ export default function Chat() {
           voiceOff={voiceOff}
           onEscape={replying ? () => setReplying(null) : undefined}
           inputRef={composerRef}
+          placeholder={t("channel.composer.messagePerson", { name: pekoShownAs ?? pekoFace.name })}
         />
         )}
       </div>

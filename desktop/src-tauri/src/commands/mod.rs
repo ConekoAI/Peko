@@ -108,6 +108,7 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         channel::group_link,
         channel::group_remove_member,
         channel::group_history_older,
+        channel::channel_undelivered,
         channel::channel_get,
         channel::channel_events,
         channel::channel_members,

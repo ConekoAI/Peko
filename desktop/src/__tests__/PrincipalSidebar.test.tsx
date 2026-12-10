@@ -15,12 +15,14 @@ const personDmsMock = vi.fn();
 const dmRequestsMock = vi.fn();
 const dmRequestAnswerMock = vi.fn();
 const personDmOpenMock = vi.fn();
+const hubPersonMock = vi.fn();
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   personDms: () => personDmsMock(),
   dmRequests: () => dmRequestsMock(),
   dmRequestAnswer: (id: string, answer: string) => dmRequestAnswerMock(id, answer),
   personDmOpen: (account: string, name?: string) => personDmOpenMock(account, name),
+  hubPerson: (hub: string, handle: string) => hubPersonMock(hub, handle),
 }));
 
 const navigateMock = vi.fn();
@@ -342,7 +344,45 @@ describe("PrincipalSidebar", () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
+  it("offers to sign in, signed out, where messaging a person needs PekoHub", () => {
+    const asked = vi.fn();
+    window.addEventListener("peko:pekohub-sign-in", asked);
+    render(<PrincipalSidebar />);
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Message a person" }));
+    expect(screen.queryByTestId("person-dm-account")).toBeNull();
+    expect(screen.getByTestId("person-dm-sign-in")).toHaveTextContent(
+      "Sign in to PekoHub to chat with other people.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with PekoHub" }));
+    expect(asked).toHaveBeenCalledTimes(1);
+    window.removeEventListener("peko:pekohub-sign-in", asked);
+  });
+
+  it("messages a person by their handle, and says when no one has it", async () => {
+    bundleMock.mockReturnValue({ data: { access_token: "tok" } });
+    personDmOpenMock.mockReset();
+    personDmOpenMock.mockResolvedValue("dm_maya");
+    hubPersonMock.mockResolvedValueOnce(null);
+    render(<PrincipalSidebar />);
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Message a person" }));
+    fireEvent.change(screen.getByTestId("person-dm-account"), { target: { value: "@nobody" } });
+    fireEvent.click(screen.getByRole("button", { name: "Message" }));
+    expect(await screen.findByTestId("person-dm-error")).toHaveTextContent(
+      "No one on PekoHub goes by @nobody.",
+    );
+    expect(personDmOpenMock).not.toHaveBeenCalled();
+
+    hubPersonMock.mockResolvedValueOnce({ id: "acct-maya", handle: "maya", displayName: "Maya" });
+    fireEvent.change(screen.getByTestId("person-dm-account"), { target: { value: "@maya" } });
+    fireEvent.click(screen.getByRole("button", { name: "Message" }));
+    await waitFor(() => expect(personDmOpenMock).toHaveBeenCalledWith("acct-maya", "Maya"));
+    expect(hubPersonMock.mock.calls[1][1]).toBe("maya");
+  });
+
   it("messages a person from New chat", async () => {
+    bundleMock.mockReturnValue({ data: { access_token: "tok" } });
     personDmOpenMock.mockResolvedValue("dm_bob");
     render(<PrincipalSidebar />);
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));

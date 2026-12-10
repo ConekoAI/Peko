@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
+import { AlertCircle, Loader2, MessageCircle, RefreshCw } from "lucide-react";
+import PersonChatHeader from "../components/PersonChatHeader";
 import { markSeen } from "../lib/unread";
 import { Trans, useTranslation } from "react-i18next";
 import ChannelHeader from "../components/ChannelHeader";
@@ -28,7 +29,7 @@ import { useStickToBottom } from "../hooks/useStickToBottom";
 import JumpToLatest from "../components/chat/JumpToLatest";
 import { usePrincipals, useYou } from "../hooks/usePrincipals";
 import { isChannelForbidden } from "../lib/channelErrors";
-import { groupHistoryOlder, personDms, personGroups } from "../lib/api";
+import { channelUndelivered, groupHistoryOlder, personDms, personGroups } from "../lib/api";
 import { personLabel } from "../lib/people";
 import type { Answers, ChannelEvent } from "../types";
 import { useChannelPost } from "../hooks/useChannelPost";
@@ -147,6 +148,16 @@ export default function ChannelView() {
     refetchInterval: 15_000,
   });
   const person = (people ?? []).find((p) => p.channelId === channelId) ?? null;
+  // What you wrote that has not reached them yet (their computer is
+  // asleep or off), marked on each message as in a chat with a peko on
+  // another computer. Before they accept, the note over the composer says so.
+  const { data: undelivered } = useQuery({
+    queryKey: ["channel-undelivered", channelId],
+    queryFn: () => channelUndelivered(channelId),
+    enabled: !!person && !person.waiting,
+    refetchInterval: 10_000,
+  });
+  const waitingIds = useMemo(() => new Set(person ? (undelivered ?? []) : []), [person, undelivered]);
   const personNames = useMemo(
     () => (person ? { [person.peer]: personLabel(person) } : undefined),
     [person],
@@ -162,6 +173,10 @@ export default function ChannelView() {
     setOlderError(null);
   }, [channelId]);
   const shown = useMemo(() => [...older, ...(events ?? [])], [older, events]);
+  // A chat with a person shows its messages only; with none it is empty.
+  const hasShown = person
+    ? shown.some((e) => e.kind === "posted" && !e.react)
+    : !!events && events.length > 0;
   // Question cards (runtime ADR-114): open until answered or replaced.
   const cardStates = useMemo(
     () =>
@@ -317,14 +332,10 @@ export default function ChannelView() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-surface">
+    // `relative`: the composer's drop overlay covers the whole conversation.
+    <div className="relative flex h-full flex-col overflow-hidden bg-surface">
       {person ? (
-        <ChannelHeader
-          channelId={channelId}
-          runtimeId={runtimeId}
-          isMember={isMember}
-          title={personLabel(person)}
-        />
+        <PersonChatHeader address={person.peer} name={personLabel(person)} />
       ) : (
         <ChannelHeader
           channelId={channelId}
@@ -346,9 +357,9 @@ export default function ChannelView() {
         data-testid="channel-events"
       >
         {isLoading ? (
-          <div className="flex items-center justify-center gap-2 py-12 text-xs text-fg-subtle">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {t("channel.view.loading")}
+          // As a peko's chat loads: a spinner, no words.
+          <div data-testid="history-loading" className="flex h-full items-center justify-center text-fg-subtle">
+            <Loader2 className="h-5 w-5 animate-spin" aria-label={t("common.loading")} />
           </div>
         ) : eventsError ? (
           isChannelForbidden(eventsError) ? (
@@ -397,7 +408,7 @@ export default function ChannelView() {
             </div>
           </div>
           )
-        ) : events && events.length > 0 ? (
+        ) : hasShown ? (
           <>
             {fromAnotherComputer && oldestId && !olderDone && (
               <div className="mb-3 flex flex-col items-center gap-1">
@@ -415,7 +426,7 @@ export default function ChannelView() {
             )}
             <ul className="space-y-1">
               {shown.map((e, i) =>
-                e.kind === "posted" && e.react ? null : (
+                (e.kind === "posted" && e.react) || (person && e.kind !== "posted") ? null : (
                   <li
                     key={i}
                     data-testid="channel-event-row"
@@ -429,6 +440,11 @@ export default function ChannelView() {
                       onAnswer={canPost ? answer : undefined}
                       reactions={e.kind === "posted" && e.msg_id ? reactions.get(e.msg_id) : undefined}
                       quote={quoteAt(i)}
+                      waitingFor={
+                        person && e.kind === "posted" && e.msg_id && waitingIds.has(e.msg_id)
+                          ? personLabel(person)
+                          : undefined
+                      }
                       onJumpToQuote={
                         e.kind === "posted" && e.reply_to ? () => jumpTo(e.reply_to!) : undefined
                       }
@@ -469,6 +485,15 @@ export default function ChannelView() {
               )}
             </ul>
           </>
+        ) : person ? (
+          // An empty chat with a person reads as one with a peko does.
+          <div
+            className="flex h-full flex-col items-center justify-center text-fg-subtle"
+            data-testid="channel-events-empty"
+          >
+            <MessageCircle className="h-10 w-10" />
+            <p className="mt-2 text-sm">{t("chat.begin")}</p>
+          </div>
         ) : (
           <div
             className="mx-auto my-12 max-w-md text-center"
@@ -477,26 +502,16 @@ export default function ChannelView() {
             <div className="mb-2 text-sm text-fg-muted">
               {t("channel.view.empty")}
             </div>
-            {person ? (
+            {detail?.name && (
               <div className="text-xs text-fg-subtle">
                 <Trans
-                  i18nKey="channel.view.sayHello"
-                  values={{ name: personLabel(person) }}
+                  i18nKey="channel.view.beFirst"
+                  values={{ name: detail.name }}
                   components={{ strong: <strong /> }}
                 />
               </div>
-            ) : (
-              detail?.name && (
-                <div className="text-xs text-fg-subtle">
-                  <Trans
-                    i18nKey="channel.view.beFirst"
-                    values={{ name: detail.name }}
-                    components={{ strong: <strong /> }}
-                  />
-                </div>
-              )
             )}
-            {!isMember && !person && (
+            {!isMember && (
               <div className="mt-3 text-xs text-fg-subtle">
                 {t("channel.view.askInvite")}
               </div>
@@ -504,7 +519,7 @@ export default function ChannelView() {
           </div>
         )}
       </div>
-      {!atBottom && (events?.length ?? 0) > 0 && <JumpToLatest onClick={() => stick(true)} />}
+      {!atBottom && hasShown && <JumpToLatest onClick={() => stick(true)} />}
       </div>
 
       {person?.waiting && (

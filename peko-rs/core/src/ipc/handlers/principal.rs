@@ -6379,10 +6379,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-            assert!(
-                err.to_string().contains("only the peko's owner"),
-                "{err}"
-            );
+            assert!(err.to_string().contains("only the peko's owner"), "{err}");
             // Foreign-qualified routes are never owners.
             let err = transfer_principal(
                 &host,

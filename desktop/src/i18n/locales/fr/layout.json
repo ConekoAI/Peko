@@ -13,7 +13,8 @@
     "joinGroup": "Rejoindre un groupe",
     "joinHint": "Collez un lien d'invitation, ou l'ID d'un groupe public.",
     "joinAsked": "Demande envoyée pour rejoindre {{name}}. Il apparaîtra ici quand l'ordinateur de son propriétaire vous aura laissé entrer.",
-    "asking": "Demande en cours…"
+    "asking": "Demande en cours…",
+    "joinSignIn": "Connectez-vous à PekoHub pour rejoindre un groupe d'un autre ordinateur."
   },
   "titleBar": {
     "minimize": "Réduire",

@@ -50,7 +50,11 @@ import {
   MessagePersonForm,
   PersonRow,
   usePeople,
+  usePersonDmNavigate,
 } from "./PeopleSection";
+import { PersonProfileModal } from "./PersonFace";
+import { personLabel } from "../lib/people";
+import { MESSAGE_PERSON_EVENT } from "../lib/pekohubSignIn";
 
 /**
  * One entry point for starting a chat: create a peko, wake one from a
@@ -318,6 +322,22 @@ export default function PrincipalSidebar({
   // Runtime ADR-095 D6: DMs with people sit with the pekos' chats.
   const personChannel = (params as Record<string, string | undefined>).channelId ?? "";
   const [messagingPerson, setMessagingPerson] = useState(false);
+  // The empty chat page asks for "Message a person" too.
+  useEffect(() => {
+    const ask = () => setMessagingPerson(true);
+    window.addEventListener(MESSAGE_PERSON_EVENT, ask);
+    return () => window.removeEventListener(MESSAGE_PERSON_EVENT, ask);
+  }, []);
+  const openPerson = usePersonDmNavigate();
+  // A person's row has the menu a peko's has: open the chat, see the profile.
+  const [personMenu, setPersonMenu] = useState<{
+    channelId: string;
+    address: string;
+    name: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [profilePerson, setProfilePerson] = useState<{ address: string; name: string } | null>(null);
   // The whole URL's search: the sidebar renders at the `/chat` level,
   // where the child route's `runtimeId` isn't in its own match.
   const routeSearch = useRouterState({ select: (s) => s.location.search }) as Record<
@@ -492,6 +512,16 @@ export default function PrincipalSidebar({
                   active={active}
                   rowClass={`${ROW_CLASS} ${rowTone(active)}`}
                   unread={unread[person.channelId] ?? 0}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setPersonMenu({
+                      channelId: person.channelId,
+                      address: person.peer,
+                      name: personLabel(person),
+                      x: e.clientX,
+                      y: e.clientY,
+                    });
+                  }}
                 />
               );
             })}
@@ -651,6 +681,23 @@ export default function PrincipalSidebar({
           onOpenProfile={() =>
             setProfilePeko({ name: contextMenu.principalName, runtimeId: contextMenu.runtimeId })
           }
+        />
+      )}
+
+      {personMenu && (
+        <PrincipalContextMenu
+          position={{ x: personMenu.x, y: personMenu.y }}
+          onClose={() => setPersonMenu(null)}
+          onOpenChat={() => openPerson(personMenu.channelId)}
+          onOpenProfile={() => setProfilePerson({ address: personMenu.address, name: personMenu.name })}
+        />
+      )}
+
+      {profilePerson && (
+        <PersonProfileModal
+          address={profilePerson.address}
+          name={profilePerson.name}
+          onClose={() => setProfilePerson(null)}
         />
       )}
 

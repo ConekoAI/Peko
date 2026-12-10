@@ -12,7 +12,8 @@
     "joinGroup": "Einer Gruppe beitreten",
     "joinHint": "Füge einen Einladungslink oder die ID einer öffentlichen Gruppe ein.",
     "joinAsked": "Beitritt zu {{name}} angefragt. Sie erscheint hier, sobald der Computer des Besitzers dich hereinlässt.",
-    "asking": "Wird angefragt…"
+    "asking": "Wird angefragt…",
+    "joinSignIn": "Melde dich bei PekoHub an, um einer Gruppe auf einem anderen Computer beizutreten."
   },
   "titleBar": {
     "minimize": "Minimieren",

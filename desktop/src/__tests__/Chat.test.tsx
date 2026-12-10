@@ -1,14 +1,17 @@
 // Chat page: sending, streaming, steering, approvals, and the thread.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const navigateMock = vi.fn();
 // The chat route's search params (`?say=` hands over a first message).
 const searchState: Record<string, string | undefined> = {};
 // The open peko (`/chat/<name>`); a test switches pekos by changing it.
-const routeState = { pekoName: "alice" };
+const routeState: { pekoName: string; path?: string } = { pekoName: "alice" };
+// Your DMs with people (the sidebar's list).
+const peopleState: { list: { channelId: string }[] } = { list: [] };
+vi.mock("../components/PeopleSection", () => ({ usePeople: () => peopleState.list }));
 // A person's face has its own tests (PersonFace.test.tsx).
 vi.mock("../components/PersonFace", () => ({ PersonFaceButton: () => null, PersonFace: () => null }));
 
@@ -16,7 +19,7 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigateMock,
   useParams: () => ({ pekoName: routeState.pekoName }),
   useRouterState: () => ({
-    location: { pathname: `/chat/${routeState.pekoName}`, search: searchState },
+    location: { pathname: routeState.path ?? `/chat/${routeState.pekoName}`, search: searchState },
   }),
 }));
 
@@ -195,6 +198,8 @@ describe("Chat ToS gate", () => {
     remoteState.status = undefined;
     remoteState.undelivered = undefined;
     routeState.pekoName = "alice";
+    routeState.path = undefined;
+    peopleState.list = [];
     localStorage.clear();
     navigateMock.mockReset();
     sendMut.mutateAsync.mockReset();
@@ -214,6 +219,20 @@ describe("Chat ToS gate", () => {
       { name: "alice", owner: "user:local", runtimeId: "local" },
     ];
     principalsState.isLoading = false;
+  });
+
+  it("opens on a chat with a person when there is no peko, and asks for none", () => {
+    principalsState.data = [];
+    routeState.path = "/chat";
+    peopleState.list = [{ channelId: "dm_rin" }];
+    render(<Chat />);
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/people/$channelId",
+      params: { channelId: "dm_rin" },
+      search: { runtimeId: "local" },
+      replace: true,
+    });
+    expect(screen.queryByText("No chats yet")).toBeNull();
   });
 
   it("keeps generic send failures in the plain error box", async () => {
@@ -1093,7 +1112,7 @@ describe("Chat ToS gate", () => {
     searchState.runtimeId = bolt.runtimeId;
     render(<Chat />);
     expect(remoteState.asked).toContain(bolt.runtimeId);
-    expect(screen.queryByText("No pekos yet")).toBeNull();
+    expect(screen.queryByText("No chats yet")).toBeNull();
     expect(screen.getByRole("textbox")).toBeInTheDocument();
   });
 
@@ -1155,8 +1174,8 @@ describe("Chat ToS gate", () => {
     principalsState.data = [];
     remoteState.list = [{ runtimeId: "hub:https://pekohub.example", principalName: "bolt" }];
     render(<Chat />);
-    expect(screen.getByText("Select a peko from the sidebar")).toBeInTheDocument();
-    expect(screen.queryByText("No pekos yet")).toBeNull();
+    expect(screen.getByText("Select a chat from the sidebar")).toBeInTheDocument();
+    expect(screen.queryByText("No chats yet")).toBeNull();
   });
 
   it("names the other computer one of your pekos runs on", () => {
@@ -1179,10 +1198,19 @@ describe("Chat ToS gate", () => {
   it("empty state uses peko copy", () => {
     principalsState.data = [];
     render(<Chat />);
-    expect(screen.getByText("No pekos yet")).toBeInTheDocument();
+    expect(screen.getByText("No chats yet")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /create a peko/i }),
     ).toBeInTheDocument();
+    // Signed in, the other way to start is offered too: the chat list opens it.
+    pekohubBundleMock.mockReturnValue({ data: { access_token: "t" } });
+    const asked = vi.fn();
+    window.addEventListener("peko:message-person", asked);
+    cleanup();
+    render(<Chat />);
+    fireEvent.click(screen.getByTestId("empty-message-person"));
+    expect(asked).toHaveBeenCalledTimes(1);
+    window.removeEventListener("peko:message-person", asked);
   });
 
   it("a fresh computer not signed in points to signing in, which the profile menu starts", () => {

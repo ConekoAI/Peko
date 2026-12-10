@@ -98,3 +98,23 @@ export function groupMonogram(name: string): string {
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return (words[0][0] + words[1][0]).toUpperCase();
 }
+
+/**
+ * When a message was sent, as every conversation shows it: the time for
+ * one from today, the day too for an older one. `sent` is an ISO time or
+ * milliseconds as text; an unreadable one is shown as it is.
+ */
+export function messageTime(sent: string | undefined, locale: string, now: Date = new Date()): string {
+  if (!sent) return "";
+  const ms = Number(sent);
+  const at = !isNaN(ms) && ms > 1_000_000_000_000 ? new Date(ms) : new Date(sent);
+  if (isNaN(at.getTime())) return sent;
+  const time = { hour: "2-digit", minute: "2-digit" } as const;
+  if (at.toDateString() === now.toDateString()) return at.toLocaleTimeString(locale, time);
+  return at.toLocaleString(locale, {
+    month: "short",
+    day: "numeric",
+    ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    ...time,
+  });
+}

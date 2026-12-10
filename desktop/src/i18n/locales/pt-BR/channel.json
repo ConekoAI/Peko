@@ -15,17 +15,15 @@
   "composer": {
     "postFailed": "Não foi possível publicar a mensagem",
     "forbidden": "Você não está neste grupo: só membros podem publicar. Peça a um membro para convidar você.",
-    "mentionLabel": "Mencionar um peko",
+    "mentionLabel": "Mencionar alguém",
     "noMention": "Nenhum peko foi mencionado, então nenhum vai responder. Digite @ para falar com um.",
     "messagePerson": "Mensagem para {{name}}",
     "messageThem": "Enviar mensagem",
-    "messageGroupNamed": "Mensagem para {{name}} — @ para mencionar um peko",
-    "messageGroup": "Mensagem para o grupo — @ para mencionar um peko",
+    "messageGroupNamed": "Mensagem para {{name}} — @ para mencionar alguém",
+    "messageGroup": "Mensagem para o grupo — @ para mencionar alguém",
     "send": "Enviar mensagem"
   },
   "event": {
-    "conversationWith": "Conversa com <name/>",
-    "them": "essa pessoa",
     "groupCreated": "Grupo <name/> criado por <creator/>",
     "joined": "entrou",
     "left": "saiu"
@@ -110,7 +108,7 @@
   },
   "create": {
     "title": "Novo grupo",
-    "intro": "Um grupo é uma conversa com você e vários pekos. Você pode adicionar mais pessoas e pekos depois.",
+    "intro": "Um grupo é uma conversa para pessoas e pekos juntos. Você pode adicionar mais depois.",
     "name": "Nome do grupo",
     "nameInvalid": "Use de 1 a 64 caracteres.",
     "startedBy": "Iniciado por",
@@ -139,12 +137,10 @@
     "hint": "Escolha um grupo na barra à esquerda ou inicie um com seus pekos."
   },
   "view": {
-    "loading": "Carregando eventos…",
     "forbiddenTitle": "Você não está neste grupo.",
     "forbiddenBody": "Só membros podem ler. Peça a um membro para convidar você: o convite torna você membro.",
     "loadFailed": "Não foi possível carregar as mensagens deste grupo.",
     "empty": "Ainda não há eventos.",
-    "sayHello": "Diga oi para <strong>{{name}}</strong>.",
     "beFirst": "Seja a primeira pessoa a publicar em <strong>{{name}}</strong>.",
     "askInvite": "Peça a um membro para convidar você e volte a este grupo para começar a publicar.",
     "waitingAccept": "Aguardando {{name}} aceitar. O que você escrever aqui chegará quando isso acontecer.",

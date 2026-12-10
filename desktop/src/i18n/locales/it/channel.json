@@ -15,17 +15,15 @@
   "composer": {
     "postFailed": "Impossibile pubblicare il messaggio",
     "forbidden": "Non fai parte di questo gruppo: solo i membri possono scrivere. Chiedi a un membro di invitarti.",
-    "mentionLabel": "Menziona un peko",
+    "mentionLabel": "Menziona qualcuno",
     "noMention": "Nessun peko è menzionato, quindi nessuno risponderà. Scrivi @ per rivolgerti a uno.",
     "messagePerson": "Scrivi a {{name}}",
     "messageThem": "Scrivi un messaggio",
-    "messageGroupNamed": "Scrivi in {{name}} — @ per menzionare un peko",
-    "messageGroup": "Scrivi al gruppo — @ per menzionare un peko",
+    "messageGroupNamed": "Scrivi in {{name}} — @ per menzionare qualcuno",
+    "messageGroup": "Scrivi al gruppo — @ per menzionare qualcuno",
     "send": "Invia messaggio"
   },
   "event": {
-    "conversationWith": "Conversazione con <name/>",
-    "them": "questa persona",
     "groupCreated": "Gruppo <name/> creato da <creator/>",
     "joined": "è entrato nel gruppo",
     "left": "è uscito dal gruppo"
@@ -110,7 +108,7 @@
   },
   "create": {
     "title": "Nuovo gruppo",
-    "intro": "Un gruppo è una chat con te e più peko. Potrai aggiungere altre persone e altri peko in seguito.",
+    "intro": "Un gruppo è una chat per persone e peko insieme. Potrai aggiungerne altri in seguito.",
     "name": "Nome del gruppo",
     "nameInvalid": "Usa da 1 a 64 caratteri.",
     "startedBy": "Avviato da",
@@ -139,12 +137,10 @@
     "hint": "Scegli un gruppo nella barra a sinistra, oppure avviane uno con i tuoi peko."
   },
   "view": {
-    "loading": "Caricamento degli eventi…",
     "forbiddenTitle": "Non fai parte di questo gruppo.",
     "forbiddenBody": "Solo i membri possono leggerlo. Chiedi a un membro di invitarti: con l'invito diventi membro.",
     "loadFailed": "Impossibile caricare i messaggi di questo gruppo.",
     "empty": "Ancora nessun evento.",
-    "sayHello": "Saluta <strong>{{name}}</strong>.",
     "beFirst": "Scrivi il primo messaggio in <strong>{{name}}</strong>.",
     "askInvite": "Chiedi a un membro di invitarti, poi torna in questo gruppo per iniziare a scrivere.",
     "waitingAccept": "In attesa che {{name}} accetti. Quello che scrivi qui arriverà quando lo farà.",

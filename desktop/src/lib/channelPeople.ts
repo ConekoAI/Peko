@@ -22,6 +22,19 @@ export function mentionablePekos(people: ChannelPerson[] | undefined): string[] 
 }
 
 /**
+ * The handles of a group's other people, to mention them as `@handle`.
+ * A mention of a person is what it is between people: a way to say who
+ * you mean. It starts nothing.
+ */
+export function mentionablePeople(people: ChannelPerson[] | undefined): string[] {
+  const handles: string[] = [];
+  for (const p of people ?? []) {
+    if (p.kind === "user" && !p.you && p.handle && !handles.includes(p.handle)) handles.push(p.handle);
+  }
+  return handles;
+}
+
+/**
  * A post's `@<address>` mentions as `@name`: pekos write each other's
  * addresses (`@principal:hub:<id>`); people read names.
  */

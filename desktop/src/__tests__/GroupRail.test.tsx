@@ -52,6 +52,10 @@ vi.mock("../lib/api", async (importOriginal) => ({
   groupInvitationAnswer: (id: string, accept: boolean) => groupInvitationAnswerMock(id, accept),
 }));
 
+// Signed in to PekoHub unless a test says otherwise.
+const bundleState: { data: unknown } = { data: { access_token: "t" } };
+vi.mock("../hooks/useRuntimes", () => ({ usePekohubBundle: () => ({ data: bundleState.data, isPending: false }) }));
+
 vi.mock("../hooks/usePrincipals", () => ({
   usePrincipals: (...args: unknown[]) => usePrincipalsMock(...args),
 }));
@@ -249,6 +253,27 @@ describe("GroupRail — groups on other computers", () => {
   });
 
   // Runtime ADR-092 D5: joining by invite link or a public group's ID.
+  it("offers to sign in, signed out, where joining needs PekoHub", () => {
+    groupInvitationsMock.mockResolvedValue([]);
+    personGroupsMock.mockResolvedValue([]);
+    bundleState.data = null;
+    const asked = vi.fn();
+    window.addEventListener("peko:pekohub-sign-in", asked);
+    try {
+      renderSidebar();
+      fireEvent.click(screen.getByTestId("group-join-open"));
+      expect(screen.queryByTestId("group-join-input")).toBeNull();
+      expect(screen.getByTestId("group-join-sign-in")).toHaveTextContent(
+        "Sign in to PekoHub to join a group from another computer.",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with PekoHub" }));
+      expect(asked).toHaveBeenCalledTimes(1);
+    } finally {
+      bundleState.data = { access_token: "t" };
+      window.removeEventListener("peko:pekohub-sign-in", asked);
+    }
+  });
+
   it("joins a group by its invite link", async () => {
     groupInvitationsMock.mockResolvedValue([]);
     personGroupsMock.mockResolvedValue([]);

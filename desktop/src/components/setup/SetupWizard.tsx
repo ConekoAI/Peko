@@ -35,6 +35,9 @@ import {
 } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import { track } from "../../lib/usage";
+import { usePekohubBundle } from "../../hooks/useRuntimes";
+import { usePekohubSignIn } from "../../hooks/usePekohubSignIn";
+import { useYourProfile } from "../../hooks/useYourProfile";
 import {
   LANGUAGES,
   getLanguageChoice,
@@ -43,7 +46,7 @@ import {
   type LanguageChoice,
 } from "../../i18n";
 
-const STEPS = ["welcome", "folder", "privacy", "ready", "model", "peko", "hello"] as const;
+const STEPS = ["welcome", "folder", "privacy", "ready", "account", "model", "peko", "hello"] as const;
 type Step = (typeof STEPS)[number];
 
 /** How long "Start Peko" waits for the engine before showing the app anyway. */
@@ -65,9 +68,13 @@ function shortPath(path: string, defaultHome: string): string {
  * crash reports and usage counts, and then starts the engine. The engine
  * waits for it: nothing is written to `~/.peko` before the owner chooses.
  *
- * Once the engine runs, the same window goes on to the first peko: connect
- * a model, name the peko, say hello (the steps `FirstRunWalkthrough` uses).
- * Any of those can be skipped; a folder that already has pekos skips them.
+ * Once the engine runs, the same window offers a PekoHub account (to chat
+ * with other people and reach your pekos from your other computers), then
+ * goes on to the first peko: connect a model, name the peko, say hello
+ * (the steps `FirstRunWalkthrough` uses). Any of those can be skipped:
+ * signed in with no peko, Peko is a messenger; with a peko and no account,
+ * everything stays on this computer. A folder that already has pekos
+ * skips them all.
  */
 export default function SetupWizard({
   status,
@@ -84,6 +91,7 @@ export default function SetupWizard({
   const [privacy, setPrivacy] = useState<Switches>({ crashReports: true, usageEvents: true });
   const [modelId, setModelId] = useState<string | null>(null);
   const [pekoName, setPekoName] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
   const navigate = useNavigate();
   const index = STEPS.indexOf(step);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -149,11 +157,25 @@ export default function SetupWizard({
                 home={home ?? status.home}
                 privacy={privacy}
                 onBack={() => go("privacy")}
-                onStarted={(hasPekos) => (hasPekos ? finish("had pekos", null, null) : go("model"))}
+                onStarted={(hasPekos) => (hasPekos ? finish("had pekos", null, null) : go("account"))}
+              />
+            )}
+            {step === "account" && (
+              <AccountStep
+                headingRef={heading}
+                onNext={(signedIn) => {
+                  setSignedIn(signedIn);
+                  go("model");
+                }}
               />
             )}
             {step === "model" && (
-              <OnboardingFrame headingRef={heading} title={t("firstRun.steps.1")} onSkip={skip}>
+              <OnboardingFrame
+                headingRef={heading}
+                title={t("firstRun.steps.1")}
+                onSkip={skip}
+                skipHint={signedIn ? t("setup.skipHintSignedIn") : undefined}
+              >
                 <ModelStep
                   onNext={(id) => {
                     setModelId(id);
@@ -794,7 +816,109 @@ function ReadyStep({
   );
 }
 
-// ─── 5–7. The first peko, skippable ──────────────────────────────────
+// ─── 5. A PekoHub account, skippable ─────────────────────────────────
+
+/**
+ * Sign in to PekoHub, or make an account there: what chatting with other
+ * people and reaching your pekos from other computers needs. PekoHub opens
+ * in the browser. Skipping keeps everything on this computer; the profile
+ * menu signs in later.
+ */
+function AccountStep({
+  headingRef,
+  onNext,
+}: {
+  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  /** Go on, signed in or not. */
+  onNext: (signedIn: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const { data: bundle } = usePekohubBundle();
+  const { signIn, signingIn, error } = usePekohubSignIn();
+  const { profile } = useYourProfile();
+  const signedIn = !!bundle;
+  const handle = profile?.onHub ? profile.handle : null;
+  const points = [
+    { icon: MessagesSquare, text: t("setup.account.people") },
+    { icon: MonitorSmartphone, text: t("setup.account.computers") },
+    { icon: Lock, text: t("setup.account.stays") },
+  ];
+  return (
+    <StepFrame
+      headingRef={headingRef}
+      title={t("setup.account.title")}
+      body={t("setup.account.body")}
+      footer={
+        signedIn ? (
+          <>
+            <span />
+            <button
+              type="button"
+              className="btn-primary px-5"
+              onClick={() => onNext(true)}
+              data-testid="setup-account-continue"
+              autoFocus
+            >
+              {t("setup.continue")}
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="field-hint">{t("setup.account.skipHint")}</span>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => onNext(false)}
+              data-testid="setup-account-skip"
+            >
+              {t("setup.skip")}
+            </button>
+          </>
+        )
+      }
+    >
+      <ul className="flex flex-col gap-2.5 text-sm text-fg-muted">
+        {points.map(({ icon: Icon, text }) => (
+          <li key={text} className="flex items-start gap-2.5">
+            <Icon className="mt-0.5 h-4 w-4 shrink-0 text-brand-text" />
+            {text}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-6">
+        {signedIn ? (
+          <p className="note border-ok/25 bg-ok-soft text-ok" data-testid="setup-account-signed-in">
+            <CircleCheck className="mt-0.5 h-4 w-4 shrink-0" />
+            {handle ? t("setup.account.signedInAs", { handle }) : t("setup.account.signedIn")}
+          </p>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="btn-primary px-5"
+              onClick={() => void signIn()}
+              data-testid="setup-account-sign-in"
+            >
+              {signingIn && <Loader2 className="h-4 w-4 animate-spin" />}
+              {signingIn ? t("hub.menu.signInAgain") : t("setup.account.signIn")}
+            </button>
+            <p className="field-hint mt-2">
+              {signingIn ? t("hub.menu.waiting") : t("setup.account.opens")}
+            </p>
+          </>
+        )}
+        {error && (
+          <p className="note-danger mt-4" role="alert">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            {error}
+          </p>
+        )}
+      </div>
+    </StepFrame>
+  );
+}
+
+// ─── 6–8. The first peko, skippable ──────────────────────────────────
 
 /**
  * A first-peko step: the walkthrough's own component (with its own
@@ -804,8 +928,11 @@ function OnboardingFrame({
   headingRef,
   title,
   onSkip,
+  skipHint,
   children,
 }: {
+  /** Said beside Skip, in place of the usual line. */
+  skipHint?: string;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   title: string;
   /** Leave for the app; absent where the step has its own way out. */
@@ -820,7 +947,7 @@ function OnboardingFrame({
       footer={
         onSkip ? (
           <>
-            <span className="field-hint">{t("setup.skipHint")}</span>
+            <span className="field-hint">{skipHint ?? t("setup.skipHint")}</span>
             <button type="button" className="btn-ghost" onClick={onSkip} data-testid="setup-skip">
               {t("setup.skip")}
             </button>

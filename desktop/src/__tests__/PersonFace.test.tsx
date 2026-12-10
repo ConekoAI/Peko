@@ -10,8 +10,11 @@ const state = vi.hoisted(() => ({
   bundle: null as unknown,
   hubPeople: vi.fn(),
   hubPerson: vi.fn(),
+  personDmOpen: vi.fn(),
 }));
 
+const navigateMock = vi.fn();
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock }));
 vi.mock("../hooks/useRuntimes", () => ({
   usePekohubBundle: () => ({ data: state.bundle, isPending: false }),
 }));
@@ -22,6 +25,7 @@ vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   hubPeople: (...args: unknown[]) => state.hubPeople(...args),
   hubPerson: (...args: unknown[]) => state.hubPerson(...args),
+  personDmOpen: (...args: unknown[]) => state.personDmOpen(...args),
   hubAccount: async () => null,
   localPerson: async () => ({ name: "Mira", handle: null, avatar: "garden:moss", bio: null }),
 }));
@@ -105,5 +109,31 @@ describe("a person's profile card", () => {
     expect(await screen.findByTestId("your-profile-card")).toHaveTextContent("Mira");
     fireEvent.click(screen.getByRole("button", { name: "Edit profile" }));
     expect(screen.getByTestId("your-profile-modal")).toBeInTheDocument();
+  });
+});
+
+describe("a person's profile card", () => {
+  it("opens your chat with them, as a peko's profile opens its chat", async () => {
+    state.hubPeople.mockResolvedValue([
+      { id: ACCOUNT, handle: "ada", displayName: "Ada", preset: null, picture: null, bio: null },
+    ]);
+    state.personDmOpen.mockResolvedValue("dm_ada");
+    wrap(<PersonFaceButton address={`user:hub:${ACCOUNT}`} name="Ada" />);
+    fireEvent.click(screen.getByTestId("person-face"));
+    fireEvent.click(await screen.findByTestId("person-profile-message"));
+    await waitFor(() => expect(state.personDmOpen).toHaveBeenCalledWith(ACCOUNT, "Ada"));
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith({
+        to: "/people/$channelId",
+        params: { channelId: "dm_ada" },
+        search: { runtimeId: "local" },
+      }),
+    );
+  });
+
+  it("offers no chat with yourself or with someone PekoHub does not know", () => {
+    wrap(<PersonFaceButton name="Mira" isYou />);
+    fireEvent.click(screen.getByTestId("person-face"));
+    expect(screen.queryByTestId("person-profile-message")).toBeNull();
   });
 });

@@ -12,7 +12,8 @@
     "joinGroup": "Join a group",
     "joinHint": "Paste an invite link, or a public group's ID.",
     "joinAsked": "Asked to join {{name}}. It appears here when its owner's computer lets you in.",
-    "asking": "Asking…"
+    "asking": "Asking…",
+    "joinSignIn": "Sign in to PekoHub to join a group from another computer."
   },
   "titleBar": {
     "minimize": "Minimize",

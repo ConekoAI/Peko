@@ -15,17 +15,15 @@
   "composer": {
     "postFailed": "Impossible de publier le message",
     "forbidden": "Vous ne faites pas partie de ce groupe : seuls les membres peuvent publier. Demandez à un membre de vous inviter.",
-    "mentionLabel": "Mentionner un peko",
+    "mentionLabel": "Mentionner quelqu'un",
     "noMention": "Aucun peko n'est mentionné, donc aucun ne répondra. Tapez @ pour vous adresser à l'un d'eux.",
     "messagePerson": "Écrire à {{name}}",
     "messageThem": "Lui écrire",
-    "messageGroupNamed": "Écrire dans {{name}} — @ pour mentionner un peko",
-    "messageGroup": "Écrire au groupe — @ pour mentionner un peko",
+    "messageGroupNamed": "Écrire dans {{name}} — @ pour mentionner quelqu'un",
+    "messageGroup": "Écrire au groupe — @ pour mentionner quelqu'un",
     "send": "Envoyer le message"
   },
   "event": {
-    "conversationWith": "Conversation avec <name/>",
-    "them": "cette personne",
     "groupCreated": "Groupe <name/> créé par <creator/>",
     "joined": "a rejoint le groupe",
     "left": "a quitté le groupe"
@@ -110,7 +108,7 @@
   },
   "create": {
     "title": "Nouveau groupe",
-    "intro": "Un groupe est une discussion entre vous et plusieurs pekos. Vous pourrez ajouter d'autres personnes et pekos plus tard.",
+    "intro": "Un groupe est une discussion qui réunit des personnes et des pekos. Vous pourrez en ajouter d'autres plus tard.",
     "name": "Nom du groupe",
     "nameInvalid": "Utilisez entre 1 et 64 caractères.",
     "startedBy": "Lancé par",
@@ -139,12 +137,10 @@
     "hint": "Choisissez un groupe dans la barre de gauche, ou lancez-en un avec vos pekos."
   },
   "view": {
-    "loading": "Chargement des événements…",
     "forbiddenTitle": "Vous ne faites pas partie de ce groupe.",
     "forbiddenBody": "Seuls les membres peuvent le lire. Demandez à un membre de vous inviter : l'invitation fait de vous un membre.",
     "loadFailed": "Impossible de charger les messages de ce groupe.",
     "empty": "Aucun événement pour l'instant.",
-    "sayHello": "Dites bonjour à <strong>{{name}}</strong>.",
     "beFirst": "Publiez le premier message dans <strong>{{name}}</strong>.",
     "askInvite": "Demandez à un membre de vous inviter, puis revenez dans ce groupe pour commencer à publier.",
     "waitingAccept": "En attente de l'acceptation de {{name}}. Ce que vous écrivez ici lui parviendra à ce moment-là.",

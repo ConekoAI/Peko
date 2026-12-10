@@ -46,9 +46,7 @@ impl ChannelTool {
         let ctx: Arc<CrossRuntimeA2aCtx> = services
             .cross_runtime_a2a_ctx()
             .and_then(|ctx| Arc::downcast(ctx).ok())
-            .ok_or_else(|| {
-                anyhow::anyhow!("Channel: pekos are unavailable on this runtime")
-            })?;
+            .ok_or_else(|| anyhow::anyhow!("Channel: pekos are unavailable on this runtime"))?;
         Ok(Arc::clone(&ctx.principal_manager))
     }
 

@@ -13,17 +13,15 @@
   "composer": {
     "postFailed": "訊息傳送失敗",
     "forbidden": "你不在這個群組裡——只有成員可以發言。請現有成員邀請你。",
-    "mentionLabel": "提及一個 peko",
+    "mentionLabel": "提及某人",
     "noMention": "沒有提及任何 peko，所以不會有 peko 回覆。輸入 @ 指定一個。",
     "messagePerson": "傳訊息給 {{name}}",
     "messageThem": "傳訊息給對方",
-    "messageGroupNamed": "傳訊息到 {{name}}——輸入 @ 提及 peko",
-    "messageGroup": "傳訊息到群組——輸入 @ 提及 peko",
+    "messageGroupNamed": "傳訊息到 {{name}}——輸入 @ 提及某人",
+    "messageGroup": "傳訊息到群組——輸入 @ 提及某人",
     "send": "傳送訊息"
   },
   "event": {
-    "conversationWith": "與 <name/> 的對話",
-    "them": "對方",
     "groupCreated": "<creator/> 建立了群組 <name/>",
     "joined": "加入了",
     "left": "退出了"
@@ -108,7 +106,7 @@
   },
   "create": {
     "title": "新增群組",
-    "intro": "群組是你和多個 peko 一起的聊天。之後可以再加入其他人和 peko。",
+    "intro": "群組是使用者和 peko 一起的聊天。之後可以再加入更多成員。",
     "name": "群組名稱",
     "nameInvalid": "請使用 1–64 個字元。",
     "startedBy": "發起者",
@@ -137,12 +135,10 @@
     "hint": "在左側列中選擇一個群組，或和你的 peko 一起新增一個。"
   },
   "view": {
-    "loading": "正在載入動態…",
     "forbiddenTitle": "你不在這個群組裡。",
     "forbiddenBody": "只有成員可以閱讀。請現有成員邀請你——受邀後你就成為成員。",
     "loadFailed": "無法載入這個群組的訊息。",
     "empty": "還沒有動態。",
-    "sayHello": "向 <strong>{{name}}</strong> 打個招呼吧。",
     "beFirst": "來當第一個在 <strong>{{name}}</strong> 發言的人。",
     "askInvite": "請現有成員邀請你，然後回到這個群組開始發言。",
     "waitingAccept": "正在等待 {{name}} 接受。你在這裡寫的內容會在對方接受後送達。",

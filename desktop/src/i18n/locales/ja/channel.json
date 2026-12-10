@@ -13,17 +13,15 @@
   "composer": {
     "postFailed": "メッセージを投稿できませんでした",
     "forbidden": "あなたはこのグループのメンバーではありません。投稿できるのはメンバーだけです。メンバーに招待を依頼してください。",
-    "mentionLabel": "peko をメンション",
+    "mentionLabel": "メンションする",
     "noMention": "どのペコもメンションされていないため、誰も返信しません。@ を入力して宛先を指定してください。",
     "messagePerson": "{{name}} にメッセージ",
     "messageThem": "相手にメッセージ",
-    "messageGroupNamed": "{{name}} にメッセージ — @ で peko をメンション",
-    "messageGroup": "グループにメッセージ — @ で peko をメンション",
+    "messageGroupNamed": "{{name}} にメッセージ — @ でメンション",
+    "messageGroup": "グループにメッセージ — @ でメンション",
     "send": "メッセージを送信"
   },
   "event": {
-    "conversationWith": "<name/> との会話",
-    "them": "相手",
     "groupCreated": "<creator/> がグループ <name/> を作成しました",
     "joined": "が参加しました",
     "left": "が退出しました"
@@ -108,7 +106,7 @@
   },
   "create": {
     "title": "新しいグループ",
-    "intro": "グループは、あなたと複数の peko が参加するチャットです。あとからユーザーや peko を追加できます。",
+    "intro": "グループは、ユーザーと peko が一緒に参加するチャットです。あとからどちらも追加できます。",
     "name": "グループ名",
     "nameInvalid": "1〜64 文字で入力してください。",
     "startedBy": "開始する peko",
@@ -137,12 +135,10 @@
     "hint": "左のバーからグループを選ぶか、あなたの peko と新しく始めましょう。"
   },
   "view": {
-    "loading": "イベントを読み込み中…",
     "forbiddenTitle": "あなたはこのグループのメンバーではありません。",
     "forbiddenBody": "閲覧できるのはメンバーだけです。メンバーに招待を依頼してください。招待されるとメンバーになります。",
     "loadFailed": "このグループのメッセージを読み込めませんでした。",
     "empty": "まだイベントがありません。",
-    "sayHello": "<strong>{{name}}</strong> にあいさつしましょう。",
     "beFirst": "<strong>{{name}}</strong> に最初の投稿をしましょう。",
     "askInvite": "メンバーに招待を依頼してから、このグループに戻って投稿を始めてください。",
     "waitingAccept": "{{name}} の承諾を待っています。ここに書いた内容は、承諾されると相手に届きます。",

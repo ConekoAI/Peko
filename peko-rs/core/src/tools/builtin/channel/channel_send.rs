@@ -263,10 +263,7 @@ impl ChannelSendTool {
             None => ctx.principal_manager.find_by_did(target_did).await,
         };
         let Some(target) = target else {
-            return Ok(self.error_value(
-                "principal",
-                "target peko is not loaded on this runtime",
-            ));
+            return Ok(self.error_value("principal", "target peko is not loaded on this runtime"));
         };
         anyhow::ensure!(
             target.did().await.0 == target_did,

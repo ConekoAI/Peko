@@ -13,7 +13,8 @@
     "joinGroup": "Unirse a un grupo",
     "joinHint": "Pega un enlace de invitación o el ID de un grupo público.",
     "joinAsked": "Has pedido unirte a {{name}}. Aparecerá aquí cuando el ordenador de su propietario te deje entrar.",
-    "asking": "Solicitando…"
+    "asking": "Solicitando…",
+    "joinSignIn": "Inicia sesión en PekoHub para unirte a un grupo de otro ordenador."
   },
   "titleBar": {
     "minimize": "Minimizar",

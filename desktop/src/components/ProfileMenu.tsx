@@ -2,15 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, LogIn, LogOut, Pencil, RefreshCw, Unplug, User } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import {
-  afterPekohubSignIn,
-  usePekohubBundle,
-  usePekohubLogout,
-  runOAuthFlow,
-} from "../hooks/useRuntimes";
+import { usePekohubBundle, usePekohubLogout } from "../hooks/useRuntimes";
 import { useSettings } from "../hooks/useSettings";
-import { configuredHubUrl, hubAccount, localPerson, runtimeHubDisconnect } from "../lib/api";
-import { carryProfileToHub, useYourProfile } from "../hooks/useYourProfile";
+import { usePekohubSignIn } from "../hooks/usePekohubSignIn";
+import { configuredHubUrl, runtimeHubDisconnect } from "../lib/api";
+import { useYourProfile } from "../hooks/useYourProfile";
 import ConfirmModal from "./modals/ConfirmModal";
 import { YourFace, YourProfileCard, YourProfileModal } from "./YourProfile";
 import { PEKOHUB_SIGN_IN_EVENT } from "../lib/pekohubSignIn";
@@ -46,25 +42,15 @@ export default function ProfileMenu() {
   const queryClient = useQueryClient();
 
   const [open, setOpen] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
-  const [oauthError, setOauthError] = useState<string | null>(null);
+  const { signIn: handleSignIn, signingIn, error: oauthError } = usePekohubSignIn();
   const [disconnect, setDisconnect] = useState<DisconnectStep | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
-  // The latest sign-in attempt. Pressing Sign in again while one waits
-  // (its browser page never loaded, say) starts a new one; the old one
-  // ends without a word, and only the latest attempt sets the state.
-  const attempt = useRef(0);
 
-  const pekohubBaseUrl =
-    configuredHubUrl(settings);
-  const oauthScope =
-    settings?.find((s) => s.key === "pekohub.oauth_scope")?.value ??
-    "runtimes:read";
-
+  const pekohubBaseUrl = configuredHubUrl(settings);
   const signedIn = bundle !== null && bundle !== undefined && !isPending;
   // You, for the rail button and the card: your PekoHub profile while
   // signed in, else the one on this computer.
@@ -104,52 +90,6 @@ export default function ProfileMenu() {
       document.removeEventListener("keydown", handleKey);
     };
   }, [open]);
-
-  /**
-   * Just signed in: a picture or bio you set up on this computer goes to
-   * PekoHub when it has none, so your profile carries over.
-   */
-  async function carryProfile() {
-    try {
-      const [account, person] = await Promise.all([hubAccount(pekohubBaseUrl), localPerson()]);
-      if (!account) return;
-      await carryProfileToHub(pekohubBaseUrl, person, account);
-      await queryClient.invalidateQueries({ queryKey: ["hub-account"] });
-    } catch {
-      // Best effort: PekoHub's profile stays as it is.
-    }
-  }
-
-  async function handleSignIn() {
-    const mine = ++attempt.current;
-    setOauthError(null);
-    setSigningIn(true);
-    try {
-      const result = await runOAuthFlow({
-        baseUrl: pekohubBaseUrl,
-        scope: oauthScope,
-      });
-      if (mine !== attempt.current) return;
-      // The token is stored now: show it (the cached "not signed in"
-      // would otherwise stand until something refetched it).
-      await afterPekohubSignIn(queryClient);
-      void carryProfile();
-      if (!result.registered) {
-        setOauthError(
-          t("hub.menu.connectFailed", { error: result.error ?? t("hub.menu.unknownError") }),
-        );
-      }
-    } catch (err) {
-      if (mine !== attempt.current) return;
-      setOauthError(
-        err instanceof Error
-          ? err.message
-          : t("hub.menu.signInFailed"),
-      );
-    } finally {
-      if (mine === attempt.current) setSigningIn(false);
-    }
-  }
 
   function handleSignOut() {
     logout.mutate(pekohubBaseUrl);

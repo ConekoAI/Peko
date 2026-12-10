@@ -14,17 +14,15 @@
   "composer": {
     "postFailed": "Failed to post message",
     "forbidden": "You aren't in this group — only members can post. Ask a current member to invite you.",
-    "mentionLabel": "Mention a peko",
+    "mentionLabel": "Mention someone",
     "noMention": "No peko is mentioned, so none will answer. Type @ to address one.",
     "messagePerson": "Message {{name}}",
     "messageThem": "Message them",
-    "messageGroupNamed": "Message {{name}} — @ to mention a peko",
-    "messageGroup": "Message the group — @ to mention a peko",
+    "messageGroupNamed": "Message {{name}} — @ to mention someone",
+    "messageGroup": "Message the group — @ to mention someone",
     "send": "Send message"
   },
   "event": {
-    "conversationWith": "Conversation with <name/>",
-    "them": "them",
     "groupCreated": "Group <name/> created by <creator/>",
     "joined": "joined",
     "left": "left"
@@ -109,7 +107,7 @@
   },
   "create": {
     "title": "New group",
-    "intro": "A group is a chat with you and several pekos. You can add more people and pekos later.",
+    "intro": "A group is a chat for people and pekos together. You can add more of both later.",
     "name": "Group name",
     "nameInvalid": "Use 1–64 characters.",
     "startedBy": "Started by",
@@ -138,12 +136,10 @@
     "hint": "Pick a group in the bar on the left, or start one with your pekos."
   },
   "view": {
-    "loading": "Loading events…",
     "forbiddenTitle": "You aren't in this group.",
     "forbiddenBody": "Only members can read it. Ask a current member to invite you — the invite mints your membership.",
     "loadFailed": "Couldn't load this group's messages.",
     "empty": "No events yet.",
-    "sayHello": "Say hello to <strong>{{name}}</strong>.",
     "beFirst": "Be the first to post in <strong>{{name}}</strong>.",
     "askInvite": "Ask a current member to invite you, then return to this group to start posting.",
     "waitingAccept": "Waiting for {{name}} to accept. What you write here reaches them when they do.",

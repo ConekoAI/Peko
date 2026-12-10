@@ -3,7 +3,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { dmRequestAnswer, dmRequests, personDmOpen, personDms } from "../lib/api";
+import {
+  configuredHubUrl,
+  dmRequestAnswer,
+  dmRequests,
+  hubPerson,
+  personDmOpen,
+  personDms,
+} from "../lib/api";
+import { useSettings } from "../hooks/useSettings";
+import { usePekohubBundle } from "../hooks/useRuntimes";
+import SignInOffer from "./SignInOffer";
 import { personLabel } from "../lib/people";
 import { PersonFace } from "./PersonFace";
 
@@ -132,7 +142,10 @@ export function PersonRow({
   active,
   rowClass,
   unread = 0,
+  onContextMenu,
 }: {
+  /** Right-click: the row's menu, as on a peko's row. */
+  onContextMenu?: (e: React.MouseEvent) => void;
   person: ReturnType<typeof usePeople>[number];
   active: boolean;
   rowClass: string;
@@ -144,6 +157,7 @@ export function PersonRow({
   return (
     <button
       onClick={() => open(person.channelId)}
+      onContextMenu={onContextMenu}
       data-testid={`person-dm-row-${person.channelId}`}
       className={rowClass}
       aria-current={active ? "page" : undefined}
@@ -169,8 +183,8 @@ export function PersonRow({
 }
 
 /**
- * Message a person by their PekoHub account ID (runtime ADR-095 D6). They
- * get a message request; the DM opens here at once, and what you write
+ * Message a person by their PekoHub handle (`@maya`) or account ID
+ * (runtime ADR-095 D6). They get a message request; the DM opens here at once, and what you write
  * reaches them when they accept.
  */
 export function MessagePersonForm({ onClose }: { onClose: () => void }) {
@@ -179,15 +193,33 @@ export function MessagePersonForm({ onClose }: { onClose: () => void }) {
   const open = usePersonDmNavigate();
   const [account, setAccount] = useState("");
   const [name, setName] = useState("");
+  const { data: settings } = useSettings();
   const start = useMutation({
-    mutationFn: () =>
-      personDmOpen(account.trim().replace(/^user:hub:/, ""), name.trim() || undefined),
+    mutationFn: async () => {
+      const who = personTarget(account);
+      if ("account" in who) return personDmOpen(who.account, name.trim() || undefined);
+      const found = await hubPerson(configuredHubUrl(settings), who.handle);
+      if (!found) throw new Error(t("people.noSuchHandle", { handle: who.handle }));
+      return personDmOpen(found.id, name.trim() || found.displayName || undefined);
+    },
     onSuccess: (channelId) => {
       void qc.invalidateQueries({ queryKey: ["person-dms"] });
       onClose();
       open(channelId);
     },
   });
+  // People are reached through PekoHub: signed out, offer to sign in.
+  const { data: bundle, isPending: bundlePending } = usePekohubBundle();
+  if (!bundlePending && !bundle) {
+    return (
+      <div className="space-y-2 border-t border-line p-2" data-testid="person-dm-sign-in">
+        <SignInOffer why={t("people.signInFirst")} onAsked={onClose} />
+        <button type="button" onClick={onClose} className="btn-ghost btn-xs">
+          {t("common.cancel")}
+        </button>
+      </div>
+    );
+  }
   return (
     <form
       className="space-y-2 border-t border-line p-2"
@@ -240,4 +272,17 @@ export function MessagePersonForm({ onClose }: { onClose: () => void }) {
       )}
     </form>
   );
+}
+
+/**
+ * Who a typed line names: a PekoHub account ID (with or without
+ * `user:hub:`), or else a handle (with or without `@`).
+ */
+export function personTarget(typed: string): { account: string } | { handle: string } {
+  const whole = typed.trim();
+  const text = whole.replace(/^user:hub:/, "");
+  // An address names the account outright.
+  if (text !== whole) return { account: text };
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)) return { account: text };
+  return { handle: text.replace(/^@/, "") };
 }

@@ -11,7 +11,9 @@
  * chat here tells the engine, so your phone is not told about it.
  *
  * Every local peko's DM is watched for new rows, and a remote peko's
- * thread (the DM this computer holds with it) the same way.
+ * thread (the DM this computer holds with it) the same way. A person's
+ * message is announced too: when a DM with a person counts more unread
+ * than at the last look, its newest message from them is the notification.
  *
  * Mounted once, in the layout. Desktop-only: it reads the same
  * `principal_log` / `principal_log_watch` the chat does.
@@ -26,11 +28,13 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 
-import { principalLog, principalLogWatch, readState } from "../lib/api";
+import { channelEvents, personDms, principalLog, principalLogWatch, readState } from "../lib/api";
+import { personLabel } from "../lib/people";
 import {
   adoptLegacyReadMarks,
   isFromPerson,
   markSeen,
+  newFromPeople,
   setReadState,
   setReadStateRefresher,
   unreadKey,
@@ -182,6 +186,41 @@ export function useDmActivity() {
     if (!adoptLegacyReadMarks(rows, known)) setReadState(rows, known);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, knownKey]);
+
+  // A person wrote while you weren't looking at their chat: say so, as
+  // for a peko. The first read state is where things stand, not news.
+  const peopleCounts = useRef<Record<string, number> | null>(null);
+  const pathRef = useRef(pathname);
+  pathRef.current = pathname;
+  useEffect(() => {
+    if (!rows) return;
+    const { channels, counts: next } = newFromPeople(peopleCounts.current, rows);
+    peopleCounts.current = next;
+    for (const channel of channels) {
+      if (pathRef.current === `/people/${channel}` && document.hasFocus()) continue;
+      void (async () => {
+        try {
+          const people = await qc.fetchQuery({
+            queryKey: ["person-dms"],
+            queryFn: personDms,
+            staleTime: 15_000,
+          });
+          const person = people.find((p) => p.channelId === channel);
+          if (!person) return;
+          const events = await channelEvents(channel);
+          for (let i = events.length - 1; i >= 0; i--) {
+            const e = events[i];
+            if (e.kind !== "posted" || e.react || e.author !== person.peer) continue;
+            void notify(personLabel(person), e.text ?? "");
+            return;
+          }
+        } catch {
+          // The count still shows; only the notification is missed.
+        }
+      })();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows]);
 
   // You are looking at a peko's chat: it is read. Also when the window
   // comes back into focus, and when something new is counted for it.

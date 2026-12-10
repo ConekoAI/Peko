@@ -254,7 +254,14 @@ export function forwardParts(messages: PickedMessage[], words: ForwardWords): Fo
  */
 export type ForwardDestination =
   | { kind: "peko"; peko: string; runtimeId: string; label: string }
-  | { kind: "channel"; channelId: string; runtimeId: string; label: string };
+  | {
+      kind: "channel";
+      channelId: string;
+      runtimeId: string;
+      label: string;
+      /** A DM with a person: it opens with the chats, not as a group. */
+      person?: boolean;
+    };
 
 /** Tells one conversation from every other, as a source or a destination. */
 export function conversationKey(

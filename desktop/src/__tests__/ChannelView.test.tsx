@@ -24,12 +24,19 @@ const channelMembersMock = vi.fn();
 const channelLeaveMock = vi.fn();
 const personGroupsMock = vi.fn();
 const groupHistoryOlderMock = vi.fn();
+const channelUndeliveredMock = vi.fn(async (_channel: string): Promise<string[]> => []);
 const personDmsMock = vi.fn();
 const messagesExportMock = vi.fn();
 
 const markReadMock = vi.fn(async (_channel: string, _at: string) => true);
 // A person's face has its own tests (PersonFace.test.tsx).
-vi.mock("../components/PersonFace", () => ({ PersonFaceButton: () => null, PersonFace: () => null }));
+vi.mock("../components/PersonFace", () => ({
+  PersonFaceButton: () => null,
+  PersonFace: () => null,
+  PersonProfileModal: () => null,
+  accountOf: () => null,
+  usePersonFace: () => null,
+}));
 
 // Who is answering (runtime ADR-140), as the engine would tell it.
 const answeringState: { list: { channel: string; actor: string; phase: string; since: string }[] } = {
@@ -64,6 +71,7 @@ vi.mock("../lib/api", () => ({
   channelLeave: (...args: unknown[]) => channelLeaveMock(...args),
   personGroups: () => personGroupsMock(),
   personDms: () => personDmsMock(),
+  channelUndelivered: (channel: string) => channelUndeliveredMock(channel),
   groupHistoryOlder: (...args: unknown[]) => groupHistoryOlderMock(...args),
   messagesExport: (name: string, content: unknown) => messagesExportMock(name, content),
 }));
@@ -172,7 +180,7 @@ describe("ChannelView", () => {
   it("renders the loading spinner while events are in-flight", () => {
     channelEventsMock.mockReturnValue(new Promise(() => {}));
     renderView();
-    expect(screen.getByText(/Loading events/)).toBeInTheDocument();
+    expect(screen.getByTestId("history-loading")).toBeInTheDocument();
   });
 
   it("tells the engine what is on screen has been read, and not while in the background", async () => {
@@ -370,19 +378,43 @@ describe("ChannelView", () => {
     renderView();
     expect(await screen.findByText("hey")).toBeInTheDocument();
     const rows = screen.getAllByTestId("channel-event-row").map((r) => r.textContent ?? "");
-    expect(rows[0]).toMatch(/^Conversation with Bob/);
+    // It begins with its first message, as a chat with a peko does.
+    expect(rows).toHaveLength(1);
+    expect(screen.queryByText(/Conversation with/)).toBeNull();
     expect(screen.queryByText(/^Created by/)).toBeNull();
-    expect(rows[1]).toContain("Bob");
-    expect(rows[1]).not.toContain("bob-id");
+    expect(rows[0]).toContain("Bob");
+    expect(rows[0]).not.toContain("bob-id");
+    // The header is theirs: no group badge, no member list.
+    expect(screen.getByTestId("person-chat-header")).toHaveTextContent("Bob");
+    expect(screen.queryByTestId("channel-toggle-members")).toBeNull();
+  });
+
+  it("marks what you wrote that hasn't reached the person yet", async () => {
+    personDmsMock.mockResolvedValue([
+      { channelId: "chan_alpha", peer: "user:hub:bob-id", account: "bob-id", name: "Bob", waiting: false },
+    ]);
+    channelEventsMock.mockResolvedValue([
+      { kind: "posted", author: "user:local", text: "arrived", at: "2026-11-04T10:00:00Z", msg_id: "m1" },
+      { kind: "posted", author: "user:local", text: "still here", at: "2026-11-04T10:01:00Z", msg_id: "m2" },
+    ]);
+    channelUndeliveredMock.mockResolvedValue(["m2"]);
+    renderView();
+    const waiting = await screen.findAllByTestId("message-waiting");
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toHaveTextContent("Waiting for Bob to come online");
+    expect(channelUndeliveredMock).toHaveBeenCalledWith("chan_alpha");
   });
 
   it("drops the waiting note once the person accepted", async () => {
     personDmsMock.mockResolvedValue([
       { channelId: "chan_alpha", peer: "user:hub:bob-id", account: "bob-id", name: null, waiting: false },
     ]);
-    channelEventsMock.mockResolvedValue([]);
+    // Only its birth, no message yet: empty, as a new chat with a peko is.
+    channelEventsMock.mockResolvedValue([
+      { kind: "created", name: "dm", creator: "user:local", at: "2026-11-04T09:59:00Z" },
+    ]);
     renderView();
-    expect(await screen.findByText(/Say hello to/)).toHaveTextContent("Say hello to bob-id.");
+    expect(await screen.findByText("Send a message to begin...")).toBeInTheDocument();
     expect(screen.queryByTestId("person-dm-waiting")).toBeNull();
   });
 

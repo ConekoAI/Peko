@@ -6,6 +6,16 @@ All notable changes to Peko.
 
 ### Added
 
+- **Peko Desktop: first-run setup offers a PekoHub account.** Once the
+  engine starts, a new step says what an account is for (chatting with other
+  people, joining their groups, reaching your pekos from your phone and other
+  computers) and what stays on this computer, with "Sign in or create an
+  account" and "Skip for now". Signed in, the model and peko steps can be
+  skipped and Peko works as a messenger; skipped, everything stays local and
+  the profile menu signs in later. "Message a person" and "Join a group" now
+  offer sign-in when this computer is signed out, instead of failing after
+  you type. The empty chat page offers "Message a person" beside "Create a
+  peko" once signed in.
 - **What the runtime posts in a peko's place is shown as a notice, not as the
   peko's message** (ADR-148). Five lines are written by the runtime itself: a
   reply to a visitor was withheld twice, a visitor's budget is spent, the peko
@@ -25,6 +35,28 @@ All notable changes to Peko.
   by owner runs. Edit it to change how the peko learns from its day; empty it
   to turn reflection off. A peko made before this has no file and gets the
   seeded text until it or its owner writes one.
+- **The command line talks to a person the way it talks to a peko.**
+  `peko send` takes a person (`user:hub:<account>`) or a DM's or group's
+  channel id as well as a peko or `group:<slug>`: it posts as you, opening
+  the DM with a person when there is none (they get a message request
+  first), with `--attach` and `--reply-to`. `--wait`, `--model` and `--as`
+  are refused there. `peko log` reads the same targets, with `--limit`,
+  `--cursor`, `--since`, `--search`, `--author`, `--watch` and `--json`, and
+  shows authors by name; `--peer`, `--sent` and `--all` are refused there.
+  `peko channel dms` lists your DMs with people (name, address, channel id,
+  and `waiting` while they have not accepted). `peko channel post` takes
+  `--attach`. `peko channel dm` calls its target `<WHO>` (it was `<PEKO>`),
+  and its hints point to `peko send` and `peko log`.
+- **A paired phone can message people, not only pekos** (ADR-108 D14). Three
+  device verbs do what Peko Desktop already does, as the same requests and
+  with the same checks: `requests` lists the people asking to message you
+  (who and when, never what they wrote), `request_answer { channel, answer }`
+  accepts, declines or blocks one, and `open_dm { account, name? }` opens a
+  chat with a person by their PekoHub account ID. A chat with a person in
+  `conversations` carries `waiting` while they have not accepted. A new
+  message request is told to an open app (`{kind: "requests"}`) and raises a
+  notification that names who asks ("Noah wants to message you"); it goes
+  away once the request is answered on any device.
 
 ### Changed
 
@@ -98,6 +130,26 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **Peko Desktop: a chat with a person reads and works like a chat with a
+  peko.** Both now use the same message box (voice messages, the drop
+  overlay and the "↵ to send" hint included), the same time on each message
+  (the time today, the day too for older ones), the same empty and loading
+  screens, and a header with the person's face, name and handle that opens
+  their profile. A chat with a person no longer starts with a "Conversation
+  with…" card. Also:
+  - A message from a person raises a desktop notification, as a peko's does.
+  - What you wrote that has not reached the other person's computer yet is
+    marked "Waiting for … to come online" on the message.
+  - A person's profile card has a Message button, and a person's row in the
+    chat list has the right-click menu a peko's has.
+  - "Message a person" takes their @handle as well as their account ID.
+  - In a group, `@` offers the other people (by handle) as well as the pekos.
+  - Forwarding to one person opens their chat beside the chat list (it
+    opened as a group, without the list).
+  - With people to chat with and no peko, the app opens on a chat with a
+    person and no longer shows "No pekos yet".
+  - Shared wording no longer speaks only of pekos ("Select a chat from the
+    sidebar", "Mention someone", "No chats yet").
 - **A peko in a group with its owner no longer sends them the answer in
   private.** A turn another peko started in a group was told "Your owner has
   not read this conversation: a note is all they see of it", even when the

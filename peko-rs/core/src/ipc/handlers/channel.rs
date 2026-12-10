@@ -538,7 +538,12 @@ impl ChannelHandler {
             return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
         };
         let Some(manager) = self.host.principal_manager() else {
-            return error_reply(sink, request_id, "pekos are unavailable on this runtime".to_string()).await;
+            return error_reply(
+                sink,
+                request_id,
+                "pekos are unavailable on this runtime".to_string(),
+            )
+            .await;
         };
         let Some(principal) = manager.get_by_name(principal_name).await else {
             return error_reply(
@@ -620,7 +625,12 @@ impl ChannelHandler {
             return Ok(());
         }
         let Some(manager) = self.host.principal_manager() else {
-            return error_reply(sink, request_id, "pekos are unavailable on this runtime".to_string()).await;
+            return error_reply(
+                sink,
+                request_id,
+                "pekos are unavailable on this runtime".to_string(),
+            )
+            .await;
         };
         let Some(principal) = manager.get_by_name(principal_name).await else {
             return error_reply(
@@ -777,7 +787,12 @@ impl ChannelHandler {
             return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
         };
         let Some(manager) = self.host.principal_manager() else {
-            return error_reply(sink, request_id, "pekos are unavailable on this runtime".to_string()).await;
+            return error_reply(
+                sink,
+                request_id,
+                "pekos are unavailable on this runtime".to_string(),
+            )
+            .await;
         };
         let Some(principal) = manager.get_by_name(principal_name).await else {
             return error_reply(

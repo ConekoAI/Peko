@@ -10,7 +10,7 @@
   "needsModel": "모델 필요",
   "needsModelTitle": "이 컴퓨터에 해당 모델이 없습니다. 채팅을 열어 모델을 고르세요",
   "away": "{{days}}일 넘게 접속 없음 ({{n}})",
-  "noPekos": "아직 peko가 없습니다",
+  "noPekos": "아직 채팅이 없습니다",
   "createFirst": "첫 peko 만들기",
   "noMatch": "일치하는 채팅이 없습니다",
   "unread": "읽지 않음 {{n}}개",

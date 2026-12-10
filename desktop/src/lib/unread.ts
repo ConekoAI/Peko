@@ -183,6 +183,25 @@ export function adoptLegacyReadMarks(rows: ReadState[], pekos: KnownPeko[]): boo
   return any;
 }
 
+/**
+ * The DMs with people whose unread count went up since `before` (counts
+ * by channel id; `null` before the first read, when nothing is news).
+ * Returns them with the counts to compare against next time.
+ */
+export function newFromPeople(
+  before: Counts | null,
+  rows: ReadState[],
+): { channels: string[]; counts: Counts } {
+  const counts: Counts = {};
+  const channels: string[] = [];
+  for (const row of rows) {
+    if (row.kind !== "dm" || row.peerKind === "principal") continue;
+    counts[row.channel] = row.unread;
+    if (before && row.unread > (before[row.channel] ?? 0)) channels.push(row.channel);
+  }
+  return { channels, counts };
+}
+
 /** For tests. */
 export function resetUnread() {
   chats = {};

@@ -259,7 +259,19 @@ A phone's own requests never use IPC. They arrive as `tunnel_device_request`
 and are carried out by the verb table in `daemon/state/devices.rs`:
 `conversations`, `read`, `post`, `mark_read`, `approvals`,
 `approval_decide`, `secrets`, `secret_provide`, `secret_decline`, `access`,
-`access_set`, `access_undo` (ADR-134 D11), `stop`, `board`, `watch`, `unwatch`, `unpair`.
+`access_set`, `access_undo` (ADR-134 D11), `stop`, `board`, `watch`, `unwatch`, `unpair`,
+and for chats with people (ADR-108 D14, ADR-095 D6) `requests` →
+`{ requests: [{ channel, from, account, name, received_at }] }`,
+`request_answer { channel, answer: accept | decline | block }` →
+`{ answer, channel?, peer? }` (`channel` and `peer` on accept), and
+`open_dm { account, name? }` → `{ channel, peer, created }`. Each is carried
+out as `channel_dm_requests`, `channel_dm_request_answer` and
+`channel_open_person_dm` from the local user. A `conversations` row for a
+chat with a person carries `waiting` (as `channel_person_dms` does). A
+message request that arrives or is answered sends a watching phone
+`{ kind: "requests" }`; a new one is notified under the collapse key
+`request:<channel>` with the asker's name and no channel, and cleared when
+it is answered.
 `tunnel::devices::DeviceGate` decides whether a device message is believed;
 `TunnelHost::device_message` is the dispatcher's way in.
 `peko_channel::ChannelStore` gains `mark_person_read`, `person_read`,

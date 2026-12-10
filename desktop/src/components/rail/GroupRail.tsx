@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import SignInOffer from "../SignInOffer";
+import { usePekohubBundle } from "../../hooks/useRuntimes";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Hash, Link2, Loader2, Mail, Plus } from "lucide-react";
@@ -274,6 +276,9 @@ function JoinGroup() {
     setOpen(false);
     join.reset();
   };
+  // A group on another computer is joined through PekoHub.
+  const { data: bundle, isPending: bundlePending } = usePekohubBundle();
+  const signedOut = !bundlePending && !bundle;
 
   return (
     <>
@@ -288,6 +293,12 @@ function JoinGroup() {
       </RailItem>
       {open && (
         <RailPopover anchor={anchor.current} onClose={close} className="w-80">
+          {signedOut ? (
+            <div data-testid="group-join-sign-in">
+              <div className="mb-2 text-sm font-semibold text-fg">{t("layout.rail.joinGroup")}</div>
+              <SignInOffer why={t("layout.rail.joinSignIn")} onAsked={close} />
+            </div>
+          ) : (
           <form
             data-testid="group-join"
             onSubmit={(e) => {
@@ -329,6 +340,7 @@ function JoinGroup() {
               </button>
             </div>
           </form>
+          )}
         </RailPopover>
       )}
     </>

@@ -10,9 +10,11 @@
     "body": "想傳訊息給你。接受後你才能看到對方寫的內容。"
   },
   "invited": "已邀請",
-  "accountPlaceholder": "對方的 PekoHub 帳號 ID",
+  "accountPlaceholder": "對方的 @使用者名稱 或 PekoHub 帳號 ID",
   "namePlaceholder": "怎麼稱呼對方（選填）",
   "opening": "正在開啟…",
   "message": "傳訊息",
-  "requestHint": "對方會收到一則訊息請求。你寫的內容會在對方接受後送達。"
+  "requestHint": "對方會收到一則訊息請求。你寫的內容會在對方接受後送達。",
+  "noSuchHandle": "PekoHub 上沒有 @{{handle}} 這位使用者。",
+  "signInFirst": "登入 PekoHub 後才能與其他使用者聊天。"
 }

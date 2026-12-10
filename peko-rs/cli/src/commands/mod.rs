@@ -101,12 +101,15 @@ pub enum Commands {
     #[command(flatten)]
     Peko(principal::PrincipalCommands),
 
-    /// Send a message to a peko
+    /// Send a message to a peko, a person or a group
     ///
-    /// The main way to talk to a peko. Examples:
+    /// The main way to talk to a peko, and to a person or a group too.
+    /// Examples:
     ///   peko send my-peko "Hello"
     ///   peko send my-peko --file prompt.txt
     ///   echo "Hello" | peko send my-peko --stdin
+    ///   peko send user:hub:<account> "Hello"
+    ///   peko send group:eng "Hello"
     Send(send::SendArgs),
 
     /// Stop what a peko is doing in your conversation
@@ -118,10 +121,12 @@ pub enum Commands {
     /// `user:hub:<id>`, stop it in someone else's conversation instead.
     Stop(stop::StopArgs),
 
-    /// Read your conversation with a peko
+    /// Read your conversation with a peko, a person or a group
     ///
     /// Shows the messages between you and the peko, or with `--peer` a
-    /// conversation it had with someone else. Reading never wakes the peko.
+    /// conversation it had with someone else. Name a person as
+    /// `user:hub:<account>`, a group as `group:<slug>`, or any DM or group
+    /// by its channel id. Reading never wakes a peko.
     Log(log::LogCommand),
 
     /// Sign in to PekoHub (`peko auth login`) and see who you are
@@ -401,6 +406,27 @@ pub(crate) fn parse_recipient(s: &str) -> Recipient {
     }
 }
 
+/// A conversation `peko send` and `peko log` reach without going through
+/// one of your pekos: a person, or a DM or group by its channel id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Conversation {
+    /// `user:hub:<account>`: your DM with that person.
+    Person(String),
+    /// `dm_<hash>` or `chan_<id>`.
+    Channel(String),
+}
+
+/// Read `s` as a person (`user:hub:<account>`) or a channel id (`dm_…`,
+/// `chan_…`). Anything else is a peko name or a `group:<slug>`.
+pub(crate) fn parse_conversation(s: &str) -> Option<Conversation> {
+    if let Some(account) = s.strip_prefix("user:hub:") {
+        return (!account.is_empty()).then(|| Conversation::Person(account.to_string()));
+    }
+    let is_channel_id = (s.starts_with("dm_") || s.starts_with("chan_"))
+        && peko_protocol::channel::ChannelId::parse(s).is_some();
+    is_channel_id.then(|| Conversation::Channel(s.to_string()))
+}
+
 /// Build a [`GlobalPaths`] from a parsed [`Cli`] argument struct.
 ///
 /// Lives in the CLI crate (here in `commands/mod.rs`, then in
@@ -492,10 +518,43 @@ mod tests {
         cmd.build();
         let mut found = Vec::new();
         walk(&mut cmd, "peko", &mut found);
-        assert!(found.is_empty(), "help says principal:\n{}", found.join("\n"));
+        assert!(
+            found.is_empty(),
+            "help says principal:\n{}",
+            found.join("\n")
+        );
     }
 
-    use super::{parse_recipient, Recipient};
+    use super::{parse_conversation, parse_recipient, Conversation, Recipient};
+
+    #[test]
+    fn a_person_or_a_channel_id_is_a_conversation() {
+        assert_eq!(
+            parse_conversation("user:hub:9a2f"),
+            Some(Conversation::Person("9a2f".into()))
+        );
+        let dm = format!("dm_{}", "a1".repeat(32));
+        assert_eq!(
+            parse_conversation(&dm),
+            Some(Conversation::Channel(dm.clone()))
+        );
+        assert_eq!(
+            parse_conversation("chan_abcdefgh"),
+            Some(Conversation::Channel("chan_abcdefgh".into()))
+        );
+        // Peko names, groups, and ids of the wrong shape are not.
+        for other in [
+            "scout",
+            "group:eng",
+            "user:hub:",
+            "user:local",
+            "dm_short",
+            "chan_x",
+            "channel",
+        ] {
+            assert_eq!(parse_conversation(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn parse_recipient_splits_group_prefix() {

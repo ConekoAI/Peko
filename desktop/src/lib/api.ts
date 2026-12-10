@@ -2399,6 +2399,15 @@ export async function groupHistoryOlder(
   return invoke("group_history_older", { channelId, before });
 }
 
+/**
+ * Your posts in a conversation that have not reached the other computers
+ * yet, by message id: in a chat with a person, their computer is asleep
+ * or off.
+ */
+export async function channelUndelivered(channelId: string): Promise<string[]> {
+  return invoke<string[]>("channel_undelivered", { channelId });
+}
+
 /** What joining by link or ID asked for (runtime ADR-092 D5). */
 export interface GroupJoinRequested {
   channelId: string;

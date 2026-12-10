@@ -10,9 +10,11 @@
     "body": "möchte dir schreiben. Du siehst die Nachricht, sobald du annimmst."
   },
   "invited": "eingeladen",
-  "accountPlaceholder": "PekoHub-Konto-ID der Person",
+  "accountPlaceholder": "@Handle oder PekoHub-Konto-ID der Person",
   "namePlaceholder": "Wie du sie nennen möchtest (optional)",
   "opening": "Wird geöffnet…",
   "message": "Schreiben",
-  "requestHint": "Die Person erhält eine Nachrichtenanfrage. Was du schreibst, kommt an, sobald sie annimmt."
+  "requestHint": "Die Person erhält eine Nachrichtenanfrage. Was du schreibst, kommt an, sobald sie annimmt.",
+  "noSuchHandle": "Auf PekoHub heißt niemand @{{handle}}.",
+  "signInFirst": "Melde dich bei PekoHub an, um mit anderen Personen zu chatten."
 }

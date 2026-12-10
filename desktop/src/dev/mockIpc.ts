@@ -281,7 +281,28 @@ const channels = [
   { channelId: "chan_reading", name: "reading-club", kind: "group" },
 ];
 
+/** A person you chat with: the mock's one DM with no peko in it. */
+const RIN = { channelId: "dm_rin", peer: "user:hub:rin-account", account: "rin-account", name: "Rin" };
+const rinPost = (author: string, text: string, mins: number, id: string) => ({
+  kind: "posted",
+  channel: RIN.channelId,
+  author,
+  parent: null,
+  text,
+  at: ago(mins),
+  msg_id: id,
+});
+
 function channelEvents(channelId: string) {
+  if (channelId === RIN.channelId) {
+    return [
+      { kind: "created", channel: RIN.channelId, creator: "user:local", name: "dm", at: ago(3000) },
+      rinPost(RIN.peer, "Are we still on for Thursday?", 2900, "r1"),
+      rinPost("user:local", "Yes. I'll bring the slides.", 2890, "r2"),
+      rinPost(RIN.peer, "Great, see you then.", 40, "r3"),
+      rinPost("user:local", "Running ten minutes late.", 2, "r4"),
+    ];
+  }
   const ch = channels.find((c) => c.channelId === channelId) ?? channels[0];
   return [
     { kind: "created", channel: ch.channelId, creator: "user:local", name: ch.name, at: ago(600) },
@@ -775,7 +796,12 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return cmd === "principal_permissions" ? { permissions: [] } : [];
     case "channel_list":
       return channels.map((c) => ({ channelId: c.channelId, runtimeId: "local" }));
+    case "channel_undelivered":
+      return args.channelId === RIN.channelId ? ["r4"] : [];
     case "channel_get": {
+      if (args.channelId === RIN.channelId) {
+        return { channelId: RIN.channelId, name: "dm", creator: "user:local", createdAt: ago(3000), memberCount: 2, runtimeId: "local" };
+      }
       const c = channels.find((x) => x.channelId === args.channelId);
       return c
         ? { channelId: c.channelId, name: c.name, creator: "user:local", createdAt: ago(600), memberCount: 3, runtimeId: "local" }
@@ -802,6 +828,9 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       };
     }
     case "channel_members":
+      if (args.channelId === RIN.channelId) {
+        return { channelId: RIN.channelId, members: ["user:local", RIN.peer], runtimeId: "local" };
+      }
       return {
         channelId: args.channelId,
         members: ["user:local", "principal:local:prin_aria", "principal:local:prin_bolt"],
@@ -918,6 +947,7 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         marked: true,
       }));
     case "person_dms":
+      return [{ ...RIN, waiting: false }];
     case "dm_requests":
     case "group_invitations":
     case "person_groups":

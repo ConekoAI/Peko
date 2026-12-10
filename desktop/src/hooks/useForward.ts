@@ -104,7 +104,7 @@ export function useForwardDestinations(except: string): ForwardSection[] {
       groupRows.push({ ...to, key: conversationKey(to), label, detail: "", face: { kind: "group" } });
     });
     const peopleRows: ForwardRow[] = (people ?? []).map((p) => {
-      const to = { kind: "channel", channelId: p.channelId, runtimeId: "local" } as const;
+      const to = { kind: "channel", channelId: p.channelId, runtimeId: "local", person: true } as const;
       return {
         ...to,
         key: conversationKey(to),
@@ -177,8 +177,9 @@ export function useForwardTo(): (
       void qc.invalidateQueries({ queryKey: ["channel-events", to.runtimeId, to.channelId] });
     }
     if (!open) return;
+    // A person's chat sits with the chats; a group has its own place.
     navigate({
-      to: "/channels/$channelId",
+      to: to.person ? "/people/$channelId" : "/channels/$channelId",
       params: { channelId: to.channelId },
       search: { runtimeId: to.runtimeId },
     });

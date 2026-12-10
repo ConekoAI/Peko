@@ -10,9 +10,11 @@
     "body": "souhaite vous écrire. Vous verrez son message une fois la demande acceptée."
   },
   "invited": "invité",
-  "accountPlaceholder": "Son ID de compte PekoHub",
+  "accountPlaceholder": "Son @identifiant ou son ID de compte PekoHub",
   "namePlaceholder": "Comment l'appeler (facultatif)",
   "opening": "Ouverture…",
   "message": "Écrire",
-  "requestHint": "Cette personne reçoit une demande de message. Ce que vous écrivez lui parviendra une fois la demande acceptée."
+  "requestHint": "Cette personne reçoit une demande de message. Ce que vous écrivez lui parviendra une fois la demande acceptée.",
+  "noSuchHandle": "Personne sur PekoHub n'utilise @{{handle}}.",
+  "signInFirst": "Connectez-vous à PekoHub pour discuter avec d'autres personnes."
 }

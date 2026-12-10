@@ -10,7 +10,7 @@
   "needsModel": "necesita un modelo",
   "needsModelTitle": "Su modelo no está en este ordenador: abre su chat para elegir uno",
   "away": "Sin actividad desde hace más de {{days}} días ({{n}})",
-  "noPekos": "Todavía no hay pekos",
+  "noPekos": "Todavía no hay chats",
   "createFirst": "Crea tu primer peko",
   "noMatch": "Ningún chat coincide",
   "unread": "{{n}} sin leer",

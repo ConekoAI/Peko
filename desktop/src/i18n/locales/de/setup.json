@@ -5,6 +5,7 @@
     "folder": "Ordner",
     "privacy": "Datenschutz",
     "ready": "Fertig",
+    "account": "Konto",
     "model": "Modell",
     "peko": "Dein Peko",
     "hello": "Hallo sagen"
@@ -87,5 +88,18 @@
     "start": "Peko starten",
     "starting": "Engine wird gestartet…",
     "failed": "Die Engine ist nicht gestartet: {{message}}"
+  },
+  "skipHintSignedIn": "Ein Modell und Pekos kannst du jederzeit hinzufügen. Zum Chatten mit Personen brauchst du beides nicht.",
+  "account": {
+    "title": "Melde dich an, um mit Personen zu chatten",
+    "body": "Über ein PekoHub-Konto finden dich andere Personen. Du kannst diesen Schritt überspringen und dich später anmelden.",
+    "people": "Mit anderen Personen chatten und ihren Gruppen beitreten.",
+    "computers": "Deine Pekos vom Telefon und von deinen anderen Computern aus erreichen.",
+    "stays": "Deine Pekos, ihre Unterhaltungen und deine Schlüssel bleiben auf diesem Computer.",
+    "signIn": "Anmelden oder Konto erstellen",
+    "opens": "PekoHub öffnet sich in deinem Browser.",
+    "signedInAs": "Angemeldet als @{{handle}}",
+    "signedIn": "Bei PekoHub angemeldet",
+    "skipHint": "Anmelden kannst du dich jederzeit über dein Profil unten links."
   }
 }

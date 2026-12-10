@@ -5,6 +5,7 @@
     "folder": "Folder",
     "privacy": "Privacy",
     "ready": "Ready",
+    "account": "Account",
     "model": "Model",
     "peko": "Your peko",
     "hello": "Say hello"
@@ -87,5 +88,18 @@
     "start": "Start Peko",
     "starting": "Starting the engine…",
     "failed": "The engine didn't start: {{message}}"
+  },
+  "skipHintSignedIn": "You can add a model and pekos any time. Chatting with people needs neither.",
+  "account": {
+    "title": "Sign in to chat with people",
+    "body": "A PekoHub account is how other people find you. You can skip this and sign in later.",
+    "people": "Chat with other people, and join their groups.",
+    "computers": "Reach your pekos from your phone and your other computers.",
+    "stays": "Your pekos, their conversations and your keys stay on this computer.",
+    "signIn": "Sign in or create an account",
+    "opens": "PekoHub opens in your browser.",
+    "signedInAs": "Signed in as @{{handle}}",
+    "signedIn": "Signed in to PekoHub",
+    "skipHint": "You can sign in any time from your profile, at the bottom left."
   }
 }

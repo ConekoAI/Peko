@@ -10,7 +10,7 @@
   "needsModel": "il lui faut un modèle",
   "needsModelTitle": "Son modèle n'est pas sur cet ordinateur : ouvrez sa conversation pour en choisir un",
   "away": "Pas vus depuis plus de {{days}} jours ({{n}})",
-  "noPekos": "Aucun peko pour l'instant",
+  "noPekos": "Aucune discussion pour l'instant",
   "createFirst": "Créer votre premier peko",
   "noMatch": "Aucune discussion ne correspond",
   "unread": "{{n}} non lus",
