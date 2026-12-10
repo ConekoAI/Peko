@@ -517,12 +517,21 @@ impl AppState {
                     row["name"] = json!(store.channel_name(&channel).await.unwrap_or_default());
                 }
             }
-            rows.push(row);
+            // A conversation nobody has written in yet is as new as the
+            // day it began, not older than every other.
+            let began = store
+                .channel_created_at(&channel)
+                .await
+                .map(|at| at.to_rfc3339())
+                .unwrap_or_default();
+            rows.push((began, row));
         }
-        rows.sort_by(|a, b| {
-            let at = |row: &Value| row["last"]["at"].as_str().unwrap_or_default().to_string();
-            at(b).cmp(&at(a))
+        rows.sort_by(|(began_a, a), (began_b, b)| {
+            let at =
+                |row: &Value, began: &str| row["last"]["at"].as_str().unwrap_or(began).to_string();
+            at(b, began_b).cmp(&at(a, began_a))
         });
+        let rows: Vec<Value> = rows.into_iter().map(|(_, row)| row).collect();
         let invitations = match account.as_deref() {
             Some(account) => store.invitations(account).await.unwrap_or_default(),
             None => Vec::new(),
