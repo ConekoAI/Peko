@@ -54,19 +54,35 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ActingForPromptHan
                     .compartment
                     .channel()
                     .and_then(peko_channel::ChannelId::parse);
-                let group = match (input.channel_port.as_ref(), channel) {
+                let group = match (input.channel_port.as_ref(), channel.as_ref()) {
                     (Some(port), Some(channel)) => matches!(
-                        port.conversation_kind(&channel).await,
+                        port.conversation_kind(channel).await,
                         Ok(peko_channel::ConversationKind::Group)
                     ),
                     _ => false,
                 };
                 let owner = crate::security::owners::owner_of(&input.principal_id);
                 let owner_name = owner_display_name(input, owner.as_deref()).await;
+                // The owner reads a conversation they are a member of: a
+                // run there is not told they see only its notes.
+                let owner_here = match (
+                    input.channel_port.as_ref(),
+                    channel.as_ref(),
+                    owner
+                        .as_deref()
+                        .and_then(|o| o.parse::<peko_subject::ActorRef>().ok()),
+                ) {
+                    (Some(port), Some(channel), Some(owner)) => port
+                        .list_members(channel)
+                        .await
+                        .is_ok_and(|members| members.iter().any(|m| keys.same_actor(m, &owner))),
+                    _ => false,
+                };
                 access::reach_by_keys(workspace, &stamp, &*keys).map(|reach| {
                     let owner = owner.as_deref().map(|address| Owner {
                         address,
                         name: owner_name.as_deref(),
+                        here: owner_here,
                     });
                     let mut lines = visitor_lines(workspace, &reach, owner, group);
                     lines.push_str(&visitor_column_lines(workspace, &reach));
@@ -419,6 +435,8 @@ fn access_error_line(error: &str) -> String {
 struct Owner<'a> {
     address: &'a str,
     name: Option<&'a str>,
+    /// The owner is a member of the conversation this run is in.
+    here: bool,
 }
 
 /// The owner's display name as this runtime knows it (ADR-124).
@@ -461,8 +479,32 @@ fn visitor_lines(
             Some(name) => format!("{name} (`{}`)", owner.address),
             None => format!("`{}`", owner.address),
         };
-        out.push_str(&format!(
-            "Your owner is {who}, reached with `ChannelSend` (`to`: `owner`).\n\
+        if owner.here {
+            // The owner reads this conversation themselves: telling the
+            // run they see only its notes sent answers they asked for
+            // here to their direct conversation instead.
+            out.push_str(&format!(
+                "Your owner is {who}. They are a member of this conversation and read it \
+                 themselves: what is posted here reaches them, as it reaches everyone here. \
+                 `ChannelSend` with `to`: `owner` goes somewhere else, to your direct \
+                 conversation with them, which no one else here reads.\n"
+            ));
+        } else {
+            out.push_str(&owner_elsewhere(&who));
+        }
+    }
+    let Some(own) = &reach.own_dir else {
+        return out;
+    };
+    visitor_folder_lines(&mut out, workspace, own, group);
+    out
+}
+
+/// What a visitor's run is told of an owner who is not in its
+/// conversation: a note is all they see of it (ADR-133 D9).
+fn owner_elsewhere(who: &str) -> String {
+    format!(
+        "Your owner is {who}, reached with `ChannelSend` (`to`: `owner`).\n\
              Whether and when they hear from you about this conversation is theirs to say. \
              If your role or this conversation's notes say what your owner wants to hear \
              about and when (at once, only certain kinds, in a brief later, never), that \
@@ -475,11 +517,11 @@ fn visitor_lines(
              Nothing reaches your owner without that call, and its answer is the only record \
              of what happened to it: a note that went was passed on, not agreed to; without \
              one, nothing was passed on.\n"
-        ));
-    }
-    let Some(own) = &reach.own_dir else {
-        return out;
-    };
+    )
+}
+
+/// What a visitor's run is told of its conversation's own folder.
+fn visitor_folder_lines(out: &mut String, workspace: &std::path::Path, own: &str, group: bool) {
     // ADR-147 D4: the files themselves ride sections of their own
     // ([`ConversationNotesPromptHandler`]); what does not change with
     // them stays here.
@@ -529,7 +571,6 @@ fn visitor_lines(
              and a note does not record who said something unless it says so.\n",
         );
     }
-    out
 }
 
 /// The newest briefs of the conversation whose folder is `own`, with
@@ -1060,6 +1101,7 @@ mod tests {
         let local = Owner {
             address: "user:local",
             name: None,
+            here: false,
         };
         let told = visitor_lines(ws.path(), &reach, Some(local), false);
         assert!(told.contains("Your owner is `user:local`"), "{told}");
@@ -1075,6 +1117,24 @@ mod tests {
             !told.contains("nothing from here reaches the owner"),
             "{told}"
         );
+
+        assert!(told.contains("has not read this conversation"), "{told}");
+
+        // An owner who is in the conversation reads it: the run is not
+        // told a note is all they see, and learns where `owner` goes.
+        let here = Owner {
+            here: true,
+            ..named
+        };
+        let told = visitor_lines(ws.path(), &reach, Some(here), true);
+        assert!(told.contains("Your owner is Maya (`user:local`)"), "{told}");
+        assert!(told.contains("a member of this conversation"), "{told}");
+        assert!(
+            told.contains("your direct conversation with them"),
+            "{told}"
+        );
+        assert!(!told.contains("has not read"), "{told}");
+        assert!(!told.contains("Nothing reaches your owner"), "{told}");
 
         // No owner known, or no way to send: nothing is offered.
         let unknown = visitor_lines(ws.path(), &reach, None, false);
