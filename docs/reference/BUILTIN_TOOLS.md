@@ -504,6 +504,8 @@ A non-owner run's call goes to the policy reviewer first, as `Read` does. Refuse
 
 An `.html` attachment is a **page** (ADR-118): Peko Desktop shows it inline, served from its own `pekopage:` protocol with a policy of its own (`sandbox allow-scripts`, no network, nothing of the app), at most 2 MB; larger pages and other clients show a file. The description tells the peko to make pages self-contained.
 
+A page's marked elements send a message (ADR-149): `data-peko-send="text"` on an element sends that text, at most 500 characters, as the reader's own message in reply to the post that carries the page. Peko Desktop puts a script of its own ahead of the page's, which reports the marked element the reader points at; the app shows that text in a strip under the page and sends on a click only what the strip had shown for 300 ms, from the frame that has focus, at most once a second. Nothing changes on the wire: the send is an ordinary reply. Only pages in a peko's post send, and only where the reader can post.
+
 ### Suggest
 
 Offer suggested replies with the run's reply (ADR-093 D3) — a few short answers the person can send with one tap.

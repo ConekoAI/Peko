@@ -9,7 +9,9 @@
     "missingTitle": "{{name}} はまだ別のコンピューターから届いていません",
     "missing": "未受信",
     "pageFull": "{{name}} を大きく開く",
-    "pageBrowser": "{{name}} をブラウザで開く"
+    "pageBrowser": "{{name}} をブラウザで開く",
+    "pageSends": "クリックで送信:",
+    "pageSendsHint": "このページのボタンにポインターを合わせると、送信される内容が表示されます。"
   },
   "imageViewer": {
     "fit": "ウィンドウに合わせる",

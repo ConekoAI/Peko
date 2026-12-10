@@ -266,6 +266,10 @@ function messages(peko: string) {
       178,
     ),
     m(3, u, "Yes please, and put it in my notes folder.", 60, { replyTo: `m_${peko}_2` }),
+    // A page (runtime ADR-118) whose buttons send a reply (ADR-149).
+    m(5, p, "Three ways I could file them:", 59, {
+      attachments: [{ name: "plans.html", path: "C:\\peko\\attachments\\plans.html", mime: "text/html", size: 2_400 }],
+    }),
     m(
       4,
       p,
@@ -1142,4 +1146,11 @@ export function installMockIpc() {
     },
     { shouldMockEvents: true },
   );
+  // Pages come from the dev server (`mockPages` in vite.config.ts), which
+  // serves them as the app's `pekopage:` protocol would.
+  const internals = (window as unknown as { __TAURI_INTERNALS__: Record<string, unknown> }).__TAURI_INTERNALS__;
+  internals.convertFileSrc = (path: string, protocol = "asset") =>
+    protocol === "pekopage"
+      ? `/mock-pekopage/${encodeURIComponent(path)}`
+      : `${protocol}://localhost/${encodeURIComponent(path)}`;
 }

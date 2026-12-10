@@ -9,7 +9,9 @@
     "missingTitle": "{{name}} 尚未从另一台电脑传到",
     "missing": "尚未收到",
     "pageFull": "全屏打开 {{name}}",
-    "pageBrowser": "在浏览器中打开 {{name}}"
+    "pageBrowser": "在浏览器中打开 {{name}}",
+    "pageSends": "点击将发送：",
+    "pageSendsHint": "将指针移到此页面的按钮上，可查看它会发送什么。"
   },
   "imageViewer": {
     "fit": "适应窗口",

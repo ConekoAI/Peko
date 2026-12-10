@@ -983,6 +983,41 @@ describe("Chat ToS gate", () => {
     await act(async () => finish(""));
   });
 
+  it("lights one suggested reply at a time, for the pointer or the keyboard", () => {
+    logState.data = {
+      messages: [
+        {
+          id: "chan_1",
+          sender: "principal:prin_a",
+          text: "Which?",
+          timestamp: "1",
+          options: ["One", "Two", "Three"],
+        },
+      ],
+    };
+    render(<Chat />);
+    const [one, two, three] = ["One", "Two", "Three"].map((name) =>
+      screen.getByRole("button", { name }),
+    );
+    const lit = () =>
+      [one, two, three].filter((b) => b.hasAttribute("data-lit")).map((b) => b.textContent);
+
+    fireEvent.pointerMove(three);
+    expect(lit()).toEqual(["Three"]);
+
+    // The keyboard takes the light from under the pointer.
+    act(() => one.focus());
+    expect(lit()).toEqual(["One"]);
+    fireEvent.keyDown(one, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(two);
+    expect(lit()).toEqual(["Two"]);
+
+    // And the pointer takes it back, focus with it, so Enter sends what is lit.
+    fireEvent.pointerMove(three);
+    expect(lit()).toEqual(["Three"]);
+    expect(document.activeElement).toBe(three);
+  });
+
   it("never shows suggested replies on your own messages", () => {
     logState.data = {
       messages: [

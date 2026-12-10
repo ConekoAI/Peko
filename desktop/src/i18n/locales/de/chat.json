@@ -9,7 +9,9 @@
     "missingTitle": "{{name}} ist noch nicht vom anderen Computer angekommen",
     "missing": "noch nicht empfangen",
     "pageFull": "{{name}} groß öffnen",
-    "pageBrowser": "{{name}} im Browser öffnen"
+    "pageBrowser": "{{name}} im Browser öffnen",
+    "pageSends": "Ein Klick sendet:",
+    "pageSendsHint": "Zeige auf eine Schaltfläche dieser Seite, um zu sehen, was sie sendet."
   },
   "imageViewer": {
     "fit": "An Fenster anpassen",

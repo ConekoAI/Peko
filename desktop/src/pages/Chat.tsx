@@ -1,4 +1,4 @@
-import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
+import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo, type ReactNode, type KeyboardEvent } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Trans, useTranslation } from "react-i18next";
 import {
@@ -31,6 +31,7 @@ import {
   MessageAttachments,
   baseName,
 } from "../components/chat/Attachments";
+import { PageSendContext } from "../components/chat/pageSend";
 import { useFileDrop } from "../hooks/useFileDrop";
 import { useStickToBottom } from "../hooks/useStickToBottom";
 import { useDraft } from "../hooks/useDraft";
@@ -64,6 +65,7 @@ import {
   Moon,
   AlertTriangle,
   FileClock,
+  Play,
 } from "lucide-react";
 import Markdown from "../components/chat/Markdown";
 import NoticeLine from "../components/chat/NoticeLine";
@@ -201,6 +203,7 @@ function ChatMessage({
   peko,
   onRetry,
   onPick,
+  onPageSend,
   waitingFor,
   waitsForNetwork,
   card,
@@ -257,6 +260,11 @@ function ChatMessage({
    * suggested replies as your own message.
    */
   onPick?: (reply: string) => void;
+  /**
+   * Send what a button in one of this message's pages holds, as your
+   * reply to it (runtime ADR-149); absent where you can't.
+   */
+  onPageSend?: (text: string) => void;
 }) {
   const { event, isUser } = item;
   const isError = event.type === "error";
@@ -333,9 +341,13 @@ function ChatMessage({
           ) : isError ? (
             <p className="whitespace-pre-wrap break-words text-danger">{text}</p>
           ) : (
-            <Markdown>{text}</Markdown>
+            // A page may be named in the text or attached.
+            <PageSendContext.Provider value={onPageSend ?? null}>
+              <Markdown>{text}</Markdown>
+              {item.attachments && <MessageAttachments attachments={item.attachments} />}
+            </PageSendContext.Provider>
           )}
-          {item.attachments && <MessageAttachments attachments={item.attachments} />}
+          {(isUser || isError) && item.attachments && <MessageAttachments attachments={item.attachments} />}
         </div>
         {waitingFor && (
           <p
@@ -382,6 +394,11 @@ function ChatMessage({
  * message. A tap sends the reply's text as your message, exactly as if
  * you typed it; the composer stays free for anything else. Plain
  * outlined pills, unlike the approval card: they decide nothing.
+ *
+ * They stack on the right, the side your own messages read from, one
+ * per line, and ↑/↓ move between them. One is lit at a time, marked and
+ * filled: the one the pointer or the keyboard moved to last. When focus
+ * is among them, the pointer takes it along, so Enter sends what is lit.
  */
 function SuggestedReplies({
   replies,
@@ -391,25 +408,78 @@ function SuggestedReplies({
   onPick: (reply: string) => void;
 }) {
   const { t } = useTranslation();
+  const [lit, setLit] = useState<number | null>(null);
+  const hovered = useRef<number | null>(null);
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const buttons = Array.from(e.currentTarget.querySelectorAll("button"));
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    e.preventDefault();
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    buttons[(at + step + buttons.length) % buttons.length].focus();
+  }
+
+  function onPointerMove(i: number, button: HTMLButtonElement) {
+    hovered.current = i;
+    setLit(i);
+    const focused = document.activeElement;
+    if (focused !== button && button.parentElement?.contains(focused)) button.focus();
+  }
+
+  // The pointer gone, the lit one is where the keyboard left focus, if
+  // anywhere here.
+  function onPointerLeave(group: HTMLDivElement) {
+    hovered.current = null;
+    const focused = document.activeElement;
+    const at = Array.from(group.querySelectorAll("button")).indexOf(focused as HTMLButtonElement);
+    setLit(at >= 0 && focusShown(focused!) ? at : null);
+  }
+
   return (
     <div
       role="group"
       aria-label={t("chat.suggestedReplies")}
       data-testid="suggested-replies"
-      className="mt-2 flex flex-wrap gap-1.5"
+      onKeyDown={onKeyDown}
+      onPointerLeave={(e) => onPointerLeave(e.currentTarget)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setLit(hovered.current);
+      }}
+      // Room for the focus outline: the message column clips what overflows.
+      className="mt-3 flex flex-col items-end gap-2 pb-1 pr-1"
     >
-      {replies.map((reply) => (
+      {replies.map((reply, i) => (
         <button
           key={reply}
           type="button"
           onClick={() => onPick(reply)}
-          className="rounded-full border border-line-strong bg-surface-card px-3 py-1 text-xs font-medium text-fg-soft transition-colors hover:border-fg-subtle/60 hover:bg-brand-soft hover:text-fg"
+          onPointerMove={(e) => onPointerMove(i, e.currentTarget)}
+          onFocus={(e) => {
+            if (focusShown(e.currentTarget)) setLit(i);
+          }}
+          data-lit={lit === i || undefined}
+          className="chip data-lit:chip-on group/reply relative max-w-[85%]"
         >
+          <Play
+            aria-hidden="true"
+            className="pointer-events-none absolute -left-6 top-1/2 h-3.5 w-3.5 -translate-y-1/2 fill-current text-brand-text opacity-0 transition-opacity duration-150 group-data-lit/reply:opacity-100"
+          />
           {reply}
         </button>
       ))}
     </div>
   );
+}
+
+/** Focus the keyboard put there; a click focuses a button too, unseen. */
+function focusShown(el: Element): boolean {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -1783,6 +1853,11 @@ export default function Chat() {
                       : undefined
                   }
                   onPick={idx === pickIdx ? (reply) => void sendText(reply) : undefined}
+                  onPageSend={
+                    item.msgId && !item.isUser
+                      ? (text) => void sendText(text, [], undefined, item.msgId)
+                      : undefined
+                  }
                   card={cardStates[idx]}
                   onAnswer={
                     cardStates[idx]?.open && !isStreaming

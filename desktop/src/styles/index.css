@@ -362,6 +362,16 @@ select option {
 @utility btn-icon {
   @apply btn-ghost p-1.5;
 }
+/* A secondary button as a pill: a reply you can send, not a decision.
+   Wraps, since its label is someone's words. Its highlight is `chip-on`,
+   set by the component (`hover:chip-on` on a lone chip), so a set of
+   chips can light one at a time, for the pointer or the keyboard. */
+@utility chip {
+  @apply btn rounded-full border border-line-strong bg-surface-card whitespace-normal text-left text-fg-soft;
+}
+@utility chip-on {
+  @apply border-fg-subtle/40 bg-surface-sunken text-fg;
+}
 
 /* Form controls */
 @utility input {

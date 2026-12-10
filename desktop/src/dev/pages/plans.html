@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Three plans</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 14px; font: 14px/1.4 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+  .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .plan { border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); border-radius: 10px; padding: 10px; }
+  .plan h2 { margin: 0 0 4px; font-size: 14px; }
+  .plan p { margin: 0 0 10px; opacity: 0.75; font-size: 12px; }
+  button { font: inherit; padding: 5px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); background: transparent; color: inherit; cursor: pointer; }
+  form { margin-top: 14px; display: flex; gap: 8px; align-items: center; }
+  input { font: inherit; flex: 1; padding: 5px 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); background: transparent; color: inherit; }
+  /* Buttons show only where a click on them sends (Peko Desktop). */
+  html:not([data-peko]) [data-peko-send] { display: none; }
+</style>
+</head>
+<body>
+<div class="plans">
+  <div class="plan"><h2>A · By topic</h2><p>One note per recycling route.</p>
+    <button data-peko-send="Go with plan A, by topic">Pick this one</button></div>
+  <div class="plan"><h2>B · By paper</h2><p>One note per paper, linked.</p>
+    <button data-peko-send="Go with plan B, by paper">Pick this one</button></div>
+  <div class="plan"><h2>C · One page</h2><p>A single summary, sources below.</p>
+    <button data-peko-send="Go with plan C, one page">Pick this one</button></div>
+</div>
+<form onsubmit="return false">
+  <input id="note" placeholder="Or say what to change" aria-label="What to change">
+  <button id="tell" data-peko-send="">Send</button>
+</form>
+<script>
+  // A form keeps its button's text up to date as its field changes.
+  const note = document.getElementById("note");
+  const tell = document.getElementById("tell");
+  note.addEventListener("input", () => {
+    tell.setAttribute("data-peko-send", note.value.trim() ? "Change the plan: " + note.value.trim() : "");
+  });
+</script>
+</body>
+</html>

@@ -25,6 +25,55 @@ pub const PAGE_POLICY: &str = "sandbox allow-scripts; default-src 'none'; \
     script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; \
     font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'";
 
+/// The script that lets a page's marked buttons send a message its reader
+/// was shown first (runtime ADR-149 D2).
+const PAGE_GATE: &str = include_str!("page_gate.js");
+
+/// `page` with the gate ahead of its own content, so the gate runs before
+/// any script the page has. A leading doctype stays first: a page that
+/// lost it would be laid out in quirks mode.
+fn with_gate(page: &[u8]) -> Vec<u8> {
+    let at = after_doctype(page);
+    let mut out = Vec::with_capacity(page.len() + PAGE_GATE.len() + 17);
+    out.extend_from_slice(&page[..at]);
+    out.extend_from_slice(b"<script>");
+    out.extend_from_slice(PAGE_GATE.as_bytes());
+    out.extend_from_slice(b"</script>");
+    out.extend_from_slice(&page[at..]);
+    out
+}
+
+/// Where a page's content starts: after its byte-order mark, and after its
+/// doctype when it opens with one (leading space and comments allowed).
+fn after_doctype(page: &[u8]) -> usize {
+    let start = if page.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        3
+    } else {
+        0
+    };
+    let mut at = start;
+    loop {
+        while page.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let rest = &page[at..];
+        if rest.starts_with(b"<!--") {
+            match find(rest, b"-->") {
+                Some(end) => at += end + 3,
+                None => return start,
+            }
+        } else if rest.len() >= 9 && rest[..9].eq_ignore_ascii_case(b"<!doctype") {
+            return find(rest, b">").map_or(start, |end| at + end + 1);
+        } else {
+            return start;
+        }
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
 /// `path` names a page.
 fn is_page(path: &Path) -> bool {
     path.extension()
@@ -49,7 +98,8 @@ fn read_page(encoded: &str, root: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(&path).map_err(|e| e.to_string())
 }
 
-/// Serve a page for the `pekopage:` protocol, with its own policy.
+/// Serve a page for the `pekopage:` protocol, with its own policy and the
+/// gate for page sends.
 pub fn serve_page(
     request: &tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<std::borrow::Cow<'static, [u8]>> {
@@ -62,7 +112,7 @@ pub fn serve_page(
         Ok(bytes) => builder
             .status(200)
             .header("Content-Type", "text/html; charset=utf-8")
-            .body(std::borrow::Cow::Owned(bytes)),
+            .body(std::borrow::Cow::Owned(with_gate(&bytes))),
         Err(e) => builder
             .status(404)
             .header("Content-Type", "text/plain; charset=utf-8")
@@ -235,6 +285,40 @@ mod tests {
         assert!(PAGE_POLICY.starts_with("sandbox allow-scripts;"));
         assert!(PAGE_POLICY.contains("default-src 'none'"));
         assert!(!PAGE_POLICY.contains("connect-src"));
+    }
+
+    #[test]
+    fn a_served_page_runs_the_gate_before_its_own_content() {
+        let gate = format!("<script>{PAGE_GATE}</script>");
+        // The gate is inline script text: it must not close its own tag.
+        assert!(!PAGE_GATE.to_ascii_lowercase().contains("</script"));
+
+        let plain = with_gate(b"<h1>hi</h1><script>mine()</script>");
+        assert_eq!(
+            plain,
+            format!("{gate}<h1>hi</h1><script>mine()</script>").into_bytes()
+        );
+
+        // A doctype stays first, whatever its case, after a byte-order
+        // mark, space or a comment.
+        let page = with_gate(b"<!DOCTYPE html>\n<html><body>x</body></html>");
+        assert_eq!(
+            page,
+            format!("<!DOCTYPE html>{gate}\n<html><body>x</body></html>").into_bytes()
+        );
+        let page = with_gate(b"\xEF\xBB\xBF \n<!-- made by a peko --><!doctype html><p>x</p>");
+        assert!(page.starts_with(b"\xEF\xBB\xBF \n<!-- made by a peko --><!doctype html><script>"));
+        assert!(page.ends_with(b"</script><p>x</p>"));
+
+        // A comment with no doctype after it, and one never closed: the
+        // gate goes first.
+        let page = with_gate(b"<!-- note --><script>mine()</script>");
+        assert!(page.starts_with(b"<script>// The gate"));
+        let page = with_gate(b"<!-- <!doctype html><script>mine()</script>");
+        assert!(page.starts_with(b"<script>// The gate"));
+        let page = with_gate(b"\xEF\xBB\xBF<p>x</p>");
+        assert!(page.starts_with(b"\xEF\xBB\xBF<script>"));
+        assert_eq!(with_gate(b""), gate.into_bytes());
     }
 
     #[test]
