@@ -794,6 +794,7 @@ impl TunnelClient {
             | TunnelMessage::TunnelChannelActivity { .. }
             | TunnelMessage::TunnelGroupHeads { .. }
             | TunnelMessage::TunnelGroupPosts { .. }
+            | TunnelMessage::TunnelGroupRoster { .. }
             | TunnelMessage::TunnelToolCall { .. }
             | TunnelMessage::TunnelToolResult { .. }
             | TunnelMessage::TunnelToolCancel { .. }

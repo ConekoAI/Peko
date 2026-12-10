@@ -1616,6 +1616,33 @@ pub enum RequestPacket {
         member: String,
     },
 
+    /// Make `member` an admin of a group, or (`remove`) stop them being
+    /// one (ADR-149 D2). As the group's owner peko when the caller owns
+    /// it, else as the caller. In a group with a signed roster it is a
+    /// link the caller's computer signs, from any of their computers;
+    /// in any other group only its owner does this, at its home.
+    /// Answered with `Done`.
+    #[serde(rename = "channel_admin")]
+    ChannelAdmin {
+        request_id: u64,
+        channel: String,
+        /// The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).
+        member: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+    },
+
+    /// Hand a group to another of its members (ADR-149 D10): `to`
+    /// becomes its owner, the caller stays a member. Only the owner, and
+    /// only a group with a signed roster. Answered with `Done`.
+    #[serde(rename = "channel_transfer")]
+    ChannelTransfer {
+        request_id: u64,
+        channel: String,
+        /// The new owner's address.
+        to: String,
+    },
+
     /// Set what starts a turn for `principal_name` in a group
     /// (`human` / `mention` / `off`, ADR-082 D3). Groups only — a DM
     /// always wakes on human posts — and only the peko's owner.
@@ -2020,6 +2047,8 @@ impl RequestPacket {
             | Self::ChannelCreate { request_id, .. }
             | Self::ChannelInvite { request_id, .. }
             | Self::ChannelRemove { request_id, .. }
+            | Self::ChannelAdmin { request_id, .. }
+            | Self::ChannelTransfer { request_id, .. }
             | Self::AccessShow { request_id, .. }
             | Self::AccessSet { request_id, .. }
             | Self::AccessUndo { request_id, .. }

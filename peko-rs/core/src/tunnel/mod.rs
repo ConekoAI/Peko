@@ -24,6 +24,7 @@ pub mod local_directory;
 pub mod people;
 pub mod protocol;
 pub mod registration;
+pub mod roster_chain;
 pub mod seal;
 pub mod seed_publish;
 pub mod tls;

@@ -1891,6 +1891,7 @@ impl TunnelDispatcher {
                 inviter,
                 initial_members,
                 signature,
+                roster,
             } => {
                 self.host
                     .tunnel_channel_port()
@@ -1903,6 +1904,7 @@ impl TunnelDispatcher {
                         inviter,
                         initial_members,
                         signature,
+                        roster,
                     )
                     .await;
             }
@@ -2135,6 +2137,18 @@ impl TunnelDispatcher {
                 self.host
                     .tunnel_channel_port()
                     .on_group_posts(&source_runtime_id, &statement)
+                    .await;
+            }
+            TunnelMessage::TunnelGroupRoster {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                // ADR-149 D2: a group's roster chain, taken only link by
+                // link through `accept_roster_links`.
+                self.host
+                    .tunnel_channel_port()
+                    .on_group_roster(&source_runtime_id, &statement)
                     .await;
             }
             // ADR-145: tools lent between the owner's computers. The
@@ -3409,6 +3423,25 @@ impl TunnelDispatcher {
                 return Ok(());
             }
         }
+        // ADR-149 D2: a group this computer holds a roster chain for
+        // loses a member only by a link. A `MemberLeft` an older runtime
+        // sends is confirmed and never applied as it is; a member's own
+        // leave is put on the chain by whoever here may sign it.
+        if let peko_protocol::channel::ChannelEvent::MemberLeft { member, .. } = &event {
+            let port = self.host.tunnel_channel_port();
+            if port.roster(&channel_id_typed).await.is_some() {
+                port.legacy_member_left(&channel_id_typed, &payload.source_principal_did, member)
+                    .await;
+                port.mark_applied(&request_id).await;
+                port.send_receipt(
+                    &source_runtime_id,
+                    &channel_id_typed,
+                    vec![request_id.clone()],
+                )
+                .await;
+                return Ok(());
+            }
+        }
         let claimed_actor = match &event {
             peko_protocol::channel::ChannelEvent::Posted { author, .. } => Some(author),
             peko_protocol::channel::ChannelEvent::MemberLeft { member, .. } => Some(member),
@@ -3832,8 +3865,18 @@ impl TunnelDispatcher {
                 .await;
             return Ok(());
         }
-        // ADR-092 D1: a group's roster comes from its home runtime only.
+        // ADR-149 D2: a group this computer holds a roster chain for
+        // takes its members from the chain alone. The roster older
+        // runtimes follow is confirmed, so it is not sent again, and
+        // changes nothing here.
         let group = kind == peko_protocol::channel::ConversationKind::Group;
+        if group && port.roster(&channel_typed).await.is_some() {
+            port.mark_applied(&request_id).await;
+            port.send_receipt(&source_runtime_id, &channel_typed, vec![request_id.clone()])
+                .await;
+            return Ok(());
+        }
+        // ADR-092 D1: a group's roster comes from its home runtime only.
         if group {
             if let Ok(Some(home)) = port.local().group_home(&channel_typed).await {
                 if home.runtime != source_runtime_id {
@@ -7946,7 +7989,8 @@ mod tests {
                 | TunnelMessage::TunnelPekoBrowserRequest { .. }
                 | TunnelMessage::TunnelPekoBrowser { .. }
                 | TunnelMessage::TunnelGroupHeads { .. }
-                | TunnelMessage::TunnelGroupPosts { .. }) => {
+                | TunnelMessage::TunnelGroupPosts { .. }
+                | TunnelMessage::TunnelGroupRoster { .. }) => {
                     let handle = self.app.tunnel_handle_slot().read().await.clone().unwrap();
                     self.dispatcher.dispatch(history, handle).await.unwrap();
                 }
@@ -13702,4 +13746,7 @@ mod tests {
     // ADR-149 D3–D5: proofs, order and catching up, in
     // `dispatcher/tests/group_sync.rs`.
     mod group_sync;
+    // ADR-149 D2, D6: the roster chain and admission, in
+    // `dispatcher/tests/group_roster.rs`.
+    mod group_roster;
 }

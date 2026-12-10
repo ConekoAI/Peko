@@ -91,6 +91,7 @@ pub const SEALED_TYPES: &[&str] = &[
     "tunnel_channel_activity",
     "tunnel_group_heads",
     "tunnel_group_posts",
+    "tunnel_group_roster",
     "tunnel_tool_call",
     "tunnel_tool_result",
     "tunnel_tool_cancel",
@@ -1327,6 +1328,7 @@ mod tests {
             inviter: "user:hub:alice".into(),
             initial_members: Vec::new(),
             signature: "sig".into(),
+            roster: Vec::new(),
         }
     }
 

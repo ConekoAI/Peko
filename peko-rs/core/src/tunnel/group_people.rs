@@ -92,6 +92,11 @@ impl TunnelChannelPort {
             )
             .await?;
         self.local.invite_as(channel, inviter, person).await?;
+        // ADR-149 D6: the `add` link first; the invitation carries the
+        // chain with it.
+        self.roster_settle(channel, Some(inviter), None)
+            .await
+            .map_err(peko_channel::ChannelError::Adapter)?;
         self.send_queued(
             ctx,
             &person_address(&account),
@@ -157,6 +162,10 @@ impl TunnelChannelPort {
             inviter,
             initial_members: members,
             signature,
+            roster: match self.roster(channel).await {
+                Some(roster) => roster.links().to_vec(),
+                None => Vec::new(),
+            },
         })
     }
 
@@ -235,9 +244,13 @@ impl TunnelChannelPort {
             self.local.conversation_kind(channel).await? == ConversationKind::Group,
             "not a group"
         );
+        // ADR-149 D6: a chain-backed group's invitation is answered to
+        // whichever member's computer sent it; the chain says who was
+        // invited.
+        let roster = self.roster(channel).await;
         let home = self.local.group_home(channel).await?;
         anyhow::ensure!(
-            home.is_none_or(|h| h.runtime == ctx.caller_runtime_id),
+            roster.is_some() || home.is_none_or(|h| h.runtime == ctx.caller_runtime_id),
             "this runtime is not the group's home"
         );
         let address = self.local.actor_info(person).await.address;
@@ -246,6 +259,14 @@ impl TunnelChannelPort {
             if self.local.actor_info(&member).await.address == address {
                 invited = true;
             }
+        }
+        if let Some(roster) = &roster {
+            invited = roster.is_member(&person_address(account));
+            anyhow::ensure!(
+                self.person_route_allowed(&person_address(account), route)
+                    .await,
+                "the answering computer is not on {address}'s device list"
+            );
         }
         anyhow::ensure!(invited, "{address} was not invited");
         // The group names them as PekoHub does (the home's own person
@@ -277,6 +298,21 @@ impl TunnelChannelPort {
             }
             self.sync_group_roster(ctx, channel).await
         } else {
+            // ADR-149 D2: declined: whoever here may takes them off the
+            // chain again.
+            if roster.is_some() {
+                if let Err(e) = self
+                    .roster_append_here(
+                        channel,
+                        crate::tunnel::roster_chain::RosterOp::Remove {
+                            member: person_address(account),
+                        },
+                    )
+                    .await
+                {
+                    debug!(%channel, "a declined invitation stays on the roster chain: {e}");
+                }
+            }
             self.local.leave_actor(channel, person).await?;
             self.report_group_roster(ctx, channel).await;
             Ok(())
@@ -291,10 +327,34 @@ impl TunnelChannelPort {
         ctx: &Arc<CrossRuntimeChannelCtx>,
         channel: &ChannelId,
     ) -> anyhow::Result<()> {
+        // ADR-149 D2: a chain-backed group hands every member's computer
+        // its chain. Only the computer older runtimes know as its home
+        // also sends them the roster they understand.
+        let chain = self.roster(channel).await.is_some();
+        if chain {
+            self.roster_settle(channel, None, None)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
+            if !self.is_home_here(channel).await {
+                self.push_roster(channel, &[]).await;
+                self.report_group_roster(ctx, channel).await;
+                return Ok(());
+            }
+        }
         // ADR-149 D1: a person's group sends its roster as its owner,
         // signed by this computer.
         if self.person_owner_here(channel).await.is_some() {
             self.sync_person_roster(ctx, channel).await?;
+            // The chain after the roster older runtimes follow: a copy
+            // that roster just made takes its chain from this computer.
+            if chain {
+                self.push_roster(channel, &[]).await;
+            }
+            self.report_group_roster(ctx, channel).await;
+            return Ok(());
+        }
+        if chain {
+            self.push_roster(channel, &[]).await;
             self.report_group_roster(ctx, channel).await;
             return Ok(());
         }
@@ -343,6 +403,7 @@ impl TunnelChannelPort {
         inviter: String,
         initial_members: Vec<InitialMember>,
         signature: String,
+        roster: Vec<peko_protocol::channel::RosterLink>,
     ) {
         let Some(account) = self.local_account().await else {
             return;
@@ -368,8 +429,12 @@ impl TunnelChannelPort {
             return;
         }
         // ADR-149 D1: an invitation in a person's name comes from one of
-        // that person's computers (ADR-111 D5), as their posts do.
-        if hub_person(&inviter).is_some()
+        // that person's computers (ADR-111 D5), as their posts do. One
+        // that carries a roster chain is vouched for by the chain
+        // instead: it must come from a member's computer (checked when
+        // the person answers, `join_by_roster`).
+        if roster.is_empty()
+            && hub_person(&inviter).is_some()
             && !self
                 .person_route_allowed(&inviter, &source_runtime_id)
                 .await
@@ -395,6 +460,29 @@ impl TunnelChannelPort {
             // Already in it: the home resends until an answer reaches it.
             return;
         }
+        // ADR-149 D6: an invitation that carries a roster chain holds
+        // only when the chain checks out and names this person a member.
+        // A chain that waits for a device list is kept: the list was
+        // asked for, and the chain is checked again when they answer.
+        if !roster.is_empty() {
+            use crate::tunnel::roster_chain::ChainVerdict;
+            match self.check_offered_roster(&channel, &source_runtime_id, &roster) {
+                ChainVerdict::Taken { roster: chain, .. } => {
+                    if !chain.is_member(&person_address(&account)) {
+                        warn!(request_id, "a group invitation whose roster chain does not name this person; dropped");
+                        return;
+                    }
+                }
+                ChainVerdict::Wait { account: signer }
+                | ChainVerdict::Refused {
+                    account: signer, ..
+                } => self.ask_device_list(&signer).await,
+                other => {
+                    warn!(request_id, "a group invitation whose roster chain does not check out; dropped: {other:?}");
+                    return;
+                }
+            }
+        }
         let invitation = GroupInvitation {
             channel,
             name,
@@ -404,6 +492,7 @@ impl TunnelChannelPort {
             initial_members,
             received_at: chrono::Utc::now(),
             requested: false,
+            roster,
         };
         if let Err(e) = self.local.save_invitation(&invitation).await {
             warn!("could not keep a group invitation: {e}");
@@ -471,7 +560,13 @@ impl TunnelChannelPort {
             .await?
             .filter(|i| i.account == account && !i.requested)
             .ok_or_else(|| anyhow::anyhow!("No invitation to {channel} is waiting"))?;
-        if accept {
+        if accept && !invitation.roster.is_empty() {
+            if let Err(e) = self.join_by_roster(&invitation, &account).await {
+                // Kept, so they can answer again.
+                let _ = self.local.save_invitation(&invitation).await;
+                return Err(e);
+            }
+        } else if accept {
             self.join_as_person(&invitation.channel, &invitation, &account)
                 .await?;
         }
@@ -485,6 +580,105 @@ impl TunnelChannelPort {
         )
         .await
         .map_err(|e| anyhow::anyhow!(e))
+    }
+
+    /// ADR-149 D6: join a group from an invitation that carries its
+    /// roster chain. The chain is checked as any chain is
+    /// (`roster_chain::accept_roster_links`) and must name this person a
+    /// member; who is in the group is then what the chain says, and the
+    /// invitation's rows only say where they are reached.
+    async fn join_by_roster(
+        &self,
+        invitation: &GroupInvitation,
+        account: &str,
+    ) -> anyhow::Result<()> {
+        use crate::tunnel::roster_chain::{ChainVerdict, RosterOp};
+        let channel = &invitation.channel;
+        let me = person_address(account);
+        let roster = match self.check_offered_roster(
+            channel,
+            &invitation.home_runtime,
+            &invitation.roster,
+        ) {
+            ChainVerdict::Taken { roster, .. } => *roster,
+            ChainVerdict::Wait { account: signer }
+            | ChainVerdict::Refused {
+                account: signer, ..
+            } => {
+                self.ask_device_list(&signer).await;
+                anyhow::bail!(
+                    "This computer is still checking who signed this group's member list. Try again in a moment"
+                );
+            }
+            other => anyhow::bail!("This invitation's member list does not check out ({other:?})"),
+        };
+        anyhow::ensure!(
+            roster.is_member(&me),
+            "This invitation's member list does not name you"
+        );
+        let first = &roster.payloads()[0];
+        let RosterOp::Create { owner, .. } = &first.op else {
+            anyhow::bail!("This invitation's member list does not start with the group");
+        };
+        // The copy: members the chain names, at the computers the
+        // invitation gives; the home older runtimes ask for is where
+        // the chain began.
+        let mut copy = invitation.clone();
+        copy.name = roster.name().to_string();
+        copy.inviter.clone_from(&owner.address);
+        // The inviting computer is a member's, and a row is kept only
+        // for a member of the chain at a computer the chain or their
+        // device list vouches for.
+        let source = invitation.home_runtime.as_str();
+        // The inviting computer is a member's: on a person member's
+        // device list, or where the chain says a peko member is. A row
+        // is kept only for a member of the chain: a peko where the chain
+        // says, a person at a computer their device list does not rule
+        // out (a route is checked again at every send, ADR-111 D5).
+        let vouched = |address: &str, runtime: &str, strict: bool| {
+            use crate::tunnel::roster_chain::{is_person, SignerDevice};
+            if is_person(address) {
+                roster.is_member(address)
+                    && match self.signer_device(address, runtime) {
+                        SignerDevice::On => true,
+                        SignerDevice::ListNotHeld => !strict,
+                        SignerDevice::RemovedAt(_) | SignerDevice::Never => false,
+                    }
+            } else {
+                roster
+                    .members()
+                    .any(|m| m.address == address && m.runtime.as_deref() == Some(runtime))
+            }
+        };
+        anyhow::ensure!(
+            roster.members().any(|m| vouched(&m.address, source, true)),
+            "This invitation does not come from a member's computer"
+        );
+        copy.initial_members
+            .retain(|m| match m.runtime_id.as_deref() {
+                Some(runtime) => vouched(&m.principal_did, runtime, false),
+                None => m.principal_did == me,
+            });
+        copy.home_runtime = first
+            .device
+            .clone()
+            .unwrap_or_else(|| invitation.home_runtime.clone());
+        self.join_as_person(channel, &copy, account).await?;
+        self.adopt_roster(
+            channel,
+            roster,
+            &invitation.home_runtime,
+            &invitation.initial_members,
+        )
+        .await?;
+        // ADR-149 D5: what was said before comes from any member.
+        let port = self.clone();
+        let joined = channel.clone();
+        tokio::spawn(async move {
+            port.group_catch_up(&joined, None, true).await;
+            port.tell_other_devices().await;
+        });
+        Ok(())
     }
 
     /// Join (or refresh) a group as this runtime's person from a roster the
@@ -632,6 +826,7 @@ impl TunnelChannelPort {
             initial_members: members.to_vec(),
             received_at: chrono::Utc::now(),
             requested: false,
+            roster: Vec::new(),
         };
         self.join_as_person(channel, &invitation, &account).await?;
         if !joined_here {

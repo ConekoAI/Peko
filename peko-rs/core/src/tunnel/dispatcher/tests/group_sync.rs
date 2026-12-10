@@ -24,7 +24,7 @@ fn addressed_to(message: &TunnelMessage) -> Option<String> {
 /// addressed to, until all are quiet. A frame for a computer that is not
 /// among them is dropped, as PekoHub drops one for a computer that is
 /// off. What was not for a computer (PekoHub's own) is returned.
-async fn route_among(runtimes: &mut [&mut DmRuntime]) -> Vec<TunnelMessage> {
+pub(super) async fn route_among(runtimes: &mut [&mut DmRuntime]) -> Vec<TunnelMessage> {
     let mut for_hub = Vec::new();
     for _ in 0..200 {
         let mut sent = Vec::new();
@@ -48,7 +48,10 @@ async fn route_among(runtimes: &mut [&mut DmRuntime]) -> Vec<TunnelMessage> {
 }
 
 /// Route until `done` holds, giving background tasks time to run.
-async fn route_until<F, Fut>(runtimes: &mut [&mut DmRuntime], mut done: F) -> Vec<TunnelMessage>
+pub(super) async fn route_until<F, Fut>(
+    runtimes: &mut [&mut DmRuntime],
+    mut done: F,
+) -> Vec<TunnelMessage>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = bool>,
@@ -125,7 +128,12 @@ async fn trio(c_holds_a: bool) -> Trio {
 }
 
 /// The person `account` on `joiner` accepts `owner`'s invitation.
-async fn join(owner: &mut DmRuntime, joiner: &mut DmRuntime, channel: &ChannelId, account: &str) {
+pub(super) async fn join(
+    owner: &mut DmRuntime,
+    joiner: &mut DmRuntime,
+    channel: &ChannelId,
+    account: &str,
+) {
     let invited = invite_as_person(owner, channel, &format!("user:hub:{account}")).await;
     assert!(
         matches!(invited, ResponsePacket::ChannelInvited { .. }),
@@ -147,12 +155,12 @@ async fn join(owner: &mut DmRuntime, joiner: &mut DmRuntime, channel: &ChannelId
 }
 
 /// `rt`'s copy of the post that reads `text`.
-async fn held(rt: &DmRuntime, channel: &ChannelId, text: &str) -> Option<ChannelEvent> {
+pub(super) async fn held(rt: &DmRuntime, channel: &ChannelId, text: &str) -> Option<ChannelEvent> {
     held_on(&rt.app.tunnel_channel_port(), channel, text).await
 }
 
 /// The post that reads `text`, in the copy behind `port`.
-async fn held_on(
+pub(super) async fn held_on(
     port: &Arc<crate::tunnel::TunnelChannelPort>,
     channel: &ChannelId,
     text: &str,
@@ -198,7 +206,7 @@ async fn order_on(rt: &DmRuntime, channel: &ChannelId) -> Vec<String> {
 }
 
 /// A `tunnel_group_posts` frame `from` signs, handing `posts` to `to`.
-fn posts_frame(
+pub(super) fn posts_frame(
     from: &DmRuntime,
     to: &DmRuntime,
     channel: &ChannelId,
@@ -226,7 +234,7 @@ fn posts_frame(
 
 /// A `tunnel_group_heads` frame `from` signs: it holds nothing of
 /// `channel` and asks for `to`'s heads.
-fn heads_frame(from: &DmRuntime, to: &DmRuntime, channel: &str) -> TunnelMessage {
+pub(super) fn heads_frame(from: &DmRuntime, to: &DmRuntime, channel: &str) -> TunnelMessage {
     let statement = GroupHeadsStatement {
         v: GROUP_HEADS_VERSION.into(),
         runtime_id: from.app.runtime_did(),
@@ -234,6 +242,7 @@ fn heads_frame(from: &DmRuntime, to: &DmRuntime, channel: &str) -> TunnelMessage
         channel_id: channel.into(),
         heads: Vec::new(),
         want: true,
+        roster: None,
         iat: chrono::Utc::now().timestamp(),
     };
     TunnelMessage::TunnelGroupHeads {
@@ -275,7 +284,7 @@ fn forged(
 }
 
 /// The refusals `rt` logged at Security severity.
-async fn security_refusals(rt: &DmRuntime) -> usize {
+pub(super) async fn security_refusals(rt: &DmRuntime) -> usize {
     rt.app
         .observability()
         .get_audit_log(1000)

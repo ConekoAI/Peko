@@ -4215,6 +4215,65 @@
           "type": "object"
         },
         {
+          "description": "Make `member` an admin of a group, or (`remove`) stop them being\none (ADR-149 D2). As the group's owner peko when the caller owns\nit, else as the caller. In a group with a signed roster it is a\nlink the caller's computer signs, from any of their computers;\nin any other group only its owner does this, at its home.\nAnswered with `Done`.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "member": {
+              "description": "The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).",
+              "type": "string"
+            },
+            "remove": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_admin",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "member"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Hand a group to another of its members (ADR-149 D10): `to`\nbecomes its owner, the caller stays a member. Only the owner, and\nonly a group with a signed roster. Answered with `Done`.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "description": "The new owner's address.",
+              "type": "string"
+            },
+            "type": {
+              "const": "channel_transfer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Set what starts a turn for `principal_name` in a group\n(`human` / `mention` / `off`, ADR-082 D3). Groups only — a DM\nalways wakes on human posts — and only the peko's owner.",
           "properties": {
             "channel": {
@@ -6125,6 +6184,13 @@
         "requested": {
           "description": "The person asked to join (with a link or a group's ID, or from a\nnew device, ADR-092 D4/D5); it waits for the home's roster, not\nfor an answer.",
           "type": "boolean"
+        },
+        "roster": {
+          "description": "The group's roster chain as the invitation carried it (ADR-149\nD6); empty for a group without one. Checked when it arrives and\nagain when the person answers.",
+          "items": {
+            "$ref": "#/$defs/RosterLink"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -11793,6 +11859,67 @@
           "x-stability": "stable"
         },
         {
+          "description": "Make `member` an admin of a group, or (`remove`) stop them being\none (ADR-149 D2). As the group's owner peko when the caller owns\nit, else as the caller. In a group with a signed roster it is a\nlink the caller's computer signs, from any of their computers;\nin any other group only its owner does this, at its home.\nAnswered with `Done`.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "member": {
+              "description": "The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).",
+              "type": "string"
+            },
+            "remove": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_admin",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "member"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Hand a group to another of its members (ADR-149 D10): `to`\nbecomes its owner, the caller stays a member. Only the owner, and\nonly a group with a signed roster. Answered with `Done`.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "description": "The new owner's address.",
+              "type": "string"
+            },
+            "type": {
+              "const": "channel_transfer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "to"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
           "description": "Set what starts a turn for `principal_name` in a group\n(`human` / `mention` / `off`, ADR-082 D3). Groups only — a DM\nalways wakes on human posts — and only the peko's owner.",
           "properties": {
             "channel": {
@@ -16925,6 +17052,31 @@
           "x-stability": "stable"
         }
       ]
+    },
+    "RosterLink": {
+      "description": "ADR-149 D2: one link of a group's roster chain, as it travels and is\nstored. `signed` is a compact JWS over the link's payload\n(`{ v, group, seq, prev, op…, by, device?, at }`). A person's link is\nsigned by the key of one of their computers (`device`, a `did:key`,\nwhich must be on `by`'s device list); a peko's by its own key (`by`\nis its `did:key`, and `device` is absent).",
+      "properties": {
+        "by": {
+          "description": "Who signed it: `user:hub:<account>`, or a peko's `did:key`.",
+          "type": "string"
+        },
+        "device": {
+          "description": "For a person: the computer whose key signed it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signed": {
+          "description": "Compact JWS over the payload.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "signed"
+      ],
+      "type": "object"
     },
     "RotationBindingWire": {
       "description": "Rotation binding wire shape. Carries the slot key (the map key\nitself), strategy name, and ordered list of credential ids.",

@@ -84,6 +84,7 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::TunnelChannelActivity { .. } => "tunnel_channel_activity",
         TunnelMessage::TunnelGroupHeads { .. } => "tunnel_group_heads",
         TunnelMessage::TunnelGroupPosts { .. } => "tunnel_group_posts",
+        TunnelMessage::TunnelGroupRoster { .. } => "tunnel_group_roster",
         TunnelMessage::TunnelToolCall { .. } => "tunnel_tool_call",
         TunnelMessage::TunnelToolResult { .. } => "tunnel_tool_result",
         TunnelMessage::TunnelToolCancel { .. } => "tunnel_tool_cancel",
@@ -171,6 +172,7 @@ const ALL_VARIANTS: &[&str] = &[
     "tunnel_channel_activity",
     "tunnel_group_heads",
     "tunnel_group_posts",
+    "tunnel_group_roster",
     "tunnel_tool_call",
     "tunnel_tool_result",
     "tunnel_tool_cancel",
@@ -783,6 +785,12 @@ fn samples() -> Vec<TunnelMessage> {
             recipient_runtime_id: RUNTIME_A.into(),
             statement: "runtime-signed-posts".into(),
         },
+        TunnelMessage::TunnelGroupRoster {
+            request_id: "groster-1".into(),
+            source_runtime_id: RUNTIME_A.into(),
+            recipient_runtime_id: RUNTIME_B.into(),
+            statement: "runtime-signed-roster".into(),
+        },
         TunnelMessage::TunnelToolCall {
             request_id: "lend-1".into(),
             source_runtime_id: RUNTIME_A.into(),
@@ -875,6 +883,7 @@ fn samples() -> Vec<TunnelMessage> {
                 runtime_id: Some(RUNTIME_B.into()),
             }],
             signature: "runtime-signature".into(),
+            roster: Vec::new(),
         },
         TunnelMessage::TunnelGroupJoin {
             request_id: "gjoin-1".into(),

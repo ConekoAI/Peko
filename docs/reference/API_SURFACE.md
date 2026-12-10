@@ -258,6 +258,25 @@ computer that did not write it), `group_catch_up`, `on_group_heads`,
 `tunnel_group_posts` (sealed; `docs/reference/DATA_MODEL.md`). No IPC
 request is added: `channel_peek` and `channel_events_watch` carry the two
 new fields on `posted` events (`docs/reference/ipc-schema.json`).
+**A group's roster chain (ADR-149 D2, D6, D10).**
+`peko_protocol::channel::{RosterLink, RosterHead}`. `tunnel::roster_chain`
+(pure): `Roster` (a verified chain and its fold: `owner`, `admins`,
+`members`, `rank`, `may`, `successor`, `head`, `next_payload`, `replay`),
+`RosterOp`, `RosterPayload`, `RosterMember`, `Rank`, `SignerDevice`,
+`Held`, `ChainVerdict`, `create_payload`, `sign_link`, `link_hash`, and
+`accept_roster_links` (the one function that takes a chain).
+`tunnel::tunnel_channel_port::group_roster`: `GroupRosterStatement`, and
+on `TunnelChannelPort` `roster`, `take_roster`, `roster_append`,
+`push_roster`, `on_group_roster`, `mint_person_rosters`, `signer_device`.
+`peko_channel`: `ChannelStore::{roster_links, write_roster_links,
+apply_group_roster}`, `GroupRosterView`, `GroupInvitation.roster`,
+`ChannelPort::{transfer_group, members_admit_people}`.
+`security::device_list::{ComputerStanding, DeviceList::computer_standing}`.
+`GroupHeadsStatement.roster`. Tunnel frame `tunnel_group_roster` (sealed)
+and `roster` on `tunnel_group_invitation`. IPC `channel_admin { channel,
+member, remove? }` and `channel_transfer { channel, to }` (both `stable`,
+answered with `Done`). CLI: `peko channel admin <channel> <who>
+[--remove]`, `peko channel transfer <channel> <who>`.
 CLI: `peko device add | join <code> | list | remove <id> | approve <id> |
 deny <id>`.
 

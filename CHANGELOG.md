@@ -6,6 +6,37 @@ All notable changes to Peko.
 
 ### Added
 
+- **A group's member list is a chain its owner and admins sign, and any
+  admin's computer admits people** (ADR-149, phase 3). **Wire change**: a
+  minor version, and PekoHub must relay one new frame. A group a person
+  owns keeps who is in it, who owns it, who its admins are, its name and
+  whether it is public as a chain of signed links (`create`, `add`,
+  `remove`, `leave`, `admin`, `unadmin`, `rename`, `settings`,
+  `transfer`), stored in `roster.json` beside the group. A person's link is
+  signed by one of their computers and holds only when that computer is on
+  their device list; a peko's by its own key. Every member's computer
+  checks every link through one function
+  (`roster_chain::accept_roster_links`) and refuses a link that does not
+  follow the one before, one its signer may not sign, one from a computer
+  that is not its signer's, and any chain that would replace the first link
+  of a group it holds. Two changes made at once are settled the same way on
+  every computer (a signer the other chain has since demoted or removed loses; then the owner's before an admin's, then the lower hash), and
+  the one that lost is signed again when it still applies. Members'
+  computers hand each other the chain (`tunnel_group_roster`, and the chain
+  head in `tunnel_group_heads`); an invitation carries it. So an admin
+  invites and admits someone from their own computer while the owner's is
+  off, and in a public group any member does; a removed member's computer
+  is handed nothing more and a post they write afterwards is refused; an
+  owner hands the group over, or leaves and it goes to the longest-standing
+  admin. New IPC `channel_admin` and `channel_transfer`; command line `peko
+  channel admin <channel> <who> [--remove]` and `peko channel transfer
+  <channel> <who>`. Mixed versions: the owner's computer still sends older
+  computers the member list they follow, and a group made before this gets
+  its chain from its owner's computer the next time it starts. Not yet: a
+  group a peko owns keeps its one home (phase 4), invite links are still
+  made by and joined through the owner's computer, and a peko on another
+  computer is still added from the owner's. `docs/reference/DATA_MODEL.md`
+  has the link format and the rules.
 - **A group's posts prove who wrote them, and members' computers bring each
   other up to date** (ADR-149, phase 2). **Wire change**: a minor version,
   and PekoHub must relay two new frames (it drops types it does not know).

@@ -183,6 +183,39 @@ pub enum ChannelCommands {
         json: bool,
     },
 
+    /// Make a member an admin of a group, or stop them being one.
+    ///
+    /// An admin adds and removes members and makes admins. In a group a
+    /// person owns you can do this from any of your computers; in a
+    /// group a peko owns, only on the computer that keeps it.
+    Admin {
+        /// The group's channel id.
+        channel: String,
+        /// The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`.
+        member: String,
+        /// Stop them being an admin.
+        #[arg(long)]
+        remove: bool,
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Hand a group you own to another of its members.
+    ///
+    /// They become its owner and you stay in it as a member. This works
+    /// for a group a person owns. It cannot be undone by you: only the
+    /// new owner can hand it back.
+    Transfer {
+        /// The group's channel id.
+        channel: String,
+        /// The new owner's address, e.g. `user:hub:<id>`.
+        to: String,
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Copy a channel into shared storage (maintenance).
     #[command(hide = true)]
     PinToShared {
@@ -447,6 +480,8 @@ impl ChannelCommands {
             | ChannelCommands::Show { json, .. }
             | ChannelCommands::Leave { json, .. }
             | ChannelCommands::Remove { json, .. }
+            | ChannelCommands::Admin { json, .. }
+            | ChannelCommands::Transfer { json, .. }
             | ChannelCommands::PinToShared { json, .. }
             | ChannelCommands::Dm { json, .. }
             | ChannelCommands::Dms { json }
@@ -1280,6 +1315,45 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                 );
             } else {
                 println!("Removed {member} from {channel}.");
+            }
+            Ok(())
+        }
+        ChannelCommands::Admin {
+            channel,
+            member,
+            remove,
+            ..
+        } => {
+            group_request(RequestPacket::ChannelAdmin {
+                request_id: 0,
+                channel: channel.clone(),
+                member: member.clone(),
+                remove,
+            })
+            .await?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "channel": channel, "member": member, "admin": !remove })
+                );
+            } else if remove {
+                println!("{member} is no longer an admin of {channel}.");
+            } else {
+                println!("{member} is now an admin of {channel}.");
+            }
+            Ok(())
+        }
+        ChannelCommands::Transfer { channel, to, .. } => {
+            group_request(RequestPacket::ChannelTransfer {
+                request_id: 0,
+                channel: channel.clone(),
+                to: to.clone(),
+            })
+            .await?;
+            if json {
+                println!("{}", serde_json::json!({ "channel": channel, "owner": to }));
+            } else {
+                println!("{to} now owns {channel}. You are still a member.");
             }
             Ok(())
         }

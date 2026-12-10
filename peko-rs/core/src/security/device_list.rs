@@ -161,6 +161,21 @@ pub struct DeviceList {
     links: Vec<Link>,
     hashes: Vec<String>,
     members: BTreeMap<String, Member>,
+    /// Computers that were on the list and are not now: when each was
+    /// removed (the removing link's `iat`).
+    removed: BTreeMap<String, i64>,
+}
+
+/// Whether a computer is on a person's device list (ADR-149 D2: what a
+/// roster link signed on it needs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComputerStanding {
+    /// On the list now.
+    On,
+    /// Was on the list; removed at this time (unix seconds).
+    RemovedAt(i64),
+    /// Never a computer on this list.
+    Never,
 }
 
 impl DeviceList {
@@ -178,6 +193,7 @@ impl DeviceList {
             links: Vec::new(),
             hashes: Vec::new(),
             members: BTreeMap::new(),
+            removed: BTreeMap::new(),
         };
         for link in links {
             list.apply(link)?;
@@ -271,6 +287,7 @@ impl DeviceList {
                         return Err(invalid(seq, "the new device signed another payload"));
                     }
                 }
+                self.removed.remove(&device.id);
                 self.members.insert(
                     device.id.clone(),
                     Member {
@@ -292,7 +309,11 @@ impl DeviceList {
                         "the last device cannot be removed; a new first device starts a new list",
                     ));
                 }
-                self.members.remove(device_id);
+                if let Some(gone) = self.members.remove(device_id) {
+                    if gone.device.kind == DeviceKind::Computer {
+                        self.removed.insert(device_id.clone(), payload.iat);
+                    }
+                }
             }
         }
         self.hashes.push(link.hash());
@@ -331,6 +352,18 @@ impl DeviceList {
     #[must_use]
     pub fn device_of(&self, device: &str) -> Option<DeviceKind> {
         self.members.get(device).map(|m| m.device.kind)
+    }
+
+    /// Whether `device` is a computer on the list, was one, or never was.
+    #[must_use]
+    pub fn computer_standing(&self, device: &str) -> ComputerStanding {
+        if self.device_of(device) == Some(DeviceKind::Computer) {
+            ComputerStanding::On
+        } else if let Some(at) = self.removed.get(device) {
+            ComputerStanding::RemovedAt(*at)
+        } else {
+            ComputerStanding::Never
+        }
     }
 
     /// The devices on the list, by id.

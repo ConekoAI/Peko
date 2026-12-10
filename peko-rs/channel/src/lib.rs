@@ -109,8 +109,8 @@ pub use read_marks::ChannelReadMarks;
 pub use responder::{mentions, ChannelResponder, NoopChannelResponder, RespondCtx};
 pub use store::{
     is_post_id, member_row, new_msg_id, post_order, BlockDecision, ChannelConfig, ChannelStore,
-    DeviceHead, DmRequest, GroupHome, GroupInfo, GroupInvitation, GroupVisibility, HubGroup,
-    InviteLink, PekoJoinRequest, PersonMarkMove, PersonRead, PostProver, StoreSignal,
+    DeviceHead, DmRequest, GroupHome, GroupInfo, GroupInvitation, GroupRosterView, GroupVisibility,
+    HubGroup, InviteLink, PekoJoinRequest, PersonMarkMove, PersonRead, PostProver, StoreSignal,
     MAX_HEAD_DEVICES, MAX_HEAD_RANGES,
 };
 pub use subscription::{ChannelSubscriber, SubscriptionConfig};

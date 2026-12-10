@@ -969,6 +969,8 @@ Commands:
   show         Show a group: its name and members
   leave        Take one of your pekos out of a group
   remove       Take someone out of a group you own (through one of your pekos) or are an admin of
+  admin        Make a member an admin of a group, or stop them being one
+  transfer     Hand a group you own to another of its members
   dm           Open a DM with a peko on another computer, or with a person
   dms          Your DMs with people
   invitations  Groups on other computers that invited you
@@ -1129,6 +1131,45 @@ Arguments:
 
   <MEMBER>
           The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`
+
+```
+
+### `peko channel admin`
+
+```text
+Make a member an admin of a group, or stop them being one.
+
+An admin adds and removes members and makes admins. In a group a person owns you can do this from any of your computers; in a group a peko owns, only on the computer that keeps it.
+
+Usage: peko channel admin [OPTIONS] <CHANNEL> <MEMBER>
+
+Arguments:
+  <CHANNEL>
+          The group's channel id
+
+  <MEMBER>
+          The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`
+
+Options:
+      --remove
+          Stop them being an admin
+```
+
+### `peko channel transfer`
+
+```text
+Hand a group you own to another of its members.
+
+They become its owner and you stay in it as a member. This works for a group a person owns. It cannot be undone by you: only the new owner can hand it back.
+
+Usage: peko channel transfer [OPTIONS] <CHANNEL> <TO>
+
+Arguments:
+  <CHANNEL>
+          The group's channel id
+
+  <TO>
+          The new owner's address, e.g. `user:hub:<id>`
 
 ```
 

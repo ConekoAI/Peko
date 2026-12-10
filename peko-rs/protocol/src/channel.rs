@@ -660,6 +660,33 @@ pub struct PostFrom {
     pub n: u64,
 }
 
+/// ADR-149 D2: one link of a group's roster chain, as it travels and is
+/// stored. `signed` is a compact JWS over the link's payload
+/// (`{ v, group, seq, prev, op…, by, device?, at }`). A person's link is
+/// signed by the key of one of their computers (`device`, a `did:key`,
+/// which must be on `by`'s device list); a peko's by its own key (`by`
+/// is its `did:key`, and `device` is absent).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RosterLink {
+    /// Who signed it: `user:hub:<account>`, or a peko's `did:key`.
+    pub by: String,
+    /// For a person: the computer whose key signed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Compact JWS over the payload.
+    pub signed: String,
+}
+
+/// ADR-149 D2: where a copy's roster chain ends. `hash` is base64url of
+/// SHA-256 over the last link's `signed`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RosterHead {
+    pub seq: u64,
+    pub hash: String,
+}
+
 /// Domain-separation prefix of [`canonical_post_bytes`].
 pub const GROUP_POST_DOMAIN: &str = "peko-group-post-v1";
 

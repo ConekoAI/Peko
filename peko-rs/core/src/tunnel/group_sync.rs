@@ -70,6 +70,11 @@ pub struct GroupHeadsStatement {
     pub heads: Vec<DeviceHead>,
     /// The sender asks for the recipient's heads too.
     pub want: bool,
+    /// ADR-149 D2: where the sender's roster chain of the group ends,
+    /// when it holds one. A recipient whose chain ends elsewhere hands
+    /// its own over (`tunnel_group_roster`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roster: Option<peko_protocol::channel::RosterHead>,
     pub iat: i64,
 }
 
@@ -219,6 +224,10 @@ impl TunnelChannelPort {
     /// is on their device list (or the list is not held yet: the rule
     /// live posts are sent by, [`Self::routes_allowed`]).
     pub(crate) async fn is_member_computer(&self, channel: &ChannelId, runtime: &str) -> bool {
+        // ADR-149 D2: a chain-backed group's members are its chain's.
+        if let Some(roster) = self.roster(channel).await {
+            return self.chain_member_computer(channel, &roster, runtime).await;
+        }
         let Ok(rows) = self.local.list_remote_members(channel).await else {
             return false;
         };
@@ -258,6 +267,20 @@ impl TunnelChannelPort {
             .parse::<ActorRef>()
             .map_err(|_| "its author is not an actor address")?;
         let actor = self.local.actor_info(&subject).await;
+        // ADR-149 D2: a chain-backed group's members are its chain's,
+        // and a peko's key is the one its `add` link names.
+        if let Some(roster) = self.roster(channel).await {
+            let address = self
+                .roster_address(Some(&roster), &subject)
+                .await
+                .filter(|a| roster.is_member(a))
+                .ok_or("its author is not a member of the group")?;
+            return Ok(if actor.kind == "user" {
+                ProofAuthor::Person(address)
+            } else {
+                ProofAuthor::Peko(address)
+            });
+        }
         let mut member = false;
         for m in self
             .list_members(channel)
@@ -323,7 +346,7 @@ impl TunnelChannelPort {
     }
 
     /// Ask PekoHub for `person`'s device list, at most once a minute.
-    async fn ask_device_list(&self, person: &str) {
+    pub(super) async fn ask_device_list(&self, person: &str) {
         let due = {
             let mut asked = self.lists_asked.lock().unwrap();
             let due = asked
@@ -803,6 +826,7 @@ impl TunnelChannelPort {
             channel_id: channel.as_str().to_string(),
             heads,
             want,
+            roster: self.roster(channel).await.map(|r| r.head()),
             iat: chrono::Utc::now().timestamp(),
         };
         let msg = TunnelMessage::TunnelGroupHeads {
@@ -899,13 +923,15 @@ impl TunnelChannelPort {
     /// An author's device list arrived: ask again for the posts held
     /// back for it.
     pub(crate) async fn on_device_list(&self, account: &str) {
-        let waiting = self
+        let mut waiting = self
             .group_sync
             .waiting
             .lock()
             .unwrap()
             .remove(account)
             .unwrap_or_default();
+        // ADR-149 D2: and for the roster chains held back for it.
+        waiting.extend(self.roster_on_device_list(account).await);
         for (peer, channel) in waiting {
             if let Some(channel) = ChannelId::parse(&channel) {
                 self.send_heads(&channel, &peer, false).await;
@@ -980,6 +1006,15 @@ impl TunnelChannelPort {
             }
             return;
         };
+        // ADR-149 D2: a member's computer whose roster chain ends
+        // elsewhere is handed this copy's; a computer this copy had no
+        // route to is reached from now on.
+        if let Some(roster) = self.roster(&channel).await {
+            self.note_member_computer(&channel, &roster, source).await;
+            if statement.roster.as_ref() != Some(&roster.head()) {
+                self.send_roster(&channel, source).await;
+            }
+        }
         let mut heads = statement.heads;
         heads.truncate(peko_channel::MAX_HEAD_DEVICES);
         let (posts, more) = self

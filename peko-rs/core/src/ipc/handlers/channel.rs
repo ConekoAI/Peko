@@ -1268,7 +1268,16 @@ impl ChannelHandler {
             .map_err(|e| format!("{e}"))?
             .ok_or_else(|| format!("[bad_request] {channel} is not a group"))?;
         let me = port.actor_info(person).await.address;
-        if info.owner == me || info.admins.contains(&me) {
+        // ADR-149 D6: in a public group any member adds a person; the
+        // roster chain refuses whoever else a plain member names.
+        let mut member = false;
+        if port.members_admit_people(channel).await {
+            let key = port.key_of(person);
+            for m in port.list_members(channel).await.unwrap_or_default() {
+                member |= port.key_of(&m) == key;
+            }
+        }
+        if info.owner == me || info.admins.contains(&me) || member {
             Ok(())
         } else {
             Err(format!(
@@ -1376,6 +1385,107 @@ impl ChannelHandler {
                         channel: ch,
                         member: subject,
                         asked_home: matches!(removal, peko_channel::MemberRemoval::Asked { .. }),
+                    },
+                )
+                .await
+            }
+            Err(e) => error_reply(sink, request_id, format!("{e}")).await,
+        }
+    }
+
+    /// Who a group's roster change is made as: its owner peko when the
+    /// caller owns it, else the caller.
+    async fn roster_actor_for_caller(
+        &self,
+        channel: &ChannelId,
+        caller: &CallerContext,
+    ) -> Result<ActorRef, String> {
+        match self.group_owner_for_caller(channel, caller).await {
+            Ok(by) => Ok(ActorRef::from(&by)),
+            Err(_) if caller.is_local() => Ok(caller.subject()),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn channel_admin(
+        &self,
+        request_id: u64,
+        channel: &str,
+        member: &str,
+        admin: bool,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        if !self
+            .gate_principal_operator(caller, request_id, sink)
+            .await?
+        {
+            return Ok(());
+        }
+        let Some(ch) = ChannelId::parse(channel) else {
+            return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
+        };
+        let by = match self.roster_actor_for_caller(&ch, caller).await {
+            Ok(by) => by,
+            Err(e) => return error_reply(sink, request_id, e).await,
+        };
+        let port = self.host.channel_port();
+        let subject = match port.resolve_actor(member).await {
+            Ok(actor) => actor.subject(),
+            Err(e) => {
+                return error_reply(sink, request_id, format!("[not_found] {member}: {e}")).await
+            }
+        };
+        match port.set_group_admin_as(&ch, &by, &subject, admin).await {
+            Ok(()) => {
+                send_response(
+                    sink,
+                    ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
+                    },
+                )
+                .await
+            }
+            Err(e) => error_reply(sink, request_id, format!("{e}")).await,
+        }
+    }
+
+    async fn channel_transfer(
+        &self,
+        request_id: u64,
+        channel: &str,
+        to: &str,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        if !self
+            .gate_principal_operator(caller, request_id, sink)
+            .await?
+        {
+            return Ok(());
+        }
+        let Some(ch) = ChannelId::parse(channel) else {
+            return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
+        };
+        let by = match self.roster_actor_for_caller(&ch, caller).await {
+            Ok(by) => by,
+            Err(e) => return error_reply(sink, request_id, e).await,
+        };
+        let port = self.host.channel_port();
+        let subject = match port.resolve_actor(to).await {
+            Ok(actor) => actor.subject(),
+            Err(e) => return error_reply(sink, request_id, format!("[not_found] {to}: {e}")).await,
+        };
+        match port.transfer_group(&ch, &by, &subject).await {
+            Ok(()) => {
+                send_response(
+                    sink,
+                    ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
                     },
                 )
                 .await
@@ -1810,6 +1920,8 @@ impl RequestHandler for ChannelHandler {
                 | RequestPacket::ChannelGroupRegister { .. }
                 | RequestPacket::ChannelGroupLink { .. }
                 | RequestPacket::ChannelRemove { .. }
+                | RequestPacket::ChannelAdmin { .. }
+                | RequestPacket::ChannelTransfer { .. }
                 | RequestPacket::ChannelBoard { .. }
                 | RequestPacket::ChannelWakes { .. }
                 | RequestPacket::VisitorBlockSet { .. }
@@ -2910,6 +3022,25 @@ impl RequestHandler for ChannelHandler {
                 member,
             } => {
                 self.channel_remove(request_id, &channel, &member, caller, sink)
+                    .await?
+            }
+
+            RequestPacket::ChannelAdmin {
+                request_id,
+                channel,
+                member,
+                remove,
+            } => {
+                self.channel_admin(request_id, &channel, &member, !remove, caller, sink)
+                    .await?
+            }
+
+            RequestPacket::ChannelTransfer {
+                request_id,
+                channel,
+                to,
+            } => {
+                self.channel_transfer(request_id, &channel, &to, caller, sink)
                     .await?
             }
 

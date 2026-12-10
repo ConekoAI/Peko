@@ -188,6 +188,8 @@ const META_FILE: &str = "meta.json";
 /// Per-channel member set. Authoritative "who is currently a member"
 /// answer; `peek`'s `MemberJoined - MemberLeft` walk is for replay only.
 const MEMBERS_FILE: &str = "members.json";
+/// A group's roster chain (ADR-149 D2), beside `meta.json`.
+const ROSTER_FILE: &str = "roster.json";
 
 /// Per-channel append-only event log. One [`ChannelEvent`] per line,
 /// JSON-serialized with a trailing `\n`.
@@ -458,6 +460,11 @@ pub struct GroupInvitation {
     /// for an answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requested: bool,
+    /// The group's roster chain as the invitation carried it (ADR-149
+    /// D6); empty for a group without one. Checked when it arrives and
+    /// again when the person answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roster: Vec<peko_protocol::channel::RosterLink>,
 }
 
 /// A peko hosted here asked a group's home to let it in (ADR-098 D2). The
@@ -525,6 +532,28 @@ pub struct GroupInfo {
     /// Who may find and join it on PekoHub, once registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<GroupVisibility>,
+}
+
+/// `roster.json`: a group's roster chain as it is kept (ADR-149 D2).
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct RosterFile {
+    #[serde(default)]
+    links: Vec<peko_protocol::channel::RosterLink>,
+}
+
+/// What a group's roster chain folds to (ADR-149 D2), for
+/// [`ChannelStore::apply_group_roster`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupRosterView {
+    pub name: String,
+    /// `None` once the owner left a group nobody else was in.
+    pub owner: Option<ActorRef>,
+    pub admins: Vec<ActorRef>,
+    pub members: Vec<ActorRef>,
+    /// The computer the chain's first link was signed on: recorded as
+    /// the group's home when this copy has none (older runtimes still
+    /// ask for one).
+    pub home: String,
 }
 
 /// Where a group's record lives and who owns it (ADR-092 D1).
@@ -1371,6 +1400,135 @@ impl ChannelStore {
         self.append_event(tier, channel, &ev, EventOrigin::Local)
             .await?;
         Ok(leaving.address)
+    }
+
+    /// The links of a group's roster chain as stored (ADR-149 D2); empty
+    /// when the group has none. The store keeps them and does not check
+    /// them: whoever takes a chain checks it first.
+    pub async fn roster_links(
+        &self,
+        channel: &ChannelId,
+    ) -> Result<Vec<peko_protocol::channel::RosterLink>> {
+        let path = self.cfg.channel_dir(channel).join(ROSTER_FILE);
+        match fs::read(&path).await {
+            Ok(bytes) => serde_json::from_slice::<RosterFile>(&bytes)
+                .map(|file| file.links)
+                .map_err(|e| ChannelError::Adapter(format!("decode {}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(ChannelError::Adapter(format!(
+                "read {}: {e}",
+                path.display()
+            ))),
+        }
+    }
+
+    /// Replace a group's stored roster chain (ADR-149 D2).
+    pub async fn write_roster_links(
+        &self,
+        channel: &ChannelId,
+        links: &[peko_protocol::channel::RosterLink],
+    ) -> Result<()> {
+        let dir = self.cfg.channel_dir(channel);
+        // Only for a channel held here.
+        MetaJson::load(&dir, channel).await?;
+        let _guard = self.lock_members(&dir).await?;
+        let path = dir.join(ROSTER_FILE);
+        let tmp = dir.join(format!(".roster.json.{}.tmp", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(&RosterFile {
+            links: links.to_vec(),
+        })?;
+        tokio::fs::write(&tmp, &bytes)
+            .await
+            .map_err(|e| ChannelError::Adapter(format!("write {}: {e}", tmp.display())))?;
+        fs::rename(&tmp, &path)
+            .await
+            .map_err(|e| ChannelError::Adapter(format!("rename {}: {e}", path.display())))?;
+        Ok(())
+    }
+
+    /// Make this copy of a group say what its roster chain folds to
+    /// (ADR-149 D2): its name, owner and admins, and nobody on it who is
+    /// not a member of the chain. A row of someone the chain does not
+    /// name goes (their member row, their routes, a local peko's
+    /// binding), with a `MemberLeft` line. Rows are never added here:
+    /// where a member is reached is not the chain's to say. Returns the
+    /// addresses that went.
+    pub async fn apply_group_roster(
+        &self,
+        channel: &ChannelId,
+        roster: &GroupRosterView,
+    ) -> Result<Vec<String>> {
+        let tier = self.resolve_tier(channel).await?;
+        let dir = self.channel_dir_for_tier(tier, channel);
+        let mut keep = std::collections::HashSet::new();
+        for member in &roster.members {
+            let actor = self.actor_info(member).await;
+            keep.insert((actor.kind, actor.identity_key));
+        }
+        let stored = {
+            let _guard = self.lock_members(&dir).await?;
+            if MetaJson::load(&dir, channel).await?.kind != ConversationKind::Group {
+                return Err(ChannelError::Adapter(format!("{channel} is not a group")));
+            }
+            MembersJson::load(&dir).await?
+        };
+        let mut leaving: Vec<ActorInfo> = Vec::new();
+        for row in stored
+            .members
+            .iter()
+            .chain(stored.remote_members.iter().map(|r| &r.principal_id))
+        {
+            let actor = self.actor_info(&member_subject(row)).await;
+            if !keep.contains(&(actor.kind.clone(), actor.identity_key.clone()))
+                && !leaving
+                    .iter()
+                    .any(|l| l.kind == actor.kind && l.identity_key == actor.identity_key)
+            {
+                leaving.push(actor);
+            }
+        }
+        let mut gone = Vec::new();
+        for actor in leaving {
+            if self.drop_member_rows(&dir, channel, &actor).await? {
+                let ev = ChannelEvent::MemberLeft {
+                    channel: channel.clone(),
+                    member: actor.address.clone(),
+                    at: Utc::now().to_rfc3339(),
+                };
+                self.append_event(tier, channel, &ev, EventOrigin::VerifiedRemote)
+                    .await?;
+                gone.push(actor.address);
+            }
+        }
+        let owner = match &roster.owner {
+            Some(owner) => Some(self.actor_info(owner).await.address),
+            None => None,
+        };
+        let mut admins = Vec::new();
+        for admin in &roster.admins {
+            admins.push(self.actor_info(admin).await.address);
+        }
+        let _guard = self.lock_members(&dir).await?;
+        let mut meta = MetaJson::load(&dir, channel).await?;
+        let home = GroupHome {
+            runtime: meta
+                .home
+                .as_ref()
+                .map_or_else(|| roster.home.clone(), |h| h.runtime.clone()),
+            owner: owner.or_else(|| meta.home.as_ref().and_then(|h| h.owner.clone())),
+        };
+        let name = if roster.name.trim().is_empty() {
+            meta.name.clone()
+        } else {
+            roster.name.clone()
+        };
+        if meta.home.as_ref() != Some(&home) || meta.admins != admins || meta.name != name {
+            meta.home = Some(home);
+            meta.admins = admins;
+            meta.name = name;
+            meta.save(&dir).await?;
+        }
+        Ok(gone)
     }
 
     /// A group's owner as an address (ADR-092 D1): the home's record, else
@@ -9998,6 +10156,112 @@ mod tests {
             }
             other => panic!("expected NotFound; got {other:?}"),
         }
+    }
+
+    /// ADR-149 D2: a group's roster chain is kept beside it, and the
+    /// copy is made to say what the chain folds to: nobody on it the
+    /// chain does not name, and the chain's owner, admins and name.
+    #[tokio::test]
+    async fn a_copy_follows_what_its_roster_chain_folds_to() {
+        use peko_protocol::channel::RosterLink;
+        let store = ChannelStore::new(tmp_cfg("roster-chain"));
+        let me = ActorRef::User("local".into());
+        let channel = store
+            .create_as(&me, CreateOpts::runtime("book club"))
+            .await
+            .unwrap();
+        let (bob, carol) = (ActorRef::User("bob".into()), ActorRef::User("carol".into()));
+        for who in [&bob, &carol] {
+            store.invite_as(&channel, &me, who).await.unwrap();
+        }
+        store
+            .add_remote_member(&channel, "did:key:zCarolsComputer", "user:local:carol")
+            .await
+            .unwrap();
+        store
+            .set_group_admin_as(&channel, &me, &carol, true)
+            .await
+            .unwrap();
+
+        // No chain until one is written; then exactly what was written.
+        assert!(store.roster_links(&channel).await.unwrap().is_empty());
+        let links = vec![RosterLink {
+            by: "user:hub:owner".into(),
+            device: Some("did:key:zOwner".into()),
+            signed: "a.b.c".into(),
+        }];
+        store.write_roster_links(&channel, &links).await.unwrap();
+        assert_eq!(store.roster_links(&channel).await.unwrap(), links);
+        assert!(store
+            .write_roster_links(&ChannelId("chan_missing0".into()), &links)
+            .await
+            .is_err());
+
+        // The chain names the owner and Bob, hands the group to Bob, and
+        // renames it: Carol goes, with her route and her admin mark.
+        let gone = store
+            .apply_group_roster(
+                &channel,
+                &GroupRosterView {
+                    name: "the plans".into(),
+                    owner: Some(bob.clone()),
+                    admins: vec![me.clone()],
+                    members: vec![me.clone(), bob.clone()],
+                    home: "did:key:zOwner".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(gone, ["user:local:carol"]);
+        assert_eq!(
+            store.list_members(&channel).await.unwrap(),
+            vec![me.clone(), bob.clone()]
+        );
+        assert!(store
+            .list_remote_members(&channel)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(store.group_owner(&channel).await.unwrap(), "user:local:bob");
+        assert_eq!(
+            store.group_admins(&channel).await.unwrap(),
+            ["user:local:local"]
+        );
+        assert_eq!(store.channel_name(&channel).await.unwrap(), "the plans");
+        assert_eq!(
+            store.group_home(&channel).await.unwrap().unwrap().runtime,
+            "did:key:zOwner",
+            "a copy with no home takes the chain's first computer"
+        );
+        let left = store
+            .peek(&channel, &Checkpoint::zero())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|ev| matches!(ev, ChannelEvent::MemberLeft { member, .. } if member == "user:local:carol"))
+            .count();
+        assert_eq!(left, 1, "one line says she left");
+        // Again changes nothing, and adds nobody the copy does not hold.
+        let again = store
+            .apply_group_roster(
+                &channel,
+                &GroupRosterView {
+                    name: String::new(),
+                    owner: Some(bob.clone()),
+                    admins: Vec::new(),
+                    members: vec![me.clone(), bob.clone(), carol.clone()],
+                    home: "did:key:zElsewhere".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(again.is_empty());
+        assert_eq!(store.list_members(&channel).await.unwrap().len(), 2);
+        assert_eq!(store.channel_name(&channel).await.unwrap(), "the plans");
+        assert_eq!(
+            store.group_home(&channel).await.unwrap().unwrap().runtime,
+            "did:key:zOwner"
+        );
     }
 
     /// ADR-149 D1: this computer's person creates a group, owns it and

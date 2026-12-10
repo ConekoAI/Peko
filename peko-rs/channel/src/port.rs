@@ -323,6 +323,26 @@ pub trait ChannelPort: Send + Sync + 'static {
         }
     }
 
+    /// ADR-149 D6: whether any member of `channel` may add a person (a
+    /// public group with a signed roster).
+    async fn members_admit_people(&self, channel: &ChannelId) -> bool {
+        let _ = channel;
+        false
+    }
+
+    /// ADR-149 D10: a group's owner (`by`) hands it to another member.
+    async fn transfer_group(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        to: &ActorRef,
+    ) -> Result<()> {
+        let _ = (channel, by, to);
+        Err(ChannelError::Adapter(
+            "this channel port does not hand a group over".into(),
+        ))
+    }
+
     /// ADR-149 D1: [`Self::register_group`] by a peko or a person.
     async fn register_group_as(
         &self,

@@ -993,6 +993,25 @@ pub enum TunnelMessage {
         statement: String,
     },
 
+    /// ADR-149 D2: links of a group's roster chain, from any member's
+    /// computer to another's. `statement` is the source runtime's compact
+    /// JWS over
+    /// `{ v: "peko-group-roster/1", runtime_id, recipient_runtime_id, channel_id, links, routes, iat }`
+    /// (`tunnel_channel_port::group_roster::GroupRosterStatement`):
+    /// the whole chain from its first link, and where its members are
+    /// reached. The recipient takes the chain only through
+    /// `roster_chain::accept_roster_links`, each link by its own
+    /// signature, whoever hands it over. Sealed; PekoHub relays it
+    /// between any two runtimes and reads none of it. An older runtime
+    /// does not know the type and ignores it.
+    #[serde(rename = "tunnel_group_roster", rename_all = "camelCase")]
+    TunnelGroupRoster {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
     /// ADR-145: one call host → lending computer (`lending::wire::CallStatement`). `statement` is the source runtime's compact JWS
     /// over it. Sealed; PekoHub relays it only between two runtimes on the
     /// same account. An older runtime does not know the type and ignores it.
@@ -1150,7 +1169,7 @@ pub enum TunnelMessage {
     /// invitation until the person answers. `initial_members` is the
     /// roster as the home sends it, `inviter` the inviting member's
     /// address. `signature` is the home runtime's compact JWS over every
-    /// other field (`sign_group_invitation`).
+    /// other field but `roster` (`sign_group_invitation`).
     #[serde(rename = "tunnel_group_invitation", rename_all = "camelCase")]
     TunnelGroupInvitation {
         request_id: String,
@@ -1161,6 +1180,12 @@ pub enum TunnelMessage {
         inviter: String,
         initial_members: Vec<InitialMember>,
         signature: String,
+        /// ADR-149 D2: the group's roster chain, when it has one. Not
+        /// under `signature`: every link carries its own. The invitation
+        /// holds only when the chain checks out and names the invited
+        /// person a member.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        roster: Vec<peko_protocol::channel::RosterLink>,
     },
 
     /// ADR-092 D2: a person answers an invitation, from one of their

@@ -202,6 +202,25 @@ impl TunnelChannelPort {
                 links: old.map(|o| o.links).unwrap_or_default(),
             })
             .await?;
+        // ADR-149 D6: whether any member may admit people is on the
+        // roster chain, so every copy agrees on it.
+        if let Some(roster) = self.roster(channel).await {
+            let public = visibility == GroupVisibility::Public;
+            if roster.public() != public {
+                if let Err(e) = self
+                    .roster_append_here(
+                        channel,
+                        crate::tunnel::roster_chain::RosterOp::Settings {
+                            public: Some(public),
+                            revoke: Vec::new(),
+                        },
+                    )
+                    .await
+                {
+                    warn!(%channel, "the group's roster chain does not say who may join yet: {e}");
+                }
+            }
+        }
         self.report_group_roster(&ctx, channel).await;
         Ok(hub)
     }
@@ -257,6 +276,7 @@ impl TunnelChannelPort {
         self.is_home_of(&ctx, channel).await?;
         let now = chrono::Utc::now().timestamp();
         let mut live = 0;
+        let mut nonces = Vec::new();
         if self.local.hub_group(channel).await?.is_some() {
             self.local
                 .update_hub_group(channel, |old| {
@@ -264,11 +284,30 @@ impl TunnelChannelPort {
                     hub.links.retain(|l| l.exp > now);
                     for link in &mut hub.links {
                         live += usize::from(!link.revoked);
+                        if !link.revoked {
+                            nonces.push(link.nonce.clone());
+                        }
                         link.revoked = true;
                     }
                     hub
                 })
                 .await?;
+        }
+        // ADR-149 D6: revoked links are on the roster chain, so every
+        // computer that admits people agrees on them.
+        if !nonces.is_empty() && self.roster(channel).await.is_some() {
+            if let Err(e) = self
+                .roster_append_here(
+                    channel,
+                    crate::tunnel::roster_chain::RosterOp::Settings {
+                        public: None,
+                        revoke: nonces,
+                    },
+                )
+                .await
+            {
+                warn!(%channel, "the revoked links are not on the group's roster chain: {e}");
+            }
         }
         Ok(live)
     }
@@ -459,6 +498,22 @@ impl TunnelChannelPort {
         // link; anyone else needs a live one, or a public group.
         let admitted = member || Self::link_admits(ctx, channel, &hub, invite)?;
         anyhow::ensure!(admitted, "no live invite, and the group is not public");
+        // ADR-149 D6: the link that admits them is named on their `add`,
+        // so every copy counts its uses; one the chain revoked admits
+        // nobody.
+        let nonce = match invite.filter(|_| !member) {
+            Some(compact) => did_key_to_verifying_key(&ctx.caller_runtime_id)
+                .ok()
+                .and_then(|key| GroupInviteToken::verify(&key, compact).ok())
+                .map(|token| token.n),
+            None => None,
+        };
+        if let (Some(nonce), Some(roster)) = (&nonce, self.roster(channel).await) {
+            anyhow::ensure!(
+                !roster.link_revoked(nonce),
+                "that invite link no longer admits anyone"
+            );
+        }
 
         // The group names them as PekoHub does (the home's own person
         // keeps the name it has here).
@@ -487,6 +542,9 @@ impl TunnelChannelPort {
             self.local
                 .invite_as(channel, &owner.subject(), &person)
                 .await?;
+            self.roster_settle(channel, Some(&owner.subject()), nonce.as_deref())
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
         }
         if !self
             .local
@@ -823,6 +881,7 @@ impl TunnelChannelPort {
                 initial_members: Vec::new(),
                 received_at: chrono::Utc::now(),
                 requested: true,
+                roster: Vec::new(),
             })
             .await?;
         self.send_queued(
