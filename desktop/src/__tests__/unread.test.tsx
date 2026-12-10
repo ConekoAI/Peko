@@ -71,6 +71,7 @@ vi.mock("../hooks/usePrincipals", () => ({
 import { useDmActivity } from "../hooks/useDmActivity";
 import {
   adoptLegacyReadMarks,
+  byRecency,
   isFromPerson,
   newFromPeople,
   resetUnread,
@@ -125,6 +126,15 @@ beforeEach(() => {
   location.search = {};
   remotesState.data = [];
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
+});
+
+describe("byRecency", () => {
+  it("puts the chat with the newest message first, and chats with none last in their own order", () => {
+    const chats = ["aria", "bolt", "dm_rin", "sage"];
+    const last = { dm_rin: "2026-12-10T09:00:00Z", bolt: "2026-12-10T08:00:00Z" };
+    expect(byRecency(chats, (c) => c, last)).toEqual(["dm_rin", "bolt", "aria", "sage"]);
+    expect(byRecency(chats, (c) => c, {})).toEqual(chats);
+  });
 });
 
 describe("newFromPeople", () => {

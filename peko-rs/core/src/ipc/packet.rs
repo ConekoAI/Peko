@@ -2538,6 +2538,11 @@ pub struct ChannelReadInfo {
     /// The newest post the person has seen, by `msg_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<String>,
+    /// When the newest post was written, by anyone (RFC 3339, as the
+    /// post's own `at`): what a chat list sorts by. Absent in a
+    /// conversation with no post yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

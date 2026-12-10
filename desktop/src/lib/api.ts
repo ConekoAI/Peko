@@ -2547,6 +2547,8 @@ export interface ReadState {
   unread: number;
   /** Whether you have a read mark here at all. */
   marked: boolean;
+  /** When the newest message here was written (ISO); absent with none yet. */
+  lastAt?: string | null;
 }
 
 /** A peko answering in one of your conversations (runtime ADR-140 D4). */

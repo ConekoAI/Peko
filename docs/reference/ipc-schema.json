@@ -5625,6 +5625,13 @@
           "$ref": "#/$defs/ConversationKind",
           "description": "`dm` or `group`."
         },
+        "last_at": {
+          "description": "When the newest post was written, by anyone (RFC 3339, as the\npost's own `at`): what a chat list sorts by. Absent in a\nconversation with no post yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "peer": {
           "anyOf": [
             {

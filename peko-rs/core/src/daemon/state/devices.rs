@@ -2107,12 +2107,17 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
                 }
                 ConversationKind::Group => None,
             };
+            let last_at = match store.newest_post(&channel).await.ok().flatten() {
+                Some(ChannelEvent::Posted { at, .. }) => Some(at),
+                _ => None,
+            };
             out.push(crate::ipc::packet::ChannelReadInfo {
                 channel,
                 kind,
                 peer,
                 unread: read.unread,
                 read: read.mark,
+                last_at,
             });
         }
         Ok(out)

@@ -938,14 +938,19 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       ];
     }
     case "read_state":
-      return ["aria", "bolt"].map((name) => ({
-        channel: `dm_${name}`,
-        kind: "dm",
-        peerKind: "principal",
-        peerLocalId: `prin_${name}`,
-        unread: 0,
-        marked: true,
-      }));
+      return [
+        ...["aria", "bolt"].map((name, i) => ({
+          channel: `dm_${name}`,
+          kind: "dm",
+          peerKind: "principal",
+          peerLocalId: `prin_${name}`,
+          unread: 0,
+          marked: true,
+          lastAt: ago(i === 0 ? 5 : 300),
+        })),
+        // A person sits among the pekos, by when they last wrote.
+        { channel: RIN.channelId, kind: "dm", peerKind: "user", peerHubId: RIN.account, unread: 0, marked: true, lastAt: ago(40) },
+      ];
     case "person_dms":
       return [{ ...RIN, waiting: false }];
     case "dm_requests":

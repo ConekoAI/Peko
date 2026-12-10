@@ -148,6 +148,9 @@ All notable changes to Peko.
     opened as a group, without the list).
   - With people to chat with and no peko, the app opens on a chat with a
     person and no longer shows "No pekos yet".
+  - The chat list is one list, the chat with the newest message first, with
+    no "People" and "Pekos" headings (`channel_read_state` rows gain
+    `last_at`).
   - Shared wording no longer speaks only of pekos ("Select a chat from the
     sidebar", "Mention someone", "No chats yet").
 - **A peko in a group with its owner no longer sends them the answer in
