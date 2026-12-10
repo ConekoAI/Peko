@@ -101,7 +101,7 @@ impl Tool for SecretTool {
             .principal_id
             .as_deref()
             .filter(|p| !p.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("Secret requires a principal"))?;
+            .ok_or_else(|| anyhow::anyhow!("Secret requires a peko"))?;
         let text = |key: &str| params.get(key).and_then(serde_json::Value::as_str);
         let action = text("action").unwrap_or_default();
         // What was asked for is checked before anything is looked up.
@@ -119,7 +119,7 @@ impl Tool for SecretTool {
         let principal = desk
             .principal(principal_id)
             .await
-            .ok_or_else(|| anyhow::anyhow!("principal not loaded"))?;
+            .ok_or_else(|| anyhow::anyhow!("peko not loaded"))?;
 
         match target {
             Some(target) => {

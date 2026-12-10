@@ -85,7 +85,7 @@ pub enum InviteTokenError {
     #[error("invite token has been revoked (jti = {0})")]
     Revoked(Uuid),
     #[error(
-        "invite token does not match the requested principal (expected {expected}, got {actual})"
+        "invite token does not match the requested peko (expected {expected}, got {actual})"
     )]
     PrincipalMismatch { expected: String, actual: String },
 }

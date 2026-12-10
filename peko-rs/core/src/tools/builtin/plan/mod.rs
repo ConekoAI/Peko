@@ -34,7 +34,7 @@ pub type SharedPlanPort = Arc<dyn PlanPort>;
 /// `principal_id` from [`ToolContext`] — same shape as
 /// `tasks::missing_session_error`.
 pub fn missing_principal_error() -> anyhow::Error {
-    anyhow::anyhow!("peko_plan tool requires a principal context")
+    anyhow::anyhow!("peko_plan tool requires a peko context")
 }
 
 /// Pull `PrincipalId` out of a [`ToolContext`], returning

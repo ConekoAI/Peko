@@ -406,7 +406,7 @@ impl Sessions {
                 .iter()
                 .find(|meta| meta.parent_session_id.is_none())
                 .map(|meta| meta.session_id)
-                .context("this principal has no trunk session to resolve paths from")?,
+                .context("this peko has no root session to resolve paths from")?,
         };
         let root = peko_session::path::resolve_reference(&self.metas, anchor, reference)?;
         let mut ids: HashSet<SessionId> = HashSet::from([root]);

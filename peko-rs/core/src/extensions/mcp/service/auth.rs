@@ -279,7 +279,7 @@ impl PrincipalMcpRuntime {
         let response_id = id.clone();
         tokio::spawn(async move {
             let result = tokio::select! {
-                () = runtime.stopped.cancelled() => Err(anyhow::anyhow!("principal stopped during authentication")),
+                () = runtime.stopped.cancelled() => Err(anyhow::anyhow!("peko stopped during authentication")),
                 () = server.revoked.cancelled() => Err(anyhow::anyhow!("server changed during authentication")),
                 result = tokio::time::timeout(Duration::from_mins(5),async {
                     let code = OAuthFlow::wait_for_callback(listener,&state).await?;

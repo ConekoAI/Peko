@@ -397,7 +397,7 @@ Arguments:
           Peko name
 
   <ACTOR>
-          Whom to stop: an address such as `visitor:local:+15550199`, `user:hub:<account>` or `principal:hub:<id>`
+          Whom to stop: an address such as `visitor:local:+15550199`, `user:hub:<account>` or `peko:hub:<id>`
 
 Options:
       --for <LENGTH>

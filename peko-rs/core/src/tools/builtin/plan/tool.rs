@@ -209,7 +209,7 @@ mod tests {
         ] {
             let error = tool.execute(json!({ "action": action })).await.unwrap_err();
             assert!(
-                error.to_string().contains("principal context"),
+                error.to_string().contains("peko context"),
                 "{action}: {error}"
             );
         }

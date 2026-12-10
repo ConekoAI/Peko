@@ -76,7 +76,7 @@ impl Tool for CronHistoryAction {
 
     async fn execute(&self, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         Err(anyhow::anyhow!(
-            "Cron action history requires a Principal context; use execute_with_context"
+            "Cron action history requires a peko context; use execute_with_context"
         ))
     }
 
@@ -88,7 +88,7 @@ impl Tool for CronHistoryAction {
         let principal_id = ctx
             .principal_id
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Cron action history requires a Principal context"))?
+            .ok_or_else(|| anyhow::anyhow!("Cron action history requires a peko context"))?
             .clone();
 
         let runtime = self.runtime.resolve().ok_or_else(|| {
@@ -105,7 +105,7 @@ impl Tool for CronHistoryAction {
             // ownership is checked against history, not the live job list.
             let owner = peko_subject::PrincipalId(principal_id.clone());
             if !runtime.owns_job_history(&owner, &id).await? {
-                anyhow::bail!("Job '{id}' not found for Principal '{principal_id}'");
+                anyhow::bail!("Job '{id}' not found for peko '{principal_id}'");
             }
             // ADR-078: a non-owner run reads only its own conversation's
             // live jobs; a deleted job's history belongs to the owner.

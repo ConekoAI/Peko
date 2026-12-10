@@ -131,7 +131,7 @@ impl ContactsTool {
         let (book, runtime) = self
             .book(id)
             .await
-            .ok_or_else(|| anyhow::anyhow!("principal not loaded"))?;
+            .ok_or_else(|| anyhow::anyhow!("peko not loaded"))?;
         let mut record = crate::principal::contacts::ContactRecord::from_actor(actor, &runtime);
         record.signing_did = signing_did.map(str::to_owned);
         book.remember(record).await
@@ -174,7 +174,7 @@ impl ContactsTool {
         }
         anyhow::ensure!(
             matches!(subject, ActorRef::Principal(_)),
-            "Actor is not a contact of this principal"
+            "Actor is not a contact of this peko"
         );
         // Learned contacts are the principal's own knowledge, shared by
         // all of its runs; only the owner's runs add to it.
@@ -192,7 +192,7 @@ impl ContactsTool {
                     .get(PrincipalId(identifier.into()))
                     .await
                     .is_some(),
-                "Unknown local principal; use principal:hub:<id> to learn a remote principal"
+                "Unknown local peko; use principal:hub:<id> to learn a remote peko"
             );
             let actor = self.port.resolve_actor(&reference).await?;
             self.remember(id, &actor, None).await?;
@@ -224,7 +224,7 @@ impl ContactsTool {
             .principal_manager
             .get(id.clone())
             .await
-            .ok_or_else(|| anyhow::anyhow!("principal not loaded"))?;
+            .ok_or_else(|| anyhow::anyhow!("peko not loaded"))?;
         let profile = self.port.actor_info(&ActorRef::from(&caller.id)).await;
         Ok(match profile.hub_id {
             Some(_) => Some(caller.did().await.0),
@@ -451,7 +451,7 @@ impl Tool for ContactsTool {
     }
     async fn execute(&self, params: Value) -> anyhow::Result<Value> {
         Self::validate_params(&params)?;
-        anyhow::bail!("Contacts requires principal context")
+        anyhow::bail!("Contacts requires peko context")
     }
     async fn execute_with_context(
         &self,
@@ -462,7 +462,7 @@ impl Tool for ContactsTool {
         let id = PrincipalId(
             ctx.principal_id
                 .clone()
-                .ok_or_else(|| anyhow::anyhow!("Contacts requires principal context"))?,
+                .ok_or_else(|| anyhow::anyhow!("Contacts requires peko context"))?,
         );
         let stamp = ctx.acting_for();
         match params.get("action").and_then(Value::as_str) {

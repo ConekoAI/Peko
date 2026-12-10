@@ -392,7 +392,7 @@ impl PrincipalMcpRuntime {
             let server = server.clone();
             tokio::spawn(async move {
                 let result = tokio::select! {
-                    () = runtime.stopped.cancelled() => Err(anyhow::anyhow!("MCP principal stopped")),
+                    () = runtime.stopped.cancelled() => Err(anyhow::anyhow!("MCP peko stopped")),
                     () = server.revoked.cancelled() => Err(anyhow::anyhow!("MCP server removed")),
                     result = tokio::time::timeout(Duration::from_millis(server.definition.startup_timeout_ms),runtime.connect(&server)) => result.context("MCP startup/discovery timed out").and_then(|result| result),
                 };
@@ -765,7 +765,7 @@ impl PrincipalMcpRuntime {
             }
         };
         tokio::select! {
-            () = self.stopped.cancelled() => bail!("MCP principal stopped"),
+            () = self.stopped.cancelled() => bail!("MCP peko stopped"),
             () = cancelled => bail!("MCP request cancelled"),
             result = self.operate_inner(action,id,params,context) => result.map_err(|error| anyhow::anyhow!("{}",self.sanitize(id.unwrap_or_default(),format!("{error:#}")))),
         }

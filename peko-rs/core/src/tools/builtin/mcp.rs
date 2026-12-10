@@ -51,7 +51,7 @@ impl Tool for McpTool {
         false
     }
     async fn execute(&self, _: Value) -> Result<Value> {
-        anyhow::bail!("MCP requires principal invocation context")
+        anyhow::bail!("MCP requires peko invocation context")
     }
     async fn execute_with_context(&self, params: Value, context: &ToolContext) -> Result<Value> {
         let action = params["action"]

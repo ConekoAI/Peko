@@ -77,7 +77,7 @@ impl Tool for CronDeleteAction {
 
     async fn execute(&self, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         Err(anyhow::anyhow!(
-            "Cron action delete requires a Principal context; use execute_with_context"
+            "Cron action delete requires a peko context; use execute_with_context"
         ))
     }
 
@@ -91,7 +91,7 @@ impl Tool for CronDeleteAction {
         let principal_id = ctx
             .principal_id
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Cron action delete requires a Principal context"))?
+            .ok_or_else(|| anyhow::anyhow!("Cron action delete requires a peko context"))?
             .clone();
 
         let runtime = self.runtime.resolve().ok_or_else(|| {
@@ -161,7 +161,7 @@ pub(crate) async fn verify_id_belongs_to_principal(
         Ok(())
     } else {
         Err(anyhow::anyhow!(
-            "Job '{job_id}' not found for Principal '{principal_id}'"
+            "Job '{job_id}' not found for peko '{principal_id}'"
         ))
     }
 }

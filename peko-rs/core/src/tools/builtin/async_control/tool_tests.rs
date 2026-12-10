@@ -453,7 +453,7 @@ async fn principal_less_dispatch_cannot_start_background_work() {
     .await
     .unwrap();
     assert!(!ok, "Cron must refuse a principal-less call");
-    assert!(display.contains("Principal context"), "{display}");
+    assert!(display.contains("peko context"), "{display}");
     assert!(harness.cron.jobs().is_empty());
 }
 

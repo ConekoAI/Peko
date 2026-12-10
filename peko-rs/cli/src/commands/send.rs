@@ -33,7 +33,7 @@ use std::io::Write;
 use std::sync::Arc;
 use tracing::info;
 
-/// Send a message to a Principal
+/// Send a message to a peko
 #[derive(Args, Clone, Debug)]
 #[command(disable_version_flag = true)]
 pub struct SendArgs {

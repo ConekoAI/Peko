@@ -46,7 +46,7 @@ impl std::fmt::Display for SpawnError {
             SpawnError::ConcurrentLimitExceeded { current, max } => {
                 write!(
                     f,
-                    "Principal concurrent agent run limit reached: {current} (max: {max}). Try again after an existing run finishes."
+                    "Concurrent agent run limit reached for this peko: {current} (max: {max}). Try again after an existing run finishes."
                 )
             }
             SpawnError::Timeout { seconds } => {

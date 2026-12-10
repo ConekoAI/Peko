@@ -317,7 +317,7 @@ pub async fn runtime_hub_disconnect(
     let mut local_only = Vec::new();
     let mut answer = unregister(discard_unsent).await?;
     // The runtime refuses while pekos are registered: they go first.
-    if refusal(&answer).is_some_and(|m| m.contains("Unregister these principals first")) {
+    if refusal(&answer).is_some_and(pekos_still_registered) {
         let list = client
             .principal_list()
             .await
@@ -335,6 +335,12 @@ pub async fn runtime_hub_disconnect(
         answer = unregister(discard_unsent).await?;
     }
     disconnect_outcome(&answer, local_only)
+}
+
+/// Whether the runtime refused to unregister because pekos are still
+/// registered (`peko-rs/core/src/tunnel/registration.rs`).
+fn pekos_still_registered(refusal: &str) -> bool {
+    refusal.contains("Unregister these pekos first")
 }
 
 /// The runtime's refusal, if `answer` is one.
@@ -485,6 +491,16 @@ mod tests {
         assert!(super::did_from(&empty).is_err());
         let refused = serde_json::json!({"type": "error", "request_id": 1, "message": "no"});
         assert_eq!(super::did_from(&refused).unwrap_err(), "no");
+    }
+
+    #[test]
+    fn registered_pekos_are_recognized_in_the_runtime_refusal() {
+        assert!(super::pekos_still_registered(
+            "Unregister these pekos first (peko unregister <name>): ada, bo"
+        ));
+        assert!(!super::pekos_still_registered(
+            "PekoHub refused to unregister the runtime: HTTP 401"
+        ));
     }
 
     #[test]

@@ -467,7 +467,7 @@ async fn same_runtime_send_records_and_delivers_and_returns_at_once() {
     assert!(result
         .note
         .unwrap()
-        .contains("does not wake the other principal"));
+        .contains("does not wake the other peko"));
     assert!(!result.task_id.is_empty(), "the request's id on dm_channel");
 
     let record = root_ids(
@@ -652,7 +652,7 @@ async fn caller_not_loaded_on_this_runtime_is_an_error() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(error.contains("caller principal is not loaded"), "{error}");
+    assert!(error.contains("caller peko is not loaded"), "{error}");
 }
 
 fn remote_resolution(

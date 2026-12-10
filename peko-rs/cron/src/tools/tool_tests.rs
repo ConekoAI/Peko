@@ -161,7 +161,7 @@ async fn every_action_requires_a_principal_context() {
             .await
             .unwrap_err();
         assert!(
-            error.to_string().contains("Principal context"),
+            error.to_string().contains("peko context"),
             "{action}: {error}"
         );
     }

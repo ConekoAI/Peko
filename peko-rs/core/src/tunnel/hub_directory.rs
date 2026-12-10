@@ -334,7 +334,7 @@ impl HubAgentDirectoryClient {
         if caller.starts_with("did:key:") {
             if let Some(keys) = &self.principal_keys {
                 let key = keys.signing_key_for_did(caller).await.ok_or_else(|| {
-                    DirectoryError::Transport("principal signing key unavailable".into())
+                    DirectoryError::Transport("peko signing key unavailable".into())
                 })?;
                 let proof = Self::directory_proof(caller, &key, path)?;
                 request = request.header("authorization", format!("PekoPrincipal {proof}"));

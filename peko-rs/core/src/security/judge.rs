@@ -175,12 +175,12 @@ pub fn owner_decides(
         return Some("it would run with your owner's full access, so only they can approve it");
     }
     match crate::security::floor::channel_owner_action(tool_name, params)? {
-        "role" => Some("only the owner decides which role the principal runs in a conversation"),
+        "role" => Some("only the owner decides which role the peko runs in a conversation"),
         "wake" => Some(
-            "only the owner decides whether the principal takes a group's posts that address \
+            "only the owner decides whether the peko takes a group's posts that address \
              no one",
         ),
-        _ => Some("only the owner decides who joins the principal's groups"),
+        _ => Some("only the owner decides who joins the peko's groups"),
     }
 }
 

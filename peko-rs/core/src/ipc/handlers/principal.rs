@@ -1451,7 +1451,7 @@ impl RequestHandler for PrincipalHandler {
                             .await;
                         if profile.hub_id.is_some() {
                             Err(anyhow::anyhow!(
-                                "Reconnect to Hub to unregister this principal"
+                                "Reconnect to PekoHub to unregister this peko"
                             ))
                         } else {
                             host.principal_manager()
@@ -2822,7 +2822,7 @@ async fn handle_principal_stop(
         let response = ResponsePacket::Error {
             request_id,
             message: format!(
-                "[forbidden] caller '{caller_subject}' lacks Chat permission on principal '{name}'"
+                "[forbidden] caller '{caller_subject}' lacks Chat permission on peko '{name}'"
             ),
         };
         send_response(sink, response).await?;
@@ -2872,7 +2872,7 @@ async fn handle_principal_stop(
             request_id,
             success: false,
             error: Some(format!(
-                "no running turn on thread '{target_peer}' with principal '{name}'"
+                "no running turn on thread '{target_peer}' with peko '{name}'"
             )),
         };
         send_response(sink, response).await?;
@@ -2902,7 +2902,7 @@ async fn handle_principal_stop(
             request_id,
             success: false,
             error: Some(format!(
-                "no running turn on thread '{target_peer}' with principal '{name}'"
+                "no running turn on thread '{target_peer}' with peko '{name}'"
             )),
         };
         send_response(sink, response).await?;
@@ -4624,11 +4624,11 @@ async fn build_principal_packager(
     let vault = host.principal_manager().signing_vault()?;
     let secret = vault
         .get_principal_identity_private_key(&format!("{did}#keys-1"))
-        .ok_or_else(|| anyhow::anyhow!("Principal signing key is unavailable"))?;
+        .ok_or_else(|| anyhow::anyhow!("Peko signing key is unavailable"))?;
     let seed: [u8; 32] = BASE64
         .decode(secret.expose_secret())?
         .try_into()
-        .map_err(|_| anyhow::anyhow!("Invalid principal signing key length"))?;
+        .map_err(|_| anyhow::anyhow!("Invalid peko signing key length"))?;
     let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
     let identity = peko_identity::Identity::from_keypair(peko_identity::KeyPair {
         verifying_key: signing_key.verifying_key(),
@@ -4636,7 +4636,7 @@ async fn build_principal_packager(
     });
     anyhow::ensure!(
         identity.did == did,
-        "Principal signing key does not match its identity"
+        "Peko signing key does not match its identity"
     );
 
     let portable = portable_export(host, &principal, &layout).await?;
@@ -4688,7 +4688,7 @@ async fn transfer_principal(
     let previous = principal.config.read().await.owner.clone();
     anyhow::ensure!(
         keys.same_actor(&caller.subject(), &previous),
-        "[permission_denied] only the principal's owner can transfer it"
+        "[permission_denied] only the peko's owner can transfer it"
     );
     host.authority_for(caller)
         .shared_config_write_for_name(name)
@@ -4716,7 +4716,7 @@ async fn transfer_principal(
         Some(account) => {
             let dispatcher = host.tunnel_dispatcher().await.ok_or_else(|| {
                 anyhow::anyhow!(
-                    "An online principal is transferred through PekoHub; connect the tunnel first"
+                    "An online peko is transferred through PekoHub; connect the tunnel first"
                 )
             })?;
             match dispatcher.transfer_online(name, &account).await? {
@@ -5212,7 +5212,7 @@ async fn resolve_log_thread(
         && check_permission(&resource, Permission::Chat, caller, &*host_keys(host)).is_err()
     {
         return Err(PrincipalLogError::Forbidden(format!(
-            "caller '{caller}' lacks Chat permission on principal '{name}'"
+            "caller '{caller}' lacks Chat permission on peko '{name}'"
         )));
     }
 
@@ -6380,7 +6380,7 @@ mod tests {
             .await
             .unwrap_err();
             assert!(
-                err.to_string().contains("only the principal's owner"),
+                err.to_string().contains("only the peko's owner"),
                 "{err}"
             );
             // Foreign-qualified routes are never owners.
@@ -6468,7 +6468,7 @@ mod tests {
                 transfer_principal(&host, &CallerContext::local(), "online", local_peer)
                     .await
                     .is_err(),
-                "a local-only actor cannot own an online principal"
+                "a local-only actor cannot own an online peko"
             );
             // A Hub user is accepted, but the transfer is Hub's to make: with
             // no tunnel, nothing changes locally.

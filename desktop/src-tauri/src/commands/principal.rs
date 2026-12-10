@@ -1826,7 +1826,7 @@ mod tests {
     #[test]
     fn test_is_exposure_conflict_matches_hub_copy() {
         assert!(is_exposure_conflict(
-            "Another instance ('helper', id inst_42) is already publicly exposed for this principal DID"
+            "Another instance ('helper', id inst_42) is already publicly exposed for this peko"
         ));
         assert!(is_exposure_conflict(
             "hub returned 409: {\"error\":\"...\",\"conflictingInstanceId\":\"inst_42\"}"

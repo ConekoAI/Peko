@@ -238,7 +238,7 @@ pub fn err_move_cycle(target: &str, new_parent: &str) -> anyhow::Error {
 /// `delete` / `archive` / `move` on the principal's live `root:*` session.
 pub fn err_live_base_managed(target: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "session '{target}' is the principal's root session: it is continuous and managed by \
+        "session '{target}' is the peko's root session: it is continuous and managed by \
          the engine — you cannot delete, archive, or move it. To manage a different session, \
          pass its session_id from `session list`."
     )
