@@ -17,6 +17,7 @@ import {
 
 import { attachmentOpen, attachmentPendingPreview, attachmentPreview } from "../../lib/api";
 import type { ChatLogAttachment } from "../../types";
+import ImageViewer from "./ImageViewer";
 
 /** At most this many files per message (the engine's limit). */
 export const MAX_ATTACHMENTS = 8;
@@ -119,6 +120,7 @@ function PendingAttachment({ path, onRemove }: { path: string; onRemove: () => v
   const kind = attachmentKind(name);
   const preview = usePendingPreview(kind === "image" ? path : null);
   const [broken, setBroken] = useState(false);
+  const [viewing, setViewing] = useState(false);
   const remove = (
     <button
       type="button"
@@ -140,13 +142,21 @@ function PendingAttachment({ path, onRemove }: { path: string; onRemove: () => v
         title={path}
         className="relative h-16 w-16 overflow-hidden rounded-lg border border-line bg-surface-card"
       >
-        <img
-          src={preview}
-          alt={name}
-          onError={() => setBroken(true)}
-          className="h-full w-full object-cover"
-        />
+        <button
+          type="button"
+          onClick={() => setViewing(true)}
+          title={t("chat.attachments.view", { name })}
+          className="block h-full w-full hover:opacity-90"
+        >
+          <img
+            src={preview}
+            alt={name}
+            onError={() => setBroken(true)}
+            className="h-full w-full object-cover"
+          />
+        </button>
         {remove}
+        {viewing && <ImageViewer src={preview} name={name} onClose={() => setViewing(false)} />}
       </li>
     );
   }
@@ -187,21 +197,32 @@ function Thumbnail({ attachment }: { attachment: ChatLogAttachment }) {
   // An image the webview cannot decode shows as a file instead.
   const { t } = useTranslation();
   const [broken, setBroken] = useState(false);
+  const [viewing, setViewing] = useState(false);
   if (!preview.data || broken) return <FileChip attachment={attachment} />;
   return (
-    <button
-      type="button"
-      onClick={() => void attachmentOpen(attachment.path)}
-      title={t("chat.attachments.open", { name: attachment.name })}
-      className="overflow-hidden rounded-lg border border-line hover:opacity-90"
-    >
-      <img
-        src={preview.data}
-        alt={attachment.name}
-        onError={() => setBroken(true)}
-        className="block max-h-48 max-w-[16rem] object-contain"
-      />
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => setViewing(true)}
+        title={t("chat.attachments.view", { name: attachment.name })}
+        className="overflow-hidden rounded-lg border border-line hover:opacity-90"
+      >
+        <img
+          src={preview.data}
+          alt={attachment.name}
+          onError={() => setBroken(true)}
+          className="block max-h-48 max-w-[16rem] object-contain"
+        />
+      </button>
+      {viewing && (
+        <ImageViewer
+          src={preview.data}
+          name={attachment.name}
+          path={attachment.path}
+          onClose={() => setViewing(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -333,7 +354,7 @@ function MissingChip({ attachment }: { attachment: ChatLogAttachment }) {
   );
 }
 
-/** One file: an image as a thumbnail, audio or video playable, else a chip. */
+/** One file: an image as a thumbnail (opening in the viewer), audio or video playable, else a chip. */
 export function AttachmentView({ attachment }: { attachment: ChatLogAttachment }) {
   if (!attachment.path) return <MissingChip attachment={attachment} />;
   const kind = attachmentKind(attachment.name, attachment.mime);

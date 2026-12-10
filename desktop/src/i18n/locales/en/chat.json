@@ -3,12 +3,18 @@
     "listLabel": "Attached files",
     "remove": "Remove {{name}}",
     "open": "Open {{name}}",
+    "view": "View {{name}}",
     "play": "Play {{name}}",
     "cantPlay": "Can't play this here; open it instead",
     "missingTitle": "{{name}} didn't arrive from the other computer yet",
     "missing": "not received yet",
     "pageFull": "Open {{name}} full size",
     "pageBrowser": "Open {{name}} in your browser"
+  },
+  "imageViewer": {
+    "fit": "Fit to window",
+    "actualSize": "Actual size",
+    "openExternal": "Open in default app"
   },
   "composer": {
     "label": "Message",

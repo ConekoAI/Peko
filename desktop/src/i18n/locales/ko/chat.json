@@ -3,12 +3,18 @@
     "listLabel": "첨부한 파일",
     "remove": "{{name}} 제거",
     "open": "{{name}} 열기",
+    "view": "{{name}} 보기",
     "play": "{{name}} 재생",
     "cantPlay": "여기서는 재생할 수 없습니다. 파일을 열어 주세요",
     "missingTitle": "{{name}}이(가) 아직 다른 컴퓨터에서 도착하지 않았습니다",
     "missing": "아직 받지 못함",
     "pageFull": "{{name}} 크게 열기",
     "pageBrowser": "{{name}} 브라우저에서 열기"
+  },
+  "imageViewer": {
+    "fit": "창에 맞추기",
+    "actualSize": "실제 크기",
+    "openExternal": "기본 앱에서 열기"
   },
   "composer": {
     "label": "메시지",

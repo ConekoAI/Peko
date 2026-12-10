@@ -3,12 +3,18 @@
     "listLabel": "Arquivos anexados",
     "remove": "Remover {{name}}",
     "open": "Abrir {{name}}",
+    "view": "Ver {{name}}",
     "play": "Reproduzir {{name}}",
     "cantPlay": "Não dá para reproduzir aqui; abra o arquivo",
     "missingTitle": "{{name}} ainda não chegou do outro computador",
     "missing": "ainda não recebido",
     "pageFull": "Abrir {{name}} em tamanho cheio",
     "pageBrowser": "Abrir {{name}} no navegador"
+  },
+  "imageViewer": {
+    "fit": "Ajustar à janela",
+    "actualSize": "Tamanho real",
+    "openExternal": "Abrir no app padrão"
   },
   "composer": {
     "label": "Mensagem",

@@ -3,12 +3,18 @@
     "listLabel": "Fichiers joints",
     "remove": "Retirer {{name}}",
     "open": "Ouvrir {{name}}",
+    "view": "Voir {{name}}",
     "play": "Lire {{name}}",
     "cantPlay": "Lecture impossible ici ; ouvrez plutôt le fichier",
     "missingTitle": "{{name}} n'est pas encore arrivé depuis l'autre ordinateur",
     "missing": "pas encore reçu",
     "pageFull": "Ouvrir {{name}} en grand",
     "pageBrowser": "Ouvrir {{name}} dans le navigateur"
+  },
+  "imageViewer": {
+    "fit": "Ajuster à la fenêtre",
+    "actualSize": "Taille réelle",
+    "openExternal": "Ouvrir dans l'app par défaut"
   },
   "composer": {
     "label": "Message",
