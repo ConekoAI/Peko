@@ -506,6 +506,20 @@ pub enum TunnelMessage {
         /// authors on the runtime's say-so, but requires this
         /// signature plus remote-membership for `did:key` authors).
         author_signature: String,
+        /// ADR-149 D4: where a group post was written (`event`'s `from`),
+        /// carried beside the event, not in it: the runtime signature
+        /// covers `event` as the receiver re-serializes it, and a runtime
+        /// that predates proofs would re-serialize it without fields it
+        /// does not know and drop the post. One that knows them puts them
+        /// back on the event once the envelope has verified. Omitted when
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_from: Option<peko_protocol::channel::PostFrom>,
+        /// ADR-149 D3: the post's author proof (`event`'s `proof`),
+        /// carried the same way. It needs no cover from the envelope: it
+        /// is itself a signature over the post and `post_from`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_proof: Option<String>,
     },
 
     /// Bootstrap envelope for a cross-runtime channel invite.
@@ -608,6 +622,12 @@ pub enum TunnelMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<String>,
         limit: u32,
+        /// ADR-149 D3: the asker knows author proofs, so the page may
+        /// carry each post's `from` and `proof`. A runtime that predates
+        /// them leaves this out and is served posts without them, which
+        /// it can verify. Signed with the rest; omitted when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        proofs: bool,
         signature: String,
     },
 
@@ -933,6 +953,40 @@ pub enum TunnelMessage {
     /// resent. An older runtime does not know the type and ignores it.
     #[serde(rename = "tunnel_channel_activity", rename_all = "camelCase")]
     TunnelChannelActivity {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
+    /// ADR-149 D5: what the source computer holds of a group, told to
+    /// another member's computer. `statement` is the source runtime's
+    /// compact JWS over
+    /// `{ v: "peko-group-heads/1", runtime_id, recipient_runtime_id, channel_id, heads, want, iat }`
+    /// (`tunnel_channel_port::group_sync::GroupHeadsStatement`): per
+    /// writing device, how far its counts run and what is held beyond a
+    /// gap. The recipient answers with a `tunnel_group_posts` of what the
+    /// source lacks and, when `want` is set, its own heads. Sealed;
+    /// PekoHub relays it between any two runtimes and reads none of it.
+    /// An older runtime does not know the type and ignores it.
+    #[serde(rename = "tunnel_group_heads", rename_all = "camelCase")]
+    TunnelGroupHeads {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
+    /// ADR-149 D5: posts of a group the recipient lacks, each with its
+    /// author proof (D3), from any member's computer that holds them.
+    /// `statement` is the source runtime's compact JWS over
+    /// `{ v: "peko-group-posts/1", runtime_id, recipient_runtime_id, channel_id, posts, more, iat }`
+    /// (`GroupPostsStatement`). The recipient checks every post by its
+    /// own proof, whoever hands it over. Sealed; PekoHub relays it
+    /// between any two runtimes and reads none of it. An older runtime
+    /// does not know the type and ignores it.
+    #[serde(rename = "tunnel_group_posts", rename_all = "camelCase")]
+    TunnelGroupPosts {
         request_id: String,
         source_runtime_id: String,
         recipient_runtime_id: String,
@@ -2005,6 +2059,8 @@ mod tests {
     #[test]
     fn test_tunnel_channel_event_roundtrip() {
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: peko_protocol::channel::ChannelId("chan_abcdefgh".to_string()),
@@ -2024,6 +2080,8 @@ mod tests {
             react: None,
         };
         let msg = TunnelMessage::TunnelChannelEvent {
+            post_from: None,
+            post_proof: None,
             request_id: "chan-evt-1".to_string(),
             source_runtime_id: "did:key:zRuntimeA".to_string(),
             recipient_runtime_id: "did:key:zRuntimeB".to_string(),
@@ -2083,6 +2141,7 @@ mod tests {
                 event,
                 signature,
                 author_signature,
+                ..
             } => {
                 assert_eq!(request_id, "chan-evt-1");
                 assert_eq!(source_runtime_id, "did:key:zRuntimeA");

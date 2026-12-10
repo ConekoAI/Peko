@@ -89,6 +89,8 @@ pub const SEALED_TYPES: &[&str] = &[
     "tunnel_avatar",
     "tunnel_direct_addresses",
     "tunnel_channel_activity",
+    "tunnel_group_heads",
+    "tunnel_group_posts",
     "tunnel_tool_call",
     "tunnel_tool_result",
     "tunnel_tool_cancel",

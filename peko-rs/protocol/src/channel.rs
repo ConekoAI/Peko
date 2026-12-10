@@ -504,6 +504,9 @@ impl Notice {
 /// `parent` carries a `peko_plan::NodeId` opaque-string reference to the
 /// message being replied to; `null` for root posts (the adapter enforces
 /// at-most-one parent — see `peko_channel::plan_channel`).
+// Nearly every event of a log is a post, so the large variant is the
+// common one; boxing it would cost every reader a match through a box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -606,6 +609,20 @@ pub enum ChannelEvent {
         /// lines are byte-identical to before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notice: Option<Notice>,
+        /// ADR-149 D4: the computer a group post was written on and that
+        /// computer's own count of its posts in this group, from 1. Set
+        /// together with `proof`, on new group posts only. Omitted when
+        /// absent, so other lines are byte-identical to before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PostFrom>,
+        /// ADR-149 D3: the author proof of a group post, kept with it in
+        /// every copy: a base64url Ed25519 signature over
+        /// [`canonical_post_bytes`], by the key of the computer it was
+        /// written on (`from.device`) for a person's post, or by the
+        /// peko's own key for a peko's. Any member's computer may pass a
+        /// post that carries one on. Omitted when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<String>,
     },
     /// A principal was invited / joined the channel. Append-only — a
     /// subsequent `MemberLeft` carries the inverse.
@@ -632,12 +649,160 @@ pub enum ChannelEvent {
     },
 }
 
+/// ADR-149 D4: the computer a group post was written on (`device`, its
+/// runtime id) and that computer's own count of its posts in the group
+/// (`n`, from 1, never repeated). A copy that holds `n = 5` and `n = 7`
+/// from one device knows it lacks 6.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PostFrom {
+    pub device: String,
+    pub n: u64,
+}
+
+/// Domain-separation prefix of [`canonical_post_bytes`].
+pub const GROUP_POST_DOMAIN: &str = "peko-group-post-v1";
+
+fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+    out.extend_from_slice(bytes);
+}
+
+fn put_opt(out: &mut Vec<u8>, bytes: Option<&[u8]>) {
+    match bytes {
+        None => out.push(0),
+        Some(bytes) => {
+            out.push(1);
+            put_bytes(out, bytes);
+        }
+    }
+}
+
+fn put_json<T: Serialize>(out: &mut Vec<u8>, value: Option<&T>) -> Option<()> {
+    match value {
+        None => out.push(0),
+        Some(value) => {
+            out.push(1);
+            put_bytes(out, &serde_json::to_vec(value).ok()?);
+        }
+    }
+    Some(())
+}
+
+/// Everything a group post says except where it was written (`from`):
+/// what [`canonical_post_bytes`] signs after its prefix and `from`.
+/// `author` is the author's canonical name (see there). `None` for an
+/// event that is not a post with a `msg_id`.
+pub fn post_body_bytes(event: &ChannelEvent, author: &str) -> Option<Vec<u8>> {
+    let ChannelEvent::Posted {
+        channel,
+        parent,
+        text,
+        at,
+        msg_id,
+        reply_to,
+        attachments,
+        options,
+        model,
+        board,
+        ask,
+        answers,
+        react,
+        acted_for,
+        notice,
+        // Not signed: `author` is passed in its canonical form; `via` is
+        // the writing computer's own session path; `from` is signed by
+        // the caller; `proof` is the signature.
+        author: _,
+        via: _,
+        from: _,
+        proof: _,
+    } = event
+    else {
+        return None;
+    };
+    let mut out = Vec::new();
+    put_bytes(&mut out, channel.0.as_bytes());
+    put_bytes(&mut out, msg_id.as_deref()?.as_bytes());
+    put_bytes(&mut out, author.as_bytes());
+    put_bytes(&mut out, at.as_bytes());
+    put_bytes(&mut out, text.as_bytes());
+    put_opt(&mut out, parent.as_deref().map(str::as_bytes));
+    put_opt(&mut out, reply_to.as_deref().map(str::as_bytes));
+    out.extend_from_slice(&(attachments.len() as u64).to_be_bytes());
+    for file in attachments {
+        // A file's `path` is each copy's own (ADR-094); its digest is
+        // what the post names.
+        put_bytes(&mut out, file.name.as_bytes());
+        put_bytes(&mut out, file.mime.as_bytes());
+        out.extend_from_slice(&file.size.to_be_bytes());
+        put_opt(&mut out, file.sha256.as_deref().map(str::as_bytes));
+    }
+    out.extend_from_slice(&(options.len() as u64).to_be_bytes());
+    for option in options {
+        put_bytes(&mut out, option.as_bytes());
+    }
+    put_opt(&mut out, model.as_deref().map(str::as_bytes));
+    put_json(&mut out, board.as_ref())?;
+    put_json(&mut out, ask.as_ref())?;
+    put_json(&mut out, answers.as_ref())?;
+    put_json(&mut out, react.as_ref())?;
+    put_opt(&mut out, acted_for.as_deref().map(str::as_bytes));
+    put_json(&mut out, notice.as_ref())?;
+    Some(out)
+}
+
+/// ADR-149 D3: the bytes a group post's author proof signs, the same on
+/// the computer that signs and on every computer that checks.
+///
+/// `"peko-group-post-v1"`, a zero byte, then `from.device` and `from.n`,
+/// then [`post_body_bytes`]: channel, `msg_id`, author, `at`, text,
+/// `parent`, `reply_to`, each attachment's name, MIME type, size and
+/// digest, the suggested replies, `model`, the `board`, `ask`, `answers`
+/// and `react` payloads (as their JSON), `acted_for` and `notice`. A
+/// string is its length (8 bytes, big-endian) and its UTF-8 bytes; a
+/// number is 8 bytes, big-endian; an optional value is a `0` byte, or a
+/// `1` byte and the value; a list is its count and its items.
+///
+/// `author` is the author's canonical name, which every copy derives the
+/// same way whatever it calls the author locally: a person's PekoHub
+/// address (`user:hub:<account>`), a peko's signing DID (`did:key:…`).
+///
+/// `None` for an event that is not a post with a `msg_id` and a `from`.
+pub fn canonical_post_bytes(event: &ChannelEvent, author: &str) -> Option<Vec<u8>> {
+    let from = event.post_from()?;
+    let body = post_body_bytes(event, author)?;
+    let mut out = Vec::with_capacity(GROUP_POST_DOMAIN.len() + 64 + body.len());
+    out.extend_from_slice(GROUP_POST_DOMAIN.as_bytes());
+    out.push(0);
+    put_bytes(&mut out, from.device.as_bytes());
+    out.extend_from_slice(&from.n.to_be_bytes());
+    out.extend_from_slice(&body);
+    Some(out)
+}
+
 impl ChannelEvent {
     /// ADR-126 D2: whether this is a message — a post that is not a
     /// reaction. Every place that counts, announces, wakes on, or shows
     /// posts asks this.
     pub fn is_message(&self) -> bool {
         matches!(self, Self::Posted { react: None, .. })
+    }
+
+    /// ADR-149 D4: where a group post was written, when it says.
+    pub fn post_from(&self) -> Option<&PostFrom> {
+        match self {
+            Self::Posted { from, .. } => from.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// ADR-149 D3: a group post's author proof, when it carries one.
+    pub fn proof(&self) -> Option<&str> {
+        match self {
+            Self::Posted { proof, .. } => proof.as_deref(),
+            _ => None,
+        }
     }
 
     /// ADR-148: the runtime's notice this post shows, if it is one.
@@ -860,6 +1025,8 @@ mod tests {
     #[test]
     fn channel_event_posted_root_round_trip() {
         let ev = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: chan(),
@@ -886,6 +1053,8 @@ mod tests {
     #[test]
     fn channel_event_posted_with_parent_round_trip() {
         let ev = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: chan(),
@@ -916,6 +1085,8 @@ mod tests {
     #[test]
     fn channel_event_posted_via_attribution() {
         let ev = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: chan(),
@@ -985,6 +1156,8 @@ mod tests {
             ),
             (
                 ChannelEvent::Posted {
+                    from: None,
+                    proof: None,
                     acted_for: None,
                     notice: None,
                     channel: chan(),
@@ -1304,5 +1477,211 @@ mod tests {
         // signs).
         let re_json = serde_json::to_string(&back).unwrap();
         assert_eq!(re_json, json, "round-trip must be byte-stable");
+    }
+    fn proven_post() -> ChannelEvent {
+        ChannelEvent::Posted {
+            channel: chan(),
+            author: "user:local:local".into(),
+            parent: Some("7".into()),
+            text: "I'll take it — 好".into(),
+            at: "2026-12-10T10:00:00+00:00".into(),
+            via: Some("/local-user".into()),
+            msg_id: Some("msg_0123".into()),
+            reply_to: Some("msg_0001".into()),
+            attachments: vec![Attachment {
+                name: "plan.pdf".into(),
+                path: "/home/maya/plan.pdf".into(),
+                mime: "application/pdf".into(),
+                size: 1234,
+                sha256: Some("ab".repeat(32)),
+            }],
+            options: vec!["yes".into(), "no".into()],
+            model: None,
+            board: Some(BoardOp::Claim {
+                item: "msg_0001".into(),
+                check_at: None,
+            }),
+            ask: None,
+            answers: None,
+            react: None,
+            acted_for: Some("owner".into()),
+            notice: None,
+            from: Some(PostFrom {
+                device: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK".into(),
+                n: 5,
+            }),
+            proof: None,
+        }
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// ADR-149 D3: the bytes an author proof signs never change. A proof
+    /// made by one version must verify on every later one, so this vector
+    /// is fixed: a change here is a new domain prefix, not an edit.
+    #[test]
+    fn canonical_post_bytes_are_stable() {
+        let bytes = canonical_post_bytes(&proven_post(), "user:hub:maya").unwrap();
+        assert_eq!(hex(&bytes), CANONICAL_VECTOR);
+    }
+
+    const CANONICAL_VECTOR: &str = concat!(
+        "70656b6f2d67726f75702d706f73742d76310000000000000000386469643a6b65793a7a364d6b68615867425a44766f",
+        "74446b4c353235376661697a74694769433251744b4c4770626e6e4547746132646f4b00000000000000050000000000",
+        "00000d6368616e5f616263646566676800000000000000086d73675f30313233000000000000000d757365723a687562",
+        "3a6d6179610000000000000019323032362d31322d31305431303a30303a30302b30303a303000000000000000144927",
+        "6c6c2074616b6520697420e2809420e5a5bd010000000000000001370100000000000000086d73675f30303031000000",
+        "00000000010000000000000008706c616e2e706466000000000000000f6170706c69636174696f6e2f70646600000000",
+        "000004d20100000000000000406162616261626162616261626162616261626162616261626162616261626162616261",
+        "626162616261626162616261626162616261626162616261626162616200000000000000020000000000000003796573",
+        "00000000000000026e6f000100000000000000207b226f70223a22636c61696d222c226974656d223a226d73675f3030",
+        "3031227d0000000100000000000000056f776e657200",
+    );
+
+    /// What the proof does not sign may differ between copies; everything
+    /// else changes the bytes.
+    #[test]
+    fn canonical_post_bytes_cover_the_post_and_not_each_copys_own_fields() {
+        let base = canonical_post_bytes(&proven_post(), "user:hub:maya").unwrap();
+        assert!(base.starts_with(b"peko-group-post-v1\0"));
+
+        // Each copy's own: the author's local name, `via`, a file's path,
+        // the proof itself.
+        let mut copy = proven_post();
+        if let ChannelEvent::Posted {
+            author,
+            via,
+            attachments,
+            proof,
+            ..
+        } = &mut copy
+        {
+            *author = "user:hub:maya".into();
+            *via = None;
+            attachments[0].path.clear();
+            *proof = Some("sig".into());
+        }
+        assert_eq!(canonical_post_bytes(&copy, "user:hub:maya").unwrap(), base);
+
+        let changed = |edit: &dyn Fn(&mut ChannelEvent)| {
+            let mut post = proven_post();
+            edit(&mut post);
+            canonical_post_bytes(&post, "user:hub:maya").unwrap()
+        };
+        macro_rules! field {
+            ($name:ident, $value:expr) => {
+                changed(&|post| {
+                    if let ChannelEvent::Posted { $name, .. } = post {
+                        *$name = $value;
+                    }
+                })
+            };
+        }
+        let variants = [
+            field!(channel, ChannelId("chan_zzzzzzzz".into())),
+            field!(msg_id, Some("msg_9999".into())),
+            field!(text, "I'll take it".into()),
+            field!(at, "2026-12-10T10:00:01+00:00".into()),
+            field!(parent, None),
+            field!(reply_to, None),
+            field!(attachments, Vec::new()),
+            field!(options, vec!["yes".into()]),
+            field!(model, Some("m".into())),
+            field!(board, None),
+            field!(
+                ask,
+                Some(Ask {
+                    for_actor: None,
+                    questions: Vec::new()
+                })
+            ),
+            field!(
+                answers,
+                Some(Answers {
+                    to: "msg_0001".into(),
+                    picks: Vec::new()
+                })
+            ),
+            field!(
+                react,
+                Some(ReactOp {
+                    to: "msg_0001".into(),
+                    emoji: "👍".into(),
+                    remove: false
+                })
+            ),
+            field!(acted_for, None),
+            field!(
+                notice,
+                Some(Notice {
+                    code: NOTICE_BUDGET_SPENT.into(),
+                    args: Default::default()
+                })
+            ),
+            field!(
+                from,
+                Some(PostFrom {
+                    device: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK".into(),
+                    n: 6
+                })
+            ),
+            field!(
+                from,
+                Some(PostFrom {
+                    device: "did:key:zOther".into(),
+                    n: 5
+                })
+            ),
+            canonical_post_bytes(&proven_post(), "user:hub:someone-else").unwrap(),
+        ];
+        for (i, bytes) in variants.iter().enumerate() {
+            assert_ne!(bytes, &base, "variant {i} must change the signed bytes");
+        }
+        // A file's digest, size and name are signed.
+        let digest = changed(&|post| {
+            if let ChannelEvent::Posted { attachments, .. } = post {
+                attachments[0].sha256 = Some("cd".repeat(32));
+            }
+        });
+        assert_ne!(digest, base);
+
+        // Nothing to sign without a `from` or a `msg_id`, or for an event
+        // that is not a post.
+        assert!(canonical_post_bytes(&field_none_from(), "user:hub:maya").is_none());
+        let joined = ChannelEvent::MemberJoined {
+            channel: chan(),
+            member: "user:hub:maya".into(),
+            at: "2026-12-10T10:00:00+00:00".into(),
+        };
+        assert!(canonical_post_bytes(&joined, "user:hub:maya").is_none());
+    }
+
+    fn field_none_from() -> ChannelEvent {
+        let mut post = proven_post();
+        if let ChannelEvent::Posted { from, .. } = &mut post {
+            *from = None;
+        }
+        post
+    }
+
+    /// `from` and `proof` ride the wire only when set, so posts without
+    /// them are byte-identical to before.
+    #[test]
+    fn from_and_proof_are_omitted_when_absent() {
+        let bare = serde_json::to_string(&field_none_from()).unwrap();
+        assert!(!bare.contains("\"from\"") && !bare.contains("\"proof\""));
+        let mut post = proven_post();
+        if let ChannelEvent::Posted { proof, .. } = &mut post {
+            *proof = Some("c2ln".into());
+        }
+        let json = serde_json::to_string(&post).unwrap();
+        assert!(json.ends_with(
+            r#""from":{"device":"did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK","n":5},"proof":"c2ln"}"#
+        ));
+        let back: ChannelEvent = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.post_from().map(|f| f.n), Some(5));
+        assert_eq!(back.proof(), Some("c2ln"));
     }
 }

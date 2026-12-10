@@ -441,6 +441,10 @@ pub struct ChannelHistoryRequestPayload {
     pub before: Option<String>,
     pub after: Option<String>,
     pub limit: u32,
+    /// ADR-149 D3: the asker knows author proofs. Omitted when false, so
+    /// a request without it is byte-identical to before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub proofs: bool,
     pub iat: i64,
     pub exp: i64,
 }

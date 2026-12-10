@@ -94,8 +94,9 @@ pub use cli_handlers::ChannelCliRouter;
 pub use cost::{audit_meter, AuditChannelMeter, ChannelMeter, NoopChannelMeter};
 pub use cursors::ChannelCursors;
 pub use port::{
-    dm_channel_id, local_principal, portable_post, short_name_unambiguous, ActorInfo, Binding,
-    CoveredBy, MemberRemoval, OwnerTaskItem, PortKeys, Registration, WakePolicy,
+    dm_channel_id, local_principal, portable_post, portable_proven_post, short_name_unambiguous,
+    ActorInfo, Binding, CoveredBy, MemberRemoval, OwnerTaskItem, PortKeys, Registration,
+    WakePolicy,
 };
 pub use port::{
     global_channel_port, render_answers, set_global_channel_port, validate_answers, validate_ask,
@@ -107,9 +108,10 @@ pub use reactions::{Reaction, Reactions, StandingReaction};
 pub use read_marks::ChannelReadMarks;
 pub use responder::{mentions, ChannelResponder, NoopChannelResponder, RespondCtx};
 pub use store::{
-    is_post_id, member_row, new_msg_id, BlockDecision, ChannelConfig, ChannelStore, DmRequest,
-    GroupHome, GroupInfo, GroupInvitation, GroupVisibility, HubGroup, InviteLink, PekoJoinRequest,
-    PersonMarkMove, PersonRead, StoreSignal,
+    is_post_id, member_row, new_msg_id, post_order, BlockDecision, ChannelConfig, ChannelStore,
+    DeviceHead, DmRequest, GroupHome, GroupInfo, GroupInvitation, GroupVisibility, HubGroup,
+    InviteLink, PekoJoinRequest, PersonMarkMove, PersonRead, PostProver, StoreSignal,
+    MAX_HEAD_DEVICES, MAX_HEAD_RANGES,
 };
 pub use subscription::{ChannelSubscriber, SubscriptionConfig};
 

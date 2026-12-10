@@ -313,6 +313,8 @@ mod tests {
 
     fn post(id: &str, author: &str, at: &str) -> ChannelEvent {
         ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: ChannelId::parse("chan_abcd1234").unwrap(),

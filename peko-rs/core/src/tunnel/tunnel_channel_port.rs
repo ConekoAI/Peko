@@ -78,6 +78,9 @@ mod group_hub;
 #[path = "person_group.rs"]
 mod person_group;
 
+#[path = "group_sync.rs"]
+pub(crate) mod group_sync;
+
 #[path = "attachment_transfer.rs"]
 mod attachment_transfer;
 
@@ -184,6 +187,14 @@ pub struct TunnelChannelPort {
     /// When each person's list was last asked for, so a route to someone
     /// whose list is not held asks once a minute.
     lists_asked: Arc<std::sync::Mutex<HashMap<String, std::time::Instant>>>,
+    /// How long a history request waits for its answer, in milliseconds
+    /// (`dm_history::HISTORY_WAIT`; tests shorten it).
+    history_wait_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// ADR-149 D5: limits and what waits, for groups catching up.
+    group_sync: Arc<group_sync::GroupSync>,
+    /// The daemon's audit log, for refusals logged at Security severity
+    /// (ADR-149: a forwarded post that contradicts one held).
+    observability: Arc<std::sync::OnceLock<Arc<peko_observability::Observability>>>,
 }
 
 /// How often pending envelopes are considered for a resend.
@@ -227,6 +238,11 @@ impl TunnelChannelPort {
             browser_pending: Arc::default(),
             device_lists: Arc::default(),
             lists_asked: Arc::default(),
+            history_wait_ms: Arc::new(std::sync::atomic::AtomicU64::new(
+                dm_history::HISTORY_WAIT.as_millis() as u64,
+            )),
+            group_sync: Arc::default(),
+            observability: Arc::default(),
         }
     }
 
@@ -449,6 +465,12 @@ impl TunnelChannelPort {
     }
 
     pub async fn set_ctx(&self, ctx: Arc<CrossRuntimeChannelCtx>) {
+        // ADR-149 D3: new group posts are signed with this context's keys.
+        self.local
+            .set_post_prover(Arc::new(group_sync::RuntimePostProver {
+                store: Arc::downgrade(&self.local),
+                ctx: Arc::clone(&ctx),
+            }));
         {
             let mut guard = self.ctx.write().await;
             *guard = Some(ctx);
@@ -480,6 +502,8 @@ impl TunnelChannelPort {
         });
         // ADR-140 D3: who is answering here, told to the other computers.
         runtime.spawn(self.clone().run_activity());
+        // ADR-149 D5: groups catch up with their members' copies hourly.
+        runtime.spawn(self.clone().run_group_catch_up());
     }
 
     /// The tunnel (re)connected: resend everything pending now.
@@ -557,6 +581,28 @@ impl TunnelChannelPort {
                 break;
             }
         }
+    }
+
+    /// Wait `wait` for a history answer before trying the next computer.
+    #[cfg(test)]
+    pub(crate) fn set_history_wait(&self, wait: std::time::Duration) {
+        self.history_wait_ms.store(
+            wait.as_millis() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    /// Forget when each person's device list was asked for, so the next
+    /// need asks at once.
+    #[cfg(test)]
+    pub(crate) fn forget_list_asks(&self) {
+        self.lists_asked.lock().unwrap().clear();
+    }
+
+    /// Log Security-severity refusals to `observability` (the daemon sets
+    /// this once; a port without it only warns).
+    pub fn set_observability(&self, observability: Arc<peko_observability::Observability>) {
+        let _ = self.observability.set(observability);
     }
 
     /// ADR-111 D5: read device lists from `lists` (the daemon sets this
@@ -883,6 +929,8 @@ impl TunnelChannelPort {
             iat + 300,
         );
         let envelope = crate::tunnel::TunnelMessage::TunnelChannelEvent {
+            post_from: None,
+            post_proof: None,
             request_id,
             source_runtime_id: ctx.caller_runtime_id.clone(),
             recipient_runtime_id: recipient_runtime_id.to_string(),
@@ -1058,6 +1106,12 @@ impl TunnelChannelPort {
                 attachment.path.clear();
             }
         }
+        // ADR-149 D3, D4: `from` and `proof` ride beside the event, so a
+        // runtime that predates them still verifies what it is sent.
+        let (post_from, post_proof) = match &mut wire_event {
+            ChannelEvent::Posted { from, proof, .. } => (from.take(), proof.take()),
+            _ => (None, None),
+        };
         let actor_field = match &mut wire_event {
             ChannelEvent::Posted { author, .. } => Some(author),
             ChannelEvent::MemberLeft { member, .. } => Some(member),
@@ -1157,6 +1211,8 @@ impl TunnelChannelPort {
         );
 
         let envelope = crate::tunnel::TunnelMessage::TunnelChannelEvent {
+            post_from,
+            post_proof,
             request_id,
             source_runtime_id: ctx.caller_runtime_id.clone(),
             recipient_runtime_id: recipient_runtime_id.clone(),
@@ -2609,6 +2665,8 @@ mod tests {
             .unwrap();
 
         let remote_event = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -2706,6 +2764,8 @@ mod tests {
 
         let bogus = ChannelId::generate();
         let ev = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: bogus.clone(),
@@ -2764,6 +2824,8 @@ mod tests {
         // Simulate the dispatcher handing off a signed inbound
         // `TunnelChannelEvent` to the local store.
         let remote_event = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -3335,6 +3397,7 @@ mod tests {
                 event,
                 signature,
                 author_signature,
+                ..
             } => (
                 request_id,
                 source_runtime_id,

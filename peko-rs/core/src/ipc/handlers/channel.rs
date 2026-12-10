@@ -2267,6 +2267,22 @@ impl RequestHandler for ChannelHandler {
                 {
                     return Ok(());
                 }
+                // ADR-149 D5: opening a group (a read of its newest end)
+                // catches it up with its members' copies, in the
+                // background and at most once a minute per computer.
+                if tail.is_some()
+                    && before.is_none()
+                    && query.is_none()
+                    && author.is_none()
+                    && caller.is_local()
+                {
+                    if let Some(sync) = self.host.tunnel_channel_port() {
+                        let opened = ch.clone();
+                        tokio::spawn(async move {
+                            sync.group_catch_up(&opened, None, false).await;
+                        });
+                    }
+                }
                 // Three read modes: search (query/author set) runs the
                 // store's bounded backward filtered scan; tail mode
                 // (`tail` set) is the bounded "newest N" chat read; the
@@ -4985,6 +5001,8 @@ mod tests {
             request_id: 31,
             channel: ChannelId::parse("chan_abcdefgh").expect("valid ChannelId"),
             event: ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: ChannelId::parse("chan_abcdefgh").expect("valid ChannelId"),

@@ -2331,6 +2331,8 @@ mod protocol_contract_tests {
             react,
             acted_for: None,
             notice: None,
+            from: None,
+            proof: None,
         }
     }
 

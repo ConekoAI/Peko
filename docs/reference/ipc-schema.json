@@ -5336,6 +5336,17 @@
             "channel": {
               "$ref": "#/$defs/ChannelId"
             },
+            "from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PostFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ADR-149 D4: the computer a group post was written on and that\ncomputer's own count of its posts in this group, from 1. Set\ntogether with `proof`, on new group posts only. Omitted when\nabsent, so other lines are byte-identical to before."
+            },
             "kind": {
               "const": "posted",
               "type": "string"
@@ -5373,6 +5384,13 @@
               "type": "array"
             },
             "parent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "proof": {
+              "description": "ADR-149 D3: the author proof of a group post, kept with it in\nevery copy: a base64url Ed25519 signature over\n[`canonical_post_bytes`], by the key of the computer it was\nwritten on (`from.device`) for a person's post, or by the\npeko's own key for a peko's. Any member's computer may pass a\npost that carries one on. Omitted when absent.",
               "type": [
                 "string",
                 "null"
@@ -7442,6 +7460,24 @@
           "type": "object"
         }
       ]
+    },
+    "PostFrom": {
+      "description": "ADR-149 D4: the computer a group post was written on (`device`, its\nruntime id) and that computer's own count of its posts in the group\n(`n`, from 1, never repeated). A copy that holds `n = 5` and `n = 7`\nfrom one device knows it lacks 6.",
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "n": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "device",
+        "n"
+      ],
+      "type": "object"
     },
     "PrincipalDID": {
       "description": "Thin wrapper around a DID string.",

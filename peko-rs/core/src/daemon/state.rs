@@ -803,6 +803,11 @@ impl AppState {
                 .as_ref()
                 .expect("channel port initialized")
                 .set_device_lists(manager.device_lists());
+            // ADR-149 D3: forged forwards are logged at Security severity.
+            tunnel_channel_port
+                .as_ref()
+                .expect("channel port initialized")
+                .set_observability(Arc::clone(&observability));
             // ADR-081 D3: the runtime's one local user, with its fixed key.
             if let Err(e) = tunnel_channel_port
                 .as_ref()

@@ -38,9 +38,10 @@ use crate::commands::GlobalPaths;
 #[derive(Subcommand)]
 #[command(disable_version_flag = true)]
 pub enum ChannelCommands {
-    /// Create a group chat started by one of your pekos.
+    /// Create a group chat: started by you (`me`), or by one of your pekos.
     Create {
-        /// The peko that starts the group.
+        /// `me` to start and own the group yourself, or the name of the
+        /// peko that starts it.
         creator: String,
         /// The group's display name.
         name: String,
@@ -57,7 +58,8 @@ pub enum ChannelCommands {
     Invite {
         /// Channel id (`chan_xxxxxxxx`).
         channel: String,
-        /// The peko doing the inviting (already a member).
+        /// `me` when you own the group or are an admin of it, or the
+        /// name of the peko doing the inviting (already a member).
         inviter: String,
         /// A peko on this computer by name, or a person's address such
         /// as `user:hub:<id>`.
@@ -473,7 +475,12 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
         } => {
             let packet = RequestPacket::ChannelCreate {
                 request_id: 0,
-                creator_name: creator.clone(),
+                // No peko named: the person creates it (ADR-149 D1).
+                creator_name: if creator == "me" {
+                    String::new()
+                } else {
+                    creator.clone()
+                },
                 name: name.clone(),
                 id: id.clone(),
             };
@@ -484,15 +491,20 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                 move |port, paths| {
                     Box::pin(async move {
                         let router = ChannelCliRouter::new(port);
+                        // ADR-049 Phase 2 (D5): validate the explicit id
+                        // up front; `None` keeps the chan_* mint.
+                        let id = id.map(|raw| parse_channel_id(&raw)).transpose()?;
+                        if creator == "me" {
+                            let me = ActorRef::User(paths.user().into());
+                            let resp = router.handle_create_as(&me, &name, id).await?;
+                            return Ok(resp.channel);
+                        }
                         let creator_id = paths
                             .resolver()
                             .lookup_principal_id_by_name(&creator)
                             .with_context(|| {
                                 format!("Creator peko '{creator}' not found on disk")
                             })?;
-                        // ADR-049 Phase 2 (D5): validate the explicit id
-                        // up front; `None` keeps the chan_* mint.
-                        let id = id.map(|raw| parse_channel_id(&raw)).transpose()?;
                         let resp = router.handle_create(&creator_id, &name, id).await?;
                         Ok(resp.channel)
                     })
@@ -510,7 +522,12 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
             let packet = RequestPacket::ChannelInvite {
                 request_id: 0,
                 channel: channel.clone(),
-                inviter_name: inviter.clone(),
+                // No peko named: the person invites (ADR-149 D1).
+                inviter_name: if inviter == "me" {
+                    String::new()
+                } else {
+                    inviter.clone()
+                },
                 invitee_name: invitee.clone(),
             };
             let (ch, invitee_id) = run_daemon_or(
@@ -521,12 +538,17 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                     Box::pin(async move {
                         let router = ChannelCliRouter::new(port);
                         let ch = parse_channel_id(&channel)?;
-                        let inviter_id = paths
-                            .resolver()
-                            .lookup_principal_id_by_name(&inviter)
-                            .with_context(|| {
-                                format!("Inviter peko '{inviter}' not found on disk")
-                            })?;
+                        let inviter_subject = if inviter == "me" {
+                            ActorRef::User(paths.user().into())
+                        } else {
+                            let id = paths
+                                .resolver()
+                                .lookup_principal_id_by_name(&inviter)
+                                .with_context(|| {
+                                    format!("Inviter peko '{inviter}' not found on disk")
+                                })?;
+                            ActorRef::from(&id)
+                        };
                         // ADR-049 Phase 1: a `user:<id>` invitee is taken
                         // verbatim (validated by wire form only); anything
                         // else resolves as a principal name.
@@ -543,7 +565,7 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                             }
                         };
                         let resp = router
-                            .handle_invite(&ch, &inviter_id, &invitee_subject)
+                            .handle_invite_as(&ch, &inviter_subject, &invitee_subject)
                             .await?;
                         Ok((resp.channel, resp.invitee))
                     })

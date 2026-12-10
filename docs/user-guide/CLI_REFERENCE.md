@@ -959,7 +959,7 @@ Examples: peko channel create alice "team alpha" peko channel invite <chan_id> a
 Usage: peko channel [OPTIONS] <COMMAND>
 
 Commands:
-  create       Create a group chat started by one of your pekos
+  create       Create a group chat: started by you (`me`), or by one of your pekos
   invite       Add a peko or a person to a group
   post         Post a message to a group or DM
   react        React to a message with an emoji, or take your reaction off (ADR-126). A reaction wakes no one
@@ -990,12 +990,12 @@ Commands:
 ### `peko channel create`
 
 ```text
-Create a group chat started by one of your pekos
+Create a group chat: started by you (`me`), or by one of your pekos
 
 Usage: peko channel create [OPTIONS] <CREATOR> <NAME>
 
 Arguments:
-  <CREATOR>  The peko that starts the group
+  <CREATOR>  `me` to start and own the group yourself, or the name of the peko that starts it
   <NAME>     The group's display name
 
 Options:
@@ -1011,7 +1011,7 @@ Usage: peko channel invite [OPTIONS] <CHANNEL> <INVITER> <INVITEE>
 
 Arguments:
   <CHANNEL>  Channel id (`chan_xxxxxxxx`)
-  <INVITER>  The peko doing the inviting (already a member)
+  <INVITER>  `me` when you own the group or are an admin of it, or the name of the peko doing the inviting (already a member)
   <INVITEE>  A peko on this computer by name, or a person's address such as `user:hub:<id>`
 
 ```

@@ -7081,6 +7081,8 @@ mod tests {
             // Inject a backdated row via the remote-append escape
             // hatch (posts always stamp `now`).
             let old = ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: fx.channel.clone(),
@@ -7125,6 +7127,8 @@ mod tests {
             // A remote-mirrored author form (`prin_bob@runtime-B`)
             // doesn't parse as a ActorRef wire form.
             let mirrored = ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: fx.channel.clone(),

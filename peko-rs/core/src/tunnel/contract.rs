@@ -82,6 +82,8 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::TunnelPekoBrowser { .. } => "tunnel_peko_browser",
         TunnelMessage::TunnelDirectAddresses { .. } => "tunnel_direct_addresses",
         TunnelMessage::TunnelChannelActivity { .. } => "tunnel_channel_activity",
+        TunnelMessage::TunnelGroupHeads { .. } => "tunnel_group_heads",
+        TunnelMessage::TunnelGroupPosts { .. } => "tunnel_group_posts",
         TunnelMessage::TunnelToolCall { .. } => "tunnel_tool_call",
         TunnelMessage::TunnelToolResult { .. } => "tunnel_tool_result",
         TunnelMessage::TunnelToolCancel { .. } => "tunnel_tool_cancel",
@@ -167,6 +169,8 @@ const ALL_VARIANTS: &[&str] = &[
     "tunnel_peko_browser",
     "tunnel_direct_addresses",
     "tunnel_channel_activity",
+    "tunnel_group_heads",
+    "tunnel_group_posts",
     "tunnel_tool_call",
     "tunnel_tool_result",
     "tunnel_tool_cancel",
@@ -213,6 +217,11 @@ fn device_link() -> crate::security::device_list::Link {
 
 fn channel_envelope(event: ChannelEvent) -> TunnelMessage {
     TunnelMessage::TunnelChannelEvent {
+        post_from: Some(peko_protocol::channel::PostFrom {
+            device: RUNTIME_A.into(),
+            n: 1,
+        }),
+        post_proof: Some("author-proof".into()),
         request_id: format!("evt-{}", event.kind()),
         source_runtime_id: RUNTIME_A.into(),
         recipient_runtime_id: RUNTIME_B.into(),
@@ -374,6 +383,8 @@ fn samples() -> Vec<TunnelMessage> {
             at: at.clone(),
         }),
         channel_envelope(ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -400,6 +411,8 @@ fn samples() -> Vec<TunnelMessage> {
         }),
         // ADR-114: a peko's questions, and a person's answers to them.
         channel_envelope(ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -433,6 +446,8 @@ fn samples() -> Vec<TunnelMessage> {
             react: None,
         }),
         channel_envelope(ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -499,6 +514,7 @@ fn samples() -> Vec<TunnelMessage> {
             author_signature: String::new(),
         },
         TunnelMessage::TunnelChannelHistoryRequest {
+            proofs: true,
             request_id: "hist-1".into(),
             source_runtime_id: RUNTIME_A.into(),
             recipient_runtime_id: RUNTIME_B.into(),
@@ -515,6 +531,8 @@ fn samples() -> Vec<TunnelMessage> {
             recipient_runtime_id: RUNTIME_A.into(),
             channel_id: "dm_0123".into(),
             events: vec![ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: ChannelId("dm_0123".into()),
@@ -752,6 +770,18 @@ fn samples() -> Vec<TunnelMessage> {
             source_runtime_id: RUNTIME_A.into(),
             recipient_runtime_id: RUNTIME_B.into(),
             statement: "runtime-signed-activity".into(),
+        },
+        TunnelMessage::TunnelGroupHeads {
+            request_id: "heads-1".into(),
+            source_runtime_id: RUNTIME_A.into(),
+            recipient_runtime_id: RUNTIME_B.into(),
+            statement: "runtime-signed-heads".into(),
+        },
+        TunnelMessage::TunnelGroupPosts {
+            request_id: "gposts-1".into(),
+            source_runtime_id: RUNTIME_B.into(),
+            recipient_runtime_id: RUNTIME_A.into(),
+            statement: "runtime-signed-posts".into(),
         },
         TunnelMessage::TunnelToolCall {
             request_id: "lend-1".into(),

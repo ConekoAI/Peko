@@ -240,6 +240,24 @@ or heard from the computer that hosts it; `phase` is `thinking`,
 hold the entries (`ChannelPort::answering`); `PeerChildTurns::drive_turn`
 makes one per conversation turn; `tunnel::tunnel_channel_port::activity`
 signs, sends and checks the `tunnel_channel_activity` frame.
+
+**Group posts that prove their author (ADR-149 D3–D5).**
+`peko_protocol::channel::{PostFrom, canonical_post_bytes, post_body_bytes,
+GROUP_POST_DOMAIN}`: a post's `from { device, n }`, and the bytes its
+`proof` signs. `peko_channel::PostProver` (the store calls it for each new
+group post; `ChannelStore::set_post_prover`), `ChannelStore::{group_heads,
+proven_counts, proven_posts_beyond, post_from_device, groups,
+signing_did_of}`, `peko_channel::{DeviceHead, post_order,
+portable_proven_post}`. `tunnel::tunnel_channel_port::group_sync`:
+`sign_post_proof` / `verify_post_proof`, `RuntimePostProver`,
+`GroupHeadsStatement` / `GroupPostsStatement`, and on `TunnelChannelPort`
+`accept_forwarded_post` (the one function that admits a post from a
+computer that did not write it), `group_catch_up`, `on_group_heads`,
+`on_group_posts`, `is_member_computer`, `person_device_strict`,
+`set_observability`. Tunnel frames `tunnel_group_heads` and
+`tunnel_group_posts` (sealed; `docs/reference/DATA_MODEL.md`). No IPC
+request is added: `channel_peek` and `channel_events_watch` carry the two
+new fields on `posted` events (`docs/reference/ipc-schema.json`).
 CLI: `peko device add | join <code> | list | remove <id> | approve <id> |
 deny <id>`.
 

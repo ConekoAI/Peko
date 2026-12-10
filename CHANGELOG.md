@@ -6,6 +6,38 @@ All notable changes to Peko.
 
 ### Added
 
+- **A group's posts prove who wrote them, and members' computers bring each
+  other up to date** (ADR-149, phase 2). **Wire change**: a minor version,
+  and PekoHub must relay two new frames (it drops types it does not know).
+  Every new post in a group carries `from { device, n }` (the computer it
+  was written on and that computer's count of its posts there) and a
+  `proof`: a signature over the post by the computer it was written on for
+  a person's post, by the peko's key for a peko's. Both are kept with the
+  post in every copy, so any member's computer can pass it on: when two
+  members' computers meet (a link comes up, PekoHub says one is back, the
+  group is opened, and hourly) each tells the other what it holds
+  (`tunnel_group_heads`) and is sent what it lacks (`tunnel_group_posts`),
+  including a post in the middle that it missed. A post from a computer
+  that did not write it is taken only when that computer is a member's, the
+  author is a member, the proof verifies, and, for a person, the writing
+  computer is on their device list and this computer holds that list (it
+  asks for it and for the post again otherwise). A forged proof, and a
+  second, different post under a count or id already held, are refused and
+  logged at Security severity. A group's history is served by any member's
+  computer that holds it, to members; the group's home is asked first.
+  Posts are paged and folded in `(at, msg_id)` order, so every copy agrees
+  on the board and on two claims made at once; a conversation's log is
+  still read in the order posts arrived. Mixed versions: `from` and `proof`
+  ride beside the signed event (`postFrom`, `postProof`), so a computer on
+  an older version still takes a new post, and a newer one takes an older
+  one's as before; posts without a proof are never passed on by another
+  member and reach a copy from their author's computer or the group's home.
+  A history page carries proofs only for an asker that sets `proofs`.
+  Roster changes, joining and PekoHub's record of a group are unchanged
+  (phases 3 and 4). New: `post_counts.json` beside a group's log;
+  `docs/reference/DATA_MODEL.md` has the encoding and the rules.
+  `peko_protocol`'s `ChannelEvent::Posted` gains two fields: Peko Desktop's
+  protocol contract test needs them added (`from: None, proof: None`).
 - **A person can create a group with no peko in it, and own it** (ADR-149,
   phase 1). `channel_create` without `creator_name` makes the group as the
   person on this computer: they are its owner and only member, and their
@@ -23,7 +55,8 @@ All notable changes to Peko.
   Signed out, the group works on your computer; inviting someone elsewhere or
   registering it answers `[not_registered] Sign in to PekoHub on this
   computer…`. Both request fields stay accepted as before; groups made by
-  pekos are unchanged. The command line and Peko Desktop follow.
+  pekos are unchanged. Command line: `peko channel create me "<name>"` and
+  `peko channel invite <channel> me <who>`.
   Peko Desktop: New group starts the group as you, with no peko needed (one
   of your pekos can still be chosen to start it), and Invite lists the people
   you chat with beside the pekos.

@@ -1229,12 +1229,26 @@ impl Binding {
 /// A post as it leaves this runtime in a history page or a snapshot
 /// (ADR-091 D3, ADR-095 D4): its author by the address other runtimes
 /// know (`author`), no session path (`via`), no line-number `parent` (it
-/// is this copy's own; `reply_to` carries the reply), and attachments
-/// without their path on this disk. Other events pass unchanged.
+/// is this copy's own; `reply_to` carries the reply), attachments
+/// without their path on this disk, and no author proof (see
+/// [`portable_proven_post`]). Other events pass unchanged.
 pub fn portable_post(event: ChannelEvent, author: String) -> ChannelEvent {
+    portable(event, author, false)
+}
+
+/// [`portable_post`] for a reader that knows author proofs (ADR-149 D3):
+/// a post that carries one keeps it and everything it signs (`parent`,
+/// `acted_for`, `notice`, `from`), so the copy that takes it can check it
+/// and pass it on. A post without one is as [`portable_post`] makes it.
+pub fn portable_proven_post(event: ChannelEvent, author: String) -> ChannelEvent {
+    portable(event, author, true)
+}
+
+fn portable(event: ChannelEvent, author: String, proofs: bool) -> ChannelEvent {
     match event {
         ChannelEvent::Posted {
             channel,
+            parent,
             text,
             at,
             msg_id,
@@ -1246,35 +1260,45 @@ pub fn portable_post(event: ChannelEvent, author: String) -> ChannelEvent {
             ask,
             answers,
             react,
-            ..
-        } => ChannelEvent::Posted {
-            acted_for: None,
-            notice: None,
-            channel,
-            author,
-            parent: None,
-            text,
-            at,
-            via: None,
-            msg_id,
-            reply_to,
-            attachments: attachments
-                .into_iter()
-                .map(|a| peko_protocol::channel::Attachment {
-                    path: String::new(),
-                    ..a
-                })
-                .collect(),
-            options,
-            model,
-            // ADR-101: a copy caught up from history folds the same board.
-            board,
-            // ADR-114: a card and its answers read the same everywhere.
-            ask,
-            answers,
-            // ADR-126: a reaction stays one.
-            react,
-        },
+            acted_for,
+            notice,
+            from,
+            proof,
+            author: _,
+            via: _,
+        } => {
+            let proven = proofs && from.is_some() && proof.is_some();
+            ChannelEvent::Posted {
+                acted_for: acted_for.filter(|_| proven),
+                notice: notice.filter(|_| proven),
+                channel,
+                author,
+                parent: parent.filter(|_| proven),
+                text,
+                at,
+                via: None,
+                msg_id,
+                reply_to,
+                attachments: attachments
+                    .into_iter()
+                    .map(|a| peko_protocol::channel::Attachment {
+                        path: String::new(),
+                        ..a
+                    })
+                    .collect(),
+                options,
+                model,
+                // ADR-101: a copy caught up from history folds the same board.
+                board,
+                // ADR-114: a card and its answers read the same everywhere.
+                ask,
+                answers,
+                // ADR-126: a reaction stays one.
+                react,
+                from: from.filter(|_| proven),
+                proof: proof.filter(|_| proven),
+            }
+        }
         other => other,
     }
 }

@@ -145,6 +145,120 @@ computer (a resend of the same `requestId` keeps its number). The receiver
 holds a frame that arrives ahead of the one before it for up to 2 s. An
 older runtime ignores the field; a frame without it is never held.
 
+## Group posts that prove their author (ADR-149 D3–D5)
+
+**`from` and `proof` on a `posted` line.** Every new post in a group
+(messages, reactions, board changes, answers) is written with two more
+fields, kept with it in every copy:
+
+```json
+{ "kind": "posted", "...": "...",
+  "from": { "device": "did:key:z6Mk…", "n": 5 },
+  "proof": "<base64url Ed25519 signature, 64 bytes>" }
+```
+
+- `from.device` is the runtime id of the computer the post was written
+  on; `from.n` is that computer's own count of its posts in this group,
+  from 1, never given twice. A copy that holds `n = 1` and `n = 3` from one
+  device knows it lacks 2.
+- `proof` signs `peko_protocol::channel::canonical_post_bytes(post,
+  author)`: the bytes `peko-group-post-v1`, a zero byte, `from.device`,
+  `from.n`, then channel, `msg_id`, author, `at`, text, `parent`,
+  `reply_to`, each attachment's name, MIME type, size and SHA-256, the
+  suggested replies, `model`, the `board` / `ask` / `answers` / `react`
+  payloads (their JSON), `acted_for` and `notice`. A string is an 8-byte
+  big-endian length and its UTF-8 bytes; a number is 8 bytes big-endian; an
+  optional value is a `0` byte, or `1` and the value; a list is its count
+  and its items. `via` and each attachment's `path` are each copy's own
+  and are not signed. The encoding is fixed by a test vector; a change is a
+  new prefix.
+- The author in those bytes is its canonical name, the same on every
+  copy: a person's `user:hub:<account>`, a peko's signing DID
+  (`did:key:…`). A person's post is signed by the runtime key of
+  `from.device`; a peko's by the peko's own key.
+- Both are set together or not at all. A DM's posts, a post written
+  before this, a signed-out person's post, a visitor's, and a person's
+  written for them by another computer carry neither, and are never passed
+  on by a computer that did not write them.
+
+**`post_counts.json`** (per group, beside `events.jsonl`) — `{ "<device>":
+<last n given> }`, written after each counted post. The next count is one
+more than the larger of this file and the largest `n` of that device in
+the log, so a crash between the two, or a log restored without the file,
+never repeats a count.
+
+**Order.** Posts are paged, read-marked and folded in `(at, msg_id)` order
+(`peko_channel::post_order`): history pages, the person's read mark, the
+newest and oldest post, the board (ADR-101) and reactions (ADR-126). Two
+claims on one board item are settled by it. A board change on an item
+whose `add` sorts after it (the two computers' clocks disagree) applies
+right after that `add`. `events.jsonl` itself stays in arrival order, and
+`peek` / `peek_tail` read it in that order.
+
+**What a copy holds.** `ChannelStore::group_heads` reads the log: per
+writing device, `{ device, upto, have: [[a, b], …], cut? }`: every `n` up
+to `upto` is held, plus the listed ranges (at most 32; `cut` when there
+were more, and nothing is then said above the last); at most 256 devices.
+Only posts with a proof count.
+
+**On the wire.** A post's `from` and `proof` ride beside the event in
+`tunnel_channel_event`, as `postFrom` and `postProof` in the sealed body,
+not inside `event`: the runtime signature covers `event` as the receiver
+re-serializes it, and a runtime that predates proofs would drop a post
+whose event carried fields it does not know. A receiver that knows them
+puts them back on the stored post once the envelope has verified, and
+keeps them only when the proof checks out. `tunnel_channel_history_request`
+gains `proofs: true` (signed with the rest; left out by older runtimes): a
+page carries `from` and `proof` (and the `parent`, `acted_for` and
+`notice` they sign) only for an asker that sets it.
+
+**`tunnel_group_heads`** — sealed, header `{ type, requestId,
+sourceRuntimeId, recipientRuntimeId }`, body `{ statement }`: a compact
+JWS by the source runtime's key over `{ v: "peko-group-heads/1",
+runtime_id, recipient_runtime_id, channel_id, heads, want, iat }`. One
+member's computer tells another what it holds of a group. Sent when a
+link comes up or PekoHub says the other computer is back, when the tunnel
+connects, when the group is opened (a `channel_peek` of its newest end),
+and hourly; at most once a minute per group and computer. The receiver
+answers with the posts the sender lacks, and with its own heads when
+`want` is set. Believed for 5 minutes.
+
+**`tunnel_group_posts`** — same header, body `{ statement }`: a JWS over
+`{ v: "peko-group-posts/1", runtime_id, recipient_runtime_id, channel_id,
+posts, more, iat }`: at most 50 posts and about 256 KiB, oldest first by
+`(at, msg_id)`, each a `posted` event with its `from` and `proof`; `more`
+when the sender holds more the receiver lacks (the receiver sends its heads
+again while a page adds something). A computer that is not a current
+member's, and a group not held, get a page with no posts. Neither frame is
+queued or resent.
+
+**When a forwarded post is taken**
+(`TunnelChannelPort::accept_forwarded_post`, the one place): the computer
+that hands it over is a current member's on this copy's roster; the post
+is of a group held here and carries `msg_id`, `from` and `proof`; its
+author is a current member; for a person, `from.device` is a computer on
+their device list (ADR-111) and this computer holds that list (when it
+does not, the post is not stored, the list is asked for, and the post is
+asked for again when it arrives; there is no first-contact allowance); for
+a peko, the key is the one this copy's roster holds; the proof verifies;
+and no different post is held under the same `(device, n)` or the same
+`msg_id`. A proof that does not verify, and a second, different post
+under a held count or id, are refused and written to the audit log at
+Security severity (`group.forwarded_post_refused`; a count reused on a
+post that came from its author's own computer is
+`group.post_count_reused`, and that post is kept without its proof). The
+same post offered again is ignored. What is accepted is stored as a post
+that arrived from its author's computer is: once per `msg_id`, with its
+files (asked of whoever handed it over, ADR-094).
+
+**History.** A group's page is served by any member's computer that holds
+the group, to a member this copy routes at the computer that asks; the
+asker tries the group's home first and, when it does not answer, each
+other member's computer in turn. From a computer that is not the home,
+only posts `accept_forwarded_post` takes are kept; the home is believed
+for what a post says, as before, and a proof it serves is kept only when
+it checks out.
+
 ## Devices and the person's read mark (ADR-108, ADR-111)
 
 **`<config>/runtime/device_uploads/<deviceId>/<id>`** — a file a phone is
@@ -3087,6 +3201,7 @@ channels.
   read_marks.json # per-session digest read positions (HashMap<session-id, TaskId>)
   attention.json  # per-session waiting lists (HashMap<session-id, [AttentionItem]>)
   board_check_ins.json # per-principal fired board check-ins (HashMap<principal-id, ["<item>@<check_at>"]>, ADR-101 D6)
+  post_counts.json # groups: this computer's count of its own posts ({"<device>": n}, ADR-149 D4)
 ```
 
 **Event-line provenance envelope (ADR-058 D7).** New `events.jsonl`

@@ -792,6 +792,8 @@ impl TunnelClient {
             | TunnelMessage::TunnelPekoBrowser { .. }
             | TunnelMessage::TunnelDirectAddresses { .. }
             | TunnelMessage::TunnelChannelActivity { .. }
+            | TunnelMessage::TunnelGroupHeads { .. }
+            | TunnelMessage::TunnelGroupPosts { .. }
             | TunnelMessage::TunnelToolCall { .. }
             | TunnelMessage::TunnelToolResult { .. }
             | TunnelMessage::TunnelToolCancel { .. }

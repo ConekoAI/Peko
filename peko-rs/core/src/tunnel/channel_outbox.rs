@@ -572,6 +572,8 @@ mod tests {
         OutboxItem::Event {
             channel: ChannelId("chan_test0001".into()),
             event: ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: ChannelId("chan_test0001".into()),

@@ -1163,6 +1163,8 @@ impl TunnelDispatcher {
                     port.sync_remote_dms(Some(&runtime_id)).await;
                     // ADR-094: files it holds that did not arrive yet.
                     port.retry_wanted(Some(&runtime_id)).await;
+                    // ADR-149 D5: the groups shared with it catch up.
+                    port.catch_up_groups(Some(&runtime_id), false).await;
                     // ADR-095 D6: a person asked while it was away.
                     port.resend_person_dm_invites().await;
                     // ADR-095 D5: it may be another computer of this
@@ -1315,6 +1317,8 @@ impl TunnelDispatcher {
                     port.resend_person_dm_invites().await;
                     // ADR-094: files that did not arrive yet.
                     port.retry_wanted(None).await;
+                    // ADR-149 D5: groups catch up with their members' copies.
+                    port.catch_up_groups(None, false).await;
                 });
                 // ADR-111: the owner's device list, current from here on.
                 if let Some(sync) = self.host.device_sync() {
@@ -1372,8 +1376,10 @@ impl TunnelDispatcher {
                 event,
                 signature,
                 author_signature,
+                post_from,
+                post_proof,
             } => {
-                self.handle_inbound_tunnel_channel_event(
+                self.handle_inbound_proven_channel_event(
                     request_id,
                     source_runtime_id,
                     recipient_runtime_id,
@@ -1382,6 +1388,7 @@ impl TunnelDispatcher {
                     event,
                     signature,
                     author_signature,
+                    (post_from, post_proof),
                 )
                 .await?;
             }
@@ -1435,9 +1442,11 @@ impl TunnelDispatcher {
                 before,
                 after,
                 limit,
+                proofs,
                 signature,
             } => {
                 let request = ChannelHistoryRequestPayload {
+                    proofs,
                     v: crate::tunnel::CHANNEL_HISTORY_REQUEST_VERSION.into(),
                     request_id,
                     source_runtime_id,
@@ -2040,7 +2049,14 @@ impl TunnelDispatcher {
                 ..
             } => {
                 if let Some(sync) = self.host.device_sync() {
+                    let listed = account.clone();
                     let outcome = sync.on_list(account, from, links).await;
+                    // ADR-149 D3: posts held back for this list are asked
+                    // for again.
+                    self.host
+                        .tunnel_channel_port()
+                        .on_device_list(&listed)
+                        .await;
                     for message in outcome.released {
                         let _ = handle.send(message);
                     }
@@ -2096,6 +2112,29 @@ impl TunnelDispatcher {
                 self.host
                     .tunnel_channel_port()
                     .on_activity(&source_runtime_id, &statement)
+                    .await;
+            }
+            TunnelMessage::TunnelGroupHeads {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                // ADR-149 D5: what that computer holds of a group.
+                self.host
+                    .tunnel_channel_port()
+                    .on_group_heads(&source_runtime_id, &statement)
+                    .await;
+            }
+            TunnelMessage::TunnelGroupPosts {
+                source_runtime_id,
+                statement,
+                ..
+            } => {
+                // ADR-149 D5: posts of a group this copy lacks, each
+                // taken only by its own author proof.
+                self.host
+                    .tunnel_channel_port()
+                    .on_group_posts(&source_runtime_id, &statement)
                     .await;
             }
             // ADR-145: tools lent between the owner's computers. The
@@ -3109,6 +3148,7 @@ impl TunnelDispatcher {
     ///
     /// No response is sent back to the source runtime — channel
     /// events are push-only.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     async fn handle_inbound_tunnel_channel_event(
         &self,
@@ -3120,6 +3160,38 @@ impl TunnelDispatcher {
         event: peko_protocol::channel::ChannelEvent,
         signature: String,
         author_signature: String,
+    ) -> anyhow::Result<()> {
+        self.handle_inbound_proven_channel_event(
+            request_id,
+            source_runtime_id,
+            recipient_runtime_id,
+            source_principal_did,
+            channel_id,
+            event,
+            signature,
+            author_signature,
+            (None, None),
+        )
+        .await
+    }
+
+    /// [`Self::handle_inbound_tunnel_channel_event`]'s pipeline, with the
+    /// `from` and `proof` of a group post that ride beside the event
+    /// (ADR-149 D3, D4).
+    #[allow(clippy::too_many_arguments)]
+    async fn handle_inbound_proven_channel_event(
+        &self,
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        source_principal_did: String,
+        channel_id: String,
+        event: peko_protocol::channel::ChannelEvent,
+        signature: String,
+        author_signature: String,
+        // ADR-149 D3, D4: a group post's `from` and `proof`, which ride
+        // beside the event (see `TunnelMessage::TunnelChannelEvent`).
+        proof: (Option<peko_protocol::channel::PostFrom>, Option<String>),
     ) -> anyhow::Result<()> {
         // 0. ADR-057 transport audit: reject envelopes not addressed to
         // us. `recipient_runtime_id` is signature-covered, so a
@@ -3393,6 +3465,53 @@ impl TunnelDispatcher {
                 return Ok(());
             }
         }
+
+        // 3b. ADR-149 D3: a group post's author proof is kept with it
+        // only when it checks out here, so this copy never passes on one
+        // others would refuse. A post without a proof is untouched. The
+        // event verified above as it was signed; what rode beside it goes
+        // back on it now.
+        let mut event = event;
+        if let peko_protocol::channel::ChannelEvent::Posted {
+            from, proof: held, ..
+        } = &mut event
+        {
+            let (post_from, post_proof) = proof;
+            if post_from.is_some() || post_proof.is_some() {
+                *from = post_from;
+                *held = post_proof;
+            }
+        }
+        let event = if event.post_from().is_some() || event.proof().is_some() {
+            let (event, forged) = self
+                .host
+                .tunnel_channel_port()
+                .checked_direct_post(
+                    &channel_id_typed,
+                    &source_runtime_id,
+                    &payload.source_principal_did,
+                    event,
+                )
+                .await;
+            if let Some(why) = forged {
+                let _ = self
+                    .host
+                    .observability()
+                    .audit_security(
+                        "group.post_count_reused",
+                        None,
+                        serde_json::json!({
+                            "channel": channel_id,
+                            "source": source_runtime_id,
+                            "reason": why,
+                        }),
+                    )
+                    .await;
+            }
+            event
+        } else {
+            event
+        };
 
         // 4. Audit. Always emit a row, regardless of whether the
         // local-mirror append below succeeds; the row documents the
@@ -4308,10 +4427,27 @@ impl TunnelDispatcher {
         channel: &peko_channel::ChannelId,
     ) -> anyhow::Result<crate::tunnel::HistoryPage> {
         let port = self.host.tunnel_channel_port();
-        if let Some(home) = port.local().group_home(channel).await? {
+        // ADR-149 D5: any member's computer serves what it holds, to
+        // another member's computer. Away from the group's home the
+        // asker must be a member this copy routes at the computer that
+        // asks: there is no PekoHub check of its account to lean on.
+        let home_here = match port.local().group_home(channel).await? {
+            Some(home) => home.runtime == self.host.runtime_did(),
+            None => true,
+        };
+        if !home_here {
             anyhow::ensure!(
-                home.runtime == self.host.runtime_did(),
-                "not the group's home"
+                port.local()
+                    .is_remote_member(
+                        channel,
+                        &request.source_runtime_id,
+                        &request.source_principal_did
+                    )
+                    .await?
+                    && port
+                        .is_member_computer(channel, &request.source_runtime_id)
+                        .await,
+                "not a member's computer on this copy's roster"
             );
         }
         // The member check is the whole gate: every member reads the
@@ -6458,6 +6594,8 @@ mod tests {
         let kp = peko_identity::keys::KeyPair::generate();
         let source_runtime_id = crate::tunnel::verifying_key_to_did_key(&kp.verifying_key);
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: peko_protocol::channel::ChannelId("chan_abcdefgh".to_string()),
@@ -6523,6 +6661,8 @@ mod tests {
         let claimed_source_runtime_id =
             crate::tunnel::verifying_key_to_did_key(&kp_claimed.verifying_key);
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: peko_protocol::channel::ChannelId("chan_abcdefgh".to_string()),
@@ -6584,6 +6724,8 @@ mod tests {
         let (_handle, _rx) = mock_tunnel_handle();
 
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: peko_protocol::channel::ChannelId("chan_abcdefgh".to_string()),
@@ -6651,6 +6793,8 @@ mod tests {
         let kp = peko_identity::keys::KeyPair::generate();
         let source_runtime_id = crate::tunnel::verifying_key_to_did_key(&kp.verifying_key);
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -6806,6 +6950,8 @@ mod tests {
         };
 
         let post = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -6912,6 +7058,8 @@ mod tests {
         let source_runtime_id = crate::tunnel::verifying_key_to_did_key(&kp.verifying_key);
         let bogus = peko_protocol::channel::ChannelId("chan_unknown01".into());
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: bogus.clone(),
@@ -7016,6 +7164,8 @@ mod tests {
             .unwrap();
         let build = |request_id: &str| {
             let event = peko_protocol::channel::ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: channel.clone(),
@@ -7359,6 +7509,8 @@ mod tests {
             ),
         ] {
             let event = ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: channel.clone(),
@@ -7792,7 +7944,9 @@ mod tests {
                 | TunnelMessage::TunnelPekoApprovalDecide { .. }
                 | TunnelMessage::TunnelPekoApprovalDecided { .. }
                 | TunnelMessage::TunnelPekoBrowserRequest { .. }
-                | TunnelMessage::TunnelPekoBrowser { .. }) => {
+                | TunnelMessage::TunnelPekoBrowser { .. }
+                | TunnelMessage::TunnelGroupHeads { .. }
+                | TunnelMessage::TunnelGroupPosts { .. }) => {
                     let handle = self.app.tunnel_handle_slot().read().await.clone().unwrap();
                     self.dispatcher.dispatch(history, handle).await.unwrap();
                 }
@@ -8578,6 +8732,7 @@ mod tests {
         let stranger = DmRuntime::new(Arc::new(FakeAgentDirectory::new())).await;
         let iat = chrono::Utc::now().timestamp();
         let forged = crate::tunnel::ChannelHistoryRequestPayload {
+            proofs: false,
             v: crate::tunnel::CHANNEL_HISTORY_REQUEST_VERSION.into(),
             request_id: "probe".into(),
             source_runtime_id: stranger.app.runtime_did(),
@@ -8592,6 +8747,7 @@ mod tests {
         };
         let signature = crate::tunnel::sign_history(&stranger.app.runtime_signing_key, &forged);
         b.receive(TunnelMessage::TunnelChannelHistoryRequest {
+            proofs: false,
             request_id: forged.request_id.clone(),
             source_runtime_id: forged.source_runtime_id.clone(),
             recipient_runtime_id: forged.recipient_runtime_id.clone(),
@@ -9999,6 +10155,7 @@ mod tests {
             let stranger = DmRuntime::new(Arc::new(FakeAgentDirectory::new())).await;
             let iat = chrono::Utc::now().timestamp();
             let probe = crate::tunnel::ChannelHistoryRequestPayload {
+                proofs: false,
                 v: crate::tunnel::CHANNEL_HISTORY_REQUEST_VERSION.into(),
                 request_id: "probe".into(),
                 source_runtime_id: stranger.app.runtime_did(),
@@ -10013,6 +10170,7 @@ mod tests {
             };
             let signature = crate::tunnel::sign_history(&stranger.app.runtime_signing_key, &probe);
             h.receive(TunnelMessage::TunnelChannelHistoryRequest {
+                proofs: false,
                 request_id: probe.request_id.clone(),
                 source_runtime_id: probe.source_runtime_id.clone(),
                 recipient_runtime_id: probe.recipient_runtime_id.clone(),
@@ -12390,6 +12548,7 @@ mod tests {
             };
             let iat = chrono::Utc::now().timestamp();
             let probe = crate::tunnel::ChannelHistoryRequestPayload {
+                proofs: false,
                 v: crate::tunnel::CHANNEL_HISTORY_REQUEST_VERSION.into(),
                 request_id: "probe".into(),
                 source_runtime_id: source,
@@ -12404,6 +12563,7 @@ mod tests {
             };
             let signature = crate::tunnel::sign_history(key, &probe);
             h.receive(TunnelMessage::TunnelChannelHistoryRequest {
+                proofs: false,
                 request_id: probe.request_id.clone(),
                 source_runtime_id: probe.source_runtime_id.clone(),
                 recipient_runtime_id: probe.recipient_runtime_id.clone(),
@@ -12549,6 +12709,8 @@ mod tests {
         use peko_protocol::channel::{ChannelEvent, ChannelId, ReactOp};
         let post =
             |author: &str, parent: Option<&str>, react: Option<ReactOp>| ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: ChannelId::parse("chan_abcd1234").unwrap(),
@@ -13536,4 +13698,8 @@ mod tests {
             other => panic!("expected one revoked link, got {other:?}"),
         }
     }
+
+    // ADR-149 D3–D5: proofs, order and catching up, in
+    // `dispatcher/tests/group_sync.rs`.
+    mod group_sync;
 }
