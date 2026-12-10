@@ -92,6 +92,13 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A peko in a group with its owner no longer sends them the answer in
+  private.** A turn another peko started in a group was told "Your owner has
+  not read this conversation: a note is all they see of it", even when the
+  owner was a member and had asked the question there, so the answer often
+  went to the owner's direct conversation and the group saw nothing. Such a
+  turn is now told its owner is a member, reads the conversation, and that
+  `ChannelSend` to `owner` is their separate direct conversation.
 - **Your chats with your pekos stay in view when you sign in.** Signing in
   to PekoHub keys your conversations by your account, but they were only
   moved there once the connection to PekoHub came up or the engine
