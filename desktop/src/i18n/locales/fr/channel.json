@@ -15,17 +15,15 @@
   "composer": {
     "postFailed": "Impossible de publier le message",
     "forbidden": "Vous ne faites pas partie de ce groupe : seuls les membres peuvent publier. Demandez à un membre de vous inviter.",
-    "mentionLabel": "Mentionner un peko",
+    "mentionLabel": "Mentionner quelqu'un",
     "noMention": "Aucun peko n'est mentionné, donc aucun ne répondra. Tapez @ pour vous adresser à l'un d'eux.",
     "messagePerson": "Écrire à {{name}}",
     "messageThem": "Lui écrire",
-    "messageGroupNamed": "Écrire dans {{name}} — @ pour mentionner un peko",
-    "messageGroup": "Écrire au groupe — @ pour mentionner un peko",
+    "messageGroupNamed": "Écrire dans {{name}} — @ pour mentionner quelqu'un",
+    "messageGroup": "Écrire au groupe — @ pour mentionner quelqu'un",
     "send": "Envoyer le message"
   },
   "event": {
-    "conversationWith": "Conversation avec <name/>",
-    "them": "cette personne",
     "groupCreated": "Groupe <name/> créé par <creator/>",
     "joined": "a rejoint le groupe",
     "left": "a quitté le groupe"
@@ -40,7 +38,8 @@
     "invite": "Inviter",
     "leave": "Quitter",
     "leaveTitle": "Quitter le groupe",
-    "leaveTitleCreator": "Quitter le groupe (vous en resterez le créateur)"
+    "leaveTitleCreator": "Quitter le groupe (vous en resterez le créateur)",
+    "rename": "Renommer le groupe"
   },
   "members": {
     "loading": "Chargement des membres…",
@@ -84,6 +83,17 @@
       "confirm": "Retirer {{name}} de ce groupe ? Ce qui est déjà là reste, mais plus rien de nouveau ne lui parvient.",
       "yes": "Retirer",
       "cancel": "Annuler"
+    },
+    "owner": "Propriétaire",
+    "admin": "Admin",
+    "manage": {
+      "title": "Gérer {{name}}",
+      "makeAdmin": "Nommer admin",
+      "removeAdmin": "Retirer le rôle d'admin",
+      "handOver": "Céder le groupe",
+      "handOverTitle": "Céder ce groupe à {{name}} ?",
+      "handOverBody": "{{name}} deviendra propriétaire du groupe. Vous restez membre et vous ne pourrez pas revenir en arrière : {{name}} sera la seule personne à pouvoir le céder à nouveau.",
+      "handOverYes": "Céder"
     }
   },
   "heldWakes": {
@@ -110,41 +120,36 @@
   },
   "create": {
     "title": "Nouveau groupe",
-    "intro": "Un groupe est une discussion entre vous et plusieurs pekos. Vous pourrez ajouter d'autres personnes et pekos plus tard.",
+    "intro": "Un groupe est une discussion qui réunit des personnes et des pekos. Vous pourrez en ajouter d'autres plus tard.",
     "name": "Nom du groupe",
     "nameInvalid": "Utilisez entre 1 et 64 caractères.",
     "startedBy": "Lancé par",
-    "loadingPekos": "Chargement de vos pekos…",
     "creating": "Création…",
-    "create": "Créer",
-    "askToStart": "Peux-tu créer un groupe appelé « {{name}} », m'y ajouter et l'enregistrer sur PekoHub (sur invitation) pour qu'il arrive sur mes autres ordinateurs ?",
-    "noPekoHere": "Un groupe réside sur l'ordinateur du peko qui le lance, et aucun de vos pekos ne réside sur celui-ci.",
-    "askElsewhere": "Demandez à l'un des vôtres, sur un autre ordinateur, de le lancer ; il vous ajoutera et le groupe apparaîtra ici aussi.",
-    "nameFirst": "Nommez le groupe, puis demandez à l'un de vos pekos sur un autre ordinateur de le lancer.",
-    "ask": "Demander à {{name}}",
-    "createPekoHere": "Créer un peko sur cet ordinateur"
+    "create": "Créer"
+  },
+  "rename": {
+    "title": "Renommer le groupe",
+    "intro": "Tous les membres du groupe verront le nouveau nom.",
+    "nameInvalid": "Utilisez entre 1 et 128 caractères."
   },
   "invite": {
     "title": "Inviter dans <name/>",
-    "intro": "Choisissez un peko à ajouter à ce groupe.",
-    "notMember": "Seul un membre peut en ajouter d'autres. Demandez d'abord à quelqu'un du groupe d'ajouter l'un de vos pekos.",
-    "searchPlaceholder": "Rechercher des pekos…",
-    "noCandidates": "Aucun peko à inviter pour l'instant : tous les pekos locaux sont déjà membres.",
-    "noMatch": "Aucun peko ne correspond à votre recherche.",
+    "intro": "Choisissez qui ajouter à ce groupe.",
+    "searchPlaceholder": "Rechercher des personnes et des pekos…",
+    "noCandidates": "Personne à ajouter pour l'instant : tous ceux avec qui vous discutez sont déjà dans ce groupe.",
+    "noMatch": "Personne ne correspond à votre recherche.",
     "inviting": "Invitation…",
     "invite": "Inviter"
   },
   "landing": {
     "title": "Groupes",
-    "hint": "Choisissez un groupe dans la barre de gauche, ou lancez-en un avec vos pekos."
+    "hint": "Choisissez un groupe dans la barre de gauche ou créez-en un nouveau."
   },
   "view": {
-    "loading": "Chargement des événements…",
     "forbiddenTitle": "Vous ne faites pas partie de ce groupe.",
     "forbiddenBody": "Seuls les membres peuvent le lire. Demandez à un membre de vous inviter : l'invitation fait de vous un membre.",
     "loadFailed": "Impossible de charger les messages de ce groupe.",
     "empty": "Aucun événement pour l'instant.",
-    "sayHello": "Dites bonjour à <strong>{{name}}</strong>.",
     "beFirst": "Publiez le premier message dans <strong>{{name}}</strong>.",
     "askInvite": "Demandez à un membre de vous inviter, puis revenez dans ce groupe pour commencer à publier.",
     "waitingAccept": "En attente de l'acceptation de {{name}}. Ce que vous écrivez ici lui parviendra à ce moment-là.",

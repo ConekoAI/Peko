@@ -7,6 +7,9 @@ import { isChannelForbidden } from "../lib/channelErrors";
 import type { BoardItem, BoardOp } from "../types";
 import {
   groupRemoveMember,
+  groupRename,
+  groupSetAdmin,
+  groupTransfer,
   channelBoard,
   channelCreate,
   channelGet,
@@ -201,11 +204,13 @@ export const LOCAL_USER = "user:local";
 export function useChannelCreate(runtimeId?: RuntimeId) {
   const qc = useQueryClient();
   const rid = effectiveRuntimeId(runtimeId);
-  return useMutation<string, ChannelError, { creatorName: string; name: string }>({
+  return useMutation<string, ChannelError, { creatorName: string | null; name: string }>({
     mutationFn: async (vars) => {
       try {
         const channelId = await channelCreate(vars.creatorName, vars.name, rid);
-        await channelInvite(channelId, vars.creatorName, LOCAL_USER, rid);
+        // A group one of your pekos starts has you in it too. One you
+        // start yourself already does (runtime ADR-150 D1).
+        if (vars.creatorName) await channelInvite(channelId, vars.creatorName, LOCAL_USER, rid);
         return channelId;
       } catch (e) {
         return rethrowAsChannelError(e);
@@ -229,7 +234,7 @@ export function useChannelCreate(runtimeId?: RuntimeId) {
 export function useChannelInvite(channelId: string | undefined, runtimeId?: RuntimeId) {
   const qc = useQueryClient();
   const rid = effectiveRuntimeId(runtimeId);
-  return useMutation<ChannelInviteResult, ChannelError, { inviterName: string; inviteeName: string }>({
+  return useMutation<ChannelInviteResult, ChannelError, { inviterName: string | null; inviteeName: string }>({
     mutationFn: (vars) => {
       if (!channelId) {
         return Promise.reject(new Error("channelId is required for invite"));
@@ -362,6 +367,56 @@ export function useRemoveGroupMember(channelId: string | undefined) {
       void qc.invalidateQueries({ queryKey: ["channel-info", channelId] });
       void qc.invalidateQueries({ queryKey: ["channel-members"] });
     },
+  });
+}
+
+// ─── Who runs a group (runtime ADR-150) ──────────────────────────
+
+/** Read a group again everywhere it is shown, after its roster changed. */
+function useGroupChanged(channelId: string | undefined) {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: ["channel-info", channelId] });
+    void qc.invalidateQueries({ queryKey: ["channel-members"] });
+    void qc.invalidateQueries({ queryKey: ["channels"] });
+    void qc.invalidateQueries({ queryKey: ["channel"] });
+    void qc.invalidateQueries({ queryKey: ["person-groups"] });
+  };
+}
+
+/** Make a member an admin of a group, or (`remove`) stop them being one. */
+export function useSetGroupAdmin(channelId: string | undefined) {
+  const changed = useGroupChanged(channelId);
+  return useMutation<void, ChannelError, { member: string; remove: boolean }>({
+    mutationFn: (vars) => {
+      if (!channelId) return Promise.reject(new Error("channel id required"));
+      return groupSetAdmin(channelId, vars.member, vars.remove).catch(rethrowAsChannelError);
+    },
+    onSuccess: changed,
+  });
+}
+
+/** Hand a group to another of its members, who becomes its owner. */
+export function useTransferGroup(channelId: string | undefined) {
+  const changed = useGroupChanged(channelId);
+  return useMutation<void, ChannelError, { to: string }>({
+    mutationFn: (vars) => {
+      if (!channelId) return Promise.reject(new Error("channel id required"));
+      return groupTransfer(channelId, vars.to).catch(rethrowAsChannelError);
+    },
+    onSuccess: changed,
+  });
+}
+
+/** Rename a group. */
+export function useRenameGroup(channelId: string | undefined) {
+  const changed = useGroupChanged(channelId);
+  return useMutation<void, ChannelError, { name: string }>({
+    mutationFn: (vars) => {
+      if (!channelId) return Promise.reject(new Error("channel id required"));
+      return groupRename(channelId, vars.name).catch(rethrowAsChannelError);
+    },
+    onSuccess: changed,
   });
 }
 

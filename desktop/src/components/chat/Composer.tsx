@@ -1,5 +1,5 @@
-import { useRef, type RefObject } from "react";
-import { Send, Square } from "lucide-react";
+import { useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Loader2, Send, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PendingAttachments } from "./Attachments";
@@ -24,6 +24,10 @@ const MAX_HEIGHT = 200;
  * on the window, or a recording) show as chips above the text and go
  * with the next message; a message may be files alone. The smiley opens
  * the emoji, which go in where the caret is.
+ *
+ * Every conversation uses this one input: a chat with a peko, a chat with
+ * a person and a group. A group adds its `@` list through `above` and
+ * `onKey`.
  */
 export default function Composer({
   value,
@@ -38,7 +42,29 @@ export default function Composer({
   voiceOff,
   onEscape,
   inputRef,
+  placeholder,
+  busy = false,
+  dragging = false,
+  above,
+  onKey,
+  onCaret,
+  inputTestId,
+  sendTestId,
 }: {
+  /** What the empty input says; who the message goes to. */
+  placeholder?: string;
+  /** A send is going out: the text waits, read-only, and keeps the focus. */
+  busy?: boolean;
+  /** Files are being dragged over the window. */
+  dragging?: boolean;
+  /** Shown over the input (a list of names to mention). */
+  above?: ReactNode;
+  /** Sees a key first; `true` means it was handled here. */
+  onKey?: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** Where the caret is, as it moves. */
+  onCaret?: (position: number) => void;
+  inputTestId?: string;
+  sendTestId?: string;
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
@@ -65,7 +91,7 @@ export default function Composer({
   const ref = inputRef ?? ownRef;
   useAutoGrow(ref, value, MAX_HEIGHT);
 
-  const canSend = value.trim().length > 0 || attachments.length > 0;
+  const canSend = (value.trim().length > 0 || attachments.length > 0) && !busy;
   const voice = useVoiceRecorder((file) => onVoice?.(file));
   const canRecord = !!onVoice && canRecordVoice();
 
@@ -79,6 +105,7 @@ export default function Composer({
       el?.selectionEnd ?? value.length,
     );
     onChange(next.text);
+    onCaret?.(next.caret);
     requestAnimationFrame(() => {
       el?.focus();
       el?.setSelectionRange(next.caret, next.caret);
@@ -86,6 +113,7 @@ export default function Composer({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (onKey?.(e)) return;
     if (e.key === "Escape" && onEscape && !e.nativeEvent.isComposing) {
       e.preventDefault();
       onEscape();
@@ -106,8 +134,12 @@ export default function Composer({
         // A click on Send leaves you in the text, ready for the next one.
         ref.current?.focus();
       }}
-      className="rounded-xl border border-line-strong bg-surface-card transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft"
+      className={[
+        "relative rounded-xl border bg-surface-card transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft",
+        dragging ? "border-accent ring-2 ring-accent-soft" : "border-line-strong",
+      ].join(" ")}
     >
+      {above}
       <PendingAttachments paths={attachments} onRemove={(path) => onRemoveAttachment?.(path)} />
       {voice.state !== "idle" && (
         <div
@@ -153,16 +185,23 @@ export default function Composer({
         aria-label={t("chat.composer.label")}
         spellCheck
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          onCaret?.(e.target.selectionStart ?? e.target.value.length);
+        }}
+        onSelect={(e) => onCaret?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
         onKeyDown={handleKeyDown}
+        readOnly={busy}
+        aria-busy={busy}
+        data-testid={inputTestId}
         onPaste={(e) => {
           const files = Array.from(e.clipboardData.files);
           if (files.length === 0 || !onPasteFiles) return;
           e.preventDefault();
           onPasteFiles(files);
         }}
-        placeholder={t("chat.composer.placeholder")}
-        className="block max-h-[200px] w-full resize-none bg-transparent px-4 pt-3 pb-1 text-sm text-fg outline-none placeholder:text-fg-subtle"
+        placeholder={placeholder ?? t("chat.composer.placeholder")}
+        className="block max-h-[200px] w-full resize-none bg-transparent px-4 pt-3 pb-1 text-sm text-fg outline-none placeholder:text-fg-subtle read-only:opacity-50"
       />
       <div className="flex items-center gap-2 px-2 pb-2">
         <ComposerMenu
@@ -181,9 +220,10 @@ export default function Composer({
           disabled={!canSend}
           aria-label={t("common.send")}
           title={t("chat.composer.sendTitle")}
+          data-testid={sendTestId}
           className="btn-primary h-8 w-8 p-0"
         >
-          <Send className="h-4 w-4" />
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
         </button>
       </div>
     </form>

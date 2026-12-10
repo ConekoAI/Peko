@@ -10,9 +10,11 @@
     "body": "quer enviar uma mensagem a você. Você verá o que foi escrito depois de aceitar."
   },
   "invited": "convidado",
-  "accountPlaceholder": "ID da conta PekoHub da pessoa",
+  "accountPlaceholder": "O @identificador ou ID da conta PekoHub da pessoa",
   "namePlaceholder": "Como chamar a pessoa (opcional)",
   "opening": "Abrindo…",
   "message": "Enviar mensagem",
-  "requestHint": "A pessoa recebe um pedido de mensagem. O que você escrever chega quando ela aceitar."
+  "requestHint": "A pessoa recebe um pedido de mensagem. O que você escrever chega quando ela aceitar.",
+  "noSuchHandle": "Ninguém no PekoHub usa @{{handle}}.",
+  "signInFirst": "Entre no PekoHub para conversar com outras pessoas."
 }

@@ -6,6 +6,169 @@ All notable changes to Peko.
 
 ### Added
 
+- **A paired phone shows who someone is and manages a group** (ADR-108
+  D16). Five device verbs, each carried out as the computer's local user
+  through the request the desktop sends: `group_info` (a group's members,
+  its owner and admins, and what the person may change), `group_admin`,
+  `group_transfer` and `group_rename` (`channel_admin`, `channel_transfer`,
+  `channel_rename`; audited as `group.roster_change` with `via_device`),
+  and `profile` (what this computer holds about a person or a peko: name,
+  handle, identity code, and for a peko hosted here its description and
+  owner). A phone still cannot invite into a group or remove a member.
+- **Peko Desktop: earlier messages in chats with people and in groups, and
+  who runs a group.** A chat with a person and a group now open on their
+  newest messages and offer *Load earlier messages* as a chat with a peko
+  does, a page at a time back to the start, with the message you were
+  reading kept in place; reactions, quoted replies and question cards
+  follow their message across pages. Before, the app read these
+  conversations from their first message forward in one answer, so a long
+  one showed only as much of its beginning as fit. A group joined from
+  another computer still reads what is older than this computer's copy
+  from the group's home. No new request: the app reads `channel_peek`
+  with `tail` and `before`.
+  A group's member list marks its owner and its admins. The owner, or an
+  admin, gets a menu on each member to make them an admin or stop them
+  being one, and the owner can hand the group over to a member (after a
+  confirmation that says it cannot be taken back); the pencil beside the
+  group's name renames it, and the header shows the name it has now. Only
+  what the engine would allow is offered (an admin does not hand over,
+  touch the owner or remove another admin; a group without a signed
+  member list is not renamed or handed over), and a refusal is shown in
+  the engine's words. The app now sends `channel_admin`,
+  `channel_transfer` and `channel_rename`. `ChannelGroupSummary` (in
+  `channel_info_result`) gains two optional fields a client needs for
+  this: `admins` (their addresses) and `signed` (the group has a roster
+  chain); older clients ignore them.
+- **A registered group has no home computer: PekoHub keeps its signed
+  member list, and any admin's computer lets people in** (ADR-150, phase
+  4). **Wire change**: a minor version; PekoHub must be updated first.
+  A member's computer hands PekoHub the group's roster chain
+  (`group_chain_publish`) when it connects and after each change it signs,
+  PekoHub tells the group's other connected computers when its copy moves
+  (`group_chain_head`), and a computer asks for it (`group_chain_request`).
+  PekoHub stores, serves and routes, and is never believed: a link it
+  serves is taken only through `take_hub_chain`, the same check as a chain
+  from any computer, with the signer's device list as this computer holds
+  it. A forged link or a rival first link is refused and logged; an older
+  copy changes nothing.
+  Joining by link or by ID no longer goes to one computer: the request
+  (`group_join_ask`) goes to PekoHub, which hands it to a connected
+  computer of the owner or an admin (any member's for a public group) or
+  keeps it until one connects, and that computer decides by the chain it
+  holds. Invite links are signed by the owner or an admin on any of their
+  computers (`peko-group-invite/2`), counted and revoked on the chain. A
+  person's new computer finds their groups in PekoHub's list, checks each
+  chain itself and catches up from any member.
+  A group a peko owns gets a chain too, signed with the peko's own key,
+  once it reaches another computer or is registered and everyone in it is
+  on PekoHub; its members take that chain once, only from the computer
+  they know as its home and only when it is signed with the key they
+  already hold for the peko. Adding someone a chain cannot name (a
+  signed-out person, another local user) to such a group is refused.
+  New: `peko channel rename <channel> <name>` (IPC `channel_rename`);
+  `peko channel register` switches a registered group between public and
+  invite-only on any admin's computer; a paired phone creates a group
+  (`group_create`, ADR-108 D15). `ChannelGroupSummary.home_here` now
+  means "managed on this computer" for a group with a chain.
+  Deprecated, served for one more minor release for computers that do not
+  know chains: `tunnel_group_join_request` to a home, home-signed invite
+  links, `group_roster` reports, the home-signed roster of a peko's group,
+  and `homeRuntime` in PekoHub's answers.
+- **A group's member list is a chain its owner and admins sign, and any
+  admin's computer admits people** (ADR-150, phase 3). **Wire change**: a
+  minor version, and PekoHub must relay one new frame. A group a person
+  owns keeps who is in it, who owns it, who its admins are, its name and
+  whether it is public as a chain of signed links (`create`, `add`,
+  `remove`, `leave`, `admin`, `unadmin`, `rename`, `settings`,
+  `transfer`), stored in `roster.json` beside the group. A person's link is
+  signed by one of their computers and holds only when that computer is on
+  their device list; a peko's by its own key. Every member's computer
+  checks every link through one function
+  (`roster_chain::accept_roster_links`) and refuses a link that does not
+  follow the one before, one its signer may not sign, one from a computer
+  that is not its signer's, and any chain that would replace the first link
+  of a group it holds. Two changes made at once are settled the same way on
+  every computer (a signer the other chain has since demoted or removed loses; then the owner's before an admin's, then the lower hash), and
+  the one that lost is signed again when it still applies. Members'
+  computers hand each other the chain (`tunnel_group_roster`, and the chain
+  head in `tunnel_group_heads`); an invitation carries it. So an admin
+  invites and admits someone from their own computer while the owner's is
+  off, and in a public group any member does; a removed member's computer
+  is handed nothing more and a post they write afterwards is refused; an
+  owner hands the group over, or leaves and it goes to the longest-standing
+  admin. New IPC `channel_admin` and `channel_transfer`; command line `peko
+  channel admin <channel> <who> [--remove]` and `peko channel transfer
+  <channel> <who>`. Mixed versions: the owner's computer still sends older
+  computers the member list they follow, and a group made before this gets
+  its chain from its owner's computer the next time it starts. Not yet: a
+  group a peko owns keeps its one home (phase 4), invite links are still
+  made by and joined through the owner's computer, and a peko on another
+  computer is still added from the owner's. `docs/reference/DATA_MODEL.md`
+  has the link format and the rules.
+- **A group's posts prove who wrote them, and members' computers bring each
+  other up to date** (ADR-150, phase 2). **Wire change**: a minor version,
+  and PekoHub must relay two new frames (it drops types it does not know).
+  Every new post in a group carries `from { device, n }` (the computer it
+  was written on and that computer's count of its posts there) and a
+  `proof`: a signature over the post by the computer it was written on for
+  a person's post, by the peko's key for a peko's. Both are kept with the
+  post in every copy, so any member's computer can pass it on: when two
+  members' computers meet (a link comes up, PekoHub says one is back, the
+  group is opened, and hourly) each tells the other what it holds
+  (`tunnel_group_heads`) and is sent what it lacks (`tunnel_group_posts`),
+  including a post in the middle that it missed. A post from a computer
+  that did not write it is taken only when that computer is a member's, the
+  author is a member, the proof verifies, and, for a person, the writing
+  computer is on their device list and this computer holds that list (it
+  asks for it and for the post again otherwise). A forged proof, and a
+  second, different post under a count or id already held, are refused and
+  logged at Security severity. A group's history is served by any member's
+  computer that holds it, to members; the group's home is asked first.
+  Posts are paged and folded in `(at, msg_id)` order, so every copy agrees
+  on the board and on two claims made at once; a conversation's log is
+  still read in the order posts arrived. Mixed versions: `from` and `proof`
+  ride beside the signed event (`postFrom`, `postProof`), so a computer on
+  an older version still takes a new post, and a newer one takes an older
+  one's as before; posts without a proof are never passed on by another
+  member and reach a copy from their author's computer or the group's home.
+  A history page carries proofs only for an asker that sets `proofs`.
+  Roster changes, joining and PekoHub's record of a group are unchanged
+  (phases 3 and 4). New: `post_counts.json` beside a group's log;
+  `docs/reference/DATA_MODEL.md` has the encoding and the rules.
+  `peko_protocol`'s `ChannelEvent::Posted` gains two fields: Peko Desktop's
+  protocol contract test needs them added (`from: None, proof: None`).
+- **A person can create a group with no peko in it, and own it** (ADR-150,
+  phase 1). `channel_create` without `creator_name` makes the group as the
+  person on this computer: they are its owner and only member, and their
+  computer is its home, as a peko's computer is for a group a peko makes.
+  `channel_invite` without `inviter_name` invites as that person, when they
+  own the group or are an admin of it: a peko by name, a peko elsewhere by
+  `peko:hub:<id>`, or a person by `user:hub:<account>`. They register the
+  group on PekoHub, make and revoke invite links, and remove members the same
+  way (`channel_group_register`, `channel_group_link`, `channel_remove`); a
+  person who joins by link is admitted on the owner's computer with no peko.
+  A person has no key of their own, so the group's roster is signed by their
+  computer alone. Another computer takes it only when the sender is on the
+  owner's device list, the roster names the owner on that sender, and it does
+  not change the owner or home of a group that computer already holds.
+  Signed out, the group works on your computer; inviting someone elsewhere or
+  registering it answers `[not_registered] Sign in to PekoHub on this
+  computer…`. Both request fields stay accepted as before; groups made by
+  pekos are unchanged. Command line: `peko channel create me "<name>"` and
+  `peko channel invite <channel> me <who>`.
+  Peko Desktop: New group starts the group as you, with no peko needed (one
+  of your pekos can still be chosen to start it), and Invite lists the people
+  you chat with beside the pekos.
+- **Peko Desktop: first-run setup offers a PekoHub account.** Once the
+  engine starts, a new step says what an account is for (chatting with other
+  people, joining their groups, reaching your pekos from your phone and other
+  computers) and what stays on this computer, with "Sign in or create an
+  account" and "Skip for now". Signed in, the model and peko steps can be
+  skipped and Peko works as a messenger; skipped, everything stays local and
+  the profile menu signs in later. "Message a person" and "Join a group" now
+  offer sign-in when this computer is signed out, instead of failing after
+  you type. The empty chat page offers "Message a person" beside "Create a
+  peko" once signed in.
 - **What the runtime posts in a peko's place is shown as a notice, not as the
   peko's message** (ADR-148). Five lines are written by the runtime itself: a
   reply to a visitor was withheld twice, a visitor's budget is spent, the peko
@@ -32,6 +195,28 @@ All notable changes to Peko.
   by owner runs. Edit it to change how the peko learns from its day; empty it
   to turn reflection off. A peko made before this has no file and gets the
   seeded text until it or its owner writes one.
+- **The command line talks to a person the way it talks to a peko.**
+  `peko send` takes a person (`user:hub:<account>`) or a DM's or group's
+  channel id as well as a peko or `group:<slug>`: it posts as you, opening
+  the DM with a person when there is none (they get a message request
+  first), with `--attach` and `--reply-to`. `--wait`, `--model` and `--as`
+  are refused there. `peko log` reads the same targets, with `--limit`,
+  `--cursor`, `--since`, `--search`, `--author`, `--watch` and `--json`, and
+  shows authors by name; `--peer`, `--sent` and `--all` are refused there.
+  `peko channel dms` lists your DMs with people (name, address, channel id,
+  and `waiting` while they have not accepted). `peko channel post` takes
+  `--attach`. `peko channel dm` calls its target `<WHO>` (it was `<PEKO>`),
+  and its hints point to `peko send` and `peko log`.
+- **A paired phone can message people, not only pekos** (ADR-108 D14). Three
+  device verbs do what Peko Desktop already does, as the same requests and
+  with the same checks: `requests` lists the people asking to message you
+  (who and when, never what they wrote), `request_answer { channel, answer }`
+  accepts, declines or blocks one, and `open_dm { account, name? }` opens a
+  chat with a person by their PekoHub account ID. A chat with a person in
+  `conversations` carries `waiting` while they have not accepted. A new
+  message request is told to an open app (`{kind: "requests"}`) and raises a
+  notification that names who asks ("Noah wants to message you"); it goes
+  away once the request is answered on any device.
 
 ### Changed
 
@@ -109,6 +294,29 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **Peko Desktop: a chat with a person reads and works like a chat with a
+  peko.** Both now use the same message box (voice messages, the drop
+  overlay and the "↵ to send" hint included), the same time on each message
+  (the time today, the day too for older ones), the same empty and loading
+  screens, and a header with the person's face, name and handle that opens
+  their profile. A chat with a person no longer starts with a "Conversation
+  with…" card. Also:
+  - A message from a person raises a desktop notification, as a peko's does.
+  - What you wrote that has not reached the other person's computer yet is
+    marked "Waiting for … to come online" on the message.
+  - A person's profile card has a Message button, and a person's row in the
+    chat list has the right-click menu a peko's has.
+  - "Message a person" takes their @handle as well as their account ID.
+  - In a group, `@` offers the other people (by handle) as well as the pekos.
+  - Forwarding to one person opens their chat beside the chat list (it
+    opened as a group, without the list).
+  - With people to chat with and no peko, the app opens on a chat with a
+    person and no longer shows "No pekos yet".
+  - The chat list is one list, the chat with the newest message first, with
+    no "People" and "Pekos" headings (`channel_read_state` rows gain
+    `last_at`).
+  - Shared wording no longer speaks only of pekos ("Select a chat from the
+    sidebar", "Mention someone", "No chats yet").
 - **A peko in a group with its owner no longer sends them the answer in
   private.** A turn another peko started in a group was told "Your owner has
   not read this conversation: a note is all they see of it", even when the

@@ -36,7 +36,8 @@ import EndpointForm, {
  * marks onboarding seen. This overlay never appears by itself: it is
  * shown only when Settings → About → "Replay onboarding" dispatches
  * REPLAY_EVENT. Closing it marks `localStorage[ONBOARDING_KEY]`.
- * PekoHub sign-in is not part of first run; it lives in the profile menu.
+ * PekoHub sign-in is its own step in the first-run setup, before these
+ * three; this replay covers only the first peko.
  */
 export const ONBOARDING_KEY = "peko.onboarding.seen";
 export const REPLAY_EVENT = "peko:replay-onboarding";

@@ -39,6 +39,8 @@ export function unreadKey(name: string, runtimeId?: string | null): string {
 let chats: Counts = {};
 /** Groups, by channel id. */
 let groups: Counts = {};
+/** When each chat last had a message (ISO), by chat key and channel id. */
+let times: Record<string, string> = {};
 /** The conversation behind each chat key. */
 let channels: Record<string, string> = {};
 /** The newest time each conversation was reported seen from here. */
@@ -74,6 +76,7 @@ export function setReadState(rows: ReadState[], pekos: KnownPeko[]) {
   const nextChats: Counts = {};
   const nextGroups: Counts = {};
   const nextChannels: Record<string, string> = {};
+  const nextTimes: Record<string, string> = {};
   for (const row of rows) {
     if (row.kind === "group") {
       nextChannels[row.channel] = row.channel;
@@ -93,12 +96,17 @@ export function setReadState(rows: ReadState[], pekos: KnownPeko[]) {
     }
     nextChannels[key] = row.channel;
     nextChannels[row.channel] = row.channel;
+    if (row.lastAt) nextTimes[key] = row.lastAt;
     if (row.unread > 0) nextChats[key] = row.unread;
   }
   channels = nextChannels;
-  if (same(chats, nextChats) && same(groups, nextGroups)) return;
+  const sameTimes =
+    Object.keys(times).length === Object.keys(nextTimes).length &&
+    Object.keys(nextTimes).every((k) => times[k] === nextTimes[k]);
+  if (same(chats, nextChats) && same(groups, nextGroups) && sameTimes) return;
   chats = nextChats;
   groups = nextGroups;
+  if (!sameTimes) times = nextTimes;
   emit();
 }
 
@@ -139,6 +147,36 @@ export function markSeen(key: string, at: string = new Date().toISOString()) {
 /** Unread counts in the Chats list: pekos by key, people by channel id. */
 export function useUnreadCounts(): Counts {
   return useSyncExternalStore(subscribe, () => chats);
+}
+
+/**
+ * When each chat in the Chats list last had a message (ISO): pekos by
+ * key, people by channel id. A chat with no message yet has none.
+ */
+export function useLastActivity(): Record<string, string> {
+  return useSyncExternalStore(subscribe, () => times);
+}
+
+/**
+ * Chats in the order a messenger lists them: the one with the newest
+ * message first. Chats with no message yet follow, in the order given.
+ */
+export function byRecency<T>(chats: T[], keyOf: (chat: T) => string, last: Record<string, string>): T[] {
+  const at = (chat: T) => {
+    const time = last[keyOf(chat)];
+    return time ? Date.parse(time) : NaN;
+  };
+  return chats
+    .map((chat, i) => ({ chat, i, t: at(chat) }))
+    .sort((a, b) => {
+      const an = isNaN(a.t);
+      const bn = isNaN(b.t);
+      if (an && bn) return a.i - b.i;
+      if (an) return 1;
+      if (bn) return -1;
+      return b.t - a.t || a.i - b.i;
+    })
+    .map((x) => x.chat);
 }
 
 /** Unread counts of groups, by channel id. */
@@ -183,11 +221,31 @@ export function adoptLegacyReadMarks(rows: ReadState[], pekos: KnownPeko[]): boo
   return any;
 }
 
+/**
+ * The DMs with people whose unread count went up since `before` (counts
+ * by channel id; `null` before the first read, when nothing is news).
+ * Returns them with the counts to compare against next time.
+ */
+export function newFromPeople(
+  before: Counts | null,
+  rows: ReadState[],
+): { channels: string[]; counts: Counts } {
+  const counts: Counts = {};
+  const channels: string[] = [];
+  for (const row of rows) {
+    if (row.kind !== "dm" || row.peerKind === "principal") continue;
+    counts[row.channel] = row.unread;
+    if (before && row.unread > (before[row.channel] ?? 0)) channels.push(row.channel);
+  }
+  return { channels, counts };
+}
+
 /** For tests. */
 export function resetUnread() {
   chats = {};
   groups = {};
   channels = {};
+  times = {};
   sent = {};
   refresh = () => {};
   localStorage.removeItem(LEGACY_KEY);

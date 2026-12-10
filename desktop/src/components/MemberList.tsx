@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   useChangeChannelWakes,
   useChannelInfo,
@@ -6,12 +6,16 @@ import {
   useChannelWakes,
   useRemoveGroupMember,
   useSetChannelWake,
+  useSetGroupAdmin,
+  useTransferGroup,
 } from "../hooks/useChannels";
-import type { ChannelPerson, WakePolicy } from "../lib/api";
-import { managedHere } from "../lib/channelPeople";
+import type { ChannelInfo, ChannelPerson, WakePolicy } from "../lib/api";
+import { isGroupAdmin, isGroupOwner, memberPowers, type MemberPowers } from "../lib/channelPeople";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
+import { useDismiss } from "../hooks/useDismiss";
 import { shownAddress } from "../lib/format";
-import { Globe, Loader2 } from "lucide-react";
+import { Globe, Loader2, MoreHorizontal } from "lucide-react";
+import ConfirmModal from "./modals/ConfirmModal";
 import { useTranslation } from "react-i18next";
 import { usePekoDirectory } from "../hooks/usePekoDirectory";
 import PekoAvatar from "./peko/PekoAvatar";
@@ -63,12 +67,7 @@ export default function MemberList({
   // too (runtime ChannelInfo `people`).
   if (info?.people && info.people.length > 0) {
     return (
-      <PeopleList
-        channelId={channelId}
-        people={info.people}
-        wakeOf={wakeOf}
-        owner={managedHere(info)}
-      />
+      <PeopleList channelId={channelId} people={info.people} wakeOf={wakeOf} info={info} />
     );
   }
 
@@ -187,13 +186,13 @@ function PeopleList({
   channelId,
   people,
   wakeOf,
-  owner,
+  info,
 }: {
   channelId: string;
   people: ChannelPerson[];
   wakeOf: Map<string, { name: string; localId: string; wake: WakePolicy }>;
-  /** Set when you manage the group from here: its owner's address. */
-  owner: string | null;
+  /** The group: who owns it, who its admins are, and how you stand in it. */
+  info: ChannelInfo;
 }) {
   const { t } = useTranslation();
   const directory = useChannelDirectory(channelId);
@@ -203,6 +202,8 @@ function PeopleList({
     const who = directory.resolve(p.address);
     const localId = p.address.match(/^principal:local:(.+)$/)?.[1];
     const wakePeko = localId ? wakeOf.get(localId) : undefined;
+    const powers = memberPowers(info, p);
+    const rank = isGroupOwner(info, p) ? "owner" : isGroupAdmin(info, p) ? "admin" : null;
     return (
       <li
         key={p.address}
@@ -229,6 +230,11 @@ function PeopleList({
             </span>
           )}
         </span>
+        {rank && (
+          <span className="badge-neutral shrink-0" data-testid={`member-rank-${p.address}`}>
+            {t(`channel.members.${rank}`)}
+          </span>
+        )}
         <span className="shrink-0 text-2xs text-fg-muted">
           {p.kind === "principal" ? t("channel.members.peko") : t("channel.members.person")}
         </span>
@@ -238,8 +244,11 @@ function PeopleList({
             <WakePicker channelId={channelId} pekoName={wakePeko.name} wake={wakePeko.wake} />
           </>
         )}
-        {owner && !p.you && p.address !== owner && !p.aliases.includes(owner) && (
+        {powers.remove && (
           <RemoveMember channelId={channelId} address={p.address} name={who.label} />
+        )}
+        {(powers.makeAdmin || powers.removeAdmin || powers.handOver) && (
+          <ManageMember channelId={channelId} address={p.address} name={who.label} powers={powers} />
         )}
       </li>
     );
@@ -308,6 +317,114 @@ function RemoveMember({ channelId, address, name }: { channelId: string; address
           {remove.error.message}
         </span>
       )}
+    </span>
+  );
+}
+
+/**
+ * What the group's owner or an admin may change about a member (runtime
+ * ADR-150): make them an admin or stop them being one, and, for the
+ * owner, hand the group to them. Only what the engine would allow is
+ * listed; a refusal shows in its own words.
+ */
+function ManageMember({
+  channelId,
+  address,
+  name,
+  powers,
+}: {
+  channelId: string;
+  address: string;
+  name: string;
+  powers: MemberPowers;
+}) {
+  const { t } = useTranslation();
+  const setAdmin = useSetGroupAdmin(channelId);
+  const transfer = useTransferGroup(channelId);
+  const [open, setOpen] = useState(false);
+  const [handing, setHanding] = useState(false);
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useDismiss(ref, open, () => setOpen(false));
+  const busy = setAdmin.isPending || transfer.isPending;
+  const error = setAdmin.error ?? transfer.error;
+  function changeAdmin(remove: boolean) {
+    setOpen(false);
+    transfer.reset();
+    setAdmin.mutate({ member: address, remove });
+  }
+  return (
+    <span ref={ref} className="relative flex shrink-0 flex-col items-end">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t("channel.members.manage.title", { name })}
+        title={t("channel.members.manage.title", { name })}
+        disabled={busy}
+        data-testid={`manage-member-${address}`}
+        onClick={() => setOpen((o) => !o)}
+        className="btn-icon h-6 w-6"
+      >
+        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MoreHorizontal className="h-3.5 w-3.5" />}
+      </button>
+      {open && (
+        <span role="menu" className="popover absolute right-0 top-full z-10 mt-1 flex w-max min-w-40 flex-col p-1">
+          {powers.makeAdmin && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              data-testid={`make-admin-${address}`}
+              onClick={() => changeAdmin(false)}
+            >
+              {t("channel.members.manage.makeAdmin")}
+            </button>
+          )}
+          {powers.removeAdmin && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              data-testid={`remove-admin-${address}`}
+              onClick={() => changeAdmin(true)}
+            >
+              {t("channel.members.manage.removeAdmin")}
+            </button>
+          )}
+          {powers.handOver && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              data-testid={`hand-over-${address}`}
+              onClick={() => {
+                setOpen(false);
+                setHanding(true);
+              }}
+            >
+              {t("channel.members.manage.handOver")}
+            </button>
+          )}
+        </span>
+      )}
+      {error && (
+        <span role="alert" className="max-w-[14rem] text-right text-2xs text-danger">
+          {error.message}
+        </span>
+      )}
+      <ConfirmModal
+        open={handing}
+        variant="danger"
+        title={t("channel.members.manage.handOverTitle", { name })}
+        message={t("channel.members.manage.handOverBody", { name })}
+        confirmText={t("channel.members.manage.handOverYes")}
+        onCancel={() => setHanding(false)}
+        onConfirm={() => {
+          setHanding(false);
+          setAdmin.reset();
+          transfer.mutate({ to: address });
+        }}
+      />
     </span>
   );
 }

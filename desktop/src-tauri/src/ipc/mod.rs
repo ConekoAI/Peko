@@ -2393,6 +2393,53 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Make `member` an admin of a group, or (`remove`) stop them being
+    /// one (runtime ADR-150 D2). Answered with `done`.
+    pub async fn channel_admin(
+        &self,
+        channel: &str,
+        member: &str,
+        remove: bool,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_admin",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel": channel,
+            "member": member,
+            "remove": remove,
+        });
+        self.request_response(req).await
+    }
+
+    /// Hand a group to another of its members (runtime ADR-150 D10).
+    /// Answered with `done`.
+    pub async fn channel_transfer(&self, channel: &str, to: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_transfer",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel": channel,
+            "to": to,
+        });
+        self.request_response(req).await
+    }
+
+    /// Rename a group (runtime ADR-150 D2). Answered with `done`.
+    pub async fn channel_rename(&self, channel: &str, name: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_rename",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel": channel,
+            "name": name,
+        });
+        self.request_response(req).await
+    }
+
     /// Groups this runtime's person joined from other computers (runtime
     /// ADR-092 D2). Answered with `channel_person_groups_result`.
     pub async fn channel_person_groups(&self) -> Result<serde_json::Value> {
@@ -3029,17 +3076,21 @@ impl IpcClient {
     /// frontend as the freshly minted `ChannelId` string.
     pub async fn channel_create(
         &self,
-        creator_name: &str,
+        creator_name: Option<&str>,
         name: &str,
     ) -> Result<serde_json::Value> {
         ensure_daemon().await?;
-        let req = serde_json::json!({
+        // With no peko named, the person creates and owns the group
+        // (runtime ADR-150 D1).
+        let mut req = serde_json::json!({
             "type": "channel_create",
             "protocol_version": PROTOCOL_VERSION,
             "request_id": 1u64,
-            "creator_name": creator_name,
             "name": name,
         });
+        if let Some(creator) = creator_name {
+            req["creator_name"] = serde_json::json!(creator);
+        }
         self.request_response(req).await
     }
 
@@ -3054,18 +3105,21 @@ impl IpcClient {
     pub async fn channel_invite(
         &self,
         channel: &str,
-        inviter_name: &str,
+        inviter_name: Option<&str>,
         invitee_name: &str,
     ) -> Result<serde_json::Value> {
         ensure_daemon().await?;
-        let req = serde_json::json!({
+        // With no peko named, the person invites (runtime ADR-150 D1).
+        let mut req = serde_json::json!({
             "type": "channel_invite",
             "protocol_version": PROTOCOL_VERSION,
             "request_id": 1u64,
             "channel": channel,
-            "inviter_name": inviter_name,
             "invitee_name": invitee_name,
         });
+        if let Some(inviter) = inviter_name {
+            req["inviter_name"] = serde_json::json!(inviter);
+        }
         self.request_response(req).await
     }
 

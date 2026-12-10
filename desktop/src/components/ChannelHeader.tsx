@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { currentLocale } from "../i18n";
-import { Hash, User, Users, ChevronDown, ChevronUp, UserPlus, LogOut, Share2 } from "lucide-react";
+import { Hash, User, Users, ChevronDown, ChevronUp, UserPlus, LogOut, Pencil, Share2 } from "lucide-react";
 import { useChannel, useChannelInfo } from "../hooks/useChannels";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
 import { groupMonogram } from "../lib/format";
 import RuntimeBadge from "./RuntimeBadge";
 import MemberList from "./MemberList";
 import GroupSharePanel from "./GroupSharePanel";
+import GroupRenameModal from "./modals/GroupRenameModal";
+import { mayRename } from "../lib/channelPeople";
 import { useAnsweringIn } from "../hooks/useAnswering";
 
 /**
@@ -49,6 +51,7 @@ export default function ChannelHeader({
   const directory = useChannelDirectory(channelId);
   const [showMembers, setShowMembers] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   // Runtime ADR-140: the pekos answering here, each with one word.
   const answering = useAnsweringIn(channelId);
   // ADR-082: a channel is a DM (two members, always wakes) or a group.
@@ -77,6 +80,10 @@ export default function ChannelHeader({
   const isGuest = isMember === false;
   // Runtime ADR-092 D5: a group is shared from its home.
   const share = kind === "group" && isMember !== false && info?.group?.homeHere ? info.group : null;
+  // A renamed group goes by its new name (runtime ADR-150 D2); the name
+  // it was made with is only where it started.
+  const name = (kind === "group" && info?.name) || detail.name;
+  const canRename = !title && isMember !== false && mayRename(info);
 
   return (
     <div className="select-none border-b border-line bg-surface">
@@ -86,14 +93,26 @@ export default function ChannelHeader({
             {title ? (
               <User className="h-4 w-4" />
             ) : (
-              groupMonogram(detail.name)
+              groupMonogram(name)
             )}
           </span>
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-2">
               <h2 className="h-section truncate leading-tight">
-                {title ?? detail.name}
+                {title ?? name}
               </h2>
+              {canRename && (
+                <button
+                  type="button"
+                  onClick={() => setRenaming(true)}
+                  className="btn-icon h-6 w-6 shrink-0"
+                  aria-label={t("channel.header.rename")}
+                  title={t("channel.header.rename")}
+                  data-testid="channel-rename-button"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              )}
               <span
                 data-testid="channel-kind-badge"
                 className="badge-neutral shrink-0"
@@ -200,6 +219,12 @@ export default function ChannelHeader({
         </div>
       </div>
       {share && showShare && <GroupSharePanel channelId={channelId} group={share} />}
+      <GroupRenameModal
+        open={renaming}
+        channelId={channelId}
+        name={name}
+        onClose={() => setRenaming(false)}
+      />
       {showMembers && (
         <div className="border-t border-line">
           <MemberList channelId={channelId} runtimeId={runtimeId} />

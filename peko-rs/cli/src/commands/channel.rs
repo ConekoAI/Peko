@@ -38,9 +38,10 @@ use crate::commands::GlobalPaths;
 #[derive(Subcommand)]
 #[command(disable_version_flag = true)]
 pub enum ChannelCommands {
-    /// Create a group chat started by one of your pekos.
+    /// Create a group chat: started by you (`me`), or by one of your pekos.
     Create {
-        /// The peko that starts the group.
+        /// `me` to start and own the group yourself, or the name of the
+        /// peko that starts it.
         creator: String,
         /// The group's display name.
         name: String,
@@ -57,7 +58,8 @@ pub enum ChannelCommands {
     Invite {
         /// Channel id (`chan_xxxxxxxx`).
         channel: String,
-        /// The peko doing the inviting (already a member).
+        /// `me` when you own the group or are an admin of it, or the
+        /// name of the peko doing the inviting (already a member).
         inviter: String,
         /// A peko on this computer by name, or a person's address such
         /// as `user:hub:<id>`.
@@ -83,6 +85,10 @@ pub enum ChannelCommands {
         /// Reply to this message, by its `msg_id`.
         #[arg(long = "reply-to", value_name = "MSG_ID")]
         reply_to: Option<String>,
+        /// Attach a file (repeatable, up to 8, 20 MB each; 10 MB a file
+        /// and 25 MB in all when it travels to another computer).
+        #[arg(long = "attach", value_name = "PATH")]
+        attach: Vec<String>,
         /// Output as JSON.
         #[arg(long)]
         json: bool,
@@ -177,6 +183,54 @@ pub enum ChannelCommands {
         json: bool,
     },
 
+    /// Make a member an admin of a group, or stop them being one.
+    ///
+    /// An admin adds and removes members and makes admins. In a group a
+    /// person owns you can do this from any of your computers; in a
+    /// group a peko owns, only on the computer that keeps it.
+    Admin {
+        /// The group's channel id.
+        channel: String,
+        /// The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`.
+        member: String,
+        /// Stop them being an admin.
+        #[arg(long)]
+        remove: bool,
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Hand a group you own to another of its members.
+    ///
+    /// They become its owner and you stay in it as a member. This works
+    /// for a group a person owns. It cannot be undone by you: only the
+    /// new owner can hand it back.
+    Transfer {
+        /// The group's channel id.
+        channel: String,
+        /// The new owner's address, e.g. `user:hub:<id>`.
+        to: String,
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Rename a group you own or are an admin of.
+    ///
+    /// The new name reaches every member's computer. This works for a
+    /// group with a signed member list: one shared with another computer
+    /// or registered on PekoHub.
+    Rename {
+        /// The group's channel id.
+        channel: String,
+        /// The new name.
+        name: String,
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Copy a channel into shared storage (maintenance).
     #[command(hide = true)]
     PinToShared {
@@ -192,17 +246,31 @@ pub enum ChannelCommands {
     /// Name the peko by its ID or PekoHub ID, or a person by
     /// `user:hub:<account>` (they get a message request first). Add a
     /// message to send it right away. Read replies with
-    /// `peko channel peek <dm>`; post with `peko channel post <dm> me`.
+    /// `peko log <dm>`; post with `peko send <dm> "…"`.
     Dm {
-        /// `@owner/name` (a public peko, or your own), `peko:hub:<UUID>`,
-        /// the bare PekoHub ID, or a person as `user:hub:<account>`.
-        peko: String,
+        /// A peko or a person: `@owner/name` (a public peko, or your
+        /// own), `peko:hub:<UUID>`, the bare PekoHub ID, or a person as
+        /// `user:hub:<account>`.
+        #[arg(value_name = "WHO")]
+        who: String,
         /// Post this message right away.
         message: Option<String>,
         /// Attach a file (repeatable): at most 10 MB a file and 25 MB in
         /// all, since it travels through PekoHub.
         #[arg(long = "attach", value_name = "PATH")]
         attach: Vec<String>,
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Your DMs with people.
+    ///
+    /// Each line is the person's name, their address, and the DM's
+    /// channel id; `waiting` means they have not accepted yet, so nothing
+    /// you wrote has reached them. Read one with `peko log <address>`;
+    /// write with `peko send <address> "…"`.
+    Dms {
         /// Output as JSON.
         #[arg(long)]
         json: bool,
@@ -283,8 +351,12 @@ pub enum ChannelCommands {
     },
 
     /// Give a group an ID on PekoHub, or change who may find it.
+    ///
+    /// Registering is done on a computer of the group's owner. Once it
+    /// is registered, the owner or an admin switches it between public
+    /// and invite-only on any of their computers.
     Register {
-        /// The group's channel id (its home is this computer).
+        /// The group's channel id.
         channel: String,
         /// Anyone with the ID may join; otherwise only with an invite link.
         #[arg(long)]
@@ -427,8 +499,12 @@ impl ChannelCommands {
             | ChannelCommands::Show { json, .. }
             | ChannelCommands::Leave { json, .. }
             | ChannelCommands::Remove { json, .. }
+            | ChannelCommands::Admin { json, .. }
+            | ChannelCommands::Transfer { json, .. }
+            | ChannelCommands::Rename { json, .. }
             | ChannelCommands::PinToShared { json, .. }
             | ChannelCommands::Dm { json, .. }
+            | ChannelCommands::Dms { json }
             | ChannelCommands::Invitations { json }
             | ChannelCommands::Join { json, .. }
             | ChannelCommands::Decline { json, .. }
@@ -454,7 +530,12 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
         } => {
             let packet = RequestPacket::ChannelCreate {
                 request_id: 0,
-                creator_name: creator.clone(),
+                // No peko named: the person creates it (ADR-150 D1).
+                creator_name: if creator == "me" {
+                    String::new()
+                } else {
+                    creator.clone()
+                },
                 name: name.clone(),
                 id: id.clone(),
             };
@@ -465,15 +546,20 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                 move |port, paths| {
                     Box::pin(async move {
                         let router = ChannelCliRouter::new(port);
+                        // ADR-049 Phase 2 (D5): validate the explicit id
+                        // up front; `None` keeps the chan_* mint.
+                        let id = id.map(|raw| parse_channel_id(&raw)).transpose()?;
+                        if creator == "me" {
+                            let me = ActorRef::User(paths.user().into());
+                            let resp = router.handle_create_as(&me, &name, id).await?;
+                            return Ok(resp.channel);
+                        }
                         let creator_id = paths
                             .resolver()
                             .lookup_principal_id_by_name(&creator)
                             .with_context(|| {
                                 format!("Creator peko '{creator}' not found on disk")
                             })?;
-                        // ADR-049 Phase 2 (D5): validate the explicit id
-                        // up front; `None` keeps the chan_* mint.
-                        let id = id.map(|raw| parse_channel_id(&raw)).transpose()?;
                         let resp = router.handle_create(&creator_id, &name, id).await?;
                         Ok(resp.channel)
                     })
@@ -491,7 +577,12 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
             let packet = RequestPacket::ChannelInvite {
                 request_id: 0,
                 channel: channel.clone(),
-                inviter_name: inviter.clone(),
+                // No peko named: the person invites (ADR-150 D1).
+                inviter_name: if inviter == "me" {
+                    String::new()
+                } else {
+                    inviter.clone()
+                },
                 invitee_name: invitee.clone(),
             };
             let (ch, invitee_id) = run_daemon_or(
@@ -502,12 +593,17 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                     Box::pin(async move {
                         let router = ChannelCliRouter::new(port);
                         let ch = parse_channel_id(&channel)?;
-                        let inviter_id = paths
-                            .resolver()
-                            .lookup_principal_id_by_name(&inviter)
-                            .with_context(|| {
-                                format!("Inviter peko '{inviter}' not found on disk")
-                            })?;
+                        let inviter_subject = if inviter == "me" {
+                            ActorRef::User(paths.user().into())
+                        } else {
+                            let id = paths
+                                .resolver()
+                                .lookup_principal_id_by_name(&inviter)
+                                .with_context(|| {
+                                    format!("Inviter peko '{inviter}' not found on disk")
+                                })?;
+                            ActorRef::from(&id)
+                        };
                         // ADR-049 Phase 1: a `user:<id>` invitee is taken
                         // verbatim (validated by wire form only); anything
                         // else resolves as a principal name.
@@ -524,7 +620,7 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                             }
                         };
                         let resp = router
-                            .handle_invite(&ch, &inviter_id, &invitee_subject)
+                            .handle_invite_as(&ch, &inviter_subject, &invitee_subject)
                             .await?;
                         Ok((resp.channel, resp.invitee))
                     })
@@ -604,8 +700,11 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
             text,
             parent,
             reply_to,
+            attach,
             ..
         } => {
+            let attachments = crate::commands::send::absolute_attachments(&attach)?;
+            let attached = !attachments.is_empty();
             // ADR-057: `me` posts as the caller's own derived identity
             // (`sender_name: None`); anything else must be a principal
             // name. A `user:<id>` sender is refused client-side —
@@ -631,7 +730,7 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                 sender_name,
                 text: text.clone(),
                 parent: parent.clone(),
-                attachments: Vec::new(),
+                attachments,
                 model: None,
                 answers: None,
                 reply_to: reply_to.clone(),
@@ -643,6 +742,13 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                         if reply_to.is_some() {
                             anyhow::bail!(
                                 "--reply-to needs the engine running (`peko engine start`)"
+                            );
+                        }
+                        // ADR-094: files go through the engine, which
+                        // keeps their copies.
+                        if attached {
+                            anyhow::bail!(
+                                "--attach needs the engine running (`peko engine start`)"
                             );
                         }
                         let router = ChannelCliRouter::new(port);
@@ -904,7 +1010,7 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
         }
 
         ChannelCommands::Dm {
-            peko,
+            who: peko,
             message,
             attach,
             ..
@@ -992,9 +1098,26 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                     println!("Your DM with {who}: {channel}");
                 }
                 if posted {
-                    println!("Posted. Replies: peko channel peek {channel}");
+                    println!("Posted. Replies: peko log {channel}");
                 } else {
-                    println!("Post with: peko channel post {channel} me \"…\"");
+                    println!("Post with: peko send {channel} \"…\"");
+                }
+            }
+            Ok(())
+        }
+
+        ChannelCommands::Dms { .. } => {
+            let resp = dm_request(RequestPacket::ChannelPersonDms { request_id: 0 }).await?;
+            let ResponsePacket::ChannelPersonDmsResult { dms, .. } = resp else {
+                anyhow::bail!("unexpected reply: {resp:?}");
+            };
+            if json {
+                println!("{}", serde_json::to_string_pretty(&dms)?);
+            } else if dms.is_empty() {
+                println!("No DMs with people. Start one with: peko send user:hub:<account> \"…\"");
+            } else {
+                for line in person_dm_lines(&dms) {
+                    println!("{line}");
                 }
             }
             Ok(())
@@ -1215,6 +1338,62 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
             }
             Ok(())
         }
+        ChannelCommands::Admin {
+            channel,
+            member,
+            remove,
+            ..
+        } => {
+            group_request(RequestPacket::ChannelAdmin {
+                request_id: 0,
+                channel: channel.clone(),
+                member: member.clone(),
+                remove,
+            })
+            .await?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "channel": channel, "member": member, "admin": !remove })
+                );
+            } else if remove {
+                println!("{member} is no longer an admin of {channel}.");
+            } else {
+                println!("{member} is now an admin of {channel}.");
+            }
+            Ok(())
+        }
+        ChannelCommands::Transfer { channel, to, .. } => {
+            group_request(RequestPacket::ChannelTransfer {
+                request_id: 0,
+                channel: channel.clone(),
+                to: to.clone(),
+            })
+            .await?;
+            if json {
+                println!("{}", serde_json::json!({ "channel": channel, "owner": to }));
+            } else {
+                println!("{to} now owns {channel}. You are still a member.");
+            }
+            Ok(())
+        }
+        ChannelCommands::Rename { channel, name, .. } => {
+            group_request(RequestPacket::ChannelRename {
+                request_id: 0,
+                channel: channel.clone(),
+                name: name.clone(),
+            })
+            .await?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "channel": channel, "name": name })
+                );
+            } else {
+                println!("{channel} is now called {name}.");
+            }
+            Ok(())
+        }
         ChannelCommands::Wakes {
             channel,
             peko,
@@ -1322,6 +1501,18 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
     }
 }
 
+/// `peko channel dms`: one line per DM with a person, as name, address,
+/// channel id, and `waiting` while they have not accepted.
+fn person_dm_lines(dms: &[peko_core::ipc::packet::PersonDmSummary]) -> Vec<String> {
+    dms.iter()
+        .map(|dm| {
+            let name = dm.name.as_deref().unwrap_or("unnamed person");
+            let waiting = if dm.waiting { "  (waiting)" } else { "" };
+            format!("{name}  {}  {}{waiting}", dm.peer, dm.channel)
+        })
+        .collect()
+}
+
 /// Answer a person's message request (ADR-095 D6).
 async fn answer_dm_request(channel: &str, answer: &str, json: bool) -> Result<()> {
     let resp = dm_request(RequestPacket::ChannelDmRequestAnswer {
@@ -1340,7 +1531,7 @@ async fn answer_dm_request(channel: &str, answer: &str, json: bool) -> Result<()
     match (answer, resp) {
         ("accept", ResponsePacket::ChannelPersonDmOpened { channel, peer, .. }) => println!(
             "Accepted. Your DM with {peer}: {channel}. What they wrote arrives shortly; \
-             post with `peko channel post {channel} me \"…\"`."
+             post with `peko send {channel} \"…\"`."
         ),
         ("block", _) => println!("Blocked. Nothing from them reaches you now."),
         _ => println!("Declined {channel}."),
@@ -1711,6 +1902,85 @@ mod response_tests {
         for bad in ["ada", "@alice", "@/ada", "@alice/", "alice/ada"] {
             assert!(remote_peko_target(bad).is_err(), "{bad}");
         }
+    }
+
+    fn channel_command(argv: &[&str]) -> ChannelCommands {
+        use clap::Parser;
+        match crate::commands::Cli::try_parse_from(argv)
+            .expect("should parse")
+            .command
+        {
+            crate::commands::Commands::Channel(cmd) => cmd,
+            _ => panic!("expected channel"),
+        }
+    }
+
+    #[test]
+    fn post_takes_files() {
+        let cmd = channel_command(&[
+            "peko",
+            "channel",
+            "post",
+            "chan_abcdefgh",
+            "me",
+            "see this",
+            "--attach",
+            "a.png",
+            "--attach",
+            "b.pdf",
+        ]);
+        let ChannelCommands::Post { attach, sender, .. } = cmd else {
+            panic!("expected post");
+        };
+        assert_eq!(sender, "me");
+        assert_eq!(attach, vec!["a.png".to_string(), "b.pdf".to_string()]);
+    }
+
+    /// `peko channel dm` takes a peko or a person, and says so.
+    #[test]
+    fn dm_names_its_target_who() {
+        let cmd = channel_command(&["peko", "channel", "dm", "user:hub:9a2f", "hi"]);
+        let ChannelCommands::Dm { who, message, .. } = cmd else {
+            panic!("expected dm");
+        };
+        assert_eq!(who, "user:hub:9a2f");
+        assert_eq!(message.as_deref(), Some("hi"));
+        let mut root = <crate::commands::Cli as clap::CommandFactory>::command();
+        let dm = root
+            .find_subcommand_mut("channel")
+            .and_then(|c| c.find_subcommand_mut("dm"))
+            .expect("channel dm");
+        let help = dm.render_long_help().to_string();
+        assert!(help.contains("<WHO>"), "{help}");
+        assert!(!help.contains("<PEKO>"), "{help}");
+    }
+
+    #[test]
+    fn dms_lists_people_and_who_has_not_accepted() {
+        use peko_core::ipc::packet::PersonDmSummary;
+        assert!(matches!(
+            channel_command(&["peko", "channel", "dms", "--json"]),
+            ChannelCommands::Dms { json: true }
+        ));
+        let dm = |hash: &str, account: &str, name: Option<&str>, waiting| PersonDmSummary {
+            channel: ChannelId::parse(&format!("dm_{}", hash.repeat(32))).unwrap(),
+            peer: format!("user:hub:{account}"),
+            name: name.map(str::to_string),
+            waiting,
+        };
+        assert_eq!(
+            person_dm_lines(&[
+                dm("a1", "9a2f", Some("Maya Lin"), false),
+                dm("b2", "7777", None, true),
+            ]),
+            vec![
+                format!("Maya Lin  user:hub:9a2f  dm_{}", "a1".repeat(32)),
+                format!(
+                    "unnamed person  user:hub:7777  dm_{}  (waiting)",
+                    "b2".repeat(32)
+                ),
+            ]
+        );
     }
 
     #[test]

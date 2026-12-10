@@ -15,17 +15,15 @@
   "composer": {
     "postFailed": "Impossibile pubblicare il messaggio",
     "forbidden": "Non fai parte di questo gruppo: solo i membri possono scrivere. Chiedi a un membro di invitarti.",
-    "mentionLabel": "Menziona un peko",
+    "mentionLabel": "Menziona qualcuno",
     "noMention": "Nessun peko è menzionato, quindi nessuno risponderà. Scrivi @ per rivolgerti a uno.",
     "messagePerson": "Scrivi a {{name}}",
     "messageThem": "Scrivi un messaggio",
-    "messageGroupNamed": "Scrivi in {{name}} — @ per menzionare un peko",
-    "messageGroup": "Scrivi al gruppo — @ per menzionare un peko",
+    "messageGroupNamed": "Scrivi in {{name}} — @ per menzionare qualcuno",
+    "messageGroup": "Scrivi al gruppo — @ per menzionare qualcuno",
     "send": "Invia messaggio"
   },
   "event": {
-    "conversationWith": "Conversazione con <name/>",
-    "them": "questa persona",
     "groupCreated": "Gruppo <name/> creato da <creator/>",
     "joined": "è entrato nel gruppo",
     "left": "è uscito dal gruppo"
@@ -40,7 +38,8 @@
     "invite": "Invita",
     "leave": "Esci",
     "leaveTitle": "Esci dal gruppo",
-    "leaveTitleCreator": "Esci dal gruppo (ne resterai il creatore)"
+    "leaveTitleCreator": "Esci dal gruppo (ne resterai il creatore)",
+    "rename": "Rinomina gruppo"
   },
   "members": {
     "loading": "Caricamento dei membri…",
@@ -84,6 +83,17 @@
       "confirm": "Rimuovere {{name}} da questo gruppo? Conserva ciò che ha già, ma non riceverà nulla di nuovo.",
       "yes": "Rimuovi",
       "cancel": "Annulla"
+    },
+    "owner": "Proprietario",
+    "admin": "Admin",
+    "manage": {
+      "title": "Gestisci {{name}}",
+      "makeAdmin": "Rendi admin",
+      "removeAdmin": "Rimuovi come admin",
+      "handOver": "Cedi il gruppo",
+      "handOverTitle": "Cedere questo gruppo a {{name}}?",
+      "handOverBody": "{{name}} diventerà proprietario del gruppo. Tu resti membro e non potrai annullare: solo {{name}} potrà cederlo di nuovo.",
+      "handOverYes": "Cedi"
     }
   },
   "heldWakes": {
@@ -110,41 +120,36 @@
   },
   "create": {
     "title": "Nuovo gruppo",
-    "intro": "Un gruppo è una chat con te e più peko. Potrai aggiungere altre persone e altri peko in seguito.",
+    "intro": "Un gruppo è una chat per persone e peko insieme. Potrai aggiungerne altri in seguito.",
     "name": "Nome del gruppo",
     "nameInvalid": "Usa da 1 a 64 caratteri.",
     "startedBy": "Avviato da",
-    "loadingPekos": "Caricamento dei tuoi peko…",
     "creating": "Creazione…",
-    "create": "Crea",
-    "askToStart": "Per favore crea un gruppo chiamato «{{name}}», aggiungimi e registralo su PekoHub (solo su invito), così arriva anche sugli altri miei computer.",
-    "noPekoHere": "Un gruppo vive sul computer del peko che lo avvia, e nessuno dei tuoi peko vive su questo.",
-    "askElsewhere": "Chiedi a uno dei tuoi su un altro computer di avviarlo; ti aggiungerà e il gruppo comparirà anche qui.",
-    "nameFirst": "Dai un nome al gruppo, poi chiedi a uno dei tuoi su un altro computer di avviarlo.",
-    "ask": "Chiedi a {{name}}",
-    "createPekoHere": "Crea un peko su questo computer"
+    "create": "Crea"
+  },
+  "rename": {
+    "title": "Rinomina gruppo",
+    "intro": "Tutti nel gruppo vedranno il nuovo nome.",
+    "nameInvalid": "Usa da 1 a 128 caratteri."
   },
   "invite": {
     "title": "Invita in <name/>",
-    "intro": "Scegli un peko da aggiungere a questo gruppo.",
-    "notMember": "Solo un membro può aggiungerne altri. Chiedi prima a qualcuno del gruppo di aggiungere uno dei tuoi peko.",
-    "searchPlaceholder": "Cerca peko…",
-    "noCandidates": "Ancora nessun peko da invitare: tutti i peko locali sono già membri.",
-    "noMatch": "Nessun peko corrisponde alla ricerca.",
+    "intro": "Scegli chi aggiungere a questo gruppo.",
+    "searchPlaceholder": "Cerca persone e peko…",
+    "noCandidates": "Ancora nessuno da aggiungere: tutti quelli con cui chatti sono già in questo gruppo.",
+    "noMatch": "Nessuno corrisponde alla ricerca.",
     "inviting": "Invito in corso…",
     "invite": "Invita"
   },
   "landing": {
     "title": "Gruppi",
-    "hint": "Scegli un gruppo nella barra a sinistra, oppure avviane uno con i tuoi peko."
+    "hint": "Scegli un gruppo nella barra a sinistra o creane uno nuovo."
   },
   "view": {
-    "loading": "Caricamento degli eventi…",
     "forbiddenTitle": "Non fai parte di questo gruppo.",
     "forbiddenBody": "Solo i membri possono leggerlo. Chiedi a un membro di invitarti: con l'invito diventi membro.",
     "loadFailed": "Impossibile caricare i messaggi di questo gruppo.",
     "empty": "Ancora nessun evento.",
-    "sayHello": "Saluta <strong>{{name}}</strong>.",
     "beFirst": "Scrivi il primo messaggio in <strong>{{name}}</strong>.",
     "askInvite": "Chiedi a un membro di invitarti, poi torna in questo gruppo per iniziare a scrivere.",
     "waitingAccept": "In attesa che {{name}} accetti. Quello che scrivi qui arriverà quando lo farà.",

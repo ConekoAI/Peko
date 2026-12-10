@@ -61,6 +61,16 @@ impl MemberRemoval {
     }
 }
 
+/// The local principal `actor` names, if it is one: a peko hosted on
+/// this runtime, by its storage id.
+#[must_use]
+pub fn local_principal(actor: &ActorRef) -> Option<PrincipalId> {
+    match actor {
+        ActorRef::Principal(Route::Local { id, runtime: None }) => Some(PrincipalId(id.clone())),
+        _ => None,
+    }
+}
+
 /// Port trait for the multi-principal chat primitive.
 ///
 /// `peko-rs/core` and `peko-rs/cli` hold `Arc<dyn ChannelPort>` on
@@ -297,6 +307,90 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
+    /// ADR-150 D1: [`Self::set_group_admin`] by a peko or a person.
+    async fn set_group_admin_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        actor: &ActorRef,
+        admin: bool,
+    ) -> Result<()> {
+        match local_principal(by) {
+            Some(id) => self.set_group_admin(channel, &id, actor, admin).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port does not keep group admins".into(),
+            )),
+        }
+    }
+
+    /// ADR-150 D6: whether any member of `channel` may add a person (a
+    /// public group with a signed roster).
+    async fn members_admit_people(&self, channel: &ChannelId) -> bool {
+        let _ = channel;
+        false
+    }
+
+    /// ADR-150 D10: a group's owner (`by`) hands it to another member.
+    async fn transfer_group(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        to: &ActorRef,
+    ) -> Result<()> {
+        let _ = (channel, by, to);
+        Err(ChannelError::Adapter(
+            "this channel port does not hand a group over".into(),
+        ))
+    }
+
+    /// ADR-150 D2: a group's owner or an admin (`by`) renames it.
+    async fn rename_group(&self, channel: &ChannelId, by: &ActorRef, name: &str) -> Result<()> {
+        let _ = (channel, by, name);
+        Err(ChannelError::Adapter(
+            "this channel port does not rename a group".into(),
+        ))
+    }
+
+    /// ADR-150 D1: [`Self::register_group`] by a peko or a person.
+    async fn register_group_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        visibility: crate::store::GroupVisibility,
+    ) -> Result<crate::store::HubGroup> {
+        match local_principal(by) {
+            Some(id) => self.register_group(channel, &id, visibility).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port does not register groups".into(),
+            )),
+        }
+    }
+
+    /// ADR-150 D1: [`Self::group_invite_link`] by a peko or a person.
+    async fn group_invite_link_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        days: u32,
+    ) -> Result<(String, i64)> {
+        match local_principal(by) {
+            Some(id) => self.group_invite_link(channel, &id, days).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port does not make invite links".into(),
+            )),
+        }
+    }
+
+    /// ADR-150 D1: [`Self::revoke_group_links`] by a peko or a person.
+    async fn revoke_group_links_as(&self, channel: &ChannelId, by: &ActorRef) -> Result<usize> {
+        match local_principal(by) {
+            Some(id) => self.revoke_group_links(channel, &id).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port does not make invite links".into(),
+            )),
+        }
+    }
+
     /// Ensure an opaque pair DM and its principal-local session binding.
     async fn ensure_dm(
         &self,
@@ -324,6 +418,34 @@ pub trait ChannelPort: Send + Sync + 'static {
     /// Create a new channel. The creator is automatically added as the
     /// first member. Returns the generated [`ChannelId`].
     async fn create(&self, creator: &PrincipalId, opts: CreateOpts) -> Result<ChannelId>;
+
+    /// ADR-150 D1: create a group as `creator`, a peko hosted here or
+    /// this computer's person (`user:local`). The person's group has no
+    /// peko in it and needs none. [`Self::create`] is this for a peko.
+    async fn create_as(&self, creator: &ActorRef, opts: CreateOpts) -> Result<ChannelId> {
+        match local_principal(creator) {
+            Some(id) => self.create(&id, opts).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port creates channels only for pekos".into(),
+            )),
+        }
+    }
+
+    /// ADR-150 D1: [`Self::invite`] with a peko or a person as the
+    /// inviter. The inviter must be a member.
+    async fn invite_as(
+        &self,
+        channel: &ChannelId,
+        inviter: &ActorRef,
+        invitee: &ActorRef,
+    ) -> Result<()> {
+        match local_principal(inviter) {
+            Some(id) => self.invite(channel, &id, invitee).await,
+            None => Err(ChannelError::Adapter(
+                "this channel port invites only as a peko".into(),
+            )),
+        }
+    }
 
     /// Add an invitee to a channel. Returns [`ChannelError::NotMember`]
     /// if `inviter` isn't already a member; [`ChannelError::FanOutCap`]
@@ -1135,12 +1257,26 @@ impl Binding {
 /// A post as it leaves this runtime in a history page or a snapshot
 /// (ADR-091 D3, ADR-095 D4): its author by the address other runtimes
 /// know (`author`), no session path (`via`), no line-number `parent` (it
-/// is this copy's own; `reply_to` carries the reply), and attachments
-/// without their path on this disk. Other events pass unchanged.
+/// is this copy's own; `reply_to` carries the reply), attachments
+/// without their path on this disk, and no author proof (see
+/// [`portable_proven_post`]). Other events pass unchanged.
 pub fn portable_post(event: ChannelEvent, author: String) -> ChannelEvent {
+    portable(event, author, false)
+}
+
+/// [`portable_post`] for a reader that knows author proofs (ADR-150 D3):
+/// a post that carries one keeps it and everything it signs (`parent`,
+/// `acted_for`, `notice`, `from`), so the copy that takes it can check it
+/// and pass it on. A post without one is as [`portable_post`] makes it.
+pub fn portable_proven_post(event: ChannelEvent, author: String) -> ChannelEvent {
+    portable(event, author, true)
+}
+
+fn portable(event: ChannelEvent, author: String, proofs: bool) -> ChannelEvent {
     match event {
         ChannelEvent::Posted {
             channel,
+            parent,
             text,
             at,
             msg_id,
@@ -1152,35 +1288,45 @@ pub fn portable_post(event: ChannelEvent, author: String) -> ChannelEvent {
             ask,
             answers,
             react,
-            ..
-        } => ChannelEvent::Posted {
-            acted_for: None,
-            notice: None,
-            channel,
-            author,
-            parent: None,
-            text,
-            at,
-            via: None,
-            msg_id,
-            reply_to,
-            attachments: attachments
-                .into_iter()
-                .map(|a| peko_protocol::channel::Attachment {
-                    path: String::new(),
-                    ..a
-                })
-                .collect(),
-            options,
-            model,
-            // ADR-101: a copy caught up from history folds the same board.
-            board,
-            // ADR-114: a card and its answers read the same everywhere.
-            ask,
-            answers,
-            // ADR-126: a reaction stays one.
-            react,
-        },
+            acted_for,
+            notice,
+            from,
+            proof,
+            author: _,
+            via: _,
+        } => {
+            let proven = proofs && from.is_some() && proof.is_some();
+            ChannelEvent::Posted {
+                acted_for: acted_for.filter(|_| proven),
+                notice: notice.filter(|_| proven),
+                channel,
+                author,
+                parent: parent.filter(|_| proven),
+                text,
+                at,
+                via: None,
+                msg_id,
+                reply_to,
+                attachments: attachments
+                    .into_iter()
+                    .map(|a| peko_protocol::channel::Attachment {
+                        path: String::new(),
+                        ..a
+                    })
+                    .collect(),
+                options,
+                model,
+                // ADR-101: a copy caught up from history folds the same board.
+                board,
+                // ADR-114: a card and its answers read the same everywhere.
+                ask,
+                answers,
+                // ADR-126: a reaction stays one.
+                react,
+                from: from.filter(|_| proven),
+                proof: proof.filter(|_| proven),
+            }
+        }
         other => other,
     }
 }

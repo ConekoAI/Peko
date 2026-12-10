@@ -10,9 +10,11 @@
     "body": "wants to message you. You'll see what they wrote once you accept."
   },
   "invited": "invited",
-  "accountPlaceholder": "Their PekoHub account ID",
+  "accountPlaceholder": "Their @handle or PekoHub account ID",
   "namePlaceholder": "What to call them (optional)",
   "opening": "Opening…",
   "message": "Message",
-  "requestHint": "They get a message request. What you write reaches them once they accept."
+  "requestHint": "They get a message request. What you write reaches them once they accept.",
+  "noSuchHandle": "No one on PekoHub goes by @{{handle}}.",
+  "signInFirst": "Sign in to PekoHub to chat with other people."
 }

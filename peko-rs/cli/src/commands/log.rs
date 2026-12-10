@@ -25,8 +25,12 @@
 //! `ChannelPeek` IPC, authors rendered verbatim. Reads are
 //! membership-gated against the caller's `-U` user identity
 //! (ADR-049 D6) — a non-member is refused by the daemon.
+//!
+//! A person (`peko log user:hub:<account>`) or a channel id (`dm_…`,
+//! `chan_…`) is read the same way, with authors shown by name where
+//! the engine knows one.
 
-use crate::commands::{parse_recipient, GlobalPaths, Recipient};
+use crate::commands::{parse_conversation, parse_recipient, Conversation, GlobalPaths, Recipient};
 use anyhow::{Context, Result};
 use clap::Args;
 use peko_core::ipc::packet::{PrincipalLogMessage, RequestPacket, RunFailureInfo};
@@ -34,7 +38,7 @@ use peko_core::ipc::{DaemonClient, ResponsePacket};
 use peko_protocol::channel::ChannelEvent;
 use std::str::FromStr;
 
-/// `peko log [OPTIONS] <PEKO>`
+/// `peko log [OPTIONS] <TARGET>`
 ///
 /// Examples:
 ///   peko log my-peko
@@ -43,11 +47,14 @@ use std::str::FromStr;
 ///   peko log my-peko --watch
 ///   peko log my-peko --peer user:hub:<id>
 ///   peko log my-peko --json | jq '.[].sender'
+///   peko log user:hub:<account>
+///   peko log group:eng --watch
 #[derive(Args)]
 #[command(disable_version_flag = true)]
 pub struct LogCommand {
-    /// Peko name (required)
-    #[arg(value_name = "PEKO")]
+    /// A peko's name, a person as `user:hub:<account>`, a group as
+    /// `group:<slug>`, or a DM or group by its channel id
+    #[arg(value_name = "TARGET")]
     pub principal: String,
 
     /// Read the peko's conversation with someone else: `user:local`,
@@ -157,8 +164,22 @@ pub async fn handle_log(cmd: LogCommand, _paths: &GlobalPaths, json: bool) -> Re
         let client = DaemonClient::connect()
             .await
             .context("Engine is not running. Start it with: peko engine start")?;
-        return handle_group_log(
-            &client, &slug, limit, since_secs, search, author, cursor, all, watch, use_json,
+        let log = ChannelLog::group(&slug);
+        return handle_channel_log(
+            &client, &log, limit, since_secs, search, author, cursor, all, watch, use_json,
+        )
+        .await;
+    }
+
+    // A person or a channel id: the same read, authors by name.
+    if let Some(conversation) = parse_conversation(&principal) {
+        refuse_peko_only_flags(peer_subject.is_some(), sent, all)?;
+        let client = DaemonClient::connect()
+            .await
+            .context("Engine is not running. Start it with: peko engine start")?;
+        let log = ChannelLog::conversation(&client, conversation).await?;
+        return handle_channel_log(
+            &client, &log, limit, since_secs, search, author, cursor, all, watch, use_json,
         )
         .await;
     }
@@ -443,9 +464,10 @@ fn sent_row_json(
 /// Only `Posted` rows render, as `[<ts>] <author>: <text>` with the
 /// author verbatim — group authors are raw ids (principal ids or
 /// ActorRef wire forms), not thread peers, so no ActorRef mapping.
-async fn handle_group_log(
+#[allow(clippy::too_many_arguments)]
+async fn handle_channel_log(
     client: &DaemonClient,
-    slug: &str,
+    log: &ChannelLog,
     limit: Option<usize>,
     since_secs: Option<u64>,
     search: Option<String>,
@@ -455,24 +477,25 @@ async fn handle_group_log(
     watch: bool,
     use_json: bool,
 ) -> Result<()> {
-    let channel = format!("group:{slug}");
+    let channel = log.channel.as_str();
     if watch {
+        let watch_flag = log.watch_flag;
         if limit.is_some() || since_secs.is_some() || all {
             eprintln!(
-                "[peko] group --watch ignores --limit/--since/--all; use --cursor to seed the replay"
+                "[peko] {watch_flag} ignores --limit/--since/--all; use --cursor to seed the replay"
             );
         }
         if search.is_some() || author.is_some() {
-            eprintln!("[peko] group --watch ignores --search/--author");
+            eprintln!("[peko] {watch_flag} ignores --search/--author");
         }
-        return watch_group_log(client, &channel, cursor, use_json).await;
+        return watch_group_log(client, log, cursor, use_json).await;
     }
 
     let cap = limit.unwrap_or(50).clamp(1, 1000);
     let searching = search.is_some() || author.is_some();
     let (rows, _last_id, has_more, resume_before) = peek_group_posted_rows(
         client,
-        &channel,
+        channel,
         None,
         Some(cap),
         cursor.filter(|c| !c.is_empty()),
@@ -516,11 +539,11 @@ async fn handle_group_log(
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
     } else if rows.is_empty() {
-        println!("📭 No messages in group '{slug}'.");
+        println!("📭 No messages {}.", log.empty);
     } else {
-        println!("📜 Group '{slug}':");
+        println!("📜 {}:", log.heading);
         for (_, at, author, text) in &rows {
-            render_group_row(at, author, text);
+            render_group_row(at, log.shown_author(author), text);
         }
         if let Some(next) = next_cursor {
             println!("… (older messages available; re-run with --cursor {next:?} to page back)");
@@ -539,10 +562,11 @@ async fn handle_group_log(
 /// legacy count-based diff. Ctrl-C exits via default SIGINT.
 async fn watch_group_log(
     client: &DaemonClient,
-    channel: &str,
+    log: &ChannelLog,
     cursor: Option<String>,
     use_json: bool,
 ) -> Result<()> {
+    let channel = log.channel.as_str();
     let mut since = cursor.filter(|c| !c.is_empty());
     // Legacy fallback (pre-`event_ids` daemon): re-read from scratch
     // and skip the count of rows already printed.
@@ -553,14 +577,14 @@ async fn watch_group_log(
         match legacy_printed {
             Some(printed) => {
                 for (id, at, author, text) in rows.iter().skip(printed) {
-                    print_group_row(id, at, author, text, use_json)?;
+                    print_group_row(log, id, at, author, text, use_json)?;
                 }
                 legacy_printed = Some(rows.len());
             }
             None => match last_raw_id {
                 Some(id) => {
                     for (row_id, at, author, text) in &rows {
-                        print_group_row(row_id, at, author, text, use_json)?;
+                        print_group_row(log, row_id, at, author, text, use_json)?;
                     }
                     since = Some(id);
                 }
@@ -582,13 +606,153 @@ async fn watch_group_log(
 }
 
 /// Print one group row in the active output mode.
-fn print_group_row(id: &str, at: &str, author: &str, text: &str, use_json: bool) -> Result<()> {
+fn print_group_row(
+    log: &ChannelLog,
+    id: &str,
+    at: &str,
+    author: &str,
+    text: &str,
+    use_json: bool,
+) -> Result<()> {
     if use_json {
         println!("{}", group_row_json(id, at, author, text));
     } else {
-        render_group_row(at, author, text);
+        render_group_row(at, log.shown_author(author), text);
     }
     Ok(())
+}
+
+/// A channel `peko log` reads through `ChannelPeek`, and how its page
+/// is titled. JSON output keeps authors as the log has them.
+struct ChannelLog {
+    channel: String,
+    /// `📜 <heading>:`
+    heading: String,
+    /// `📭 No messages <empty>.`
+    empty: String,
+    /// How the `--watch` notes name the flag.
+    watch_flag: &'static str,
+    /// Author address → the name shown for it. Empty for `group:<slug>`,
+    /// whose rows show addresses.
+    names: std::collections::BTreeMap<String, String>,
+}
+
+impl ChannelLog {
+    fn group(slug: &str) -> Self {
+        Self {
+            channel: format!("group:{slug}"),
+            heading: format!("Group '{slug}'"),
+            empty: format!("in group '{slug}'"),
+            watch_flag: "group --watch",
+            names: Default::default(),
+        }
+    }
+
+    /// A person's DM (looked up, never opened: reading starts nothing)
+    /// or a channel by its id, titled and with authors named from what
+    /// the engine knows of its members.
+    async fn conversation(client: &DaemonClient, conversation: Conversation) -> Result<Self> {
+        let channel = match conversation {
+            Conversation::Channel(channel) => channel,
+            Conversation::Person(account) => person_dm_channel(client, &account).await?,
+        };
+        let info = RequestPacket::ChannelInfo {
+            request_id: 0,
+            channel: channel.clone(),
+        };
+        let (title, people) = match client.request_response(info).await? {
+            ResponsePacket::ChannelInfoResult {
+                kind, name, people, ..
+            } => (conversation_title(kind, &name, &people), people),
+            ResponsePacket::Error { message, .. } => anyhow::bail!("peko log failed: {message}"),
+            other => return Err(peko_core::ipc::unexpected_response(&other)),
+        };
+        Ok(Self {
+            empty: format!("in {title}"),
+            heading: title,
+            watch_flag: "--watch",
+            names: author_names(&people),
+            channel,
+        })
+    }
+
+    /// The author as a row shows it: a name when one is known, else the
+    /// address.
+    fn shown_author<'a>(&'a self, author: &'a str) -> &'a str {
+        self.names.get(author).map_or(author, String::as_str)
+    }
+}
+
+/// `--peer`, `--sent` and `--all` read a peko's own threads; a person's
+/// DM or a channel has one log and one page per call.
+fn refuse_peko_only_flags(peer: bool, sent: bool, all: bool) -> Result<()> {
+    if peer {
+        anyhow::bail!("--peer picks one of a peko's conversations; this is one conversation");
+    }
+    if sent {
+        anyhow::bail!("--sent follows what a peko posts; name a peko");
+    }
+    if all {
+        anyhow::bail!(
+            "--all is not supported for this kind of conversation yet; \
+             page back with --limit and --cursor"
+        );
+    }
+    Ok(())
+}
+
+/// Your DM with the person `account`, from the engine's list.
+async fn person_dm_channel(client: &DaemonClient, account: &str) -> Result<String> {
+    let packet = RequestPacket::ChannelPersonDms { request_id: 0 };
+    let dms = match client.request_response(packet).await? {
+        ResponsePacket::ChannelPersonDmsResult { dms, .. } => dms,
+        ResponsePacket::Error { message, .. } => anyhow::bail!("peko log failed: {message}"),
+        other => return Err(peko_core::ipc::unexpected_response(&other)),
+    };
+    let peer = format!("user:hub:{account}");
+    match dms.into_iter().find(|dm| dm.peer == peer) {
+        Some(dm) => Ok(dm.channel.to_string()),
+        None => {
+            anyhow::bail!("You have no DM with {peer} yet. Start one with: peko send {peer} \"…\"")
+        }
+    }
+}
+
+/// `DM with Maya Lin` / `Group 'Standup'`.
+fn conversation_title(
+    kind: peko_protocol::channel::ConversationKind,
+    name: &str,
+    people: &[peko_core::ipc::packet::ChannelPerson],
+) -> String {
+    match kind {
+        peko_protocol::channel::ConversationKind::Group => format!("Group '{name}'"),
+        peko_protocol::channel::ConversationKind::Dm => {
+            let other = people.iter().find(|p| !p.you);
+            match other.and_then(|p| p.display_name.as_ref().or(p.name.as_ref())) {
+                Some(name) => format!("DM with {name}"),
+                None => match other {
+                    Some(p) => format!("DM with {}", super::shown_address(&p.address)),
+                    None => format!("DM '{name}'"),
+                },
+            }
+        }
+    }
+}
+
+/// Every address a member posts under → the name a row shows.
+fn author_names(
+    people: &[peko_core::ipc::packet::ChannelPerson],
+) -> std::collections::BTreeMap<String, String> {
+    let mut names = std::collections::BTreeMap::new();
+    for person in people {
+        let Some(name) = person.display_name.as_ref().or(person.name.as_ref()) else {
+            continue;
+        };
+        for address in std::iter::once(&person.address).chain(&person.aliases) {
+            names.insert(address.clone(), name.clone());
+        }
+    }
+    names
 }
 
 /// One `ChannelPeek` round-trip. Returns the channel's `Posted` rows
@@ -636,7 +800,7 @@ async fn peek_group_posted_rows(
             ..
         } => (events, event_ids, has_more, resume_before),
         ResponsePacket::Error { message, .. } => {
-            return Err(anyhow::anyhow!("group log failed: {message}"));
+            return Err(anyhow::anyhow!("peko log failed: {message}"));
         }
         other => return Err(peko_core::ipc::unexpected_response(&other)),
     };
@@ -984,5 +1148,90 @@ mod tests {
             }
             _other => panic!("expected Log command"),
         }
+    }
+    fn person(
+        address: &str,
+        name: Option<&str>,
+        you: bool,
+    ) -> peko_core::ipc::packet::ChannelPerson {
+        peko_core::ipc::packet::ChannelPerson {
+            address: address.into(),
+            aliases: Vec::new(),
+            kind: "user".into(),
+            name: name.map(str::to_string),
+            handle: None,
+            display_name: None,
+            you,
+            here: you,
+        }
+    }
+
+    #[test]
+    fn log_parses_a_person_and_a_channel_id() {
+        for target in ["user:hub:9a2f", "chan_abcdefgh"] {
+            let cli = crate::commands::Cli::try_parse_from([
+                "peko", "log", target, "--limit", "5", "--watch",
+            ])
+            .expect("should parse");
+            let crate::commands::Commands::Log(cmd) = cli.command else {
+                panic!("expected Log");
+            };
+            assert!(crate::commands::parse_conversation(&cmd.principal).is_some());
+            assert_eq!(cmd.limit, Some(5));
+            assert!(cmd.watch);
+        }
+    }
+
+    /// The flags that read a peko's threads are refused for a person's
+    /// DM or a channel id, not dropped.
+    #[test]
+    fn a_conversation_refuses_peko_only_flags() {
+        assert!(super::refuse_peko_only_flags(false, false, false).is_ok());
+        let said = |peer, sent, all| {
+            super::refuse_peko_only_flags(peer, sent, all)
+                .expect_err("refused")
+                .to_string()
+        };
+        assert!(said(true, false, false).contains("--peer"));
+        assert!(said(false, true, false).contains("--sent"));
+        assert!(said(false, false, true).contains("not supported for this kind of conversation"));
+    }
+
+    #[test]
+    fn a_conversation_is_titled_and_its_authors_named() {
+        use peko_protocol::channel::ConversationKind;
+        let mut maya = person("user:hub:9a2f", Some("Maya Lin"), false);
+        maya.aliases = vec!["user:local:maya".into()];
+        let people = vec![person("user:local:local", Some("Frank"), true), maya];
+        assert_eq!(
+            super::conversation_title(ConversationKind::Dm, "dm", &people),
+            "DM with Maya Lin"
+        );
+        assert_eq!(
+            super::conversation_title(ConversationKind::Group, "Standup", &people),
+            "Group 'Standup'"
+        );
+        let unnamed = vec![person("user:hub:7777", None, false)];
+        assert_eq!(
+            super::conversation_title(ConversationKind::Dm, "dm", &unnamed),
+            "DM with user:hub:7777"
+        );
+        let log = super::ChannelLog {
+            channel: "chan_abcdefgh".into(),
+            heading: String::new(),
+            empty: String::new(),
+            watch_flag: "--watch",
+            names: super::author_names(&people),
+        };
+        assert_eq!(log.shown_author("user:hub:9a2f"), "Maya Lin");
+        assert_eq!(log.shown_author("user:local:maya"), "Maya Lin");
+        assert_eq!(log.shown_author("user:local:local"), "Frank");
+        assert_eq!(log.shown_author("user:hub:7777"), "user:hub:7777");
+        // A group named by slug keeps addresses, as before.
+        let group = super::ChannelLog::group("eng");
+        assert_eq!(group.channel, "group:eng");
+        assert_eq!(group.heading, "Group 'eng'");
+        assert_eq!(group.empty, "in group 'eng'");
+        assert_eq!(group.shown_author("user:hub:9a2f"), "user:hub:9a2f");
     }
 }

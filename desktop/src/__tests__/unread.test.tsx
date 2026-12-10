@@ -10,11 +10,15 @@ import { createElement, type ReactNode } from "react";
 
 const principalLogMock = vi.fn();
 const readStateMock = vi.fn();
+const channelEventsMock = vi.fn();
+const personDmsMock = vi.fn();
 const markReadMock = vi.fn(async (_channel: string, _at: string) => true);
 const watchCallbacks: Record<string, (row: unknown) => void> = {};
 vi.mock("../lib/api", () => ({
   principalLog: (args: { name: string }) => principalLogMock(args),
   readState: () => readStateMock(),
+  channelEvents: (channel: string) => channelEventsMock(channel),
+  personDms: () => personDmsMock(),
   markRead: (channel: string, at: string) => markReadMock(channel, at),
   principalLogWatch: async (
     name: string,
@@ -67,7 +71,9 @@ vi.mock("../hooks/usePrincipals", () => ({
 import { useDmActivity } from "../hooks/useDmActivity";
 import {
   adoptLegacyReadMarks,
+  byRecency,
   isFromPerson,
+  newFromPeople,
   resetUnread,
   setReadState,
   useGroupUnread,
@@ -122,6 +128,39 @@ beforeEach(() => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
 });
 
+describe("byRecency", () => {
+  it("puts the chat with the newest message first, and chats with none last in their own order", () => {
+    const chats = ["aria", "bolt", "dm_rin", "sage"];
+    const last = { dm_rin: "2026-12-10T09:00:00Z", bolt: "2026-12-10T08:00:00Z" };
+    expect(byRecency(chats, (c) => c, last)).toEqual(["dm_rin", "bolt", "aria", "sage"]);
+    expect(byRecency(chats, (c) => c, {})).toEqual(chats);
+  });
+});
+
+describe("newFromPeople", () => {
+  const person = (channel: string, unread: number) => ({
+    channel,
+    kind: "dm",
+    peerKind: "user",
+    unread,
+    marked: true,
+  });
+  it("names the DMs with people that count more than before, and no others", () => {
+    const first = newFromPeople(null, [person("dm_rin", 2), dm("dm_nova", "prin_n", 1)]);
+    expect(first).toEqual({ channels: [], counts: { dm_rin: 2 } });
+    const rows = [
+      person("dm_rin", 3),
+      person("dm_sam", 1),
+      person("dm_kai", 0),
+      dm("dm_nova", "prin_n", 5),
+      { channel: "chan_trip", kind: "group", unread: 9, marked: true },
+    ];
+    expect(newFromPeople(first.counts, rows).channels).toEqual(["dm_rin", "dm_sam"]);
+    // Read elsewhere: fewer is not news.
+    expect(newFromPeople({ dm_rin: 3 }, [person("dm_rin", 0)]).channels).toEqual([]);
+  });
+});
+
 describe("isFromPerson", () => {
   it("reads both wire shapes", () => {
     expect(isFromPerson("user:local")).toBe(true);
@@ -173,6 +212,28 @@ describe("useDmActivity", () => {
     act(() => watchCallbacks.juno({ ...row({ kind: "principal", id: "prin_j" }, at, "Time to stretch!"), id: "chan_9" }));
     expect(notifyMock).toHaveBeenCalledTimes(1);
   });
+
+  it("announces a message from a person as it does a peko's", async () => {
+    const rin = { channel: "dm_rin", kind: "dm", peerKind: "user", peerHubId: "42", unread: 0, marked: true };
+    readStateMock.mockResolvedValue([NOVA, rin]);
+    personDmsMock.mockResolvedValue([
+      { channelId: "dm_rin", peer: "user:hub:42", account: "42", name: "Rin", waiting: false },
+    ]);
+    channelEventsMock.mockResolvedValue([
+      { kind: "posted", author: "user:hub:42", text: "Lunch?", at: "2026-12-10T12:00:00Z", msg_id: "m1" },
+      { kind: "posted", author: "user:local", text: "an old one of yours", at: "2026-12-10T12:01:00Z" },
+    ]);
+    const { result } = renderActivity();
+    await waitFor(() => expect(readStateMock).toHaveBeenCalled());
+    // Where things stood when the window opened is not news.
+    expect(notifyMock).not.toHaveBeenCalled();
+    readStateMock.mockResolvedValue([NOVA, { ...rin, unread: 1 }]);
+    await waitFor(() => expect(notifyMock).toHaveBeenCalledWith({ title: "Rin", body: "Lunch?" }), {
+      timeout: 8000,
+    });
+    expect(result.current.chats.dm_rin).toBe(1);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+  }, 10_000);
 
   it("tells the engine at once when the peko writes in the chat you are looking at", async () => {
     const { result } = renderActivity();

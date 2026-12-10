@@ -10,9 +10,11 @@
     "body": "想给你发消息。接受后你才能看到对方写的内容。"
   },
   "invited": "已邀请",
-  "accountPlaceholder": "对方的 PekoHub 账户 ID",
+  "accountPlaceholder": "对方的 @用户名 或 PekoHub 账户 ID",
   "namePlaceholder": "怎么称呼对方（可选）",
   "opening": "正在打开…",
   "message": "发消息",
-  "requestHint": "对方会收到一条消息请求。你写的内容会在对方接受后送达。"
+  "requestHint": "对方会收到一条消息请求。你写的内容会在对方接受后送达。",
+  "noSuchHandle": "PekoHub 上没有 @{{handle}} 这个用户。",
+  "signInFirst": "登录 PekoHub 后才能与其他用户聊天。"
 }

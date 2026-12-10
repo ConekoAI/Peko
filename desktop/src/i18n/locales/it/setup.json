@@ -5,6 +5,7 @@
     "folder": "Cartella",
     "privacy": "Privacy",
     "ready": "Pronto",
+    "account": "Account",
     "model": "Modello",
     "peko": "Il tuo peko",
     "hello": "Saluta"
@@ -88,5 +89,18 @@
     "start": "Avvia Peko",
     "starting": "Avvio del motore…",
     "failed": "Il motore non si è avviato: {{message}}"
+  },
+  "skipHintSignedIn": "Puoi aggiungere un modello e dei peko in qualsiasi momento. Per chattare con le persone non serve nessuno dei due.",
+  "account": {
+    "title": "Accedi per chattare con le persone",
+    "body": "Con un account PekoHub le altre persone possono trovarti. Puoi saltare questo passaggio e accedere più tardi.",
+    "people": "Chatta con altre persone e unisciti ai loro gruppi.",
+    "computers": "Raggiungi i tuoi peko dal telefono e dagli altri tuoi computer.",
+    "stays": "I tuoi peko, le loro conversazioni e le tue chiavi restano su questo computer.",
+    "signIn": "Accedi o crea un account",
+    "opens": "PekoHub si apre nel browser.",
+    "signedInAs": "Accesso effettuato come @{{handle}}",
+    "signedIn": "Accesso a PekoHub effettuato",
+    "skipHint": "Puoi accedere in qualsiasi momento dal tuo profilo, in basso a sinistra."
   }
 }

@@ -10,7 +10,7 @@
   "needsModel": "モデルが必要",
   "needsModelTitle": "このコンピュータにそのモデルがありません。チャットを開いて選んでください",
   "away": "{{days}} 日以上オフライン（{{n}}）",
-  "noPekos": "まだ peko がいません",
+  "noPekos": "まだチャットがありません",
   "createFirst": "最初の peko を作成",
   "noMatch": "一致するチャットはありません",
   "unread": "未読 {{n}} 件",

@@ -371,13 +371,24 @@ impl ChannelHandler {
                             .filter(|p| !p.is_empty()),
                         None => None,
                     };
+                    // ADR-150 D7: a group with a roster chain has no home;
+                    // it is managed wherever its owner or an admin is.
+                    let managed_here = match self.host.tunnel_channel_port() {
+                        Some(tunnel) => tunnel.managed_here(&ch).await,
+                        None => None,
+                    };
                     Some(crate::ipc::packet::ChannelGroupSummary {
-                        // Only the home records the owner in its `GroupHome`.
-                        home_here: info.home.as_ref().is_none_or(|h| h.owner.is_some()),
+                        // Without a chain, only the home records the owner
+                        // in its `GroupHome`.
+                        home_here: managed_here.unwrap_or_else(|| {
+                            info.home.as_ref().is_none_or(|h| h.owner.is_some())
+                        }),
                         owner: info.owner,
                         hub_id: info.hub_id,
                         page,
                         visibility: info.visibility.map(|v| v.as_str().to_string()),
+                        admins: info.admins,
+                        signed: managed_here.is_some(),
                     })
                 }
                 None => None,
@@ -538,7 +549,12 @@ impl ChannelHandler {
             return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
         };
         let Some(manager) = self.host.principal_manager() else {
-            return error_reply(sink, request_id, "pekos are unavailable on this runtime".to_string()).await;
+            return error_reply(
+                sink,
+                request_id,
+                "pekos are unavailable on this runtime".to_string(),
+            )
+            .await;
         };
         let Some(principal) = manager.get_by_name(principal_name).await else {
             return error_reply(
@@ -620,7 +636,12 @@ impl ChannelHandler {
             return Ok(());
         }
         let Some(manager) = self.host.principal_manager() else {
-            return error_reply(sink, request_id, "pekos are unavailable on this runtime".to_string()).await;
+            return error_reply(
+                sink,
+                request_id,
+                "pekos are unavailable on this runtime".to_string(),
+            )
+            .await;
         };
         let Some(principal) = manager.get_by_name(principal_name).await else {
             return error_reply(
@@ -777,7 +798,12 @@ impl ChannelHandler {
             return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
         };
         let Some(manager) = self.host.principal_manager() else {
-            return error_reply(sink, request_id, "pekos are unavailable on this runtime".to_string()).await;
+            return error_reply(
+                sink,
+                request_id,
+                "pekos are unavailable on this runtime".to_string(),
+            )
+            .await;
         };
         let Some(principal) = manager.get_by_name(principal_name).await else {
             return error_reply(
@@ -1215,6 +1241,64 @@ impl ChannelHandler {
         Ok(id)
     }
 
+    /// Who manages `channel` for the caller: the group's owner peko when
+    /// the caller owns that peko, or the caller themself when this
+    /// computer's person owns the group (ADR-150 D1; local callers only).
+    async fn group_manager_for_caller(
+        &self,
+        channel: &ChannelId,
+        caller: &CallerContext,
+    ) -> Result<ActorRef, String> {
+        let refused = match self.group_owner_for_caller(channel, caller).await {
+            Ok(peko) => return Ok(ActorRef::from(&peko)),
+            Err(e) => e,
+        };
+        let person = ActorRef::User("local".into());
+        if caller.is_local() && self.person_owns(channel, &person).await {
+            return Ok(person);
+        }
+        Err(refused)
+    }
+
+    /// Whether this computer's person owns `channel`.
+    async fn person_owns(&self, channel: &ChannelId, person: &ActorRef) -> bool {
+        let port = self.host.channel_port();
+        match port.group_info(channel).await {
+            Ok(Some(info)) => info.owner == port.actor_info(person).await.address,
+            _ => false,
+        }
+    }
+
+    /// ADR-150 D1: `person` invites into `channel` only as its owner or
+    /// an admin.
+    async fn person_manages(&self, channel: &ChannelId, person: &ActorRef) -> Result<(), String> {
+        let port = self.host.channel_port();
+        let info = port
+            .group_info(channel)
+            .await
+            .map_err(|e| format!("{e}"))?
+            .ok_or_else(|| format!("[bad_request] {channel} is not a group"))?;
+        let me = port.actor_info(person).await.address;
+        // ADR-150 D6: in a public group any member adds a person; the
+        // roster chain refuses whoever else a plain member names.
+        let mut member = false;
+        if port.members_admit_people(channel).await {
+            let key = port.key_of(person);
+            for m in port.list_members(channel).await.unwrap_or_default() {
+                member |= port.key_of(&m) == key;
+            }
+        }
+        if info.owner == me || info.admins.contains(&me) || member {
+            Ok(())
+        } else {
+            Err(format!(
+                "[forbidden] only the group's owner ({}) or an admin invites; name a peko of \
+                 yours that is one as inviter_name",
+                info.owner
+            ))
+        }
+    }
+
     async fn channel_group_register(
         &self,
         request_id: u64,
@@ -1244,14 +1328,14 @@ impl ChannelHandler {
         let Some(ch) = ChannelId::parse(channel) else {
             return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
         };
-        let by = match self.group_owner_for_caller(&ch, caller).await {
+        let by = match self.group_manager_for_caller(&ch, caller).await {
             Ok(by) => by,
             Err(e) => return error_reply(sink, request_id, e).await,
         };
         match self
             .host
             .channel_port()
-            .register_group(&ch, &by, visibility)
+            .register_group_as(&ch, &by, visibility)
             .await
         {
             Ok(hub) => {
@@ -1267,7 +1351,7 @@ impl ChannelHandler {
                 )
                 .await
             }
-            Err(e) => error_reply(sink, request_id, format!("{e}")).await,
+            Err(e) => error_reply(sink, request_id, coded("", &e)).await,
         }
     }
 
@@ -1320,6 +1404,146 @@ impl ChannelHandler {
         }
     }
 
+    /// Who a group's roster change is made as: its owner peko when the
+    /// caller owns it, else the caller.
+    async fn roster_actor_for_caller(
+        &self,
+        channel: &ChannelId,
+        caller: &CallerContext,
+    ) -> Result<ActorRef, String> {
+        match self.group_owner_for_caller(channel, caller).await {
+            Ok(by) => Ok(ActorRef::from(&by)),
+            Err(_) if caller.is_local() => Ok(caller.subject()),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn channel_admin(
+        &self,
+        request_id: u64,
+        channel: &str,
+        member: &str,
+        admin: bool,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        if !self
+            .gate_principal_operator(caller, request_id, sink)
+            .await?
+        {
+            return Ok(());
+        }
+        let Some(ch) = ChannelId::parse(channel) else {
+            return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
+        };
+        let by = match self.roster_actor_for_caller(&ch, caller).await {
+            Ok(by) => by,
+            Err(e) => return error_reply(sink, request_id, e).await,
+        };
+        let port = self.host.channel_port();
+        let subject = match port.resolve_actor(member).await {
+            Ok(actor) => actor.subject(),
+            Err(e) => {
+                return error_reply(sink, request_id, format!("[not_found] {member}: {e}")).await
+            }
+        };
+        match port.set_group_admin_as(&ch, &by, &subject, admin).await {
+            Ok(()) => {
+                send_response(
+                    sink,
+                    ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
+                    },
+                )
+                .await
+            }
+            Err(e) => error_reply(sink, request_id, format!("{e}")).await,
+        }
+    }
+
+    async fn channel_transfer(
+        &self,
+        request_id: u64,
+        channel: &str,
+        to: &str,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        if !self
+            .gate_principal_operator(caller, request_id, sink)
+            .await?
+        {
+            return Ok(());
+        }
+        let Some(ch) = ChannelId::parse(channel) else {
+            return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
+        };
+        let by = match self.roster_actor_for_caller(&ch, caller).await {
+            Ok(by) => by,
+            Err(e) => return error_reply(sink, request_id, e).await,
+        };
+        let port = self.host.channel_port();
+        let subject = match port.resolve_actor(to).await {
+            Ok(actor) => actor.subject(),
+            Err(e) => return error_reply(sink, request_id, format!("[not_found] {to}: {e}")).await,
+        };
+        match port.transfer_group(&ch, &by, &subject).await {
+            Ok(()) => {
+                send_response(
+                    sink,
+                    ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
+                    },
+                )
+                .await
+            }
+            Err(e) => error_reply(sink, request_id, format!("{e}")).await,
+        }
+    }
+
+    /// ADR-150 D2: the caller renames a group they own or are an admin
+    /// of. The chain decides whether they may.
+    async fn channel_rename(
+        &self,
+        request_id: u64,
+        channel: &str,
+        name: &str,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        if !self
+            .gate_principal_operator(caller, request_id, sink)
+            .await?
+        {
+            return Ok(());
+        }
+        let Some(ch) = ChannelId::parse(channel) else {
+            return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
+        };
+        let by = match self.roster_actor_for_caller(&ch, caller).await {
+            Ok(by) => by,
+            Err(e) => return error_reply(sink, request_id, e).await,
+        };
+        match self.host.channel_port().rename_group(&ch, &by, name).await {
+            Ok(()) => {
+                send_response(
+                    sink,
+                    ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
+                    },
+                )
+                .await
+            }
+            Err(e) => error_reply(sink, request_id, format!("{e}")).await,
+        }
+    }
+
     async fn channel_group_link(
         &self,
         request_id: u64,
@@ -1338,17 +1562,17 @@ impl ChannelHandler {
         let Some(ch) = ChannelId::parse(channel) else {
             return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
         };
-        let by = match self.group_owner_for_caller(&ch, caller).await {
+        let by = match self.group_manager_for_caller(&ch, caller).await {
             Ok(by) => by,
             Err(e) => return error_reply(sink, request_id, e).await,
         };
         let port = self.host.channel_port();
         let answer = if revoke {
-            port.revoke_group_links(&ch, &by)
+            port.revoke_group_links_as(&ch, &by)
                 .await
                 .map(|n| (None, None, Some(n)))
         } else {
-            port.group_invite_link(
+            port.group_invite_link_as(
                 &ch,
                 &by,
                 days.unwrap_or(crate::tunnel::tunnel_channel_port::INVITE_LINK_DAYS),
@@ -1654,6 +1878,17 @@ impl ChannelHandler {
     }
 }
 
+/// A channel error as an IPC message. One that already leads with a
+/// `[code]` is sent as it is, so a client reads the code first; anything
+/// else keeps its `prefix` (when one is given).
+fn coded(prefix: &str, e: &peko_channel::ChannelError) -> String {
+    match e {
+        peko_channel::ChannelError::Adapter(message) if message.starts_with('[') => message.clone(),
+        _ if prefix.is_empty() => format!("{e}"),
+        _ => format!("{prefix}: {e}"),
+    }
+}
+
 async fn error_reply(
     sink: &dyn ResponseSink,
     request_id: u64,
@@ -1735,6 +1970,9 @@ impl RequestHandler for ChannelHandler {
                 | RequestPacket::ChannelGroupRegister { .. }
                 | RequestPacket::ChannelGroupLink { .. }
                 | RequestPacket::ChannelRemove { .. }
+                | RequestPacket::ChannelAdmin { .. }
+                | RequestPacket::ChannelTransfer { .. }
+                | RequestPacket::ChannelRename { .. }
                 | RequestPacket::ChannelBoard { .. }
                 | RequestPacket::ChannelWakes { .. }
                 | RequestPacket::VisitorBlockSet { .. }
@@ -1811,13 +2049,31 @@ impl RequestHandler for ChannelHandler {
                 {
                     return Ok(());
                 }
-                let Some(creator) = self.resolve_principal(&creator_name) else {
-                    let response = ResponsePacket::Error {
+                // ADR-150 D1: no creator named means the person calling
+                // creates the group and owns it, with no peko in it.
+                let as_person = creator_name.trim().is_empty();
+                if as_person && !caller.is_local() {
+                    return error_reply(
+                        sink,
                         request_id,
-                        message: format!("Peko '{creator_name}' is not loaded"),
+                        "[forbidden] only the person on this computer creates a group of their \
+                         own; name a peko as creator_name"
+                            .into(),
+                    )
+                    .await;
+                }
+                let creator = if as_person {
+                    None
+                } else {
+                    let Some(creator) = self.resolve_principal(&creator_name) else {
+                        let response = ResponsePacket::Error {
+                            request_id,
+                            message: format!("Peko '{creator_name}' is not loaded"),
+                        };
+                        send_response(sink, response).await?;
+                        return Ok(());
                     };
-                    send_response(sink, response).await?;
-                    return Ok(());
+                    Some(creator)
                 };
                 // ADR-049 Phase 2 (D5): an explicit id (e.g.
                 // `group:<slug>`) is validated here so a malformed
@@ -1836,6 +2092,24 @@ impl RequestHandler for ChannelHandler {
                         }
                     },
                     None => None,
+                };
+                let Some(creator) = creator else {
+                    let person = ActorRef::User("local".into());
+                    return match self.router().handle_create_as(&person, &name, id).await {
+                        Ok(resp) => {
+                            send_response(
+                                sink,
+                                ResponsePacket::ChannelCreated {
+                                    request_id,
+                                    channel: resp.channel,
+                                },
+                            )
+                            .await
+                        }
+                        Err(e) => {
+                            error_reply(sink, request_id, coded("channel create failed", &e)).await
+                        }
+                    };
                 };
                 match self.router().handle_create(&creator, &name, id).await {
                     Ok(resp) => {
@@ -1889,15 +2163,32 @@ impl RequestHandler for ChannelHandler {
                 {
                     return Ok(());
                 }
-                let inviter = match self.resolve_principal(&inviter_name) {
-                    Some(p) => p,
-                    None => {
-                        let response = ResponsePacket::Error {
-                            request_id,
-                            message: format!("Inviter peko '{inviter_name}' is not loaded"),
-                        };
-                        send_response(sink, response).await?;
-                        return Ok(());
+                // ADR-150 D1: no inviter named means the person calling
+                // invites, as the group's owner or an admin.
+                let as_person = inviter_name.trim().is_empty();
+                if as_person && !caller.is_local() {
+                    return error_reply(
+                        sink,
+                        request_id,
+                        "[forbidden] only the person on this computer invites as themself; \
+                         name a peko as inviter_name"
+                            .into(),
+                    )
+                    .await;
+                }
+                let inviter = if as_person {
+                    ActorRef::User("local".into())
+                } else {
+                    match self.resolve_principal(&inviter_name) {
+                        Some(p) => ActorRef::from(&p),
+                        None => {
+                            let response = ResponsePacket::Error {
+                                request_id,
+                                message: format!("Inviter peko '{inviter_name}' is not loaded"),
+                            };
+                            send_response(sink, response).await?;
+                            return Ok(());
+                        }
                     }
                 };
                 // ADR-049 Phase 1: a `user:<id>` invitee is accepted
@@ -1936,7 +2227,16 @@ impl RequestHandler for ChannelHandler {
                         return Ok(());
                     }
                 };
-                match self.router().handle_invite(&ch, &inviter, &invitee).await {
+                if as_person {
+                    if let Err(message) = self.person_manages(&ch, &inviter).await {
+                        return error_reply(sink, request_id, message).await;
+                    }
+                }
+                match self
+                    .router()
+                    .handle_invite_as(&ch, &inviter, &invitee)
+                    .await
+                {
                     Ok(resp) => {
                         let response = ResponsePacket::ChannelInvited {
                             request_id,
@@ -1962,7 +2262,7 @@ impl RequestHandler for ChannelHandler {
                     Err(e) => {
                         let response = ResponsePacket::Error {
                             request_id,
-                            message: format!("channel invite failed: {e}"),
+                            message: coded("channel invite failed", &e),
                         };
                         send_response(sink, response).await?;
                     }
@@ -2129,6 +2429,22 @@ impl RequestHandler for ChannelHandler {
                     .await?
                 {
                     return Ok(());
+                }
+                // ADR-150 D5: opening a group (a read of its newest end)
+                // catches it up with its members' copies, in the
+                // background and at most once a minute per computer.
+                if tail.is_some()
+                    && before.is_none()
+                    && query.is_none()
+                    && author.is_none()
+                    && caller.is_local()
+                {
+                    if let Some(sync) = self.host.tunnel_channel_port() {
+                        let opened = ch.clone();
+                        tokio::spawn(async move {
+                            sync.group_catch_up(&opened, None, false).await;
+                        });
+                    }
                 }
                 // Three read modes: search (query/author set) runs the
                 // store's bounded backward filtered scan; tail mode
@@ -2760,6 +3076,34 @@ impl RequestHandler for ChannelHandler {
                     .await?
             }
 
+            RequestPacket::ChannelAdmin {
+                request_id,
+                channel,
+                member,
+                remove,
+            } => {
+                self.channel_admin(request_id, &channel, &member, !remove, caller, sink)
+                    .await?
+            }
+
+            RequestPacket::ChannelTransfer {
+                request_id,
+                channel,
+                to,
+            } => {
+                self.channel_transfer(request_id, &channel, &to, caller, sink)
+                    .await?
+            }
+
+            RequestPacket::ChannelRename {
+                request_id,
+                channel,
+                name,
+            } => {
+                self.channel_rename(request_id, &channel, &name, caller, sink)
+                    .await?
+            }
+
             RequestPacket::ChannelGroupLink {
                 request_id,
                 channel,
@@ -3099,6 +3443,154 @@ mod tests {
             .await
             .expect("post");
         ch
+    }
+
+    // -----------------------------------------------------------------
+    // ADR-150 D1 — a person creates and manages a group of their own
+    // -----------------------------------------------------------------
+
+    async fn ask(
+        host: &Arc<TestChannelHost>,
+        caller: &CallerContext,
+        request: serde_json::Value,
+    ) -> ResponsePacket {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let host: Arc<dyn ChannelHost> = host.clone();
+        ChannelHandler::new(host)
+            .handle(
+                serde_json::from_value(request).expect("a request"),
+                caller,
+                &CaptureSink(captured.clone()),
+                &crate::ipc::server::PeerAddr::Ip("127.0.0.1:0".parse().unwrap()),
+            )
+            .await
+            .expect("handled");
+        let mut responses = captured.lock().unwrap();
+        responses.pop().expect("one response")
+    }
+
+    fn create_without_creator() -> serde_json::Value {
+        serde_json::json!({
+            "type": "channel_create", "protocol_version": 1, "request_id": 1, "name": "team",
+        })
+    }
+
+    fn invite_without_inviter(channel: &ChannelId, invitee: &str) -> serde_json::Value {
+        serde_json::json!({
+            "type": "channel_invite", "protocol_version": 1, "request_id": 2,
+            "channel": channel.as_str(), "invitee_name": invitee,
+        })
+    }
+
+    /// Without `creator_name` the local person creates a group they own,
+    /// with no peko in it; without `inviter_name` they invite into it.
+    /// An `owner` API key is the same person (ADR-121 D3).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_local_person_creates_a_group_and_invites_into_it() {
+        let (_tmp, host) = test_host();
+        let person = ActorRef::User("local".into());
+        let owner_key =
+            CallerContext::from_api_key("key_owner".into(), vec![peko_auth::ApiKeyScope::Owner]);
+        for (caller, creator_name) in [
+            (test_caller(), None),
+            (test_caller(), Some("")),
+            (owner_key, None),
+        ] {
+            let mut request = create_without_creator();
+            if let Some(name) = creator_name {
+                request["creator_name"] = name.into();
+            }
+            let ResponsePacket::ChannelCreated { channel, .. } = ask(&host, &caller, request).await
+            else {
+                panic!("expected a group");
+            };
+            let info = host.port.group_info(&channel).await.unwrap().unwrap();
+            assert_eq!(info.owner, "user:local:local");
+            assert_eq!(
+                host.port.list_members(&channel).await.unwrap(),
+                vec![person.clone()],
+                "the person is its only member: no peko"
+            );
+            let invited = ask(
+                &host,
+                &caller,
+                invite_without_inviter(&channel, "user:local:bob"),
+            )
+            .await;
+            assert!(
+                matches!(invited, ResponsePacket::ChannelInvited { .. }),
+                "{invited:?}"
+            );
+            assert_eq!(host.port.list_members(&channel).await.unwrap().len(), 2);
+        }
+        assert!(
+            host.kickoff_log.lock().unwrap().is_empty(),
+            "a person has no subscriber to start"
+        );
+    }
+
+    /// Only this computer's person acts as themself: a scoped API key and
+    /// a PekoHub user are refused, and the person invites only into a
+    /// group they own or are an admin of.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_the_local_person_creates_or_invites_as_themself() {
+        let (_tmp, host) = test_host();
+        let scoped_key = CallerContext::from_api_key(
+            "key_scoped".into(),
+            vec![peko_auth::ApiKeyScope::Read, peko_auth::ApiKeyScope::Write],
+        );
+        let hub_user = CallerContext::from_jwt("someone".into());
+        let ResponsePacket::ChannelCreated { channel, .. } =
+            ask(&host, &test_caller(), create_without_creator()).await
+        else {
+            panic!("expected a group");
+        };
+        for (caller, label) in [
+            (scoped_key, "a scoped API key"),
+            (hub_user, "a PekoHub user"),
+        ] {
+            for request in [
+                create_without_creator(),
+                invite_without_inviter(&channel, "user:local:bob"),
+            ] {
+                match ask(&host, &caller, request).await {
+                    ResponsePacket::Error { message, .. } => {
+                        assert!(message.starts_with("[forbidden]"), "{label}: {message}")
+                    }
+                    other => panic!("{label}: expected a refusal, got {other:?}"),
+                }
+            }
+        }
+        assert_eq!(
+            host.port.list_members(&channel).await.unwrap().len(),
+            1,
+            "nobody was added"
+        );
+
+        // A peko's group the person is only a member of.
+        let peko_group = seed_channel(&host).await;
+        match ask(
+            &host,
+            &test_caller(),
+            invite_without_inviter(&peko_group, "user:local:bob"),
+        )
+        .await
+        {
+            ResponsePacket::Error { message, .. } => assert!(
+                message.starts_with("[forbidden] only the group's owner"),
+                "{message}"
+            ),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        // A named creator still resolves a peko, as before.
+        let mut named = create_without_creator();
+        named["creator_name"] = "alice".into();
+        match ask(&host, &test_caller(), named).await {
+            ResponsePacket::Error { message, .. } => {
+                assert_eq!(message, "Peko 'alice' is not loaded")
+            }
+            other => panic!("expected the old refusal, got {other:?}"),
+        }
     }
 
     // -----------------------------------------------------------------
@@ -4700,6 +5192,8 @@ mod tests {
             request_id: 31,
             channel: ChannelId::parse("chan_abcdefgh").expect("valid ChannelId"),
             event: ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: ChannelId::parse("chan_abcdefgh").expect("valid ChannelId"),
@@ -5483,6 +5977,37 @@ mod wake_tests {
             wakes,
             vec![("alice", WakePolicy::Mention), ("bob", WakePolicy::Mention)]
         );
+    }
+
+    /// A group's info names its admins, and says a group without a
+    /// signed roster has none (so a client offers no rename or handover).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn info_names_the_groups_admins() {
+        let fx = Fixture::new().await;
+        fx.port
+            .set_group_admin_as(
+                &fx.group,
+                &ActorRef::from(&fx.alice.id),
+                &ActorRef::from(&fx.bob.id),
+                true,
+            )
+            .await
+            .unwrap();
+        let ResponsePacket::ChannelInfoResult { group, people, .. } =
+            fx.info(&fx.group, &CallerContext::local()).await
+        else {
+            panic!("expected ChannelInfoResult");
+        };
+        let group = group.expect("a group");
+        assert!(!group.signed);
+        assert_eq!(group.admins.len(), 1, "{group:?}");
+        let bob = fx
+            .port
+            .actor_info(&ActorRef::from(&fx.bob.id))
+            .await
+            .address;
+        assert_eq!(group.admins[0], bob);
+        assert!(people.iter().any(|p| p.address == bob), "{people:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]

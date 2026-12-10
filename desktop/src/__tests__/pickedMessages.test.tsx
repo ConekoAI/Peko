@@ -436,6 +436,12 @@ describe("ForwardModal", () => {
     channelPostMock.mockResolvedValue("task");
     fireEvent.click(screen.getByTestId("forward-confirm"));
     await waitFor(() => expect(onForwarded).toHaveBeenCalledTimes(1));
+    // A person's chat opens with the chats, not as a group.
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/people/$channelId",
+      params: { channelId: "dm_rin" },
+      search: { runtimeId: "local" },
+    });
   });
 
   it("forwards to several chats at once without opening any, and says where it went", async () => {

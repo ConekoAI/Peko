@@ -2,13 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Users, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { t as translate } from "../../i18n";
-
-import { useNavigate } from "@tanstack/react-router";
-
 import { useChannelCreate } from "../../hooks/useChannels";
 import { usePrincipals } from "../../hooks/usePrincipals";
-import { useRemotePrincipals } from "../../hooks/useRemotePrincipals";
 import { useModalA11y } from "../../hooks/useModalA11y";
 
 /**
@@ -34,35 +29,17 @@ export default function ChannelCreateModal({
   open,
   onClose,
   onCreated,
-  onCreatePeko,
 }: {
   open: boolean;
   onClose: () => void;
   onCreated?: (channelId: string) => void;
-  /** Open the new-peko flow (no peko lives on this computer). */
-  onCreatePeko?: () => void;
 }) {
   const { t } = useTranslation();
-  const { data: principals, isLoading: principalsLoading } = usePrincipals();
-  // A group lives with the peko that starts it. With none here, one of
-  // your pekos on another computer can start it for you.
-  const { data: remotes } = useRemotePrincipals();
-  const yoursElsewhere = useMemo(
-    () => (remotes ?? []).filter((r) => r.fromAccount),
-    [remotes],
-  );
-  const navigate = useNavigate();
+  // You start the group and own it (runtime ADR-150 D1). One of your
+  // pekos on this computer can start it instead, and then owns it.
+  const { data: principals } = usePrincipals();
   const [name, setName] = useState("");
   const [creatorName, setCreatorName] = useState<string | null>(null);
-
-  // Default creator selection: pick the first local principal. If the
-  // user has none, we leave creatorName unset and the submit button
-  // stays disabled until they explicitly pick one.
-  useEffect(() => {
-    if (open && !creatorName && principals && principals.length > 0) {
-      setCreatorName(principals[0].name);
-    }
-  }, [open, principals, creatorName]);
 
   const createMut = useChannelCreate();
 
@@ -70,7 +47,7 @@ export default function ChannelCreateModal({
   useEffect(() => {
     if (open) {
       setName("");
-      setCreatorName(principals && principals.length > 0 ? principals[0].name : null);
+      setCreatorName(null);
       createMut.reset();
     }
     // We intentionally exclude `createMut` to avoid resetting on every
@@ -80,11 +57,10 @@ export default function ChannelCreateModal({
 
   const trimmedName = name.trim();
   const nameValid = trimmedName.length > 0 && trimmedName.length <= 64;
-  const canSubmit =
-    !!creatorName && nameValid && !createMut.isPending && (principals?.length ?? 0) > 0;
+  const canSubmit = nameValid && !createMut.isPending;
 
   function handleSubmit() {
-    if (!creatorName || !nameValid) return;
+    if (!nameValid) return;
     createMut.mutate(
       { creatorName, name: trimmedName },
       {
@@ -191,34 +167,12 @@ export default function ChannelCreateModal({
             )}
           </div>
 
-          <div>
-            <label
-              htmlFor="channel-creator"
-              className="field-label mb-1.5 block"
-            >
-              {t("channel.create.startedBy")} <span className="text-danger">*</span>
-            </label>
-            {principalsLoading && (
-              <p className="text-xs text-fg-muted">
-                {t("channel.create.loadingPekos")}
-              </p>
-            )}
-            {!principalsLoading && principalItems.length === 0 && (
-              <NoPekoHere
-                groupName={trimmedName}
-                yoursElsewhere={yoursElsewhere}
-                onAsk={(peko) => {
-                  onClose();
-                  navigate({
-                    to: "/chat/$pekoName",
-                    params: { pekoName: peko.principalName },
-                    search: { runtimeId: peko.runtimeId, say: askToStart(trimmedName) },
-                  });
-                }}
-                onCreatePeko={onCreatePeko}
-              />
-            )}
-            {!principalsLoading && principalItems.length > 0 && (
+          {/* You start it unless you hand that to one of your pekos here. */}
+          {principalItems.length > 0 && (
+            <div>
+              <label htmlFor="channel-creator" className="field-label mb-1.5 block">
+                {t("channel.create.startedBy")}
+              </label>
               <select
                 id="channel-creator"
                 value={creatorName ?? ""}
@@ -226,14 +180,15 @@ export default function ChannelCreateModal({
                 className="select"
                 data-testid="channel-create-creator"
               >
+                <option value="">{t("common.you")}</option>
                 {principalItems.map((p) => (
                   <option key={p.name} value={p.name}>
                     {p.label}
                   </option>
                 ))}
               </select>
-            )}
-          </div>
+            </div>
+          )}
 
           {errorMessage && (
             <div className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger">
@@ -249,7 +204,6 @@ export default function ChannelCreateModal({
           >
             {t("common.cancel")}
           </button>
-          {(principalsLoading || principalItems.length > 0) && (
           <button
             onClick={handleSubmit}
             disabled={!canSubmit}
@@ -259,79 +213,8 @@ export default function ChannelCreateModal({
             <Check className="h-3.5 w-3.5" />
             {createMut.isPending ? t("channel.create.creating") : t("channel.create.create")}
           </button>
-          )}
         </div>
       </div>
-    </div>
-  );
-}
-
-/** What you ask a peko of yours to do when it starts a group for you. */
-export function askToStart(groupName: string): string {
-  return translate("channel.create.askToStart", { name: groupName });
-}
-
-/**
- * No peko lives on this computer, and a group lives with the peko that
- * starts it: ask one of yours on another computer, or make one here.
- */
-function NoPekoHere({
-  groupName,
-  yoursElsewhere,
-  onAsk,
-  onCreatePeko,
-}: {
-  groupName: string;
-  yoursElsewhere: {
-    principalName: string;
-    displayName: string;
-    runtimeId: string;
-  }[];
-  onAsk: (peko: { principalName: string; runtimeId: string }) => void;
-  onCreatePeko?: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div
-      className="space-y-2 text-xs text-fg-muted"
-      data-testid="channel-create-no-peko"
-    >
-      <p>
-        {t("channel.create.noPekoHere")}
-      </p>
-      {yoursElsewhere.length > 0 && (
-        <>
-          <p>
-            {groupName
-              ? t("channel.create.askElsewhere")
-              : t("channel.create.nameFirst")}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {yoursElsewhere.map((peko) => (
-              <button
-                key={`${peko.runtimeId}/${peko.principalName}`}
-                type="button"
-                disabled={!groupName}
-                onClick={() => onAsk(peko)}
-                className="btn-primary btn-sm"
-                data-testid={`channel-create-ask-${peko.principalName}`}
-              >
-                {t("channel.create.ask", { name: peko.displayName || peko.principalName })}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      {onCreatePeko && (
-        <button
-          type="button"
-          onClick={onCreatePeko}
-          className="rounded-md border border-line px-2.5 py-1 text-xs text-fg-soft hover:bg-surface-sunken"
-          data-testid="channel-create-new-peko"
-        >
-          {t("channel.create.createPekoHere")}
-        </button>
-      )}
     </div>
   );
 }

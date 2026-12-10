@@ -87,6 +87,35 @@ impl ChannelCliRouter {
         Ok(CreateResponse { channel })
     }
 
+    /// ADR-150 D1: [`Self::handle_create`] as a peko or as this
+    /// computer's person, who owns the group with no peko in it.
+    pub async fn handle_create_as(
+        &self,
+        creator: &ActorRef,
+        name: &str,
+        id: Option<ChannelId>,
+    ) -> Result<CreateResponse> {
+        let mut opts = CreateOpts::runtime(name);
+        opts.id = id;
+        let channel = self.port.create_as(creator, opts).await?;
+        Ok(CreateResponse { channel })
+    }
+
+    /// ADR-150 D1: [`Self::handle_invite`] with a peko or a person as
+    /// the inviter.
+    pub async fn handle_invite_as(
+        &self,
+        channel: &ChannelId,
+        inviter: &ActorRef,
+        invitee: &ActorRef,
+    ) -> Result<InviteResponse> {
+        self.port.invite_as(channel, inviter, invitee).await?;
+        Ok(InviteResponse {
+            channel: channel.clone(),
+            invitee: invitee.clone(),
+        })
+    }
+
     /// `peko channel invite <channel> <invitee>` — add `invitee` to
     /// `channel` as `inviter`. ADR-049 Phase 1: the invitee is
     /// [`ActorRef`]-typed (principals and users); the inviter stays a

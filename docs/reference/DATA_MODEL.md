@@ -145,6 +145,328 @@ computer (a resend of the same `requestId` keeps its number). The receiver
 holds a frame that arrives ahead of the one before it for up to 2 s. An
 older runtime ignores the field; a frame without it is never held.
 
+## Group posts that prove their author (ADR-150 D3–D5)
+
+**`from` and `proof` on a `posted` line.** Every new post in a group
+(messages, reactions, board changes, answers) is written with two more
+fields, kept with it in every copy:
+
+```json
+{ "kind": "posted", "...": "...",
+  "from": { "device": "did:key:z6Mk…", "n": 5 },
+  "proof": "<base64url Ed25519 signature, 64 bytes>" }
+```
+
+- `from.device` is the runtime id of the computer the post was written
+  on; `from.n` is that computer's own count of its posts in this group,
+  from 1, never given twice. A copy that holds `n = 1` and `n = 3` from one
+  device knows it lacks 2.
+- `proof` signs `peko_protocol::channel::canonical_post_bytes(post,
+  author)`: the bytes `peko-group-post-v1`, a zero byte, `from.device`,
+  `from.n`, then channel, `msg_id`, author, `at`, text, `parent`,
+  `reply_to`, each attachment's name, MIME type, size and SHA-256, the
+  suggested replies, `model`, the `board` / `ask` / `answers` / `react`
+  payloads (their JSON), `acted_for` and `notice`. A string is an 8-byte
+  big-endian length and its UTF-8 bytes; a number is 8 bytes big-endian; an
+  optional value is a `0` byte, or `1` and the value; a list is its count
+  and its items. `via` and each attachment's `path` are each copy's own
+  and are not signed. The encoding is fixed by a test vector; a change is a
+  new prefix.
+- The author in those bytes is its canonical name, the same on every
+  copy: a person's `user:hub:<account>`, a peko's signing DID
+  (`did:key:…`). A person's post is signed by the runtime key of
+  `from.device`; a peko's by the peko's own key.
+- Both are set together or not at all. A DM's posts, a post written
+  before this, a signed-out person's post, a visitor's, and a person's
+  written for them by another computer carry neither, and are never passed
+  on by a computer that did not write them.
+
+**`post_counts.json`** (per group, beside `events.jsonl`) — `{ "<device>":
+<last n given> }`, written after each counted post. The next count is one
+more than the larger of this file and the largest `n` of that device in
+the log, so a crash between the two, or a log restored without the file,
+never repeats a count.
+
+**Order.** Posts are paged, read-marked and folded in `(at, msg_id)` order
+(`peko_channel::post_order`): history pages, the person's read mark, the
+newest and oldest post, the board (ADR-101) and reactions (ADR-126). Two
+claims on one board item are settled by it. A board change on an item
+whose `add` sorts after it (the two computers' clocks disagree) applies
+right after that `add`. `events.jsonl` itself stays in arrival order, and
+`peek` / `peek_tail` read it in that order.
+
+**What a copy holds.** `ChannelStore::group_heads` reads the log: per
+writing device, `{ device, upto, have: [[a, b], …], cut? }`: every `n` up
+to `upto` is held, plus the listed ranges (at most 32; `cut` when there
+were more, and nothing is then said above the last); at most 256 devices.
+Only posts with a proof count.
+
+**On the wire.** A post's `from` and `proof` ride beside the event in
+`tunnel_channel_event`, as `postFrom` and `postProof` in the sealed body,
+not inside `event`: the runtime signature covers `event` as the receiver
+re-serializes it, and a runtime that predates proofs would drop a post
+whose event carried fields it does not know. A receiver that knows them
+puts them back on the stored post once the envelope has verified, and
+keeps them only when the proof checks out. `tunnel_channel_history_request`
+gains `proofs: true` (signed with the rest; left out by older runtimes): a
+page carries `from` and `proof` (and the `parent`, `acted_for` and
+`notice` they sign) only for an asker that sets it.
+
+**`tunnel_group_heads`** — sealed, header `{ type, requestId,
+sourceRuntimeId, recipientRuntimeId }`, body `{ statement }`: a compact
+JWS by the source runtime's key over `{ v: "peko-group-heads/1",
+runtime_id, recipient_runtime_id, channel_id, heads, want, iat }`. One
+member's computer tells another what it holds of a group. Sent when a
+link comes up or PekoHub says the other computer is back, when the tunnel
+connects, when the group is opened (a `channel_peek` of its newest end),
+and hourly; at most once a minute per group and computer. The receiver
+answers with the posts the sender lacks, and with its own heads when
+`want` is set. Believed for 5 minutes.
+
+**`tunnel_group_posts`** — same header, body `{ statement }`: a JWS over
+`{ v: "peko-group-posts/1", runtime_id, recipient_runtime_id, channel_id,
+posts, more, iat }`: at most 50 posts and about 256 KiB, oldest first by
+`(at, msg_id)`, each a `posted` event with its `from` and `proof`; `more`
+when the sender holds more the receiver lacks (the receiver sends its heads
+again while a page adds something). A computer that is not a current
+member's, and a group not held, get a page with no posts. Neither frame is
+queued or resent.
+
+**When a forwarded post is taken**
+(`TunnelChannelPort::accept_forwarded_post`, the one place): the computer
+that hands it over is a current member's on this copy's roster; the post
+is of a group held here and carries `msg_id`, `from` and `proof`; its
+author is a current member; for a person, `from.device` is a computer on
+their device list (ADR-111) and this computer holds that list (when it
+does not, the post is not stored, the list is asked for, and the post is
+asked for again when it arrives; there is no first-contact allowance); for
+a peko, the key is the one this copy's roster holds; the proof verifies;
+and no different post is held under the same `(device, n)` or the same
+`msg_id`. A proof that does not verify, and a second, different post
+under a held count or id, are refused and written to the audit log at
+Security severity (`group.forwarded_post_refused`; a count reused on a
+post that came from its author's own computer is
+`group.post_count_reused`, and that post is kept without its proof). The
+same post offered again is ignored. What is accepted is stored as a post
+that arrived from its author's computer is: once per `msg_id`, with its
+files (asked of whoever handed it over, ADR-094).
+
+**History.** A group's page is served by any member's computer that holds
+the group, to a member this copy routes at the computer that asks; the
+asker tries the group's home first and, when it does not answer, each
+other member's computer in turn. From a computer that is not the home,
+only posts `accept_forwarded_post` takes are kept; the home is believed
+for what a post says, as before, and a proof it serves is kept only when
+it checks out.
+
+## A group's roster chain (ADR-150 D2, D6, D10)
+
+Who is in a group, who owns it, who its admins are, its name and whether
+it is public are one chain of signed links per group. A group a person
+owns has one from its first moment. A group a peko owns has one, signed
+with the peko's own key, once it reaches another computer or is registered
+on PekoHub and everyone in it can be named by a chain (a person by PekoHub
+account, a peko by its key); otherwise it keeps its home-signed roster
+(below, ADR-092).
+
+**On disk.** `channels/<id>/roster.json`, beside `meta.json`:
+
+```json
+{ "links": [ { "by": "user:hub:<account>", "device": "did:key:z6Mk…", "signed": "<compact JWS>" } ] }
+```
+
+`members.json` and `meta.json` (`name`, `home.owner`, `admins`) of a group
+with a chain are made to say what the chain folds to every time links are
+taken (`ChannelStore::apply_group_roster`): a row of someone the chain does
+not name is taken off, with a `member_left` line. Rows are never added from
+the chain alone, because where a member is reached is not the chain's to
+say (a peko's host, named on its `add`, is the one exception).
+
+**A link** (`peko_protocol::channel::RosterLink`) is `{ by, device?,
+signed }`. `signed` is a compact JWS (EdDSA) over the payload:
+
+```json
+{ "v": "peko-roster/1", "group": "chan_…", "seq": 3, "prev": "<hash of link 2>",
+  "op": "add", "member": { "address": "user:hub:<account>", "name": "Bo" },
+  "by": "user:hub:<account>", "device": "did:key:z6Mk…", "at": 1796900000 }
+```
+
+- `by` is who signs: a person's `user:hub:<account>`, or a peko's signing
+  `did:key`. A person's link names the computer whose key signed it
+  (`device`); a peko's has no `device` and is signed by `by` itself.
+- `prev` is base64url of SHA-256 over the previous link's `signed`; absent
+  at `seq` 0. `at` is unix seconds and never earlier than the link before.
+- `op` and its fields: `create { owner, name, public }` (the first link;
+  `owner.address == by`), `add { member, link? }` (`link`: the invite
+  link's nonce that admitted them), `remove { member }`, `leave {
+  successor? }`, `admin { member }`, `unadmin { member }`, `rename { name
+  }`, `settings { public?, revoke? }` (`revoke`: invite-link nonces that
+  admit nobody any more), `transfer { to }`. A `member` object is `{
+  address, hub_id?, identity_key?, name?, runtime? }`; `runtime` is a
+  peko's host computer when it was added.
+
+**Who may sign what** (`roster_chain::Roster::may`). The owner: anything.
+An admin: `add`, `remove` (never the owner; an admin only by the owner),
+`admin`, `unadmin`, `rename`, `settings`. Any member: their own `leave`,
+and in a public group the `add` of a person. `transfer`: the owner only,
+to another member; the old owner stays a member. An owner's `leave` must
+name the successor the chain gives (its longest-standing admin, else its
+longest-standing member; nobody when the owner is alone, after which the
+chain takes no more links).
+
+**Taking a chain** is one function,
+`tunnel::roster_chain::accept_roster_links`, for a chain in an invitation,
+one a member's computer hands over, and a link this computer signs itself.
+It takes a chain only when: it has a first link and at most 4096; a chain
+already held starts with the same first link, byte for byte; a group held
+without a chain gets one only when its first link names the owner this
+copy records (a person), was signed on the computer this copy knows as the
+group's home, and comes from that computer; every link not already held is
+validly signed, follows the link before it, is dated no earlier, is one its
+signer may sign at that point, and, for a person's link, was signed on a
+computer on the signer's device list (ADR-111) as this computer holds it,
+or on one that was on it when the link is dated; and it extends or validly
+forks what is held. When the signer's device list is not held, nothing is
+stored, the list is asked for, and the chain is asked for again when it
+arrives. **Fork**: two chains that part at one `seq` are settled by the
+two links there: the signer who ranks higher at that point wins (owner,
+admin, member), then the lower link hash; the losing links are dropped,
+and the computer that signed them signs each again on the new head when it
+still applies there. Refusals other than a lagging device list are written
+to the audit log at Security severity (`group.roster_refused`).
+
+**`tunnel_group_roster`** — sealed, header `{ type, requestId,
+sourceRuntimeId, recipientRuntimeId }`, body `{ statement }`: the source
+runtime's compact JWS over
+
+```json
+{ "v": "peko-group-roster/1", "runtime_id": "…", "recipient_runtime_id": "…",
+  "channel_id": "chan_…", "links": [ … ], "routes": [ { "principal_did": "user:hub:…", "runtime_id": "did:key:…" } ], "iat": 1796900000 }
+```
+
+`links` is the whole chain. `routes` say where the sender reaches the
+chain's person members; they are taken only from a member's computer, only
+for members of the chain, and are checked as any route is (ADR-111 D5). A
+chain is taken from a frame only for a group already held here. Sent to
+every member's computer after a change, to a computer whose
+`tunnel_group_heads` names another chain head (`roster: { seq, hash }` in
+the heads statement), and back to a computer whose chain lost a fork.
+PekoHub relays it between any two runtimes and reads only the route.
+
+**Invitations.** `tunnel_group_invitation` gains `roster` (the chain; not
+under the invitation's signature, since every link carries its own). An
+invitation that carries one is kept only when the chain checks out and
+names the invited person, and is accepted only when, in addition, it came
+from a member's computer. The answer (`tunnel_group_join`) goes to the
+computer that invited, which need not be the owner's: any computer whose
+person or peko may sign the `add` admits.
+
+**Mixed versions.** The computer older runtimes know as a group's home
+(the owner's, where it was created) keeps sending them the roster snapshot
+and `member_left` events of ADR-150 phase 1. A runtime that holds a chain
+for a group confirms those and changes nothing by them; a member's own
+`member_left` from an older runtime is put on the chain as a `remove` by
+whoever on the receiving computer may sign one. A group made before chains
+gets its chain from its owner's computer when that computer starts
+(`create`, an `add` per member, an `admin` per admin); a peko's group the
+same way, signed by the peko.
+
+**A registered group has no home (ADR-150 D6, D7, D9).**
+
+*A chain for a group held without one* (rule 3 of `accept_roster_links`,
+`roster_chain::legacy_chain_allowed`). It is taken once, only from the
+computer the copy records as the group's home, and only when its first
+link names the owner the copy records: for a person, their account, signed
+on the home computer; for a peko, the signing key the copy's registry
+already holds for it (a copy that holds no key takes no chain), with no
+computer named. PekoHub's copy never passes this rule.
+
+*PekoHub's copy.* A member's computer hands PekoHub the chain of a
+registered group when the tunnel comes up, after a change it signs, and
+when a fork drops links it held:
+
+```json
+{ "type": "group_chain_publish", "requestId": "…", "groupId": "123…", "channelId": "chan_…", "links": [ RosterLink ] }
+{ "type": "group_chain_published", "requestId": "…", "groupId": "123…", "seq": 4, "hash": "…" }
+{ "type": "group_chain_rejected", "requestId": "…", "message": "…", "seq": 3, "hash": "…" }
+{ "type": "group_chain_request", "requestId": "…", "groupId": "123…", "channelId": "chan_…", "fromSeq": 0 }
+{ "type": "group_chain", "requestId": "…", "groupId": "123…", "channelId": "chan_…", "fromSeq": 0, "links": [ RosterLink ] }
+{ "type": "group_chain_head", "groupId": "123…", "channelId": "chan_…", "seq": 4, "hash": "…" }
+```
+
+`links` in a publish is the whole chain; `groupId` may be left out (a
+member's copy that does not know it yet learns it from the answer).
+PekoHub tells the group's other connected computers `group_chain_head`
+when its copy moves. These are not sealed: PekoHub stores the chain. It
+checks links only as a filter. Whatever it serves is taken by a computer
+only through `TunnelChannelPort::take_hub_chain`, which is
+`accept_roster_links` with `from = "pekohub"`, the strict device-list rule
+and no routes: a forged link or a rival first link is refused and logged
+(`group.roster_refused`), an older copy changes nothing, and a group held
+without a chain takes none from PekoHub.
+
+*Invite links.* A link to a chain-backed group is a compact JWS by its
+owner or an admin, on a person's computer (`device`) or with a peko's key:
+
+```json
+{ "v": "peko-group-invite/2", "g": "<PekoHub group id>", "c": "chan_…", "by": "user:hub:<account>", "device": "did:key:z6Mk…", "n": "<nonce>", "exp": 1797500000, "uses": 5 }
+```
+
+`uses` is optional. `roster_chain::link_admits` passes it only when the
+signature is by the key it names, `by` is the owner or an admin on the
+chain now, a person's `device` is on their device list as held here, it has
+not expired, the chain has not revoked `n` (`settings.revoke`), and the
+chain's `add` links name `n` fewer than `uses` times. Revoking stops the
+links made on this computer and every link the chain shows admitted
+someone. `peko-group-invite/1` tokens (signed by the home runtime) are
+deprecated: the home that minted one still admits with it for as long as
+it lasts.
+
+*Joining.* `GroupLookup` / `AccountGroups` rows gain `chain` (PekoHub holds
+the group's chain) and `pageUrl`; `homeRuntime` is optional and
+deprecated. For a group with `chain`, the asker sends PekoHub
+
+```json
+{ "type": "group_join_ask", "requestId": "…", "sourceRuntimeId": "did:key:…", "sourcePrincipalDid": "user:hub:<account>",
+  "groupId": "123…", "channelId": "chan_…", "invite": "<link token>", "sourceHubId": "<a peko's>", "signature": "<JWS>" }
+{ "type": "group_join_asked", "requestId": "…", "delivered": true, "waiting": false, "message": "…" }
+```
+
+`signature` is the asking runtime's JWS over `{ v: "peko-group-join-ask/1",
+request_id, source_runtime_id, source_principal_did, group_id, channel_id,
+invite?, source_hub_id?, name?, iat, exp }`; it names no recipient and
+lives 7 days, since it may wait on PekoHub. PekoHub hands it, unchanged,
+to one connected computer of the owner or an admin (any member's for a
+person asking to join a public group), or keeps it until one connects. The
+computer that gets it (`admit_by_chain`) admits only when: it holds the
+group with a chain; the request is signed by the computer it names; a
+person asks from a computer on their device list as held here (strict;
+the list is asked for and waited for five seconds), a peko from the
+computer the directory says hosts it; `join_admission` passes (already a
+member, a link `link_admits` passes, or no link and the chain says
+public); and someone on that computer may sign the `add`, which names the
+link's nonce and is taken through `accept_roster_links`. A person's
+computer is then sent the invitation with the chain, which it joins from
+at once because its person asked.
+
+*A person's new computer.* `account_groups` lists a group for an account
+once one of that account's computers handed PekoHub its chain. For a row
+with `chain`, the computer asks for the chain (`group_chain_request`),
+checks it with nothing held and the strict rule, joins only if it names
+the account, and catches up from any member (D5).
+
+*Deprecated, served for one minor release.* `tunnel_group_join_request`
+(answered by the computer PekoHub still names as `homeRuntime`),
+`peko-group-invite/1` tokens, `group_roster` reports, and the home-signed
+roster of a peko's group (`tunnel_channel_invite`), which the owner's
+computer keeps sending beside the chain.
+
+**Membership for posts.** In a group with a chain, the checks of the
+section above (`is_member_computer`, the author of a forwarded post) read
+the chain: a member's computer is one on a person member's device list as
+held here, or the computer a peko member's `add` or this copy's route
+names; a peko's key is its address on the chain.
+
 ## Devices and the person's read mark (ADR-108, ADR-111)
 
 **`<config>/runtime/device_uploads/<deviceId>/<id>`** — a file a phone is
@@ -3087,6 +3409,8 @@ channels.
   read_marks.json # per-session digest read positions (HashMap<session-id, TaskId>)
   attention.json  # per-session waiting lists (HashMap<session-id, [AttentionItem]>)
   board_check_ins.json # per-principal fired board check-ins (HashMap<principal-id, ["<item>@<check_at>"]>, ADR-101 D6)
+  post_counts.json # groups: this computer's count of its own posts ({"<device>": n}, ADR-150 D4)
+  roster.json     # groups with a roster chain: {"links": [RosterLink]} (ADR-150 D2)
 ```
 
 **Event-line provenance envelope (ADR-058 D7).** New `events.jsonl`
@@ -3384,6 +3708,30 @@ same as the `Channel` tool's `wake` action.
 "home": { "runtime": "did:key:z6Mk…", "owner": "principal:local:prin_ab12" },
 "admins": ["principal:hub:6f1c…"]
 ```
+
+**A group a person owns (ADR-150 D1).** A group this computer's person made
+has `"creator": "user:local:local"`, the person as its first row in
+`members.json`, no `bindings` until a peko joins, no `account` (that key
+marks a copy joined from another computer), and, once the computer has a
+PekoHub connection, `"home": { "runtime": <this computer>, "owner":
+"user:local:local" }`. The address is the local user's; the actor registry
+maps it to `user:hub:<account>` while the computer is signed in, which is how
+the owner is named to other computers, so nothing is rewritten when the
+person signs in or out. A copy on another computer has `"creator":
+"user:hub:<account>"` and `"home": { "runtime": <owner's computer> }`.
+
+Its roster crosses computers as a `tunnel_channel_invite` whose `creator`,
+`creator_did` and `source_principal_did` are all `user:hub:<account>`, `kind`
+is `group`, and `author_signature` is empty: the owner's computer signs
+alone. `initial_members` always holds a row `{principal_did:
+"user:hub:<account>", runtime_id: <the sending computer>}`. A receiver takes
+it only when all of these hold (`dispatcher::check_person_owned_group_invite`):
+the runtime signature verifies; the sending computer is on that account's
+device list (ADR-111 D5, the check a person's post gets); the roster names
+the owner on the sending computer; and, where the receiver already holds the
+channel, its recorded home is that computer and its recorded owner that
+person. Any other unsigned group invite is refused. The outbox entry is
+`{"kind": "person_roster", "channel", "invitee"}`.
 
 Every member reads the whole group (ADR-101 D8). A `history` key written
 before then (`"shared"` / `"joined"`) is ignored on load and dropped on the

@@ -1,4 +1,4 @@
-import { ClipboardList, Minus, Plus } from "lucide-react";
+import { ClipboardList, Clock, Minus, Plus } from "lucide-react";
 import type { ChannelEvent } from "../lib/api";
 import RuntimeBadge from "./RuntimeBadge";
 import PekoAvatar from "./peko/PekoAvatar";
@@ -6,7 +6,7 @@ import { PersonFaceButton } from "./PersonFace";
 import Markdown from "./chat/Markdown";
 import type { ActorDisplay } from "../hooks/usePekoDirectory";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
-import { shownAddress } from "../lib/format";
+import { messageTime, shownAddress } from "../lib/format";
 import { Trans, useTranslation } from "react-i18next";
 import { currentLocale } from "../i18n";
 import QuestionCard from "./chat/QuestionCard";
@@ -54,7 +54,13 @@ export default function ChannelEventRow({
   onSelect,
   selecting = false,
   selection,
+  waitingFor,
 }: {
+  /**
+   * Set on your post that hasn't reached the other person yet: who it
+   * waits for (their computer is asleep or off).
+   */
+  waitingFor?: string;
   event: ChannelEvent;
   /** Forward this post by itself; absent where it can't be picked. */
   onForward?: () => void;
@@ -174,7 +180,7 @@ export default function ChannelEventRow({
               >
                 {who.label}
               </span>
-              <span className="text-2xs text-fg-subtle">{new Date(event.at).toLocaleString(currentLocale())}</span>
+              <span className="text-2xs text-fg-subtle">{messageTime(event.at, currentLocale())}</span>
             </div>
             {/* Under the name, as in a DM (Chat.tsx). */}
             {quote !== undefined && <QuotedLine quoted={quote} onJump={onJumpToQuote} />}
@@ -194,6 +200,15 @@ export default function ChannelEventRow({
                 <MessageAttachments attachments={event.attachments} />
               )}
             </PageSendContext.Provider>
+            {waitingFor && (
+              <p
+                className="mt-0.5 flex items-center gap-1 text-2xs text-fg-subtle"
+                data-testid="message-waiting"
+              >
+                <Clock className="h-3 w-3" />
+                {t("chat.waitingFor", { name: waitingFor })}
+              </p>
+            )}
             {reactions && reactions.length > 0 && (
               <ReactionChips
                 reactions={reactions}
@@ -224,37 +239,27 @@ export default function ChannelEventRow({
       );
     }
     case "created":
+      // A chat with a person begins with its first message, as a chat
+      // with a peko does: either side's copy starts when they open or
+      // accept it, so there is no birth to show.
+      if (people) return null;
       return (
         <div
           className="mx-2 mb-2 rounded-xl border border-line bg-surface-raised px-4 py-3 text-xs text-fg-muted"
           data-testid="channel-event-row-created"
         >
-          {people ? (
-            // Either side's copy starts when they open or accept it, so
-            // who "created" it here says nothing; name the conversation.
-            <Trans
-              i18nKey="channel.event.conversationWith"
-              components={{
-                name: (
-                  <span className="font-semibold text-fg">
-                    {Object.values(people)[0] ?? t("channel.event.them")}
-                  </span>
-                ),
-              }}
-            />
-          ) : (
             <Trans
               i18nKey="channel.event.groupCreated"
               components={{
                 name: <span className="font-semibold text-fg">{event.name}</span>,
                 creator: <span title={event.creator}>{directory.resolve(event.creator).label}</span>,
               }}
-            />
-          )}{" "}
-          · {new Date((!people && directory.createdAt) || event.at).toLocaleString(currentLocale())}
+            />{" "}
+          · {new Date(directory.createdAt || event.at).toLocaleString(currentLocale())}
         </div>
       );
     case "member_joined":
+      if (people) return null;
       return (
         <div
           className="flex items-center gap-2 px-2 pl-[3.25rem] text-xs text-fg-subtle"
@@ -268,6 +273,7 @@ export default function ChannelEventRow({
         </div>
       );
     case "member_left":
+      if (people) return null;
       return (
         <div
           className="flex items-center gap-2 px-2 pl-[3.25rem] text-xs text-fg-subtle"

@@ -15,12 +15,14 @@ const personDmsMock = vi.fn();
 const dmRequestsMock = vi.fn();
 const dmRequestAnswerMock = vi.fn();
 const personDmOpenMock = vi.fn();
+const hubPersonMock = vi.fn();
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   personDms: () => personDmsMock(),
   dmRequests: () => dmRequestsMock(),
   dmRequestAnswer: (id: string, answer: string) => dmRequestAnswerMock(id, answer),
   personDmOpen: (account: string, name?: string) => personDmOpenMock(account, name),
+  hubPerson: (hub: string, handle: string) => hubPersonMock(hub, handle),
 }));
 
 const navigateMock = vi.fn();
@@ -121,7 +123,11 @@ vi.mock("../hooks/useAnswering", () => {
   };
 });
 
-vi.mock("../lib/unread", () => ({
+// When each chat last had a message; a test sets it.
+const lastActivity = vi.hoisted(() => ({ times: {} as Record<string, string> }));
+vi.mock("../lib/unread", async (importOriginal) => ({
+  byRecency: (await importOriginal<typeof import("../lib/unread")>()).byRecency,
+  useLastActivity: () => lastActivity.times,
   // Each chat's conversation is known by its key.
   channelOf: (key: string) => `dm:${key}`,
   // A reply from the remote peko landed while you were elsewhere.
@@ -279,7 +285,9 @@ describe("PrincipalSidebar", () => {
     expect(screen.getByTestId("profile").textContent).toBe(`remy @ ${HUB}`);
   });
 
-  it("lists DMs with people above the pekos, marking the ones not yet accepted", async () => {
+  it("lists people and pekos in one list, newest message first, marking chats not yet accepted", async () => {
+    // Bob wrote last, then omni; Eve has no message yet.
+    lastActivity.times = { dm_bob: "2026-12-10T10:00:00Z", omni: "2026-12-09T10:00:00Z" };
     personDmsMock.mockResolvedValue([
       { channelId: "dm_bob", peer: "user:hub:bob-id", account: "bob-id", name: "Bob", waiting: true },
       { channelId: "dm_eve", peer: "user:hub:eve-id", account: "eve-id", name: null, waiting: false },
@@ -291,12 +299,15 @@ describe("PrincipalSidebar", () => {
     const eve = screen.getByTestId("person-dm-row-dm_eve");
     expect(eve).toHaveTextContent("eve-id");
     expect(eve).not.toHaveTextContent("invited");
-    // People first, then a Pekos heading over the pekos.
-    expect(screen.getByText("People")).toBeInTheDocument();
-    expect(screen.getByText("Pekos")).toBeInTheDocument();
+    // No headings tell a person from a peko: the order is by recency.
+    expect(screen.queryByText("People")).toBeNull();
+    expect(screen.queryByText("Pekos")).toBeNull();
     const order = (el: HTMLElement) =>
       Array.from(document.querySelectorAll("button")).indexOf(el as HTMLButtonElement);
-    expect(order(bob)).toBeLessThan(order(screen.getByRole("button", { name: /omni/ })));
+    const omni = screen.getByRole("button", { name: /omni/ });
+    expect(order(bob)).toBeLessThan(order(omni));
+    expect(order(omni)).toBeLessThan(order(eve));
+    lastActivity.times = {};
     fireEvent.click(eve);
     expect(navigateMock).toHaveBeenCalledWith({
       to: "/people/$channelId",
@@ -305,7 +316,7 @@ describe("PrincipalSidebar", () => {
     });
   });
 
-  it("has no Pekos heading when there are no people", async () => {
+  it("titles the list Chats, with no heading over the pekos", async () => {
     render(<PrincipalSidebar />);
     await waitFor(() => expect(personDmsMock).toHaveBeenCalled());
     expect(screen.queryByText("Pekos")).toBeNull();
@@ -342,7 +353,45 @@ describe("PrincipalSidebar", () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
+  it("offers to sign in, signed out, where messaging a person needs PekoHub", () => {
+    const asked = vi.fn();
+    window.addEventListener("peko:pekohub-sign-in", asked);
+    render(<PrincipalSidebar />);
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Message a person" }));
+    expect(screen.queryByTestId("person-dm-account")).toBeNull();
+    expect(screen.getByTestId("person-dm-sign-in")).toHaveTextContent(
+      "Sign in to PekoHub to chat with other people.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with PekoHub" }));
+    expect(asked).toHaveBeenCalledTimes(1);
+    window.removeEventListener("peko:pekohub-sign-in", asked);
+  });
+
+  it("messages a person by their handle, and says when no one has it", async () => {
+    bundleMock.mockReturnValue({ data: { access_token: "tok" } });
+    personDmOpenMock.mockReset();
+    personDmOpenMock.mockResolvedValue("dm_maya");
+    hubPersonMock.mockResolvedValueOnce(null);
+    render(<PrincipalSidebar />);
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Message a person" }));
+    fireEvent.change(screen.getByTestId("person-dm-account"), { target: { value: "@nobody" } });
+    fireEvent.click(screen.getByRole("button", { name: "Message" }));
+    expect(await screen.findByTestId("person-dm-error")).toHaveTextContent(
+      "No one on PekoHub goes by @nobody.",
+    );
+    expect(personDmOpenMock).not.toHaveBeenCalled();
+
+    hubPersonMock.mockResolvedValueOnce({ id: "acct-maya", handle: "maya", displayName: "Maya" });
+    fireEvent.change(screen.getByTestId("person-dm-account"), { target: { value: "@maya" } });
+    fireEvent.click(screen.getByRole("button", { name: "Message" }));
+    await waitFor(() => expect(personDmOpenMock).toHaveBeenCalledWith("acct-maya", "Maya"));
+    expect(hubPersonMock.mock.calls[1][1]).toBe("maya");
+  });
+
   it("messages a person from New chat", async () => {
+    bundleMock.mockReturnValue({ data: { access_token: "tok" } });
     personDmOpenMock.mockResolvedValue("dm_bob");
     render(<PrincipalSidebar />);
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));

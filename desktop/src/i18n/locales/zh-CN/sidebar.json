@@ -10,7 +10,7 @@
   "needsModel": "需要模型",
   "needsModelTitle": "这台电脑上没有它的模型：打开聊天选一个",
   "away": "已有 {{days}} 天以上未上线（{{n}}）",
-  "noPekos": "还没有 peko",
+  "noPekos": "还没有聊天",
   "createFirst": "创建你的第一个 peko",
   "noMatch": "没有匹配的聊天",
   "unread": "{{n}} 条未读",

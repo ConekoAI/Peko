@@ -5,6 +5,7 @@
     "folder": "Carpeta",
     "privacy": "Privacidad",
     "ready": "Listo",
+    "account": "Cuenta",
     "model": "Modelo",
     "peko": "Tu peko",
     "hello": "Saluda"
@@ -88,5 +89,18 @@
     "start": "Iniciar Peko",
     "starting": "Iniciando el motor…",
     "failed": "El motor no se inició: {{message}}"
+  },
+  "skipHintSignedIn": "Puedes añadir un modelo y pekos en cualquier momento. Para chatear con personas no hace falta ninguno.",
+  "account": {
+    "title": "Inicia sesión para chatear con personas",
+    "body": "Con una cuenta de PekoHub otras personas pueden encontrarte. Puedes omitir este paso e iniciar sesión más tarde.",
+    "people": "Chatea con otras personas y únete a sus grupos.",
+    "computers": "Accede a tus pekos desde tu teléfono y tus otros ordenadores.",
+    "stays": "Tus pekos, sus conversaciones y tus claves se quedan en este ordenador.",
+    "signIn": "Iniciar sesión o crear una cuenta",
+    "opens": "PekoHub se abre en tu navegador.",
+    "signedInAs": "Sesión iniciada como @{{handle}}",
+    "signedIn": "Sesión iniciada en PekoHub",
+    "skipHint": "Puedes iniciar sesión cuando quieras desde tu perfil, abajo a la izquierda."
   }
 }

@@ -2399,6 +2399,15 @@ export async function groupHistoryOlder(
   return invoke("group_history_older", { channelId, before });
 }
 
+/**
+ * Your posts in a conversation that have not reached the other computers
+ * yet, by message id: in a chat with a person, their computer is asleep
+ * or off.
+ */
+export async function channelUndelivered(channelId: string): Promise<string[]> {
+  return invoke<string[]>("channel_undelivered", { channelId });
+}
+
 /** What joining by link or ID asked for (runtime ADR-092 D5). */
 export interface GroupJoinRequested {
   channelId: string;
@@ -2450,6 +2459,27 @@ export async function groupLink(
  */
 export async function groupRemoveMember(channelId: string, member: string): Promise<void> {
   return invoke<void>("group_remove_member", { channelId, member });
+}
+
+/**
+ * Make a member an admin of a group, or (`remove`) stop them being one
+ * (runtime ADR-150 D2). The engine decides whether you may.
+ */
+export async function groupSetAdmin(channelId: string, member: string, remove: boolean): Promise<void> {
+  return invoke<void>("group_set_admin", { channelId, member, remove });
+}
+
+/**
+ * Hand a group to another of its members, who becomes its owner (runtime
+ * ADR-150 D10). Only its owner can, and they cannot take it back.
+ */
+export async function groupTransfer(channelId: string, to: string): Promise<void> {
+  return invoke<void>("group_transfer", { channelId, to });
+}
+
+/** Rename a group (runtime ADR-150 D2): its owner or an admin. */
+export async function groupRename(channelId: string, name: string): Promise<void> {
+  return invoke<void>("group_rename", { channelId, name });
 }
 
 /** Groups you joined from other computers; empty when not signed in. */
@@ -2538,6 +2568,8 @@ export interface ReadState {
   unread: number;
   /** Whether you have a read mark here at all. */
   marked: boolean;
+  /** When the newest message here was written (ISO); absent with none yet. */
+  lastAt?: string | null;
 }
 
 /** A peko answering in one of your conversations (runtime ADR-140 D4). */
@@ -2862,6 +2894,33 @@ export async function channelEvents(
   });
 }
 
+/** One page of a conversation, oldest first. */
+export interface ChannelEventsPage {
+  events: ChannelEvent[];
+  /** The log line each of `events` is on, in step with it. */
+  ids: string[];
+  /** The line the page starts at: `before` for the page before it. */
+  firstId: string | null;
+  /** The conversation holds events older than this page. */
+  hasMore: boolean;
+}
+
+/**
+ * Read a conversation a page at a time: its newest `tail` events, or the
+ * `tail` events before line `before` (a page's `firstId`).
+ */
+export async function channelEventsPage(
+  channelId: string,
+  tail: number,
+  before?: string | null,
+): Promise<ChannelEventsPage> {
+  return invoke<ChannelEventsPage>("channel_events_page", {
+    channelId,
+    tail,
+    before: before ?? null,
+  });
+}
+
 /**
  * List the principal DIDs currently in `channelId`. Delegates to
  * the runtime's `ChannelMembers` IPC variant, which derives the
@@ -2896,6 +2955,13 @@ export interface ChannelInfo {
     hubId: string | null;
     page: string | null;
     visibility: "invite_only" | "public" | null;
+    /** The admins' addresses. Absent from older engines. */
+    admins?: string[];
+    /**
+     * The group has a signed member list (runtime ADR-150): it can be
+     * renamed and handed over, and its admins manage it too.
+     */
+    signed?: boolean;
   } | null;
   /**
    * Everyone in it once, with names — those on other computers too
@@ -3045,7 +3111,8 @@ export async function channelPost(
  * effect — the IPC response only acknowledges the local channel.
  */
 export async function channelCreate(
-  creatorName: string,
+  /** The peko that starts the group; `null` when you start it yourself. */
+  creatorName: string | null,
   name: string,
   runtimeId?: RuntimeId,
 ): Promise<string> {
@@ -3066,7 +3133,8 @@ export async function channelCreate(
  */
 export async function channelInvite(
   channelId: string,
-  inviterName: string,
+  /** The peko that invites; `null` when you do, as the group's owner or an admin. */
+  inviterName: string | null,
   inviteeName: string,
   runtimeId?: RuntimeId,
 ): Promise<ChannelInviteResult> {

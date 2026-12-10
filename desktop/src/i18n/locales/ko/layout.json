@@ -11,7 +11,8 @@
     "joinGroup": "그룹 참여",
     "joinHint": "초대 링크나 공개 그룹의 ID를 붙여 넣으세요.",
     "joinAsked": "{{name}} 참여를 요청했습니다. 소유자의 컴퓨터가 승인하면 여기에 나타납니다.",
-    "asking": "요청하는 중…"
+    "asking": "요청하는 중…",
+    "joinSignIn": "다른 컴퓨터의 그룹에 참여하려면 PekoHub에 로그인하세요."
   },
   "titleBar": {
     "minimize": "최소화",

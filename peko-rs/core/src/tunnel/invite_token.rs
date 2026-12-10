@@ -84,9 +84,7 @@ pub enum InviteTokenError {
     Expired(DateTime<Utc>),
     #[error("invite token has been revoked (jti = {0})")]
     Revoked(Uuid),
-    #[error(
-        "invite token does not match the requested peko (expected {expected}, got {actual})"
-    )]
+    #[error("invite token does not match the requested peko (expected {expected}, got {actual})")]
     PrincipalMismatch { expected: String, actual: String },
 }
 

@@ -1212,6 +1212,10 @@ pub enum RequestPacket {
     /// Create a new group channel owned by `creator_name` (DMs are
     /// opened by `ChannelSend`, ADR-082).
     ///
+    /// ADR-150 D1: without `creator_name` (absent or empty) the group is
+    /// created by, and belongs to, the person calling: this computer's
+    /// local user, with no peko in it. Local callers only.
+    ///
     /// `id` (ADR-049 Phase 2, D5) is the optional explicit channel id
     /// (e.g. `group:<slug>`), validated by the handler via
     /// `ChannelId::parse`. Serde-defaulted so pre-Phase-2 clients
@@ -1219,6 +1223,7 @@ pub enum RequestPacket {
     #[serde(rename = "channel_create")]
     ChannelCreate {
         request_id: u64,
+        #[serde(default)]
         creator_name: String,
         name: String,
         #[serde(default)]
@@ -1226,10 +1231,17 @@ pub enum RequestPacket {
     },
 
     /// Add `invitee_name` to `channel` (invited by `inviter_name`).
+    ///
+    /// ADR-150 D1: without `inviter_name` (absent or empty) the person
+    /// calling invites, as the group's owner or an admin (local callers
+    /// only). `invitee_name` is a peko's name, a peko elsewhere
+    /// (`peko:hub:<id>`), or a person by PekoHub account
+    /// (`user:hub:<account>`).
     #[serde(rename = "channel_invite")]
     ChannelInvite {
         request_id: u64,
         channel: String,
+        #[serde(default)]
         inviter_name: String,
         invitee_name: String,
     },
@@ -1602,6 +1614,45 @@ pub enum RequestPacket {
         channel: String,
         /// The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).
         member: String,
+    },
+
+    /// Make `member` an admin of a group, or (`remove`) stop them being
+    /// one (ADR-150 D2). As the group's owner peko when the caller owns
+    /// it, else as the caller. In a group with a signed roster it is a
+    /// link the caller's computer signs, from any of their computers;
+    /// in any other group only its owner does this, at its home.
+    /// Answered with `Done`.
+    #[serde(rename = "channel_admin")]
+    ChannelAdmin {
+        request_id: u64,
+        channel: String,
+        /// The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).
+        member: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+    },
+
+    /// Hand a group to another of its members (ADR-150 D10): `to`
+    /// becomes its owner, the caller stays a member. Only the owner, and
+    /// only a group with a signed roster. Answered with `Done`.
+    #[serde(rename = "channel_transfer")]
+    ChannelTransfer {
+        request_id: u64,
+        channel: String,
+        /// The new owner's address.
+        to: String,
+    },
+
+    /// Rename a group (ADR-150 D2): its owner or an admin, on any of
+    /// their computers. Only a group with a signed roster: the new name
+    /// is a link on it, which every member's computer follows. Answered
+    /// with `Done`.
+    #[serde(rename = "channel_rename")]
+    ChannelRename {
+        request_id: u64,
+        channel: String,
+        /// The new name: 1 to 128 characters.
+        name: String,
     },
 
     /// Set what starts a turn for `principal_name` in a group
@@ -2008,6 +2059,9 @@ impl RequestPacket {
             | Self::ChannelCreate { request_id, .. }
             | Self::ChannelInvite { request_id, .. }
             | Self::ChannelRemove { request_id, .. }
+            | Self::ChannelAdmin { request_id, .. }
+            | Self::ChannelTransfer { request_id, .. }
+            | Self::ChannelRename { request_id, .. }
             | Self::AccessShow { request_id, .. }
             | Self::AccessSet { request_id, .. }
             | Self::AccessUndo { request_id, .. }
@@ -2538,6 +2592,11 @@ pub struct ChannelReadInfo {
     /// The newest post the person has seen, by `msg_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<String>,
+    /// When the newest post was written, by anyone (RFC 3339, as the
+    /// post's own `at`): what a chat list sorts by. Absent in a
+    /// conversation with no post yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4328,8 +4387,10 @@ impl std::fmt::Debug for ModelDiscoverArgs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ChannelGroupSummary {
-    /// This runtime is the group's home: its settings, roster, PekoHub
-    /// registration and invite links are managed here.
+    /// The group is managed on this computer: its settings, roster and
+    /// invite links. For a group with a signed roster (ADR-150) that is
+    /// any computer of its owner or an admin, since it has no home;
+    /// otherwise the group's home.
     pub home_here: bool,
     /// The owner's address.
     pub owner: String,
@@ -4342,6 +4403,14 @@ pub struct ChannelGroupSummary {
     /// `invite_only` or `public`, once registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
+    /// The admins' addresses, as this computer holds them: every copy of
+    /// a group with a signed roster, else the home's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub admins: Vec<String>,
+    /// The group has a signed roster (ADR-150 D2), so it can be renamed
+    /// and handed over, and its admins manage it from their computers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed: bool,
 }
 
 /// One member of a channel in a `ChannelInfoResult`, as people read it.

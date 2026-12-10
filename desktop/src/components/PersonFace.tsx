@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Pencil, X } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { MessageCircle, Pencil, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import PekoAvatar from "./peko/PekoAvatar";
@@ -8,7 +9,7 @@ import { YourFace, YourProfileCard, YourProfileModal } from "./YourProfile";
 import { useYourProfile } from "../hooks/useYourProfile";
 import { useSettings } from "../hooks/useSettings";
 import { usePekohubBundle } from "../hooks/useRuntimes";
-import { configuredHubUrl, hubPeople, hubPerson, type HubPersonFace } from "../lib/api";
+import { configuredHubUrl, hubPeople, hubPerson, personDmOpen, type HubPersonFace } from "../lib/api";
 import { pekoIdentity } from "../lib/pekoIdentity";
 
 type FaceSize = "sm" | "md" | "lg";
@@ -146,16 +147,20 @@ export function PersonProfileModal({
   name,
   handle,
   isYou,
+  inChat,
   onClose,
 }: {
   address?: string | null;
   name: string;
   handle?: string | null;
   isYou?: boolean;
+  /** Opened from your chat with them: there is nowhere to go from here. */
+  inChat?: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const { profile } = useYourProfile();
+  const account = accountOf(address);
   const [editing, setEditing] = useState(false);
   const face = usePersonFace(isYou ? null : accountOf(address));
   const shownHandle = isYou ? (profile?.handle ?? handle) : (face?.handle ?? handle);
@@ -196,10 +201,63 @@ export function PersonProfileModal({
               ) : !shownHandle ? (
                 <p className="mt-1.5 text-xs text-fg-subtle">{t("hub.profile.notOnHub")}</p>
               ) : null}
+              {account && !inChat && (
+                <MessageButton account={account} name={shownName} onOpened={onClose} />
+              )}
             </div>
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * On someone's profile card: open your chat with them, as "Open Chat"
+ * does for a peko. A first message to them is a message request
+ * (runtime ADR-095 D6).
+ */
+function MessageButton({
+  account,
+  name,
+  onOpened,
+}: {
+  account: string;
+  name: string;
+  onOpened: () => void;
+}) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const open = useMutation({
+    mutationFn: () => personDmOpen(account, name || undefined),
+    onSuccess: (channelId) => {
+      void qc.invalidateQueries({ queryKey: ["person-dms"] });
+      onOpened();
+      void navigate({
+        to: "/people/$channelId",
+        params: { channelId },
+        search: { runtimeId: "local" },
+      });
+    },
+  });
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        onClick={() => open.mutate()}
+        disabled={open.isPending}
+        className="btn-secondary btn-sm"
+        data-testid="person-profile-message"
+      >
+        <MessageCircle className="h-3.5 w-3.5" />
+        {open.isPending ? t("people.opening") : t("people.message")}
+      </button>
+      {open.error && (
+        <p role="alert" className="mt-1 text-xs text-danger">
+          {open.error instanceof Error ? open.error.message : String(open.error)}
+        </p>
+      )}
     </div>
   );
 }

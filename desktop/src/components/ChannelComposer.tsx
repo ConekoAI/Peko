@@ -1,23 +1,20 @@
 import { useEffect, useMemo, useState, useRef, type KeyboardEvent, type RefObject } from "react";
-import { Send, Loader2 } from "lucide-react";
+import { Paperclip } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useChannelPost } from "../hooks/useChannelPost";
 import { useChannelInfo } from "../hooks/useChannels";
 import { insertMention, mentionCandidates, mentionQuery, mentionsAny } from "../lib/mentions";
-import { mentionablePekos } from "../lib/channelPeople";
+import { mentionablePekos, mentionablePeople } from "../lib/channelPeople";
 import { isChannelForbidden } from "../lib/channelErrors";
 import { ReplyingBar } from "./chat/Reactions";
-import ComposerMenu from "./chat/ComposerMenu";
-import EmojiPicker from "./chat/EmojiPicker";
+import Composer from "./chat/Composer";
 import ScheduledMessages from "./chat/ScheduledMessages";
 import { useScheduled } from "../hooks/useScheduled";
-import { insertAt } from "../lib/emoji";
-import { useAutoGrow } from "../hooks/useAutoGrow";
 import { saveDraft, useDraft } from "../hooks/useDraft";
 import { useTypeToFocus } from "../hooks/useTypeToFocus";
 import { useFileDrop } from "../hooks/useFileDrop";
 import { attachmentStage, pickAttachments, type RuntimeId } from "../lib/api";
-import { MAX_ATTACHMENTS, PendingAttachments } from "./chat/Attachments";
+import { MAX_ATTACHMENTS } from "./chat/Attachments";
 
 /**
  * PR-2a post composer. Mounts at the bottom of `<ChannelView>`. The
@@ -82,7 +79,6 @@ export default function ChannelComposer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const noArea = useRef<HTMLElement | null>(null);
   useTypeToFocus(textareaRef, typeArea ?? noArea);
-  useAutoGrow(textareaRef, draft, 200);
   // Picking a message to reply to puts you in the text.
   useEffect(() => {
     if (replying) textareaRef.current?.focus();
@@ -126,18 +122,22 @@ export default function ChannelComposer({
     }
     return names;
   }, [info]);
+  // Whom `@` offers: the group's pekos, then its other people by handle.
+  const mentionable = useMemo(() => {
+    const names = [...pekoNames];
+    for (const handle of mentionablePeople(info?.people)) {
+      if (!names.includes(handle)) names.push(handle);
+    }
+    return names;
+  }, [pekoNames, info]);
   // The `@word` under the caret, and which suggestion is highlighted.
   const [caret, setCaret] = useState(0);
   const [highlight, setHighlight] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const query = mentionQuery(draft, caret);
   const suggestions =
-    query && query.start !== dismissedAt ? mentionCandidates(pekoNames, query.query) : [];
+    query && query.start !== dismissedAt ? mentionCandidates(mentionable, query.query) : [];
   const menuOpen = suggestions.length > 0;
-
-  function track(el: HTMLTextAreaElement) {
-    setCaret(el.selectionStart ?? el.value.length);
-  }
 
   function choose(name: string) {
     if (!query) return;
@@ -219,52 +219,26 @@ export default function ChannelComposer({
     }
   }
 
-  /** Put an emoji where the caret is, and leave the caret after it. */
-  function addEmoji(emoji: string) {
-    const el = textareaRef.current;
-    const next = insertAt(
-      draft,
-      emoji,
-      el?.selectionStart ?? draft.length,
-      el?.selectionEnd ?? draft.length,
-    );
-    setDraft(next.text);
-    setCaret(next.caret);
-    requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(next.caret, next.caret);
-    });
-  }
-
-  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    // While mentioning: arrows pick, Enter/Tab insert, Escape closes.
-    if (menuOpen && !e.nativeEvent.isComposing) {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const step = e.key === "ArrowDown" ? 1 : -1;
-        setHighlight((h) => (h + step + suggestions.length) % suggestions.length);
-        return;
-      }
-      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
-        e.preventDefault();
-        choose(suggestions[Math.min(highlight, suggestions.length - 1)]);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setDismissedAt(query?.start ?? null);
-        return;
-      }
-    }
-    if (e.key === "Escape" && replying && onReplyDone && !e.nativeEvent.isComposing) {
+  /** While mentioning: arrows pick, Enter/Tab insert, Escape closes. */
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>): boolean {
+    if (!menuOpen || e.nativeEvent.isComposing) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      onReplyDone();
-      return;
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      setHighlight((h) => (h + step + suggestions.length) % suggestions.length);
+      return true;
     }
-    // Enter sends; Shift+Enter adds a line; never mid-IME-composition.
-    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-    e.preventDefault();
-    void submit();
+    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+      e.preventDefault();
+      choose(suggestions[Math.min(highlight, suggestions.length - 1)]);
+      return true;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setDismissedAt(query?.start ?? null);
+      return true;
+    }
+    return false;
   }
 
   return (
@@ -300,97 +274,75 @@ export default function ChannelComposer({
           </div>
         )
       )}
-      <div
-        className={[
-          "relative rounded-xl border bg-surface-card transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft",
-          dragging ? "border-accent ring-2 ring-accent-soft" : "border-line-strong",
-        ].join(" ")}
-      >
-      <PendingAttachments paths={files} onRemove={(path) => setFiles((prev) => prev.filter((p) => p !== path))} />
-      <div className="flex items-end gap-2 p-1.5">
-        {menuOpen && (
-          <ul
-            role="listbox"
-            aria-label={t("channel.composer.mentionLabel")}
-            className="popover absolute bottom-full left-0 mb-2 min-w-48"
-          >
-            {suggestions.map((name, i) => (
-              <li
-                key={name}
-                role="option"
-                aria-selected={i === highlight}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  choose(name);
-                }}
-                className={[
-                  "cursor-pointer rounded-lg px-2.5 py-1.5 text-sm",
-                  i === highlight ? "bg-brand-soft text-fg" : "text-fg-soft hover:bg-surface-sunken",
-                ].join(" ")}
-              >
-                @{name}
-              </li>
-            ))}
-          </ul>
-        )}
-        <ComposerMenu
-          onAttach={canAttach ? () => void attach(pickAttachments) : undefined}
-          onSchedule={scheduleTarget ? (at) => void schedule(at) : undefined}
-          canSchedule={trimmed.length > 0 || files.length > 0}
-          className="h-9 w-9"
-        />
-        <textarea
-          ref={textareaRef}
-          value={draft}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            track(e.target);
-            setHighlight(0);
-          }}
-          onSelect={(e) => track(e.currentTarget)}
-          onKeyDown={onKeyDown}
-          onPaste={(e) => {
-            const pasted = Array.from(e.clipboardData.files);
-            if (pasted.length === 0 || !canAttach) return;
-            e.preventDefault();
-            void attach(() => Promise.all(pasted.map(attachmentStage)));
-          }}
-          placeholder={
-            withPerson
-              ? channelName
-                ? t("channel.composer.messagePerson", { name: channelName })
-                : t("channel.composer.messageThem")
-              : channelName
-                ? t("channel.composer.messageGroupNamed", { name: channelName })
-                : t("channel.composer.messageGroup")
-          }
-          rows={1}
-          spellCheck
-          readOnly={mutation.isPending}
-          aria-busy={mutation.isPending}
-          data-testid="channel-composer-input"
-          className="block max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent px-2.5 py-2 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-subtle read-only:opacity-50"
-        />
-        <EmojiPicker onPick={addEmoji} className="h-9 w-9" />
-        <button
-          type="button"
-          onClick={() => {
-            void submit();
-            textareaRef.current?.focus();
-          }}
-          disabled={!canSubmit}
-          data-testid="channel-composer-send"
-          className="btn-primary h-9 w-9 shrink-0 p-0"
-          aria-label={t("channel.composer.send")}
+      <Composer
+        value={draft}
+        onChange={(value) => {
+          setDraft(value);
+          setHighlight(0);
+        }}
+        onSend={() => void submit()}
+        attachments={files}
+        onAttach={canAttach ? () => void attach(pickAttachments) : undefined}
+        onRemoveAttachment={(path) => setFiles((prev) => prev.filter((p) => p !== path))}
+        onPasteFiles={
+          canAttach ? (pasted) => void attach(() => Promise.all(pasted.map(attachmentStage))) : undefined
+        }
+        onSchedule={scheduleTarget ? (at) => void schedule(at) : undefined}
+        onVoice={canAttach ? (file) => void attach(async () => [await attachmentStage(file)]) : undefined}
+        onEscape={replying && onReplyDone ? onReplyDone : undefined}
+        inputRef={textareaRef}
+        placeholder={
+          withPerson
+            ? channelName
+              ? t("channel.composer.messagePerson", { name: channelName })
+              : t("channel.composer.messageThem")
+            : channelName
+              ? t("channel.composer.messageGroupNamed", { name: channelName })
+              : t("channel.composer.messageGroup")
+        }
+        busy={mutation.isPending}
+        dragging={dragging}
+        onKey={onKey}
+        onCaret={setCaret}
+        inputTestId="channel-composer-input"
+        sendTestId="channel-composer-send"
+        above={
+          menuOpen && (
+            <ul
+              role="listbox"
+              aria-label={t("channel.composer.mentionLabel")}
+              className="popover absolute bottom-full left-0 mb-2 min-w-48"
+            >
+              {suggestions.map((name, i) => (
+                <li
+                  key={name}
+                  role="option"
+                  aria-selected={i === highlight}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    choose(name);
+                  }}
+                  className={[
+                    "cursor-pointer rounded-lg px-2.5 py-1.5 text-sm",
+                    i === highlight ? "bg-brand-soft text-fg" : "text-fg-soft hover:bg-surface-sunken",
+                  ].join(" ")}
+                >
+                  @{name}
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      />
+      {dragging && (
+        <div
+          data-testid="chat-drop-overlay"
+          className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-brand bg-brand-soft/80 text-brand-text"
         >
-          {mutation.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Send className="h-4 w-4" />
-          )}
-        </button>
-      </div>
-      </div>
+          <Paperclip className="h-6 w-6" />
+          <p className="text-sm font-medium">{t("chat.dropFiles")}</p>
+        </div>
+      )}
       {addressesNoOne && (
         <p className="mt-1.5 px-1 text-2xs text-fg-muted" data-testid="channel-composer-no-mention">
           {t("channel.composer.noMention")}

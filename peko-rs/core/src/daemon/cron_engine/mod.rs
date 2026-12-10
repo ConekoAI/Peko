@@ -5548,6 +5548,8 @@ mod tests {
                 .append_remote_event(
                     &channel,
                     &ChannelEvent::Posted {
+                        from: None,
+                        proof: None,
                         acted_for: None,
                         notice: None,
                         channel: channel.clone(),

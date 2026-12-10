@@ -36,9 +36,9 @@ Commands:
   invite         Mint a signed invite link for a peko (share with one friend)
   revoke-invite  Revoke a previously minted invite token
   diff           Show pekos whose `peko.toml` has changed since the engine last started
-  send           Send a message to a peko
+  send           Send a message to a peko, a person or a group
   stop           Stop what a peko is doing in your conversation
-  log            Read your conversation with a peko
+  log            Read your conversation with a peko, a person or a group
   auth           Sign in to PekoHub (`peko auth login`) and see who you are
   credential     Provider API key management (OS keychain backed)
   system         System diagnostics and maintenance
@@ -560,15 +560,15 @@ Options:
 ## `peko send`
 
 ```text
-Send a message to a peko
+Send a message to a peko, a person or a group
 
-The main way to talk to a peko. Examples: peko send my-peko "Hello" peko send my-peko --file prompt.txt echo "Hello" | peko send my-peko --stdin
+The main way to talk to a peko, and to a person or a group too. Examples: peko send my-peko "Hello" peko send my-peko --file prompt.txt echo "Hello" | peko send my-peko --stdin peko send user:hub:<account> "Hello" peko send group:eng "Hello"
 
-Usage: peko send [OPTIONS] <PEKO> [MESSAGE]
+Usage: peko send [OPTIONS] <TO> [MESSAGE]
 
 Arguments:
-  <PEKO>
-          Peko name
+  <TO>
+          A peko's name, a person as `user:hub:<account>`, a group as `group:<slug>`, or a DM or group by its channel id
 
   [MESSAGE]
           Message to send (optional if --file or --stdin is used)
@@ -623,15 +623,15 @@ Options:
 ## `peko log`
 
 ```text
-Read your conversation with a peko
+Read your conversation with a peko, a person or a group
 
-Shows the messages between you and the peko, or with `--peer` a conversation it had with someone else. Reading never wakes the peko.
+Shows the messages between you and the peko, or with `--peer` a conversation it had with someone else. Name a person as `user:hub:<account>`, a group as `group:<slug>`, or any DM or group by its channel id. Reading never wakes a peko.
 
-Usage: peko log [OPTIONS] <PEKO>
+Usage: peko log [OPTIONS] <TARGET>
 
 Arguments:
-  <PEKO>
-          Peko name (required)
+  <TARGET>
+          A peko's name, a person as `user:hub:<account>`, a group as `group:<slug>`, or a DM or group by its channel id
 
 Options:
       --peer <SUBJECT>
@@ -959,7 +959,7 @@ Examples: peko channel create alice "team alpha" peko channel invite <chan_id> a
 Usage: peko channel [OPTIONS] <COMMAND>
 
 Commands:
-  create       Create a group chat started by one of your pekos
+  create       Create a group chat: started by you (`me`), or by one of your pekos
   invite       Add a peko or a person to a group
   post         Post a message to a group or DM
   react        React to a message with an emoji, or take your reaction off (ADR-126). A reaction wakes no one
@@ -969,7 +969,11 @@ Commands:
   show         Show a group: its name and members
   leave        Take one of your pekos out of a group
   remove       Take someone out of a group you own (through one of your pekos) or are an admin of
+  admin        Make a member an admin of a group, or stop them being one
+  transfer     Hand a group you own to another of its members
+  rename       Rename a group you own or are an admin of
   dm           Open a DM with a peko on another computer, or with a person
+  dms          Your DMs with people
   invitations  Groups on other computers that invited you
   join         Join a group: accept its invitation, or use an invite link (or a public group's ID) from PekoHub
   decline      Decline a group's invitation, or a person's message request
@@ -989,12 +993,12 @@ Commands:
 ### `peko channel create`
 
 ```text
-Create a group chat started by one of your pekos
+Create a group chat: started by you (`me`), or by one of your pekos
 
 Usage: peko channel create [OPTIONS] <CREATOR> <NAME>
 
 Arguments:
-  <CREATOR>  The peko that starts the group
+  <CREATOR>  `me` to start and own the group yourself, or the name of the peko that starts it
   <NAME>     The group's display name
 
 Options:
@@ -1010,7 +1014,7 @@ Usage: peko channel invite [OPTIONS] <CHANNEL> <INVITER> <INVITEE>
 
 Arguments:
   <CHANNEL>  Channel id (`chan_xxxxxxxx`)
-  <INVITER>  The peko doing the inviting (already a member)
+  <INVITER>  `me` when you own the group or are an admin of it, or the name of the peko doing the inviting (already a member)
   <INVITEE>  A peko on this computer by name, or a person's address such as `user:hub:<id>`
 
 ```
@@ -1030,6 +1034,7 @@ Arguments:
 Options:
       --parent <PARENT>          Reply to this message, by its line id (`peko channel peek`)
       --reply-to <MSG_ID>        Reply to this message, by its `msg_id`
+      --attach <PATH>            Attach a file (repeatable, up to 8, 20 MB each; 10 MB a file and 25 MB in all when it travels to another computer)
 ```
 
 ### `peko channel react`
@@ -1130,18 +1135,75 @@ Arguments:
 
 ```
 
+### `peko channel admin`
+
+```text
+Make a member an admin of a group, or stop them being one.
+
+An admin adds and removes members and makes admins. In a group a person owns you can do this from any of your computers; in a group a peko owns, only on the computer that keeps it.
+
+Usage: peko channel admin [OPTIONS] <CHANNEL> <MEMBER>
+
+Arguments:
+  <CHANNEL>
+          The group's channel id
+
+  <MEMBER>
+          The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`
+
+Options:
+      --remove
+          Stop them being an admin
+```
+
+### `peko channel transfer`
+
+```text
+Hand a group you own to another of its members.
+
+They become its owner and you stay in it as a member. This works for a group a person owns. It cannot be undone by you: only the new owner can hand it back.
+
+Usage: peko channel transfer [OPTIONS] <CHANNEL> <TO>
+
+Arguments:
+  <CHANNEL>
+          The group's channel id
+
+  <TO>
+          The new owner's address, e.g. `user:hub:<id>`
+
+```
+
+### `peko channel rename`
+
+```text
+Rename a group you own or are an admin of.
+
+The new name reaches every member's computer. This works for a group with a signed member list: one shared with another computer or registered on PekoHub.
+
+Usage: peko channel rename [OPTIONS] <CHANNEL> <NAME>
+
+Arguments:
+  <CHANNEL>
+          The group's channel id
+
+  <NAME>
+          The new name
+
+```
+
 ### `peko channel dm`
 
 ```text
 Open a DM with a peko on another computer, or with a person
 
-Name the peko by its ID or PekoHub ID, or a person by `user:hub:<account>` (they get a message request first). Add a message to send it right away. Read replies with `peko channel peek <dm>`; post with `peko channel post <dm> me`.
+Name the peko by its ID or PekoHub ID, or a person by `user:hub:<account>` (they get a message request first). Add a message to send it right away. Read replies with `peko log <dm>`; post with `peko send <dm> "…"`.
 
-Usage: peko channel dm [OPTIONS] <PEKO> [MESSAGE]
+Usage: peko channel dm [OPTIONS] <WHO> [MESSAGE]
 
 Arguments:
-  <PEKO>
-          `@owner/name` (a public peko, or your own), `peko:hub:<UUID>`, the bare PekoHub ID, or a person as `user:hub:<account>`
+  <WHO>
+          A peko or a person: `@owner/name` (a public peko, or your own), `peko:hub:<UUID>`, the bare PekoHub ID, or a person as `user:hub:<account>`
 
   [MESSAGE]
           Post this message right away
@@ -1149,6 +1211,17 @@ Arguments:
 Options:
       --attach <PATH>
           Attach a file (repeatable): at most 10 MB a file and 25 MB in all, since it travels through PekoHub
+```
+
+### `peko channel dms`
+
+```text
+Your DMs with people.
+
+Each line is the person's name, their address, and the DM's channel id; `waiting` means they have not accepted yet, so nothing you wrote has reached them. Read one with `peko log <address>`; write with `peko send <address> "…"`.
+
+Usage: peko channel dms [OPTIONS]
+
 ```
 
 ### `peko channel invitations`
@@ -1243,15 +1316,19 @@ Usage: peko channel blocked [OPTIONS]
 ### `peko channel register`
 
 ```text
-Give a group an ID on PekoHub, or change who may find it
+Give a group an ID on PekoHub, or change who may find it.
+
+Registering is done on a computer of the group's owner. Once it is registered, the owner or an admin switches it between public and invite-only on any of their computers.
 
 Usage: peko channel register [OPTIONS] <CHANNEL>
 
 Arguments:
-  <CHANNEL>  The group's channel id (its home is this computer)
+  <CHANNEL>
+          The group's channel id
 
 Options:
-      --public                   Anyone with the ID may join; otherwise only with an invite link
+      --public
+          Anyone with the ID may join; otherwise only with an invite link
 ```
 
 ### `peko channel link`

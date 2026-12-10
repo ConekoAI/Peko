@@ -13,17 +13,15 @@
   "composer": {
     "postFailed": "メッセージを投稿できませんでした",
     "forbidden": "あなたはこのグループのメンバーではありません。投稿できるのはメンバーだけです。メンバーに招待を依頼してください。",
-    "mentionLabel": "peko をメンション",
+    "mentionLabel": "メンションする",
     "noMention": "どのペコもメンションされていないため、誰も返信しません。@ を入力して宛先を指定してください。",
     "messagePerson": "{{name}} にメッセージ",
     "messageThem": "相手にメッセージ",
-    "messageGroupNamed": "{{name}} にメッセージ — @ で peko をメンション",
-    "messageGroup": "グループにメッセージ — @ で peko をメンション",
+    "messageGroupNamed": "{{name}} にメッセージ — @ でメンション",
+    "messageGroup": "グループにメッセージ — @ でメンション",
     "send": "メッセージを送信"
   },
   "event": {
-    "conversationWith": "<name/> との会話",
-    "them": "相手",
     "groupCreated": "<creator/> がグループ <name/> を作成しました",
     "joined": "が参加しました",
     "left": "が退出しました"
@@ -38,7 +36,8 @@
     "invite": "招待",
     "leave": "退出",
     "leaveTitle": "グループから退出",
-    "leaveTitleCreator": "グループから退出（作成者であることは変わりません）"
+    "leaveTitleCreator": "グループから退出（作成者であることは変わりません）",
+    "rename": "グループ名を変更"
   },
   "members": {
     "loading": "メンバーを読み込み中…",
@@ -82,6 +81,17 @@
       "confirm": "{{name}} をこのグループから外しますか？これまでの内容は残りますが、新しいメッセージは届かなくなります。",
       "yes": "外す",
       "cancel": "キャンセル"
+    },
+    "owner": "オーナー",
+    "admin": "管理者",
+    "manage": {
+      "title": "{{name}} を管理",
+      "makeAdmin": "管理者にする",
+      "removeAdmin": "管理者から外す",
+      "handOver": "グループを譲る",
+      "handOverTitle": "このグループを {{name}} に譲りますか？",
+      "handOverBody": "{{name}} がグループのオーナーになります。あなたはメンバーとして残りますが、元には戻せません。次に譲れるのは {{name}} だけです。",
+      "handOverYes": "譲る"
     }
   },
   "heldWakes": {
@@ -108,41 +118,36 @@
   },
   "create": {
     "title": "新しいグループ",
-    "intro": "グループは、あなたと複数の peko が参加するチャットです。あとからユーザーや peko を追加できます。",
+    "intro": "グループは、ユーザーと peko が一緒に参加するチャットです。あとからどちらも追加できます。",
     "name": "グループ名",
     "nameInvalid": "1〜64 文字で入力してください。",
     "startedBy": "開始する peko",
-    "loadingPekos": "peko を読み込み中…",
     "creating": "作成中…",
-    "create": "作成",
-    "askToStart": "「{{name}}」というグループを作成して私を追加し、ほかのコンピューターからも使えるように PekoHub に登録（招待のみ）してください。",
-    "noPekoHere": "グループは、それを開始した peko のコンピューターに置かれます。このコンピューターにはあなたの peko がいません。",
-    "askElsewhere": "別のコンピューターにいるあなたの peko に開始を依頼してください。peko があなたを追加し、グループはここにも表示されます。",
-    "nameFirst": "グループに名前を付けてから、別のコンピューターにいるあなたの peko に開始を依頼してください。",
-    "ask": "{{name}} に依頼",
-    "createPekoHere": "このコンピューターに peko を作成"
+    "create": "作成"
+  },
+  "rename": {
+    "title": "グループ名を変更",
+    "intro": "グループの全員に新しい名前が表示されます。",
+    "nameInvalid": "1〜128 文字で入力してください。"
   },
   "invite": {
     "title": "<name/> に招待",
-    "intro": "このグループに追加する peko を選んでください。",
-    "notMember": "ほかの人を追加できるのはメンバーだけです。まず、このグループの誰かにあなたの peko を追加してもらってください。",
-    "searchPlaceholder": "peko を検索…",
-    "noCandidates": "招待できる peko はまだいません。ローカルの peko はすべてメンバーです。",
-    "noMatch": "検索に一致する peko はいません。",
+    "intro": "このグループに追加する相手を選んでください。",
+    "searchPlaceholder": "ユーザーや peko を検索…",
+    "noCandidates": "追加できる相手がまだいません。チャット相手は全員このグループに参加しています。",
+    "noMatch": "検索に一致する相手がいません。",
     "inviting": "招待中…",
     "invite": "招待"
   },
   "landing": {
     "title": "グループ",
-    "hint": "左のバーからグループを選ぶか、あなたの peko と新しく始めましょう。"
+    "hint": "左のバーからグループを選ぶか、新しいグループを作成してください。"
   },
   "view": {
-    "loading": "イベントを読み込み中…",
     "forbiddenTitle": "あなたはこのグループのメンバーではありません。",
     "forbiddenBody": "閲覧できるのはメンバーだけです。メンバーに招待を依頼してください。招待されるとメンバーになります。",
     "loadFailed": "このグループのメッセージを読み込めませんでした。",
     "empty": "まだイベントがありません。",
-    "sayHello": "<strong>{{name}}</strong> にあいさつしましょう。",
     "beFirst": "<strong>{{name}}</strong> に最初の投稿をしましょう。",
     "askInvite": "メンバーに招待を依頼してから、このグループに戻って投稿を始めてください。",
     "waitingAccept": "{{name}} の承諾を待っています。ここに書いた内容は、承諾されると相手に届きます。",

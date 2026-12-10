@@ -188,6 +188,8 @@ const META_FILE: &str = "meta.json";
 /// Per-channel member set. Authoritative "who is currently a member"
 /// answer; `peek`'s `MemberJoined - MemberLeft` walk is for replay only.
 const MEMBERS_FILE: &str = "members.json";
+/// A group's roster chain (ADR-150 D2), beside `meta.json`.
+const ROSTER_FILE: &str = "roster.json";
 
 /// Per-channel append-only event log. One [`ChannelEvent`] per line,
 /// JSON-serialized with a trailing `\n`.
@@ -458,6 +460,11 @@ pub struct GroupInvitation {
     /// for an answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requested: bool,
+    /// The group's roster chain as the invitation carried it (ADR-150
+    /// D6); empty for a group without one. Checked when it arrives and
+    /// again when the person answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roster: Vec<peko_protocol::channel::RosterLink>,
 }
 
 /// A peko hosted here asked a group's home to let it in (ADR-098 D2). The
@@ -525,6 +532,28 @@ pub struct GroupInfo {
     /// Who may find and join it on PekoHub, once registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<GroupVisibility>,
+}
+
+/// `roster.json`: a group's roster chain as it is kept (ADR-150 D2).
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct RosterFile {
+    #[serde(default)]
+    links: Vec<peko_protocol::channel::RosterLink>,
+}
+
+/// What a group's roster chain folds to (ADR-150 D2), for
+/// [`ChannelStore::apply_group_roster`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupRosterView {
+    pub name: String,
+    /// `None` once the owner left a group nobody else was in.
+    pub owner: Option<ActorRef>,
+    pub admins: Vec<ActorRef>,
+    pub members: Vec<ActorRef>,
+    /// The computer the chain's first link was signed on: recorded as
+    /// the group's home when this copy has none (older runtimes still
+    /// ask for one).
+    pub home: String,
 }
 
 /// Where a group's record lives and who owns it (ADR-092 D1).
@@ -848,6 +877,131 @@ pub struct ChannelStore {
     /// `peko-session`'s paging) and the append lands in a fresh
     /// current page. Override with [`Self::with_rotate_bytes`].
     rotate_bytes: u64,
+    /// ADR-150 D3: signs the author proof of each new group post. `None`
+    /// until the runtime installs one ([`Self::set_post_prover`]); posts
+    /// written without it carry no `from` and no `proof`.
+    post_prover: ProverSlot,
+    /// ADR-150 D4: this computer's count of its own posts in each group
+    /// (the last `n` it gave), and the lock new group posts are counted
+    /// and appended under, so no `n` is given twice.
+    own_counts: Arc<tokio::sync::Mutex<HashMap<String, u64>>>,
+}
+
+/// ADR-150 D3: what signs a new group post's author proof. The store
+/// counts the post (`from`) and asks for the proof before it appends.
+#[async_trait]
+pub trait PostProver: Send + Sync {
+    /// This computer's id, written as `from.device`.
+    fn device(&self) -> String;
+    /// The proof of `post` (a `Posted` event with `from` set, its author
+    /// as this store names it), or `None` when its author cannot be
+    /// proven here; the post is then written without `from` and `proof`.
+    async fn prove(&self, post: &ChannelEvent) -> Option<String>;
+}
+
+#[derive(Clone, Default)]
+struct ProverSlot(Arc<std::sync::RwLock<Option<Arc<dyn PostProver>>>>);
+
+impl std::fmt::Debug for ProverSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ProverSlot")
+    }
+}
+
+/// ADR-150 D4: what a copy holds of one computer's posts in a group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceHead {
+    /// The writing computer.
+    pub device: String,
+    /// Every `n` from 1 to this is held (0: `n = 1` is not).
+    pub upto: u64,
+    /// Ranges of `n` held above `upto`, lowest first, both ends
+    /// included: what lies between them is a gap.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub have: Vec<(u64, u64)>,
+    /// `have` was cut at [`MAX_HEAD_RANGES`]: nothing is said about any
+    /// `n` above its last range.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+}
+
+/// Most ranges one [`DeviceHead`] lists.
+pub const MAX_HEAD_RANGES: usize = 32;
+/// Most devices one copy's heads list.
+pub const MAX_HEAD_DEVICES: usize = 256;
+
+impl DeviceHead {
+    /// The heads of what is held: per device, its counts. Sorted by
+    /// device; at most [`MAX_HEAD_DEVICES`].
+    #[must_use]
+    pub fn list(
+        held: &std::collections::BTreeMap<String, std::collections::BTreeSet<u64>>,
+    ) -> Vec<Self> {
+        held.iter()
+            .take(MAX_HEAD_DEVICES)
+            .map(|(device, ns)| {
+                let ns: Vec<u64> = ns.iter().copied().collect();
+                Self::of(device.clone(), &ns)
+            })
+            .collect()
+    }
+
+    /// The head of the sorted, deduplicated counts `ns` of `device`.
+    fn of(device: String, ns: &[u64]) -> Self {
+        let mut upto = 0;
+        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        for &n in ns {
+            if n == upto + 1 && ranges.is_empty() {
+                upto = n;
+            } else if let Some(last) = ranges.last_mut().filter(|r| r.1 + 1 == n) {
+                last.1 = n;
+            } else if n > upto {
+                ranges.push((n, n));
+            }
+        }
+        let cut = ranges.len() > MAX_HEAD_RANGES;
+        ranges.truncate(MAX_HEAD_RANGES);
+        Self {
+            device,
+            upto,
+            have: ranges,
+            cut,
+        }
+    }
+
+    /// Whether the copy that sent this head says it holds `n`. `None`:
+    /// it does not say (above a cut list).
+    #[must_use]
+    pub fn holds(&self, n: u64) -> Option<bool> {
+        if n <= self.upto || self.have.iter().any(|(a, b)| (*a..=*b).contains(&n)) {
+            return Some(true);
+        }
+        if self.cut && self.have.last().is_some_and(|(_, b)| n > *b) {
+            return None;
+        }
+        Some(false)
+    }
+
+    /// The counts this copy knows it lacks: the gaps below what it holds.
+    #[must_use]
+    pub fn gaps(&self) -> Vec<(u64, u64)> {
+        let mut out = Vec::new();
+        let mut next = self.upto + 1;
+        for (a, b) in &self.have {
+            if *a > next {
+                out.push((next, a - 1));
+            }
+            next = b + 1;
+        }
+        out
+    }
+}
+
+/// The order every copy shows and folds a group's posts in (ADR-150 D4):
+/// by `at`, then by `msg_id`.
+#[must_use]
+pub fn post_order(a: &ChannelEvent, b: &ChannelEvent) -> std::cmp::Ordering {
+    (a.at(), posted_msg_id(a).unwrap_or("")).cmp(&(b.at(), posted_msg_id(b).unwrap_or("")))
 }
 
 impl ChannelStore {
@@ -1246,6 +1400,135 @@ impl ChannelStore {
         self.append_event(tier, channel, &ev, EventOrigin::Local)
             .await?;
         Ok(leaving.address)
+    }
+
+    /// The links of a group's roster chain as stored (ADR-150 D2); empty
+    /// when the group has none. The store keeps them and does not check
+    /// them: whoever takes a chain checks it first.
+    pub async fn roster_links(
+        &self,
+        channel: &ChannelId,
+    ) -> Result<Vec<peko_protocol::channel::RosterLink>> {
+        let path = self.cfg.channel_dir(channel).join(ROSTER_FILE);
+        match fs::read(&path).await {
+            Ok(bytes) => serde_json::from_slice::<RosterFile>(&bytes)
+                .map(|file| file.links)
+                .map_err(|e| ChannelError::Adapter(format!("decode {}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(ChannelError::Adapter(format!(
+                "read {}: {e}",
+                path.display()
+            ))),
+        }
+    }
+
+    /// Replace a group's stored roster chain (ADR-150 D2).
+    pub async fn write_roster_links(
+        &self,
+        channel: &ChannelId,
+        links: &[peko_protocol::channel::RosterLink],
+    ) -> Result<()> {
+        let dir = self.cfg.channel_dir(channel);
+        // Only for a channel held here.
+        MetaJson::load(&dir, channel).await?;
+        let _guard = self.lock_members(&dir).await?;
+        let path = dir.join(ROSTER_FILE);
+        let tmp = dir.join(format!(".roster.json.{}.tmp", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(&RosterFile {
+            links: links.to_vec(),
+        })?;
+        tokio::fs::write(&tmp, &bytes)
+            .await
+            .map_err(|e| ChannelError::Adapter(format!("write {}: {e}", tmp.display())))?;
+        fs::rename(&tmp, &path)
+            .await
+            .map_err(|e| ChannelError::Adapter(format!("rename {}: {e}", path.display())))?;
+        Ok(())
+    }
+
+    /// Make this copy of a group say what its roster chain folds to
+    /// (ADR-150 D2): its name, owner and admins, and nobody on it who is
+    /// not a member of the chain. A row of someone the chain does not
+    /// name goes (their member row, their routes, a local peko's
+    /// binding), with a `MemberLeft` line. Rows are never added here:
+    /// where a member is reached is not the chain's to say. Returns the
+    /// addresses that went.
+    pub async fn apply_group_roster(
+        &self,
+        channel: &ChannelId,
+        roster: &GroupRosterView,
+    ) -> Result<Vec<String>> {
+        let tier = self.resolve_tier(channel).await?;
+        let dir = self.channel_dir_for_tier(tier, channel);
+        let mut keep = std::collections::HashSet::new();
+        for member in &roster.members {
+            let actor = self.actor_info(member).await;
+            keep.insert((actor.kind, actor.identity_key));
+        }
+        let stored = {
+            let _guard = self.lock_members(&dir).await?;
+            if MetaJson::load(&dir, channel).await?.kind != ConversationKind::Group {
+                return Err(ChannelError::Adapter(format!("{channel} is not a group")));
+            }
+            MembersJson::load(&dir).await?
+        };
+        let mut leaving: Vec<ActorInfo> = Vec::new();
+        for row in stored
+            .members
+            .iter()
+            .chain(stored.remote_members.iter().map(|r| &r.principal_id))
+        {
+            let actor = self.actor_info(&member_subject(row)).await;
+            if !keep.contains(&(actor.kind.clone(), actor.identity_key.clone()))
+                && !leaving
+                    .iter()
+                    .any(|l| l.kind == actor.kind && l.identity_key == actor.identity_key)
+            {
+                leaving.push(actor);
+            }
+        }
+        let mut gone = Vec::new();
+        for actor in leaving {
+            if self.drop_member_rows(&dir, channel, &actor).await? {
+                let ev = ChannelEvent::MemberLeft {
+                    channel: channel.clone(),
+                    member: actor.address.clone(),
+                    at: Utc::now().to_rfc3339(),
+                };
+                self.append_event(tier, channel, &ev, EventOrigin::VerifiedRemote)
+                    .await?;
+                gone.push(actor.address);
+            }
+        }
+        let owner = match &roster.owner {
+            Some(owner) => Some(self.actor_info(owner).await.address),
+            None => None,
+        };
+        let mut admins = Vec::new();
+        for admin in &roster.admins {
+            admins.push(self.actor_info(admin).await.address);
+        }
+        let _guard = self.lock_members(&dir).await?;
+        let mut meta = MetaJson::load(&dir, channel).await?;
+        let home = GroupHome {
+            runtime: meta
+                .home
+                .as_ref()
+                .map_or_else(|| roster.home.clone(), |h| h.runtime.clone()),
+            owner: owner.or_else(|| meta.home.as_ref().and_then(|h| h.owner.clone())),
+        };
+        let name = if roster.name.trim().is_empty() {
+            meta.name.clone()
+        } else {
+            roster.name.clone()
+        };
+        if meta.home.as_ref() != Some(&home) || meta.admins != admins || meta.name != name {
+            meta.home = Some(home);
+            meta.admins = admins;
+            meta.name = name;
+            meta.save(&dir).await?;
+        }
+        Ok(gone)
     }
 
     /// A group's owner as an address (ADR-092 D1): the home's record, else
@@ -2025,7 +2308,8 @@ impl ChannelStore {
     }
 
     /// `channel`'s posts that carry a `msg_id`, oldest first by `at`, ties
-    /// in line order.
+    /// by `msg_id` (ADR-150 D4), so every copy that holds the same posts
+    /// orders them the same.
     async fn posts_by_time(&self, channel: &ChannelId) -> Result<Vec<ChannelEvent>> {
         let tier = self.resolve_tier(channel).await?;
         let mut posts: Vec<ChannelEvent> = self
@@ -2035,8 +2319,229 @@ impl ChannelStore {
             .map(|(_, ev)| ev)
             .filter(|ev| posted_msg_id(ev).is_some())
             .collect();
-        posts.sort_by(|a, b| a.at().cmp(b.at()));
+        posts.sort_by(post_order);
         Ok(posts)
+    }
+
+    // -----------------------------------------------------------------
+    // ADR-150 D3–D5: proofs, counts and what a copy lacks
+    // -----------------------------------------------------------------
+
+    /// Sign the author proof of every new group post with `prover`.
+    pub fn set_post_prover(&self, prover: Arc<dyn PostProver>) {
+        *self.post_prover.0.write().expect("post prover") = Some(prover);
+    }
+
+    fn post_counts_path(&self, tier: Tier, channel: &ChannelId) -> PathBuf {
+        self.channel_dir_for_tier(tier, channel)
+            .join("post_counts.json")
+    }
+
+    async fn is_group(&self, tier: Tier, channel: &ChannelId) -> bool {
+        MetaJson::load(&self.channel_dir_for_tier(tier, channel), channel)
+            .await
+            .is_ok_and(|meta| meta.kind == ConversationKind::Group)
+    }
+
+    /// Count a new group post and sign it (ADR-150 D3, D4): sets `from`
+    /// and `proof` on `ev`, or neither. The caller holds `counts` until
+    /// the post is appended and [`Self::keep_own_count`] ran.
+    async fn stamp_group_post(
+        &self,
+        tier: Tier,
+        channel: &ChannelId,
+        ev: &mut ChannelEvent,
+        prover: &dyn PostProver,
+        counts: &mut HashMap<String, u64>,
+    ) -> Result<Option<(String, u64)>> {
+        let device = prover.device();
+        let key = format!("{channel}\n{device}");
+        let last = match counts.get(&key) {
+            Some(n) => *n,
+            None => {
+                // The count kept beside the log, and the log itself: a
+                // count is never given twice, whichever of the two a
+                // crash or a restored copy left behind.
+                let kept: HashMap<String, u64> =
+                    match fs::read(self.post_counts_path(tier, channel)).await {
+                        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+                        Err(_) => HashMap::new(),
+                    };
+                let logged = self
+                    .read_events(tier, channel, &Checkpoint::zero())
+                    .await?
+                    .iter()
+                    .filter_map(|(_, held)| held.post_from())
+                    .filter(|from| from.device == device)
+                    .map(|from| from.n)
+                    .max()
+                    .unwrap_or(0);
+                kept.get(&device).copied().unwrap_or(0).max(logged)
+            }
+        };
+        let n = last + 1;
+        if let ChannelEvent::Posted { from, .. } = ev {
+            *from = Some(peko_protocol::channel::PostFrom {
+                device: device.clone(),
+                n,
+            });
+        }
+        match prover.prove(ev).await {
+            Some(signature) => {
+                if let ChannelEvent::Posted { proof, .. } = ev {
+                    *proof = Some(signature);
+                }
+                Ok(Some((device, n)))
+            }
+            None => {
+                if let ChannelEvent::Posted { from, .. } = ev {
+                    *from = None;
+                }
+                counts.insert(key, last);
+                Ok(None)
+            }
+        }
+    }
+
+    /// Remember that this computer's post `n` in `channel` was written.
+    async fn keep_own_count(
+        &self,
+        tier: Tier,
+        channel: &ChannelId,
+        device: &str,
+        n: u64,
+        counts: &mut HashMap<String, u64>,
+    ) {
+        counts.insert(format!("{channel}\n{device}"), n);
+        let path = self.post_counts_path(tier, channel);
+        let mut kept: HashMap<String, u64> = match fs::read(&path).await {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Err(_) => HashMap::new(),
+        };
+        kept.insert(device.to_string(), n);
+        let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let written = match serde_json::to_vec(&kept) {
+            Ok(bytes) => fs::write(&temp, bytes).await,
+            Err(e) => Err(std::io::Error::other(e)),
+        };
+        if let Err(e) = match written {
+            Ok(()) => fs::rename(&temp, &path).await,
+            Err(e) => Err(e),
+        } {
+            // The log still holds the count; it is read back from there.
+            tracing::warn!(%channel, "could not keep the group post count: {e}");
+        }
+    }
+
+    /// The counts of each computer's proven posts this copy of `channel`
+    /// holds (ADR-150 D4), by writing device.
+    pub async fn proven_counts(
+        &self,
+        channel: &ChannelId,
+    ) -> Result<std::collections::BTreeMap<String, std::collections::BTreeSet<u64>>> {
+        let tier = self.resolve_tier(channel).await?;
+        let mut held: std::collections::BTreeMap<String, std::collections::BTreeSet<u64>> =
+            Default::default();
+        for (_, ev) in self.read_events(tier, channel, &Checkpoint::zero()).await? {
+            if let (Some(from), Some(_)) = (ev.post_from(), ev.proof()) {
+                held.entry(from.device.clone()).or_default().insert(from.n);
+            }
+        }
+        Ok(held)
+    }
+
+    /// What this copy of `channel` holds of each computer's proven posts
+    /// (ADR-150 D4): per writing device, how far its counts run without a
+    /// gap and which it holds beyond one. Sorted by device; at most
+    /// [`MAX_HEAD_DEVICES`].
+    pub async fn group_heads(&self, channel: &ChannelId) -> Result<Vec<DeviceHead>> {
+        Ok(DeviceHead::list(&self.proven_counts(channel).await?))
+    }
+
+    /// The proven posts of `channel` this copy holds that a copy with
+    /// `heads` lacks (ADR-150 D5), oldest first by `(at, msg_id)`: at
+    /// most `limit` posts and about `max_bytes` of them, and whether more
+    /// remain. Posts without a proof are never among them: they cannot
+    /// be passed on.
+    pub async fn proven_posts_beyond(
+        &self,
+        channel: &ChannelId,
+        heads: &[DeviceHead],
+        limit: usize,
+        max_bytes: usize,
+    ) -> Result<(Vec<ChannelEvent>, bool)> {
+        let known: HashMap<&str, &DeviceHead> =
+            heads.iter().map(|h| (h.device.as_str(), h)).collect();
+        // A list cut at the device cap says nothing of devices after its
+        // last one.
+        let unsaid_after = (heads.len() >= MAX_HEAD_DEVICES)
+            .then(|| heads.iter().map(|h| h.device.as_str()).max())
+            .flatten();
+        let mut lacking: Vec<ChannelEvent> = self
+            .posts_by_time(channel)
+            .await?
+            .into_iter()
+            .filter(|ev| {
+                let (Some(from), Some(_)) = (ev.post_from(), ev.proof()) else {
+                    return false;
+                };
+                match known.get(from.device.as_str()) {
+                    Some(head) => head.holds(from.n) == Some(false),
+                    None => unsaid_after.is_none_or(|last| from.device.as_str() < last),
+                }
+            })
+            .collect();
+        let mut bytes = 0;
+        let mut take = 0;
+        for ev in &lacking {
+            let size = serde_json::to_vec(ev).map(|b| b.len()).unwrap_or(0);
+            if take > 0 && (take >= limit.max(1) || bytes + size > max_bytes) {
+                break;
+            }
+            bytes += size;
+            take += 1;
+        }
+        let more = take < lacking.len();
+        lacking.truncate(take);
+        Ok((lacking, more))
+    }
+
+    /// The post this copy holds as `device`'s `n`-th in `channel`.
+    pub async fn post_from_device(
+        &self,
+        channel: &ChannelId,
+        device: &str,
+        n: u64,
+    ) -> Result<Option<ChannelEvent>> {
+        let tier = self.resolve_tier(channel).await?;
+        Ok(self
+            .read_events(tier, channel, &Checkpoint::zero())
+            .await?
+            .into_iter()
+            .map(|(_, held)| held)
+            .find(|held| {
+                held.post_from()
+                    .is_some_and(|from| from.device == device && from.n == n)
+            }))
+    }
+
+    /// Every group this store holds a copy of.
+    pub async fn groups(&self) -> Result<Vec<ChannelId>> {
+        self.channels_of_kind(ConversationKind::Group).await
+    }
+
+    /// The signing DID the actor registry holds for `actor` (a peko), if
+    /// any: the key this computer already knows it by.
+    #[must_use]
+    pub fn signing_did_of(&self, actor: &ActorRef) -> Option<String> {
+        if let Ok(records) = load_actors(&self.cfg.runtime_dir.join("actors.json")) {
+            *self.actors.lock().expect("actor registry mutex") = actor_index(records);
+        }
+        let actors = self.actors.lock().expect("actor registry mutex");
+        actors
+            .get(&actor.to_string())
+            .or_else(|| actors.get(&actor.canonical_address()))
+            .and_then(|record| record.signing_did.clone())
     }
 
     /// The `msg_id` of `channel`'s newest post by `at` (ADR-095 D3: where
@@ -2602,6 +3107,14 @@ impl ChannelStore {
         Ok(meta.name)
     }
 
+    /// When the channel began (its own start, or the one its source
+    /// signed, [`Self::adopt_created_at`]).
+    pub async fn channel_created_at(&self, channel: &ChannelId) -> Result<chrono::DateTime<Utc>> {
+        let tier = self.resolve_tier(channel).await?;
+        let meta = MetaJson::load(&self.channel_dir_for_tier(tier, channel), channel).await?;
+        Ok(meta.created_at)
+    }
+
     /// Drop the local user's Hub alias (ADR-081 D3). The account stops
     /// resolving to the local user at once — it is not kept as a historical
     /// alias, so a remote caller using it is no longer the local user.
@@ -2687,6 +3200,8 @@ impl ChannelStore {
             all_events: broadcast::channel(1024).0,
             line_counts: Arc::new(Mutex::new(HashMap::new())),
             rotate_bytes: DEFAULT_ROTATE_BYTES,
+            post_prover: ProverSlot::default(),
+            own_counts: Arc::default(),
         }
     }
 
@@ -4396,10 +4911,33 @@ impl ChannelStore {
             ask,
             answers,
             react,
+            from: None,
+            proof: None,
         };
-        let line = self
-            .append_event(tier, channel, &ev, EventOrigin::Local)
-            .await?;
+        let mut ev = ev;
+        let prover = self.post_prover.0.read().expect("post prover").clone();
+        let line = match prover {
+            // ADR-150 D3, D4: a new group post is counted and signed,
+            // then appended, under one lock.
+            Some(prover) if self.is_group(tier, channel).await => {
+                let mut counts = self.own_counts.lock().await;
+                let counted = self
+                    .stamp_group_post(tier, channel, &mut ev, prover.as_ref(), &mut counts)
+                    .await?;
+                let line = self
+                    .append_event(tier, channel, &ev, EventOrigin::Local)
+                    .await?;
+                if let Some((device, n)) = counted {
+                    self.keep_own_count(tier, channel, &device, n, &mut counts)
+                        .await;
+                }
+                line
+            }
+            _ => {
+                self.append_event(tier, channel, &ev, EventOrigin::Local)
+                    .await?
+            }
+        };
         Ok((line.to_string(), ev))
     }
 
@@ -5005,8 +5543,19 @@ impl ChannelPort for ChannelStore {
         actor: &ActorRef,
         admin: bool,
     ) -> Result<()> {
+        self.set_group_admin_as(channel, &ActorRef::from(by), actor, admin)
+            .await
+    }
+
+    async fn set_group_admin_as(
+        &self,
+        channel: &ChannelId,
+        by: &ActorRef,
+        actor: &ActorRef,
+        admin: bool,
+    ) -> Result<()> {
         let owner = self.group_owner(channel).await?;
-        if self.actor_info(&ActorRef::from(by)).await.address != owner {
+        if self.actor_info(by).await.address != owner {
             return Err(ChannelError::Adapter(format!(
                 "Only the group's owner ({owner}) chooses its admins"
             )));
@@ -5149,17 +5698,35 @@ impl ChannelPort for ChannelStore {
     }
 
     async fn create(&self, creator: &PrincipalId, opts: CreateOpts) -> Result<ChannelId> {
-        let actor = self.actor_info(&ActorRef::from(creator)).await;
+        self.create_as(&ActorRef::from(creator), opts).await
+    }
+
+    async fn create_as(&self, creator: &ActorRef, opts: CreateOpts) -> Result<ChannelId> {
+        // A peko's `creator` is stored as its principal id (as it always
+        // was); a person's as their address here, `user:local:local`,
+        // which the registry maps to their PekoHub account once this
+        // computer is registered (ADR-150 D1).
+        let creator_row = match (crate::port::local_principal(creator), creator) {
+            (Some(id), _) => id.to_string(),
+            (None, ActorRef::User(_)) if creator.route().is_some_and(|r| !r.is_hub()) => {
+                if opts.kind != ConversationKind::Group {
+                    return Err(ChannelError::Adapter(
+                        "a person creates a group this way; a DM is opened with its other member"
+                            .into(),
+                    ));
+                }
+                member_row(creator)
+            }
+            _ => {
+                return Err(ChannelError::Adapter(format!(
+                    "a channel is created by a peko or the person on this computer, not {creator}"
+                )))
+            }
+        };
+        let actor = self.actor_info(creator).await;
         if actor.identity_key == actor.address {
-            self.register_actor(
-                &ActorRef::from(creator),
-                None,
-                None,
-                None,
-                None,
-                Registration::LocalOnly,
-            )
-            .await?;
+            self.register_actor(creator, None, None, None, None, Registration::LocalOnly)
+                .await?;
         }
         // Sprint 4: honor `opts.id` (set by the peer-DM auto-provisioning
         // path) when supplied; otherwise mint a fresh `chan_<8 base36>`
@@ -5188,7 +5755,7 @@ impl ChannelPort for ChannelStore {
         // `peek` doesn't NPE on a missing file.
         let now = Utc::now();
         let meta = MetaJson {
-            creator: creator.to_string(),
+            creator: creator_row.clone(),
             name: opts.name.clone(),
             created_at: now,
             tier: opts.tier,
@@ -5204,14 +5771,14 @@ impl ChannelPort for ChannelStore {
         meta.save(&chan_dir).await?;
 
         let members = MembersJson {
-            members: vec![member_row(&ActorRef::from(creator))],
+            members: vec![member_row(creator)],
             remote_members: Vec::new(),
         };
         members.save(&chan_dir).await?;
 
         let event = ChannelEvent::Created {
             channel: channel.clone(),
-            creator: creator.to_string(),
+            creator: creator_row,
             name: opts.name,
             at: now.to_rfc3339(),
         };
@@ -5225,6 +5792,16 @@ impl ChannelPort for ChannelStore {
         &self,
         channel: &ChannelId,
         inviter: &PrincipalId,
+        invitee: &ActorRef,
+    ) -> Result<()> {
+        self.invite_as(channel, &ActorRef::from(inviter), invitee)
+            .await
+    }
+
+    async fn invite_as(
+        &self,
+        channel: &ChannelId,
+        inviter: &ActorRef,
         invitee: &ActorRef,
     ) -> Result<()> {
         let info = self.actor_info(invitee).await;
@@ -5262,7 +5839,7 @@ impl ChannelPort for ChannelStore {
             ));
         }
         let mut members = MembersJson::load(&chan_dir).await?;
-        let inviter_subject = ActorRef::from(inviter);
+        let inviter_subject = inviter.clone();
         if !members.members.iter().any(|m| {
             self.canonical_address(&member_subject(m).to_string())
                 == self.canonical_address(&inviter_subject.to_string())
@@ -6150,6 +6727,8 @@ mod tests {
         // Simulate a second process appending directly to the file.
         let events_path = cfg.channel_dir(&channel).join("events.jsonl");
         let foreign = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -6953,6 +7532,8 @@ mod tests {
 
     fn synced_post(channel: &ChannelId, id: &str, at: &str) -> ChannelEvent {
         ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -7073,6 +7654,274 @@ mod tests {
             .filter_map(|ev| posted_msg_id(ev).map(str::to_string))
             .collect();
         assert_eq!(ids, ["m1", "m2"]);
+    }
+
+    // ── ADR-150 D3–D5 ───────────────────────────────────────────────────
+
+    /// Signs with a fixed word; refuses authors named `unproven`.
+    struct WordProver;
+    #[async_trait]
+    impl PostProver for WordProver {
+        fn device(&self) -> String {
+            "did:key:zThisComputer".into()
+        }
+        async fn prove(&self, post: &ChannelEvent) -> Option<String> {
+            match post {
+                ChannelEvent::Posted { author, from, .. } if !author.contains("unproven") => {
+                    Some(format!("signed-{}", from.as_ref().unwrap().n))
+                }
+                _ => None,
+            }
+        }
+    }
+
+    fn proven(channel: &ChannelId, id: &str, at: &str, device: &str, n: u64) -> ChannelEvent {
+        let mut post = synced_post(channel, id, at);
+        if let ChannelEvent::Posted { from, proof, .. } = &mut post {
+            *from = Some(peko_protocol::channel::PostFrom {
+                device: device.into(),
+                n,
+            });
+            *proof = Some(format!("signed-{n}"));
+        }
+        post
+    }
+
+    /// ADR-150 D4: posts made at the same instant sort by `msg_id`, so
+    /// two copies that took them in different orders page them the same.
+    #[tokio::test]
+    async fn posts_with_equal_times_sort_the_same_on_every_copy() {
+        let at = "2026-12-10T10:00:00+00:00";
+        let mut pages = Vec::new();
+        for (label, order) in [
+            ("order-a", ["m2", "m3", "m1"]),
+            ("order-b", ["m3", "m1", "m2"]),
+        ] {
+            let store = ChannelStore::new(tmp_cfg(label));
+            let dm = remote_dm(&store, "acct-1").await;
+            for id in order {
+                store
+                    .append_remote_event(&dm, &synced_post(&dm, id, at))
+                    .await
+                    .unwrap();
+            }
+            let (page, _) = store.history_page(&dm, None, None, 10).await.unwrap();
+            pages.push(
+                page.iter()
+                    .filter_map(|ev| posted_msg_id(ev).map(str::to_string))
+                    .collect::<Vec<_>>(),
+            );
+            assert_eq!(
+                store.newest_msg_id(&dm).await.unwrap().as_deref(),
+                Some("m3")
+            );
+        }
+        assert_eq!(pages[0], ["m1", "m2", "m3"]);
+        assert_eq!(pages[0], pages[1]);
+    }
+
+    /// ADR-150 D3, D4: each new group post is counted from 1 by the
+    /// computer it is written on and signed; the count survives a restart
+    /// and the loss of its file, and is never given twice. A DM's posts,
+    /// and a post whose author cannot be proven, carry neither.
+    #[tokio::test]
+    async fn new_group_posts_are_counted_and_signed() {
+        let cfg = tmp_cfg("counted");
+        let store = ChannelStore::new(cfg.clone());
+        let ada = pid("prin_ada");
+        let group = store
+            .create(&ada, CreateOpts::runtime("team"))
+            .await
+            .unwrap();
+        // No prover yet: as before.
+        let (_, bare) = store
+            .post_with_event(&group, &ActorRef::from(&ada), PostMsg::root("zero"))
+            .await
+            .unwrap();
+        assert!(bare.post_from().is_none() && bare.proof().is_none());
+
+        store.set_post_prover(Arc::new(WordProver));
+        let mut seen = Vec::new();
+        for text in ["one", "two"] {
+            let (_, ev) = store
+                .post_with_event(&group, &ActorRef::from(&ada), PostMsg::root(text))
+                .await
+                .unwrap();
+            seen.push((ev.post_from().unwrap().n, ev.proof().unwrap().to_string()));
+            assert_eq!(ev.post_from().unwrap().device, "did:key:zThisComputer");
+        }
+        assert_eq!(seen, [(1, "signed-1".into()), (2, "signed-2".into())]);
+
+        // A post that cannot be proven takes no count.
+        let unproven = pid("unproven");
+        store
+            .invite(&group, &ada, &ActorRef::from(&unproven))
+            .await
+            .unwrap();
+        let (_, ev) = store
+            .post_with_event(&group, &ActorRef::from(&unproven), PostMsg::root("hm"))
+            .await
+            .unwrap();
+        assert!(ev.post_from().is_none() && ev.proof().is_none());
+
+        // After a restart the count goes on; without its file, the log
+        // still says where it was.
+        for lose_file in [false, true] {
+            if lose_file {
+                std::fs::remove_file(cfg.channel_dir(&group).join("post_counts.json")).unwrap();
+            }
+            let again = ChannelStore::new(cfg.clone());
+            again.set_post_prover(Arc::new(WordProver));
+            let (_, ev) = again
+                .post_with_event(&group, &ActorRef::from(&ada), PostMsg::root("more"))
+                .await
+                .unwrap();
+            assert_eq!(ev.post_from().unwrap().n, if lose_file { 4 } else { 3 });
+        }
+
+        // A DM is not a group.
+        let dm = remote_dm(&store, "acct-1").await;
+        store
+            .append_remote_event(&dm, &synced_post(&dm, "m1", "2026-12-10T10:00:00Z"))
+            .await
+            .unwrap();
+        let stored = store.post_by_id(&dm, "m1").await.unwrap().unwrap();
+        assert!(stored.post_from().is_none());
+    }
+
+    /// ADR-150 D4, D5: a copy knows what it holds of each computer's
+    /// posts and where the gaps are, and hands another copy exactly the
+    /// proven posts that copy lacks, in `(at, msg_id)` order and in pages.
+    #[tokio::test]
+    async fn a_copy_knows_its_gaps_and_what_another_lacks() {
+        let store = ChannelStore::new(tmp_cfg("heads"));
+        let dm = remote_dm(&store, "acct-1").await;
+        let (a, b) = ("did:key:zA", "did:key:zB");
+        for post in [
+            proven(&dm, "a1", "2026-12-10T10:01:00Z", a, 1),
+            proven(&dm, "a3", "2026-12-10T10:03:00Z", a, 3),
+            proven(&dm, "a4", "2026-12-10T10:04:00Z", a, 4),
+            proven(&dm, "a7", "2026-12-10T10:07:00Z", a, 7),
+            proven(&dm, "b2", "2026-12-10T10:02:30Z", b, 2),
+            // Written before proofs: never counted, never passed on.
+            synced_post(&dm, "old", "2026-12-10T09:00:00Z"),
+        ] {
+            store.append_remote_event(&dm, &post).await.unwrap();
+        }
+        let heads = store.group_heads(&dm).await.unwrap();
+        assert_eq!(
+            heads,
+            [
+                DeviceHead {
+                    device: a.into(),
+                    upto: 1,
+                    have: vec![(3, 4), (7, 7)],
+                    cut: false,
+                },
+                DeviceHead {
+                    device: b.into(),
+                    upto: 0,
+                    have: vec![(2, 2)],
+                    cut: false,
+                },
+            ]
+        );
+        assert_eq!(heads[0].gaps(), [(2, 2), (5, 6)]);
+        assert_eq!(heads[1].gaps(), [(1, 1)]);
+        assert_eq!(heads[0].holds(4), Some(true));
+        assert_eq!(heads[0].holds(5), Some(false));
+        assert_eq!(heads[0].holds(9), Some(false));
+
+        let ids = |posts: &[ChannelEvent]| -> Vec<String> {
+            posts
+                .iter()
+                .filter_map(|ev| posted_msg_id(ev).map(str::to_string))
+                .collect()
+        };
+        // A copy that holds nothing lacks every proven post, oldest first.
+        let (all, more) = store
+            .proven_posts_beyond(&dm, &[], 10, usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            (ids(&all), more),
+            (
+                vec![
+                    "a1".into(),
+                    "b2".into(),
+                    "a3".into(),
+                    "a4".into(),
+                    "a7".into()
+                ],
+                false
+            )
+        );
+        // One that holds a's 1 and 3 lacks a's 4 and 7, and all of b's.
+        let theirs = [DeviceHead {
+            device: a.into(),
+            upto: 1,
+            have: vec![(3, 3)],
+            cut: false,
+        }];
+        let (lacking, more) = store
+            .proven_posts_beyond(&dm, &theirs, 2, usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            (ids(&lacking), more),
+            (vec!["b2".into(), "a4".into()], true)
+        );
+        // One whose list was cut says nothing above its last range.
+        let cut = [
+            DeviceHead {
+                device: a.into(),
+                upto: 1,
+                have: vec![(3, 3)],
+                cut: true,
+            },
+            DeviceHead {
+                device: b.into(),
+                upto: 2,
+                have: Vec::new(),
+                cut: false,
+            },
+        ];
+        let (lacking, _) = store
+            .proven_posts_beyond(&dm, &cut, 10, usize::MAX)
+            .await
+            .unwrap();
+        assert!(ids(&lacking).is_empty(), "{:?}", ids(&lacking));
+        // A page is cut by size too, and always carries at least one post.
+        let (one, more) = store.proven_posts_beyond(&dm, &[], 10, 1).await.unwrap();
+        assert_eq!((ids(&one), more), (vec!["a1".into()], true));
+
+        assert_eq!(
+            store
+                .post_from_device(&dm, a, 3)
+                .await
+                .unwrap()
+                .as_ref()
+                .and_then(posted_msg_id),
+            Some("a3")
+        );
+        assert!(store.post_from_device(&dm, a, 2).await.unwrap().is_none());
+    }
+
+    /// A list of ranges longer than the cap is cut, and says so.
+    #[test]
+    fn a_long_list_of_gaps_is_cut() {
+        let ns: Vec<u64> = (0..2 * MAX_HEAD_RANGES as u64).map(|i| 2 + 2 * i).collect();
+        let head = DeviceHead::of("d".into(), &ns);
+        assert_eq!(head.upto, 0);
+        assert_eq!(head.have.len(), MAX_HEAD_RANGES);
+        assert!(head.cut);
+        let last = head.have.last().unwrap().1;
+        assert_eq!(head.holds(last + 1), None);
+        assert_eq!(head.holds(3), Some(false));
+        // Counts that run on from 1 need no ranges.
+        let whole = DeviceHead::of("d".into(), &[1, 2, 3]);
+        assert_eq!((whole.upto, whole.have.len(), whole.cut), (3, 0, false));
+        assert!(whole.gaps().is_empty());
     }
 
     /// ADR-091 D2: the host pages a DM by `msg_id` cursors.
@@ -7858,6 +8707,8 @@ mod tests {
 
         // Simulate an event relayed from runtime B for a remote principal.
         let remote_event = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -7908,6 +8759,8 @@ mod tests {
             .await
             .unwrap();
         let echo = |msg_id: Option<&str>| ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -7989,6 +8842,8 @@ mod tests {
             .unwrap();
 
         let remote = |options: Vec<String>| ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -8332,6 +9187,8 @@ mod tests {
         // dropped, and so are answers that do not fit; the text stays.
         let remote =
             |author: &str, ask: Option<Ask>, answers: Option<Answers>| ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: channel.clone(),
@@ -8416,6 +9273,8 @@ mod tests {
             .unwrap();
         // A dispatcher-verified remote mirror append (line 2).
         let remote_event = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -8442,6 +9301,8 @@ mod tests {
         // (line 3) — the pre-D7 on-disk shape.
         let events_path = cfg.channel_dir(&channel).join("events.jsonl");
         let legacy = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -8538,6 +9399,8 @@ mod tests {
 
         // `append_remote_event` for the same principal succeeds.
         let remote_event = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -8574,6 +9437,8 @@ mod tests {
         let store = ChannelStore::new(cfg);
         let bogus = ChannelId::generate();
         let ev = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: bogus.clone(),
@@ -8797,6 +9662,8 @@ mod tests {
 
         let mut rx = store.subscribe_events(&channel).await;
         let remote_event = ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -9289,5 +10156,216 @@ mod tests {
             }
             other => panic!("expected NotFound; got {other:?}"),
         }
+    }
+
+    /// ADR-150 D2: a group's roster chain is kept beside it, and the
+    /// copy is made to say what the chain folds to: nobody on it the
+    /// chain does not name, and the chain's owner, admins and name.
+    #[tokio::test]
+    async fn a_copy_follows_what_its_roster_chain_folds_to() {
+        use peko_protocol::channel::RosterLink;
+        let store = ChannelStore::new(tmp_cfg("roster-chain"));
+        let me = ActorRef::User("local".into());
+        let channel = store
+            .create_as(&me, CreateOpts::runtime("book club"))
+            .await
+            .unwrap();
+        let (bob, carol) = (ActorRef::User("bob".into()), ActorRef::User("carol".into()));
+        for who in [&bob, &carol] {
+            store.invite_as(&channel, &me, who).await.unwrap();
+        }
+        store
+            .add_remote_member(&channel, "did:key:zCarolsComputer", "user:local:carol")
+            .await
+            .unwrap();
+        store
+            .set_group_admin_as(&channel, &me, &carol, true)
+            .await
+            .unwrap();
+
+        // No chain until one is written; then exactly what was written.
+        assert!(store.roster_links(&channel).await.unwrap().is_empty());
+        let links = vec![RosterLink {
+            by: "user:hub:owner".into(),
+            device: Some("did:key:zOwner".into()),
+            signed: "a.b.c".into(),
+        }];
+        store.write_roster_links(&channel, &links).await.unwrap();
+        assert_eq!(store.roster_links(&channel).await.unwrap(), links);
+        assert!(store
+            .write_roster_links(&ChannelId("chan_missing0".into()), &links)
+            .await
+            .is_err());
+
+        // The chain names the owner and Bob, hands the group to Bob, and
+        // renames it: Carol goes, with her route and her admin mark.
+        let gone = store
+            .apply_group_roster(
+                &channel,
+                &GroupRosterView {
+                    name: "the plans".into(),
+                    owner: Some(bob.clone()),
+                    admins: vec![me.clone()],
+                    members: vec![me.clone(), bob.clone()],
+                    home: "did:key:zOwner".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(gone, ["user:local:carol"]);
+        assert_eq!(
+            store.list_members(&channel).await.unwrap(),
+            vec![me.clone(), bob.clone()]
+        );
+        assert!(store
+            .list_remote_members(&channel)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(store.group_owner(&channel).await.unwrap(), "user:local:bob");
+        assert_eq!(
+            store.group_admins(&channel).await.unwrap(),
+            ["user:local:local"]
+        );
+        assert_eq!(store.channel_name(&channel).await.unwrap(), "the plans");
+        assert_eq!(
+            store.group_home(&channel).await.unwrap().unwrap().runtime,
+            "did:key:zOwner",
+            "a copy with no home takes the chain's first computer"
+        );
+        let left = store
+            .peek(&channel, &Checkpoint::zero())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|ev| matches!(ev, ChannelEvent::MemberLeft { member, .. } if member == "user:local:carol"))
+            .count();
+        assert_eq!(left, 1, "one line says she left");
+        // Again changes nothing, and adds nobody the copy does not hold.
+        let again = store
+            .apply_group_roster(
+                &channel,
+                &GroupRosterView {
+                    name: String::new(),
+                    owner: Some(bob.clone()),
+                    admins: Vec::new(),
+                    members: vec![me.clone(), bob.clone(), carol.clone()],
+                    home: "did:key:zElsewhere".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(again.is_empty());
+        assert_eq!(store.list_members(&channel).await.unwrap().len(), 2);
+        assert_eq!(store.channel_name(&channel).await.unwrap(), "the plans");
+        assert_eq!(
+            store.group_home(&channel).await.unwrap().unwrap().runtime,
+            "did:key:zOwner"
+        );
+    }
+
+    /// ADR-150 D1: this computer's person creates a group, owns it and
+    /// manages it, with no peko in it; a peko's group is stored as before.
+    #[tokio::test]
+    async fn a_person_creates_and_manages_a_group_with_no_peko() {
+        let store = ChannelStore::new(tmp_cfg("person-group"));
+        let me = ActorRef::User("local".into());
+        let channel = store
+            .create_as(&me, CreateOpts::runtime("book club"))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.group_owner(&channel).await.unwrap(),
+            "user:local:local"
+        );
+        assert_eq!(
+            store.list_members(&channel).await.unwrap(),
+            vec![me.clone()]
+        );
+        assert!(store.may_manage_group(&channel, &me).await.unwrap());
+        assert_eq!(
+            store.remote_dm_account(&channel).await.unwrap(),
+            None,
+            "a group made here is no account's copy"
+        );
+        let meta = MetaJson::load(&store.cfg.channel_dir(&channel), &channel)
+            .await
+            .unwrap();
+        assert_eq!(meta.creator, "user:local:local");
+        assert!(meta.bindings.is_empty(), "no peko, so no wake rules");
+
+        // They invite, choose admins and remove, as the owner.
+        let bob = ActorRef::User("bob".into());
+        let peko = pid("prin_ada");
+        store.invite_as(&channel, &me, &bob).await.unwrap();
+        store
+            .invite_as(&channel, &me, &ActorRef::from(&peko))
+            .await
+            .unwrap();
+        store
+            .set_group_admin_as(&channel, &me, &bob, true)
+            .await
+            .unwrap();
+        assert!(store.may_manage_group(&channel, &bob).await.unwrap());
+        assert!(
+            store
+                .set_group_admin(&channel, &peko, &bob, false)
+                .await
+                .is_err(),
+            "a member peko is not the owner"
+        );
+        store
+            .remove_group_member(&channel, &me, &ActorRef::from(&peko))
+            .await
+            .unwrap();
+        assert!(
+            store
+                .remove_group_member(&channel, &bob, &me)
+                .await
+                .is_err(),
+            "the owner is never removed"
+        );
+        // Someone who is not a member invites no one.
+        let stranger = ActorRef::User("carol".into());
+        assert!(matches!(
+            store.invite_as(&channel, &stranger, &stranger).await,
+            Err(ChannelError::NotMember)
+        ));
+
+        // Only someone on this computer creates; a person opens no DM this way.
+        for creator in [
+            ActorRef::User(peko_subject::Route::hub("5b0f4c9e")),
+            ActorRef::Visitor(peko_subject::Route::hub("v1")),
+            ActorRef::Principal(peko_subject::Route::hub("6f1c2a52")),
+        ] {
+            assert!(
+                store
+                    .create_as(&creator, CreateOpts::runtime("x"))
+                    .await
+                    .is_err(),
+                "{creator}"
+            );
+        }
+        assert!(store
+            .create_as(
+                &me,
+                CreateOpts::runtime("dm").with_kind(ConversationKind::Dm)
+            )
+            .await
+            .is_err());
+
+        // A peko's group is stored as it always was.
+        let by_peko = store
+            .create(&peko, CreateOpts::runtime("repo"))
+            .await
+            .unwrap();
+        let meta = MetaJson::load(&store.cfg.channel_dir(&by_peko), &by_peko)
+            .await
+            .unwrap();
+        assert_eq!(meta.creator, "prin_ada");
+        assert_eq!(
+            store.group_owner(&by_peko).await.unwrap(),
+            "principal:local:prin_ada"
+        );
     }
 }

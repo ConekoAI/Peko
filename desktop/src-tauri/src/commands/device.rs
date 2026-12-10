@@ -318,6 +318,8 @@ pub struct ReadState {
     pub unread: u64,
     /// Whether you have a read mark here at all.
     pub marked: bool,
+    /// When the newest post here was written (RFC 3339); none yet if absent.
+    pub last_at: Option<String>,
 }
 
 fn read_state_from(value: &serde_json::Value) -> Result<Vec<ReadState>, String> {
@@ -342,6 +344,7 @@ fn read_state_from(value: &serde_json::Value) -> Result<Vec<ReadState>, String> 
                 peer_hub_id: peer.and_then(|p| text(p, "hub_id")),
                 unread: row.get("unread").and_then(|v| v.as_u64()).unwrap_or(0),
                 marked: row.get("read").is_some_and(|v| v.is_string()),
+                last_at: text(row, "last_at"),
             })
         })
         .collect())

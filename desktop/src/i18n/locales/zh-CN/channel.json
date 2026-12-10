@@ -13,17 +13,15 @@
   "composer": {
     "postFailed": "消息发送失败",
     "forbidden": "你不在这个群组里——只有成员可以发言。请现有成员邀请你。",
-    "mentionLabel": "提及一个 peko",
+    "mentionLabel": "提及某人",
     "noMention": "没有提及任何 peko，所以不会有 peko 回复。输入 @ 指定一个。",
     "messagePerson": "给 {{name}} 发消息",
     "messageThem": "给对方发消息",
-    "messageGroupNamed": "给 {{name}} 发消息——输入 @ 提及 peko",
-    "messageGroup": "给群组发消息——输入 @ 提及 peko",
+    "messageGroupNamed": "给 {{name}} 发消息——输入 @ 提及某人",
+    "messageGroup": "给群组发消息——输入 @ 提及某人",
     "send": "发送消息"
   },
   "event": {
-    "conversationWith": "与 <name/> 的对话",
-    "them": "对方",
     "groupCreated": "<creator/> 创建了群组 <name/>",
     "joined": "加入了",
     "left": "退出了"
@@ -38,7 +36,8 @@
     "invite": "邀请",
     "leave": "退出",
     "leaveTitle": "退出群组",
-    "leaveTitleCreator": "退出群组（你仍是创建者）"
+    "leaveTitleCreator": "退出群组（你仍是创建者）",
+    "rename": "重命名群组"
   },
   "members": {
     "loading": "正在加载成员…",
@@ -82,6 +81,17 @@
       "confirm": "将 {{name}} 移出此群组？已收到的内容会保留，但不会再收到新消息。",
       "yes": "移出",
       "cancel": "取消"
+    },
+    "owner": "群主",
+    "admin": "管理员",
+    "manage": {
+      "title": "管理 {{name}}",
+      "makeAdmin": "设为管理员",
+      "removeAdmin": "取消管理员",
+      "handOver": "转让群组",
+      "handOverTitle": "把这个群组转让给 {{name}}？",
+      "handOverBody": "{{name}} 将成为群主。你仍是成员，且无法撤回：之后只有 {{name}} 能再转让。",
+      "handOverYes": "转让"
     }
   },
   "heldWakes": {
@@ -108,41 +118,36 @@
   },
   "create": {
     "title": "新建群组",
-    "intro": "群组是你和多个 peko 一起的聊天。之后可以再添加其他人和 peko。",
+    "intro": "群组是用户和 peko 一起的聊天。之后可以再添加更多成员。",
     "name": "群组名称",
     "nameInvalid": "请使用 1–64 个字符。",
     "startedBy": "发起者",
-    "loadingPekos": "正在加载你的 peko…",
     "creating": "正在创建…",
-    "create": "创建",
-    "askToStart": "请创建一个名为“{{name}}”的群组，把我加进去，并在 PekoHub 上登记（仅限邀请），这样我的其他电脑也能看到它。",
-    "noPekoHere": "群组存放在发起它的 peko 所在的电脑上，而你没有 peko 在这台电脑上。",
-    "askElsewhere": "请你在另一台电脑上的 peko 来发起；它会把你加进去，群组也会出现在这里。",
-    "nameFirst": "先给群组起个名字，再请你在另一台电脑上的 peko 来发起。",
-    "ask": "请 {{name}} 发起",
-    "createPekoHere": "在这台电脑上创建一个 peko"
+    "create": "创建"
+  },
+  "rename": {
+    "title": "重命名群组",
+    "intro": "群组里的所有人都会看到新名称。",
+    "nameInvalid": "请使用 1–128 个字符。"
   },
   "invite": {
     "title": "邀请加入 <name/>",
-    "intro": "选择一个 peko 加入这个群组。",
-    "notMember": "只有成员才能添加其他人。请先让群组里的人把你的一个 peko 加进来。",
-    "searchPlaceholder": "搜索 peko…",
-    "noCandidates": "暂时没有可邀请的 peko——本机的每个 peko 都已是成员。",
-    "noMatch": "没有符合搜索的 peko。",
+    "intro": "选择要添加到这个群组的成员。",
+    "searchPlaceholder": "搜索用户和 peko…",
+    "noCandidates": "暂时没有可添加的成员：和你聊天的人都已在这个群组中。",
+    "noMatch": "没有符合搜索的成员。",
     "inviting": "正在邀请…",
     "invite": "邀请"
   },
   "landing": {
     "title": "群组",
-    "hint": "在左侧栏中选择一个群组，或和你的 peko 一起新建一个。"
+    "hint": "在左侧栏中选择一个群组，或新建一个。"
   },
   "view": {
-    "loading": "正在加载动态…",
     "forbiddenTitle": "你不在这个群组里。",
     "forbiddenBody": "只有成员可以阅读。请现有成员邀请你——受邀后你就成为成员。",
     "loadFailed": "无法加载这个群组的消息。",
     "empty": "还没有动态。",
-    "sayHello": "向 <strong>{{name}}</strong> 打个招呼吧。",
     "beFirst": "来做第一个在 <strong>{{name}}</strong> 发言的人。",
     "askInvite": "请现有成员邀请你，然后回到这个群组开始发言。",
     "waitingAccept": "正在等待 {{name}} 接受。你在这里写的内容会在对方接受后送达。",

@@ -506,6 +506,20 @@ pub enum TunnelMessage {
         /// authors on the runtime's say-so, but requires this
         /// signature plus remote-membership for `did:key` authors).
         author_signature: String,
+        /// ADR-150 D4: where a group post was written (`event`'s `from`),
+        /// carried beside the event, not in it: the runtime signature
+        /// covers `event` as the receiver re-serializes it, and a runtime
+        /// that predates proofs would re-serialize it without fields it
+        /// does not know and drop the post. One that knows them puts them
+        /// back on the event once the envelope has verified. Omitted when
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_from: Option<peko_protocol::channel::PostFrom>,
+        /// ADR-150 D3: the post's author proof (`event`'s `proof`),
+        /// carried the same way. It needs no cover from the envelope: it
+        /// is itself a signature over the post and `post_from`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_proof: Option<String>,
     },
 
     /// Bootstrap envelope for a cross-runtime channel invite.
@@ -608,6 +622,12 @@ pub enum TunnelMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<String>,
         limit: u32,
+        /// ADR-150 D3: the asker knows author proofs, so the page may
+        /// carry each post's `from` and `proof`. A runtime that predates
+        /// them leaves this out and is served posts without them, which
+        /// it can verify. Signed with the rest; omitted when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        proofs: bool,
         signature: String,
     },
 
@@ -939,6 +959,59 @@ pub enum TunnelMessage {
         statement: String,
     },
 
+    /// ADR-150 D5: what the source computer holds of a group, told to
+    /// another member's computer. `statement` is the source runtime's
+    /// compact JWS over
+    /// `{ v: "peko-group-heads/1", runtime_id, recipient_runtime_id, channel_id, heads, want, iat }`
+    /// (`tunnel_channel_port::group_sync::GroupHeadsStatement`): per
+    /// writing device, how far its counts run and what is held beyond a
+    /// gap. The recipient answers with a `tunnel_group_posts` of what the
+    /// source lacks and, when `want` is set, its own heads. Sealed;
+    /// PekoHub relays it between any two runtimes and reads none of it.
+    /// An older runtime does not know the type and ignores it.
+    #[serde(rename = "tunnel_group_heads", rename_all = "camelCase")]
+    TunnelGroupHeads {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
+    /// ADR-150 D5: posts of a group the recipient lacks, each with its
+    /// author proof (D3), from any member's computer that holds them.
+    /// `statement` is the source runtime's compact JWS over
+    /// `{ v: "peko-group-posts/1", runtime_id, recipient_runtime_id, channel_id, posts, more, iat }`
+    /// (`GroupPostsStatement`). The recipient checks every post by its
+    /// own proof, whoever hands it over. Sealed; PekoHub relays it
+    /// between any two runtimes and reads none of it. An older runtime
+    /// does not know the type and ignores it.
+    #[serde(rename = "tunnel_group_posts", rename_all = "camelCase")]
+    TunnelGroupPosts {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
+    /// ADR-150 D2: links of a group's roster chain, from any member's
+    /// computer to another's. `statement` is the source runtime's compact
+    /// JWS over
+    /// `{ v: "peko-group-roster/1", runtime_id, recipient_runtime_id, channel_id, links, routes, iat }`
+    /// (`tunnel_channel_port::group_roster::GroupRosterStatement`):
+    /// the whole chain from its first link, and where its members are
+    /// reached. The recipient takes the chain only through
+    /// `roster_chain::accept_roster_links`, each link by its own
+    /// signature, whoever hands it over. Sealed; PekoHub relays it
+    /// between any two runtimes and reads none of it. An older runtime
+    /// does not know the type and ignores it.
+    #[serde(rename = "tunnel_group_roster", rename_all = "camelCase")]
+    TunnelGroupRoster {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        statement: String,
+    },
+
     /// ADR-145: one call host → lending computer (`lending::wire::CallStatement`). `statement` is the source runtime's compact JWS
     /// over it. Sealed; PekoHub relays it only between two runtimes on the
     /// same account. An older runtime does not know the type and ignores it.
@@ -1096,7 +1169,7 @@ pub enum TunnelMessage {
     /// invitation until the person answers. `initial_members` is the
     /// roster as the home sends it, `inviter` the inviting member's
     /// address. `signature` is the home runtime's compact JWS over every
-    /// other field (`sign_group_invitation`).
+    /// other field but `roster` (`sign_group_invitation`).
     #[serde(rename = "tunnel_group_invitation", rename_all = "camelCase")]
     TunnelGroupInvitation {
         request_id: String,
@@ -1107,6 +1180,12 @@ pub enum TunnelMessage {
         inviter: String,
         initial_members: Vec<InitialMember>,
         signature: String,
+        /// ADR-150 D2: the group's roster chain, when it has one. Not
+        /// under `signature`: every link carries its own. The invitation
+        /// holds only when the chain checks out and names the invited
+        /// person a member.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        roster: Vec<peko_protocol::channel::RosterLink>,
     },
 
     /// ADR-092 D2: a person answers an invitation, from one of their
@@ -1201,6 +1280,110 @@ pub enum TunnelMessage {
         request_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<AccountGroup>,
+    },
+
+    // --- ADR-150 D7: PekoHub's copy of a registered group's roster chain ---
+    /// A member's computer hands PekoHub the roster chain of a registered
+    /// group, from its first link. PekoHub keeps what it lacks. It checks
+    /// each link only as a filter (the signature, `seq`, `prev`, who may)
+    /// and takes links only from a computer of a current member; every
+    /// computer checks the chain again itself
+    /// (`roster_chain::accept_roster_links`), so PekoHub can withhold a
+    /// link but cannot make one. `group_id` may be left out: the channel
+    /// id names the group to its members.
+    #[serde(rename = "group_chain_publish", rename_all = "camelCase")]
+    GroupChainPublish {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group_id: Option<String>,
+        channel_id: String,
+        links: Vec<peko_protocol::channel::RosterLink>,
+    },
+    /// PekoHub → the publisher: where its copy of the chain ends now.
+    #[serde(rename = "group_chain_published", rename_all = "camelCase")]
+    GroupChainPublished {
+        request_id: String,
+        group_id: String,
+        seq: u64,
+        hash: String,
+    },
+    /// PekoHub → the publisher: nothing was kept. `seq` and `hash` are
+    /// where PekoHub's copy ends, when it has one.
+    #[serde(rename = "group_chain_rejected", rename_all = "camelCase")]
+    GroupChainRejected {
+        request_id: String,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hash: Option<String>,
+    },
+    /// A member's computer asks PekoHub for its copy of a group's chain,
+    /// from `from_seq` (the whole chain when absent).
+    #[serde(rename = "group_chain_request", rename_all = "camelCase")]
+    GroupChainRequest {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group_id: Option<String>,
+        channel_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_seq: Option<u64>,
+    },
+    /// PekoHub's copy: `links` from `from_seq`, empty when PekoHub has no
+    /// chain for the group or the asker is not a member's computer.
+    #[serde(rename = "group_chain", rename_all = "camelCase")]
+    GroupChain {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group_id: Option<String>,
+        channel_id: String,
+        #[serde(default)]
+        from_seq: u64,
+        links: Vec<peko_protocol::channel::RosterLink>,
+    },
+    /// PekoHub → the connected computers of a group's members: its copy
+    /// of the chain ends somewhere new. A computer whose own chain ends
+    /// elsewhere asks for it (`group_chain_request`).
+    #[serde(rename = "group_chain_head", rename_all = "camelCase")]
+    GroupChainHead {
+        group_id: String,
+        channel_id: String,
+        seq: u64,
+        hash: String,
+    },
+    /// ADR-150 D6: a person (or a peko, for itself) asks to join a
+    /// registered group with an invite link, or a public one without.
+    /// No computer is the group's home: PekoHub hands the request, as it
+    /// is, to a connected computer of the group's owner or an admin (any
+    /// member's, for a public group), or keeps it until one connects.
+    /// That computer decides by the chain it holds
+    /// (`roster_chain::join_admission`); PekoHub's handing it over admits
+    /// nobody. `signature` is the asking runtime's compact JWS over
+    /// `GroupJoinAskPayload`.
+    #[serde(rename = "group_join_ask", rename_all = "camelCase")]
+    GroupJoinAsk {
+        request_id: String,
+        source_runtime_id: String,
+        source_principal_did: String,
+        group_id: String,
+        channel_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invite: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_hub_id: Option<String>,
+        signature: String,
+    },
+    /// PekoHub → the asker: `delivered` when a computer was handed the
+    /// request now; otherwise it waits on PekoHub (`waiting`) or was
+    /// refused (`message`).
+    #[serde(rename = "group_join_asked", rename_all = "camelCase")]
+    GroupJoinAsked {
+        request_id: String,
+        delivered: bool,
+        #[serde(default)]
+        waiting: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
 
     // --- ADR-110: keys to seal to ---
@@ -1298,8 +1481,19 @@ pub struct RuntimeKeyEntry {
 pub struct AccountGroup {
     pub group_id: String,
     pub name: String,
-    pub home_runtime: String,
+    /// Deprecated (ADR-150 D7): the computer that registered the group,
+    /// for runtimes that still ask a home. Nothing new reads it once
+    /// `chain` is set; PekoHub stops sending it after one minor release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_runtime: Option<String>,
     pub channel_id: String,
+    /// ADR-150 D7: PekoHub holds a roster chain for the group, so it has
+    /// no home: a join is asked with `group_join_ask`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chain: bool,
+    /// The group's page on the website.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_url: Option<String>,
 }
 
 /// One of a person's DMs as another of their runtimes reports it
@@ -2005,6 +2199,8 @@ mod tests {
     #[test]
     fn test_tunnel_channel_event_roundtrip() {
         let event = peko_protocol::channel::ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: peko_protocol::channel::ChannelId("chan_abcdefgh".to_string()),
@@ -2024,6 +2220,8 @@ mod tests {
             react: None,
         };
         let msg = TunnelMessage::TunnelChannelEvent {
+            post_from: None,
+            post_proof: None,
             request_id: "chan-evt-1".to_string(),
             source_runtime_id: "did:key:zRuntimeA".to_string(),
             recipient_runtime_id: "did:key:zRuntimeB".to_string(),
@@ -2083,6 +2281,7 @@ mod tests {
                 event,
                 signature,
                 author_signature,
+                ..
             } => {
                 assert_eq!(request_id, "chan-evt-1");
                 assert_eq!(source_runtime_id, "did:key:zRuntimeA");

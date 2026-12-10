@@ -5,6 +5,7 @@
     "folder": "Pasta",
     "privacy": "Privacidade",
     "ready": "Pronto",
+    "account": "Conta",
     "model": "Modelo",
     "peko": "Seu peko",
     "hello": "Diga oi"
@@ -88,5 +89,18 @@
     "start": "Iniciar o Peko",
     "starting": "Iniciando o motor…",
     "failed": "O motor não iniciou: {{message}}"
+  },
+  "skipHintSignedIn": "Você pode adicionar um modelo e pekos quando quiser. Conversar com pessoas não precisa de nenhum dos dois.",
+  "account": {
+    "title": "Entre para conversar com pessoas",
+    "body": "Com uma conta PekoHub, outras pessoas conseguem encontrar você. Você pode pular esta etapa e entrar depois.",
+    "people": "Converse com outras pessoas e entre nos grupos delas.",
+    "computers": "Acesse seus pekos pelo celular e pelos seus outros computadores.",
+    "stays": "Seus pekos, as conversas deles e suas chaves ficam neste computador.",
+    "signIn": "Entrar ou criar uma conta",
+    "opens": "O PekoHub abre no seu navegador.",
+    "signedInAs": "Conectado como @{{handle}}",
+    "signedIn": "Conectado ao PekoHub",
+    "skipHint": "Você pode entrar quando quiser pelo seu perfil, no canto inferior esquerdo."
   }
 }

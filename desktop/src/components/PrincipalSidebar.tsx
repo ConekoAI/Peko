@@ -42,15 +42,18 @@ import {
 import { configuredHubUrl, type RemotePrincipalSummary } from "../lib/api";
 import PekoAvatar from "./peko/PekoAvatar";
 import { pekoIdentity, pekoTitle } from "../lib/pekoIdentity";
-import { channelOf, unreadKey, useUnreadCounts } from "../lib/unread";
+import { byRecency, channelOf, unreadKey, useLastActivity, useUnreadCounts } from "../lib/unread";
 import { useAnsweringIn } from "../hooks/useAnswering";
 import {
-  ChatSectionLabel,
   DmRequests,
   MessagePersonForm,
   PersonRow,
   usePeople,
+  usePersonDmNavigate,
 } from "./PeopleSection";
+import { PersonProfileModal } from "./PersonFace";
+import { personLabel } from "../lib/people";
+import { MESSAGE_PERSON_EVENT } from "../lib/pekohubSignIn";
 
 /**
  * One entry point for starting a chat: create a peko, wake one from a
@@ -318,6 +321,22 @@ export default function PrincipalSidebar({
   // Runtime ADR-095 D6: DMs with people sit with the pekos' chats.
   const personChannel = (params as Record<string, string | undefined>).channelId ?? "";
   const [messagingPerson, setMessagingPerson] = useState(false);
+  // The empty chat page asks for "Message a person" too.
+  useEffect(() => {
+    const ask = () => setMessagingPerson(true);
+    window.addEventListener(MESSAGE_PERSON_EVENT, ask);
+    return () => window.removeEventListener(MESSAGE_PERSON_EVENT, ask);
+  }, []);
+  const openPerson = usePersonDmNavigate();
+  // A person's row has the menu a peko's has: open the chat, see the profile.
+  const [personMenu, setPersonMenu] = useState<{
+    channelId: string;
+    address: string;
+    name: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [profilePerson, setProfilePerson] = useState<{ address: string; name: string } | null>(null);
   // The whole URL's search: the sidebar renders at the `/chat` level,
   // where the child route's `runtimeId` isn't in its own match.
   const routeSearch = useRouterState({ select: (s) => s.location.search }) as Record<
@@ -438,6 +457,24 @@ export default function PrincipalSidebar({
   }, [filteredRemote, accessiblePekos]);
   const listed = filtered.length + filteredRemote.length;
   const people = usePeople(search);
+  // Everyone you chat with, in one list, newest message first.
+  const lastActivity = useLastActivity();
+  const chats = useMemo(() => {
+    type Chat =
+      | { kind: "person"; key: string; person: (typeof people)[number] }
+      | { kind: "local"; key: string; peko: (typeof filtered)[number] }
+      | { kind: "remote"; key: string; remote: RemotePrincipalSummary };
+    const all: Chat[] = [
+      ...filtered.map((peko) => ({ kind: "local" as const, key: peko.name, peko })),
+      ...presentRemote.map((remote) => ({
+        kind: "remote" as const,
+        key: unreadKey(remote.principalName, remote.runtimeId),
+        remote,
+      })),
+      ...people.map((person) => ({ kind: "person" as const, key: person.channelId, person })),
+    ];
+    return byRecency(all, (chat) => chat.key, lastActivity);
+  }, [filtered, presentRemote, people, lastActivity]);
 
   // First-run empty state shows a richer emerald CTA inside the list
   // area; otherwise the persistent footer button below handles creation.
@@ -480,32 +517,54 @@ export default function PrincipalSidebar({
 
       <div className="flex-1 overflow-y-auto px-2 py-2">
         <DmRequests />
-        {people.length > 0 && (
-          <div className="mb-2" data-testid="person-dms">
-            <ChatSectionLabel>{t("sidebar.people")}</ChatSectionLabel>
-            {people.map((person) => {
-              const active = person.channelId === personChannel;
-              return (
-                <PersonRow
-                  key={person.channelId}
-                  person={person}
-                  active={active}
-                  rowClass={`${ROW_CLASS} ${rowTone(active)}`}
-                  unread={unread[person.channelId] ?? 0}
-                />
-              );
-            })}
-          </div>
-        )}
-        {people.length > 0 && listed > 0 && <ChatSectionLabel>{t("sidebar.pekos")}</ChatSectionLabel>}
-        {isLoading ? (
+        {isLoading && people.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 py-8">
             <Loader2 className="h-5 w-5 animate-spin text-fg-subtle" />
             <span className="text-xs text-fg-subtle">{t("sidebar.loading")}</span>
           </div>
-        ) : listed > 0 ? (
-          <div className="mb-3">
-            {filtered.map((p) => {
+        ) : listed + people.length > 0 ? (
+          // One list, as a messenger has: people and pekos together, the
+          // chat with the newest message first. Which is which shows in
+          // the chat's header and profile, not here.
+          <div className="mb-3" data-testid="chat-list">
+            {chats.map((chat) => {
+              if (chat.kind === "person") {
+                const person = chat.person;
+                const active = person.channelId === personChannel;
+                return (
+                  <PersonRow
+                    key={person.channelId}
+                    person={person}
+                    active={active}
+                    rowClass={`${ROW_CLASS} ${rowTone(active)}`}
+                    unread={unread[person.channelId] ?? 0}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setPersonMenu({
+                        channelId: person.channelId,
+                        address: person.peer,
+                        name: personLabel(person),
+                        x: e.clientX,
+                        y: e.clientY,
+                      });
+                    }}
+                  />
+                );
+              }
+              if (chat.kind === "remote") {
+                const rp = chat.remote;
+                return (
+                  <RemotePekoRow
+                    key={`${rp.runtimeId}-${rp.owner}-${rp.principalName}`}
+                    remote={rp}
+                    active={rp.principalName === principalName && rp.runtimeId === currentRuntimeId}
+                    unread={unread[unreadKey(rp.principalName, rp.runtimeId)] ?? 0}
+                    onOpen={() => handleSelect(rp.principalName, rp.runtimeId)}
+                    onContextMenu={(e) => openContextMenu(e, rp.principalName, rp.runtimeId)}
+                  />
+                );
+              }
+              const p = chat.peko;
               const active = p.name === principalName && currentRuntimeId === "local";
               return (
                 <button
@@ -555,16 +614,6 @@ export default function PrincipalSidebar({
                 </button>
               );
             })}
-            {presentRemote.map((rp) => (
-              <RemotePekoRow
-                key={`${rp.runtimeId}-${rp.owner}-${rp.principalName}`}
-                remote={rp}
-                active={rp.principalName === principalName && rp.runtimeId === currentRuntimeId}
-                unread={unread[unreadKey(rp.principalName, rp.runtimeId)] ?? 0}
-                onOpen={() => handleSelect(rp.principalName, rp.runtimeId)}
-                onContextMenu={(e) => openContextMenu(e, rp.principalName, rp.runtimeId)}
-              />
-            ))}
             {awayRemote.length > 0 && (
               <>
                 <button
@@ -623,7 +672,7 @@ export default function PrincipalSidebar({
               )}
             </span>
           </div>
-        ) : people.length > 0 ? null : (
+        ) : (
           <div className="px-2 py-8 text-center text-xs text-fg-subtle">
             {t("sidebar.noMatch")}
           </div>
@@ -651,6 +700,23 @@ export default function PrincipalSidebar({
           onOpenProfile={() =>
             setProfilePeko({ name: contextMenu.principalName, runtimeId: contextMenu.runtimeId })
           }
+        />
+      )}
+
+      {personMenu && (
+        <PrincipalContextMenu
+          position={{ x: personMenu.x, y: personMenu.y }}
+          onClose={() => setPersonMenu(null)}
+          onOpenChat={() => openPerson(personMenu.channelId)}
+          onOpenProfile={() => setProfilePerson({ address: personMenu.address, name: personMenu.name })}
+        />
+      )}
+
+      {profilePerson && (
+        <PersonProfileModal
+          address={profilePerson.address}
+          name={profilePerson.name}
+          onClose={() => setProfilePerson(null)}
         />
       )}
 

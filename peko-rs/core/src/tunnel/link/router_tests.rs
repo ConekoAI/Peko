@@ -432,6 +432,8 @@ async fn channel_events_are_put_back_in_order() {
     let mut side_a = side(&a, &[&a, &b], &[&b], NetworkConfig::default()).await;
     let side_b = side(&b, &[&a, &b], &[&a], NetworkConfig::default()).await;
     let event = |id: &str| TunnelMessage::TunnelChannelEvent {
+        post_from: None,
+        post_proof: None,
         request_id: id.into(),
         source_runtime_id: a.id.clone(),
         recipient_runtime_id: b.id.clone(),

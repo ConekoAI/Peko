@@ -64,6 +64,12 @@ const GROUP_PUSH_EVERY: Duration = if cfg!(test) {
 const REMOTE_APPROVALS_WAIT: Duration = Duration::from_secs(5);
 /// Longest notification body.
 const NOTIFY_BODY_CHARS: usize = 240;
+/// What a phone may answer a message request with (ADR-095 D6).
+const REQUEST_ANSWERS: &[&str] = &["accept", "decline", "block"];
+/// Longest name a phone gives a person it opens a chat with.
+const MAX_PERSON_NAME_CHARS: usize = 80;
+/// Longest group name a phone may give (as a roster chain allows).
+const MAX_GROUP_NAME_CHARS: usize = 128;
 
 /// What the daemon keeps for phones and the device list.
 pub(crate) struct DeviceRuntime {
@@ -111,6 +117,25 @@ fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("[bad_request] `{key}` is required"))
+}
+
+/// A message request as a phone is told of it: who asks and when, never
+/// which computer it came from or anything they wrote.
+fn request_row(request: &peko_channel::DmRequest) -> Value {
+    json!({
+        "channel": request.channel.as_str(),
+        "from": request.from,
+        "account": request.from.strip_prefix("user:hub:"),
+        "name": request.name,
+        "received_at": request.received_at,
+    })
+}
+
+/// Set `key` in an answer when there is something to say.
+fn put(out: &mut Value, key: &str, value: Option<String>) {
+    if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
+        out[key] = json!(value);
+    }
 }
 
 fn truncate(text: &str, max: usize) -> String {
@@ -286,6 +311,15 @@ impl AppState {
             "browsers" => self.verb_browsers().await,
             "browser" => self.verb_browser(device, args).await,
             "stop" => self.verb_stop(args).await,
+            "requests" => self.verb_requests().await,
+            "request_answer" => self.verb_request_answer(args).await,
+            "open_dm" => self.verb_open_dm(args).await,
+            "group_create" => self.verb_group_create(args).await,
+            "group_info" => self.verb_group_info(args).await,
+            "group_admin" => self.verb_group_admin(device, args).await,
+            "group_transfer" => self.verb_group_transfer(device, args).await,
+            "group_rename" => self.verb_group_rename(device, args).await,
+            "profile" => self.verb_profile(args).await,
             "board" => {
                 let channel = self.person_channel(arg_str(args, "channel")?).await?;
                 match self
@@ -318,6 +352,26 @@ impl AppState {
             }
             other => Err(format!("[unknown_verb] a phone cannot ask for `{other}`")),
         }
+    }
+
+    /// A device verb as a paired phone's verified request reaches it, for
+    /// tests that build their computers another way.
+    #[cfg(test)]
+    pub(crate) async fn device_verb_for_test(
+        &self,
+        verb: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        let device = DeviceRecord {
+            device_id: "dev_test".into(),
+            name: "Test phone".into(),
+            platform: String::new(),
+            signing_key: String::new(),
+            agreement_key: String::new(),
+            paired_at: String::new(),
+            last_seen: None,
+        };
+        self.device_verb(&device, verb, &args).await
     }
 
     /// A conversation the person is in, by its id.
@@ -381,6 +435,15 @@ impl AppState {
         let store = self.store();
         let working = self.working_channels().await;
         let own = me();
+        let account = store.actor_info(&own).await.hub_id;
+        // ADR-095 D6: the person's DMs with other people, and whether the
+        // other person has accepted yet, as the desktop is told.
+        let mut person_dms: HashMap<String, bool> = HashMap::new();
+        if let Some(account) = account.as_deref() {
+            for dm in self.tunnel_channel_port.person_dm_summaries(account).await {
+                person_dms.insert(dm.channel.as_str().to_string(), dm.waiting);
+            }
+        }
         let mut rows = Vec::new();
         for (channel, kind) in store.person_channels().await.map_err(|e| e.to_string())? {
             if self
@@ -423,6 +486,9 @@ impl AppState {
                 "read": read.mark,
                 "working": working.contains(channel.as_str()),
             });
+            if let Some(waiting) = person_dms.get(channel.as_str()) {
+                row["waiting"] = json!(waiting);
+            }
             match kind {
                 ConversationKind::Dm => {
                     let peer = self
@@ -457,12 +523,388 @@ impl AppState {
             let at = |row: &Value| row["last"]["at"].as_str().unwrap_or_default().to_string();
             at(b).cmp(&at(a))
         });
-        let account = store.actor_info(&own).await.hub_id;
         let invitations = match account.as_deref() {
             Some(account) => store.invitations(account).await.unwrap_or_default(),
             None => Vec::new(),
         };
         Ok(json!({ "conversations": rows, "invitations": invitations }))
+    }
+
+    // ── People (ADR-095 D6, ADR-108 D14) ──────────────────────────────
+
+    /// The people asking to message the person. A request names who
+    /// asks, never what they wrote.
+    async fn verb_requests(&self) -> Result<Value, String> {
+        match self
+            .as_local_user(RequestPacket::ChannelDmRequests { request_id: 1 })
+            .await?
+        {
+            ResponsePacket::ChannelDmRequestsResult { requests, .. } => {
+                let rows: Vec<Value> = requests.iter().map(request_row).collect();
+                Ok(json!({ "requests": rows }))
+            }
+            _ => Err("unexpected answer".into()),
+        }
+    }
+
+    /// Accept, decline, or block one message request.
+    async fn verb_request_answer(&self, args: &Value) -> Result<Value, String> {
+        let channel = ChannelId::parse(arg_str(args, "channel")?)
+            .ok_or_else(|| "[not_found] no such message request".to_string())?;
+        let answer = arg_str(args, "answer")?;
+        if !REQUEST_ANSWERS.contains(&answer) {
+            return Err("[bad_request] `answer` is accept, decline, or block".into());
+        }
+        match self
+            .as_local_user(RequestPacket::ChannelDmRequestAnswer {
+                request_id: 1,
+                channel: channel.as_str().to_string(),
+                answer: answer.to_string(),
+            })
+            .await?
+        {
+            ResponsePacket::ChannelPersonDmOpened { channel, peer, .. } => {
+                Ok(json!({ "answer": answer, "channel": channel.as_str(), "peer": peer }))
+            }
+            ResponsePacket::Done { success: true, .. } => Ok(json!({ "answer": answer })),
+            ResponsePacket::Done { error, .. } => {
+                Err(error.unwrap_or_else(|| "not answered".into()))
+            }
+            _ => Err("unexpected answer".into()),
+        }
+    }
+
+    /// Open, or find, the person's chat with another person, by that
+    /// person's PekoHub account ID.
+    async fn verb_open_dm(&self, args: &Value) -> Result<Value, String> {
+        let account = arg_str(args, "account")?.trim();
+        if uuid::Uuid::parse_str(account).is_err() {
+            return Err("[bad_request] `account` is a person's PekoHub account ID".into());
+        }
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(|name| truncate(name, MAX_PERSON_NAME_CHARS));
+        match self
+            .as_local_user(RequestPacket::ChannelOpenPersonDm {
+                request_id: 1,
+                account: account.to_string(),
+                name,
+            })
+            .await?
+        {
+            ResponsePacket::ChannelPersonDmOpened {
+                channel,
+                peer,
+                created,
+                ..
+            } => Ok(json!({ "channel": channel.as_str(), "peer": peer, "created": created })),
+            _ => Err("unexpected answer".into()),
+        }
+    }
+
+    /// ADR-150 D8 (ADR-108 D15): the person creates a group from their
+    /// phone, as the desktop does: owned by them, with no peko in it.
+    /// The computer holds the group and signs for it; the phone holds no
+    /// copy and signs no roster link.
+    async fn verb_group_create(&self, args: &Value) -> Result<Value, String> {
+        let name = arg_str(args, "name")?.trim();
+        if name.is_empty() || name.chars().count() > MAX_GROUP_NAME_CHARS {
+            return Err(format!(
+                "[bad_request] `name` is 1 to {MAX_GROUP_NAME_CHARS} characters"
+            ));
+        }
+        match self
+            .as_local_user(RequestPacket::ChannelCreate {
+                request_id: 1,
+                creator_name: String::new(),
+                name: name.to_string(),
+                id: None,
+            })
+            .await?
+        {
+            ResponsePacket::ChannelCreated { channel, .. } => {
+                Ok(json!({ "channel": channel.as_str(), "name": name }))
+            }
+            _ => Err("unexpected answer".into()),
+        }
+    }
+
+    /// ADR-108 D16: a group's members with who owns and who manages it,
+    /// and what the person may change in it. It is `channel_info` as the
+    /// local user, read for a phone.
+    async fn verb_group_info(&self, args: &Value) -> Result<Value, String> {
+        let channel = self.person_channel(arg_str(args, "channel")?).await?;
+        let (name, group, people, created_at) = match self
+            .as_local_user(RequestPacket::ChannelInfo {
+                request_id: 1,
+                channel: channel.as_str().to_string(),
+            })
+            .await?
+        {
+            ResponsePacket::ChannelInfoResult {
+                kind: ConversationKind::Group,
+                name,
+                group: Some(group),
+                people,
+                created_at,
+                ..
+            } => (name, group, people, created_at),
+            ResponsePacket::ChannelInfoResult { .. } => {
+                return Err("[bad_request] that conversation is not a group".into());
+            }
+            _ => return Err("unexpected answer".into()),
+        };
+        let is = |person: &crate::ipc::packet::ChannelPerson, address: &str| {
+            person.address == address || person.aliases.iter().any(|a| a == address)
+        };
+        let role_of = |person: &crate::ipc::packet::ChannelPerson| {
+            if is(person, &group.owner) {
+                "owner"
+            } else if group.admins.iter().any(|admin| is(person, admin)) {
+                "admin"
+            } else {
+                "member"
+            }
+        };
+        // What the person's own changes are made as (`channel_admin` and
+        // the others): the group's owner peko when it is theirs and
+        // hosted here, else themself.
+        let mut acting = people.iter().find(|p| p.you).map_or("member", role_of);
+        if let Some(owner) = people.iter().find(|p| is(p, &group.owner)) {
+            if owner.kind == "principal" && owner.here {
+                for (_, peko) in self.owned_pekos().await {
+                    let address = self
+                        .channel_port
+                        .actor_info(&ActorRef::from(&peko.id))
+                        .await
+                        .address;
+                    if is(owner, &address) {
+                        acting = "owner";
+                    }
+                }
+            }
+        }
+        // ADR-150 D2: a signed roster lets admins manage too, and is what
+        // a rename or a hand-over is written on.
+        let signed = group.signed;
+        let manages = acting == "owner" || (signed && acting == "admin");
+        let members: Vec<Value> = people
+            .iter()
+            .map(|person| {
+                json!({
+                    "address": person.address,
+                    "kind": person.kind,
+                    "name": person.name,
+                    "display_name": person.display_name,
+                    "handle": person.handle,
+                    "you": person.you,
+                    "role": role_of(person),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "channel": channel.as_str(),
+            "name": name,
+            "created_at": created_at,
+            "members": members,
+            "can": {
+                "admin": manages,
+                "rename": signed && manages,
+                "transfer": signed && acting == "owner",
+            },
+        }))
+    }
+
+    /// What a roster change a phone asked for is recorded as (ADR-108 D3).
+    async fn audit_group_change(&self, device: &DeviceRecord, channel: &ChannelId, change: Value) {
+        let _ = self
+            .observability
+            .audit_security(
+                "group.roster_change",
+                None,
+                json!({
+                    "channel": channel.as_str(),
+                    "change": change,
+                    "via_device": device.device_id,
+                }),
+            )
+            .await;
+    }
+
+    /// One roster change's answer: `Done`, or why the computer refused.
+    fn group_change_done(answer: ResponsePacket) -> Result<(), String> {
+        match answer {
+            ResponsePacket::Done { success: true, .. } => Ok(()),
+            ResponsePacket::Done { error, .. } => {
+                Err(error.unwrap_or_else(|| "not changed".into()))
+            }
+            _ => Err("unexpected answer".into()),
+        }
+    }
+
+    /// ADR-108 D16: make a member of a group an admin, or (`remove`) stop
+    /// them being one, as the desktop does (`channel_admin`).
+    async fn verb_group_admin(&self, device: &DeviceRecord, args: &Value) -> Result<Value, String> {
+        let channel = self.person_channel(arg_str(args, "channel")?).await?;
+        let member = arg_str(args, "member")?;
+        let remove = match args.get("remove") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(remove)) => *remove,
+            Some(_) => return Err("[bad_request] `remove` is true or false".into()),
+        };
+        Self::group_change_done(
+            self.as_local_user(RequestPacket::ChannelAdmin {
+                request_id: 1,
+                channel: channel.as_str().to_string(),
+                member: member.to_string(),
+                remove,
+            })
+            .await?,
+        )?;
+        self.audit_group_change(
+            device,
+            &channel,
+            json!({ "admin": !remove, "member": member }),
+        )
+        .await;
+        Ok(json!({ "channel": channel.as_str(), "member": member, "admin": !remove }))
+    }
+
+    /// ADR-108 D16: hand a group the person owns to another member, as
+    /// the desktop does (`channel_transfer`).
+    async fn verb_group_transfer(
+        &self,
+        device: &DeviceRecord,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let channel = self.person_channel(arg_str(args, "channel")?).await?;
+        let to = arg_str(args, "to")?;
+        Self::group_change_done(
+            self.as_local_user(RequestPacket::ChannelTransfer {
+                request_id: 1,
+                channel: channel.as_str().to_string(),
+                to: to.to_string(),
+            })
+            .await?,
+        )?;
+        self.audit_group_change(device, &channel, json!({ "owner": to }))
+            .await;
+        Ok(json!({ "channel": channel.as_str(), "owner": to }))
+    }
+
+    /// ADR-108 D16: rename a group, as the desktop does
+    /// (`channel_rename`).
+    async fn verb_group_rename(
+        &self,
+        device: &DeviceRecord,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let channel = self.person_channel(arg_str(args, "channel")?).await?;
+        let name = arg_str(args, "name")?.trim();
+        if name.is_empty() || name.chars().count() > MAX_GROUP_NAME_CHARS {
+            return Err(format!(
+                "[bad_request] `name` is 1 to {MAX_GROUP_NAME_CHARS} characters"
+            ));
+        }
+        Self::group_change_done(
+            self.as_local_user(RequestPacket::ChannelRename {
+                request_id: 1,
+                channel: channel.as_str().to_string(),
+                name: name.to_string(),
+            })
+            .await?,
+        )?;
+        self.audit_group_change(device, &channel, json!({ "name": name }))
+            .await;
+        Ok(json!({ "channel": channel.as_str(), "name": name }))
+    }
+
+    /// ADR-108 D16: what this computer holds about a person or a peko,
+    /// for a profile card: what it calls them, the code to compare
+    /// (ADR-112), and for a peko hosted here what it is for and whose it
+    /// is. Nothing is asked of PekoHub for it.
+    async fn verb_profile(&self, args: &Value) -> Result<Value, String> {
+        let raw = arg_str(args, "actor")?;
+        let actor = match ActorRef::from_str(raw) {
+            Ok(actor @ (ActorRef::User(_) | ActorRef::Principal(_))) => actor,
+            _ => return Err("[bad_request] `actor` is a person's or a peko's address".into()),
+        };
+        let info = self.channel_port.actor_info(&actor).await;
+        let own = self.channel_port.actor_info(&me()).await;
+        let you = info.kind == "user"
+            && (info.local_id.as_deref() == Some("local")
+                || (own.hub_id.is_some() && info.hub_id == own.hub_id));
+        let mut out = json!({
+            "address": if you { &own.address } else { &info.address },
+            "kind": info.kind,
+            "name": info.name,
+            "you": you,
+        });
+        let code_of = if you {
+            let person = crate::tunnel::people::person_in(self.store()).await;
+            put(&mut out, "name", person.name);
+            put(&mut out, "handle", person.handle);
+            put(&mut out, "bio", person.bio);
+            Some("account".to_string())
+        } else if info.kind == "user" {
+            put(&mut out, "handle", info.handle.clone());
+            info.hub_id.as_ref().map(|id| format!("user:hub:{id}"))
+        } else {
+            put(&mut out, "display_name", info.display_name.clone());
+            let hosted = match info.local_id.clone() {
+                Some(id) => {
+                    self.principal_manager
+                        .get(peko_subject::PrincipalId(id))
+                        .await
+                }
+                None => None,
+            };
+            let mut code_of = info.hub_id.as_ref().map(|id| format!("peko:hub:{id}"));
+            if let Some(principal) = hosted {
+                let name = principal.config.read().await.name.clone();
+                if let ResponsePacket::PrincipalGet {
+                    principal: Some(summary),
+                    ..
+                } = self
+                    .as_local_user(RequestPacket::PrincipalGet {
+                        request_id: 1,
+                        name: name.clone(),
+                    })
+                    .await?
+                {
+                    use peko_subject::ActorKeys as _;
+                    let port: &dyn peko_channel::ChannelPort = self.tunnel_channel_port.as_ref();
+                    let mine = peko_channel::PortKeys(port).same_actor(&summary.owner, &me());
+                    let owner = summary.owner.canonical_address();
+                    put(&mut out, "name", Some(summary.name));
+                    put(&mut out, "display_name", summary.display_name);
+                    put(&mut out, "description", summary.description);
+                    if !mine {
+                        let called = self.display_name(&owner).await;
+                        put(&mut out, "owner_name", Some(called));
+                    }
+                    put(&mut out, "owner", Some(owner));
+                    out["here"] = json!(true);
+                    out["mine"] = json!(mine);
+                }
+                code_of = Some(name);
+            }
+            code_of
+        };
+        if let Some(of) = code_of {
+            if let ResponsePacket::IdentityCodeResult { code, .. } = self
+                .as_local_user(RequestPacket::IdentityCode { request_id: 1, of })
+                .await?
+            {
+                if let Some(code) = code {
+                    out["code"] = json!(code);
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn verb_read(&self, args: &Value) -> Result<Value, String> {
@@ -1577,26 +2019,7 @@ impl AppState {
             "msg_id": msg_id,
         }))
         .await;
-        let notified = self
-            .devices
-            .notified
-            .lock()
-            .expect("notified")
-            .remove(channel.as_str());
-        if !notified {
-            return;
-        }
-        let gate = &self.devices.gate;
-        for device in gate.devices() {
-            self.send_to_hub(TunnelMessage::TunnelDeviceNotify {
-                device_id: device.device_id,
-                runtime_id: gate.runtime_id().to_string(),
-                collapse_key: channel.as_str().to_string(),
-                sealed: None,
-                clear: true,
-            })
-            .await;
-        }
+        self.clear_notification(channel.as_str()).await;
     }
 
     /// Runs and approval requests have no signal of their own: look at
@@ -1605,10 +2028,12 @@ impl AppState {
         &self,
         working: &mut HashSet<String>,
         pending: &mut Option<HashMap<String, Value>>,
+        requests: &mut Option<HashSet<String>>,
     ) {
         if self.devices.gate.devices().is_empty() {
             return;
         }
+        self.poll_requests(requests).await;
         let now: HashMap<String, Value> = self
             .local_approvals()
             .await
@@ -1672,6 +2097,70 @@ impl AppState {
             }
         }
         *working = now;
+    }
+
+    /// Message requests have no signal either (ADR-095 D6). A new one is
+    /// told to a watching phone and notified by who asks, never by what
+    /// they wrote; one answered since has its notification taken away.
+    async fn poll_requests(&self, known: &mut Option<HashSet<String>>) {
+        let waiting = match self.store().actor_info(&me()).await.hub_id {
+            Some(account) => self.store().dm_requests(&account).await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let now: HashSet<String> = waiting
+            .iter()
+            .map(|r| r.channel.as_str().to_string())
+            .collect();
+        // The first look after a start only learns what is waiting.
+        if let Some(before) = known.as_ref() {
+            if *before != now {
+                self.emit_device_event(json!({ "kind": "requests" })).await;
+            }
+            for request in &waiting {
+                if before.contains(request.channel.as_str()) {
+                    continue;
+                }
+                let (title, body) = match request.name.as_deref() {
+                    Some(name) => (name.to_string(), "wants to message you".to_string()),
+                    None => (
+                        "Message request".to_string(),
+                        "Someone wants to message you".to_string(),
+                    ),
+                };
+                let notification = self.notification(title, body, "");
+                self.notify_devices(&format!("request:{}", request.channel), notification)
+                    .await;
+            }
+            for answered in before.difference(&now) {
+                self.clear_notification(&format!("request:{answered}"))
+                    .await;
+            }
+        }
+        *known = Some(now);
+    }
+
+    /// Take away the notification sent under `collapse_key`, if one was.
+    async fn clear_notification(&self, collapse_key: &str) {
+        let notified = self
+            .devices
+            .notified
+            .lock()
+            .expect("notified")
+            .remove(collapse_key);
+        if !notified {
+            return;
+        }
+        let gate = &self.devices.gate;
+        for device in gate.devices() {
+            self.send_to_hub(TunnelMessage::TunnelDeviceNotify {
+                device_id: device.device_id,
+                runtime_id: gate.runtime_id().to_string(),
+                collapse_key: collapse_key.to_string(),
+                sealed: None,
+                clear: true,
+            })
+            .await;
+        }
     }
 
     /// Whether a grouped card of `peko` may push now (ADR-133 §5): yes
@@ -1752,6 +2241,7 @@ impl AppState {
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut working = HashSet::new();
             let mut pending = None;
+            let mut requests = None;
             loop {
                 tokio::select! {
                     signal = signals.recv() => match signal {
@@ -1768,7 +2258,7 @@ impl AppState {
                         }
                         Err(RecvError::Closed) => break,
                     },
-                    _ = tick.tick() => state.poll_for_devices(&mut working, &mut pending).await,
+                    _ = tick.tick() => state.poll_for_devices(&mut working, &mut pending, &mut requests).await,
                     _ = shutdown.recv() => break,
                 }
             }
@@ -1954,12 +2444,17 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
                 }
                 ConversationKind::Group => None,
             };
+            let last_at = match store.newest_post(&channel).await.ok().flatten() {
+                Some(ChannelEvent::Posted { at, .. }) => Some(at),
+                _ => None,
+            };
             out.push(crate::ipc::packet::ChannelReadInfo {
                 channel,
                 kind,
                 peer,
                 unread: read.unread,
                 read: read.mark,
+                last_at,
             });
         }
         Ok(out)
@@ -2697,6 +3192,614 @@ mod tests {
             .as_array()
             .unwrap()
             .is_empty());
+    }
+
+    /// ADR-108 D14: a phone sees who asks to message the person, answers
+    /// them, and opens a chat with a person by account, each as the
+    /// desktop does; a chat the other person has not accepted says so.
+    #[tokio::test]
+    async fn a_phone_answers_message_requests_and_opens_a_chat_with_a_person() {
+        const NOAH: &str = "7a1d0c7e-52c4-4c58-9d0b-3f0a6c1e2b11";
+        const IVY: &str = "c2b5e1f0-8a44-4b1e-a9a7-5d1f6e7a8b22";
+        const KAI: &str = "e3f4a5b6-1c2d-4e3f-8a9b-0c1d2e3f4a5b";
+        let mut rig = Rig::new().await;
+        let asks = |account: &str, name: Option<&str>| {
+            let from = format!("user:hub:{account}");
+            peko_channel::DmRequest {
+                channel: crate::tunnel::person_dm_channel_id(&from, &format!("user:hub:{ACCOUNT}")),
+                from,
+                name: name.map(str::to_string),
+                source_runtime: "did:key:z6MkOtherComputer".into(),
+                account: ACCOUNT.into(),
+                received_at: chrono::Utc::now(),
+            }
+        };
+
+        // What is missing or not one of the answers is refused.
+        for (verb, args) in [
+            ("request_answer", json!({})),
+            ("request_answer", json!({ "channel": "dm_x" })),
+            ("open_dm", json!({})),
+            ("open_dm", json!({ "account": "noah" })),
+            ("open_dm", json!({ "account": "" })),
+        ] {
+            let refused = rig.ask(verb, args.clone()).await.unwrap_err();
+            assert!(
+                refused.starts_with("[bad_request]") || refused.starts_with("[not_found]"),
+                "{verb} {args}: {refused}"
+            );
+        }
+        assert!(rig.ask("requests", json!({})).await.unwrap()["requests"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+
+        let noah = asks(NOAH, Some("Noah"));
+        rig.app.store().save_dm_request(&noah).await.unwrap();
+        let listed = rig.ask("requests", json!({})).await.unwrap();
+        let rows = listed["requests"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["channel"], noah.channel.as_str());
+        assert_eq!(rows[0]["from"], format!("user:hub:{NOAH}"));
+        assert_eq!(rows[0]["account"], NOAH);
+        assert_eq!(rows[0]["name"], "Noah");
+        assert!(rows[0]["received_at"].is_string());
+        assert!(rows[0].get("source_runtime").is_none());
+
+        let refused = rig
+            .ask(
+                "request_answer",
+                json!({ "channel": noah.channel.as_str(), "answer": "maybe" }),
+            )
+            .await
+            .unwrap_err();
+        assert!(refused.starts_with("[bad_request]"), "{refused}");
+        assert_eq!(
+            rig.ask("requests", json!({})).await.unwrap()["requests"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1,
+            "a refused answer leaves the request waiting"
+        );
+
+        // Accepting opens the chat; the asker's computer is known, so it
+        // is not waiting.
+        let accepted = rig
+            .ask(
+                "request_answer",
+                json!({ "channel": noah.channel.as_str(), "answer": "accept" }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(accepted["answer"], "accept");
+        assert_eq!(accepted["channel"], noah.channel.as_str());
+        assert_eq!(accepted["peer"], format!("user:hub:{NOAH}"));
+        // Answered once: nothing waits under that id any more.
+        rig.ask(
+            "request_answer",
+            json!({ "channel": noah.channel.as_str(), "answer": "accept" }),
+        )
+        .await
+        .unwrap_err();
+
+        // Declining and blocking open nothing.
+        let ivy = asks(IVY, None);
+        rig.app.store().save_dm_request(&ivy).await.unwrap();
+        let declined = rig
+            .ask(
+                "request_answer",
+                json!({ "channel": ivy.channel.as_str(), "answer": "decline" }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(declined, json!({ "answer": "decline" }));
+        rig.app.store().save_dm_request(&ivy).await.unwrap();
+        let blocked = rig
+            .ask(
+                "request_answer",
+                json!({ "channel": ivy.channel.as_str(), "answer": "block" }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blocked, json!({ "answer": "block" }));
+        assert!(rig.ask("requests", json!({})).await.unwrap()["requests"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        // The checks the computer makes for the desktop hold for a phone.
+        rig.ask("open_dm", json!({ "account": IVY }))
+            .await
+            .expect_err("a blocked person is not messaged");
+        rig.ask("open_dm", json!({ "account": ACCOUNT }))
+            .await
+            .expect_err("nor is the person's own account");
+
+        // ADR-150 D8: a group the phone creates is the person's own, on
+        // their computer, with no peko in it.
+        for args in [
+            json!({}),
+            json!({ "name": "  " }),
+            json!({ "name": "x".repeat(129) }),
+        ] {
+            let refused = rig.ask("group_create", args).await.unwrap_err();
+            assert!(refused.starts_with("[bad_request]"), "{refused}");
+        }
+        let made = rig
+            .ask("group_create", json!({ "name": " weekend plans " }))
+            .await
+            .unwrap();
+        assert_eq!(made["name"], "weekend plans");
+        let made_channel = made["channel"].as_str().unwrap().to_string();
+        let listed = rig.ask("conversations", json!({})).await.unwrap();
+        assert!(
+            listed["conversations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["channel"] == made_channel.as_str() && r["kind"] == "group"),
+            "{listed}"
+        );
+
+        // A chat the phone starts waits until the other person accepts.
+        let opened = rig
+            .ask("open_dm", json!({ "account": KAI, "name": "Kai" }))
+            .await
+            .unwrap();
+        assert_eq!(opened["peer"], format!("user:hub:{KAI}"));
+        assert_eq!(opened["created"], true);
+        let again = rig.ask("open_dm", json!({ "account": KAI })).await.unwrap();
+        assert_eq!(again["channel"], opened["channel"]);
+        assert_eq!(again["created"], false);
+
+        let listed = rig.ask("conversations", json!({})).await.unwrap();
+        let rows = listed["conversations"].as_array().unwrap();
+        let row = |channel: &Value| rows.iter().find(|r| r["channel"] == *channel).unwrap();
+        assert_eq!(row(&opened["channel"])["waiting"], true);
+        assert_eq!(row(&accepted["channel"])["waiting"], false);
+        // Only a chat with a person says whether it waits.
+        let (group, _) = rig.group().await;
+        let listed = rig.ask("conversations", json!({})).await.unwrap();
+        let in_group = listed["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["channel"] == group.as_str())
+            .unwrap();
+        assert!(in_group.get("waiting").is_none());
+    }
+
+    /// A peko hosted on the rig's computer that the person owns.
+    async fn hosted_peko(rig: &Rig, name: &str) -> Arc<crate::principal::Principal> {
+        use crate::principal::config::{
+            PrincipalConfig, PrincipalGovernanceConfig, PrincipalIdentityConfig,
+            PrincipalIntentConfig, PrincipalRoutingConfig,
+        };
+        let roles = rig.app.config.data_dir.join(format!("pekos/{name}/roles"));
+        tokio::fs::create_dir_all(&roles).await.unwrap();
+        tokio::fs::write(
+            roles.join("primary.md"),
+            "---\ndescription: \"Test\"\n---\n\nYou are a peko.\n",
+        )
+        .await
+        .unwrap();
+        rig.app
+            .principal_manager()
+            .create(PrincipalConfig {
+                actor_key: None,
+                name: name.into(),
+                id: None,
+                did: None,
+                owner: me(),
+                identity: PrincipalIdentityConfig {
+                    display_name: Some("Mochi".into()),
+                    description: Some("Plans trips".into()),
+                    avatar: None,
+                },
+                intent: PrincipalIntentConfig::default(),
+                governance: PrincipalGovernanceConfig::default(),
+                routing: PrincipalRoutingConfig::default(),
+                exposure: peko_auth::Exposure::LocalOnly,
+                status: None,
+                boot_state: None,
+                permissions: Vec::new(),
+                preferred_model_id: None,
+                quota: None,
+                children: Default::default(),
+                bootstrap: None,
+            })
+            .await
+            .unwrap()
+    }
+
+    /// ADR-108 D16: a phone reads a group's members with who owns and
+    /// manages it, and changes its admins as the person, through the
+    /// signed request every verb arrives in; what the person may not do
+    /// on the computer is refused. (Renaming and handing over a group
+    /// with a signed roster: `a_phone_manages_a_chain_backed_group`.)
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_phone_manages_a_group_as_the_person() {
+        let mut rig = Rig::new().await;
+        let mochi = ActorRef::from(&hosted_peko(&rig, "mochi").await.id).canonical_address();
+        let stranger = "user:hub:7a1d0c7e-52c4-4c58-9d0b-3f0a6c1e2b11";
+
+        // A conversation the person is not in does not exist for a phone.
+        let private = rig
+            .app
+            .store()
+            .create(
+                &PrincipalId("prin_other".into()),
+                CreateOpts::runtime("not yours"),
+            )
+            .await
+            .unwrap();
+        for (verb, args) in [
+            ("group_info", json!({ "channel": private.as_str() })),
+            (
+                "group_admin",
+                json!({ "channel": private.as_str(), "member": mochi }),
+            ),
+            (
+                "group_transfer",
+                json!({ "channel": private.as_str(), "to": mochi }),
+            ),
+            (
+                "group_rename",
+                json!({ "channel": private.as_str(), "name": "mine now" }),
+            ),
+        ] {
+            let refused = rig.ask(verb, args).await.unwrap_err();
+            assert!(refused.starts_with("[not_found]"), "{verb}: {refused}");
+        }
+
+        // The person's own group: they own it and choose its admins.
+        let made = rig
+            .ask("group_create", json!({ "name": "weekend" }))
+            .await
+            .unwrap();
+        let channel = made["channel"].as_str().unwrap().to_string();
+        for (verb, args) in [
+            ("group_info", json!({})),
+            ("group_admin", json!({ "channel": channel })),
+            (
+                "group_admin",
+                json!({ "channel": channel, "member": mochi, "remove": "yes" }),
+            ),
+            ("group_transfer", json!({ "channel": channel })),
+            ("group_rename", json!({ "channel": channel })),
+            ("group_rename", json!({ "channel": channel, "name": "  " })),
+            (
+                "group_rename",
+                json!({ "channel": channel, "name": "x".repeat(129) }),
+            ),
+        ] {
+            let refused = rig.ask(verb, args.clone()).await.unwrap_err();
+            assert!(
+                refused.starts_with("[bad_request]"),
+                "{verb} {args}: {refused}"
+            );
+        }
+        let info = rig
+            .ask("group_info", json!({ "channel": channel }))
+            .await
+            .unwrap();
+        assert_eq!(info["name"], "weekend");
+        let members = info["members"].as_array().unwrap();
+        assert_eq!(members.len(), 1, "{info}");
+        assert_eq!(members[0]["you"], true);
+        assert_eq!(members[0]["kind"], "user");
+        assert_eq!(members[0]["role"], "owner");
+        // This computer is not signed in to PekoHub, so the group has no
+        // signed roster: its owner chooses admins, and nothing else.
+        assert_eq!(
+            info["can"],
+            json!({ "admin": true, "rename": false, "transfer": false })
+        );
+
+        // Someone who is not in the group is not made an admin.
+        for member in [mochi.as_str(), stranger] {
+            rig.ask(
+                "group_admin",
+                json!({ "channel": channel, "member": member }),
+            )
+            .await
+            .expect_err("not a member");
+        }
+
+        // The person's peko joins, as the desktop's invite adds it.
+        rig.app
+            .as_local_user(RequestPacket::ChannelInvite {
+                request_id: 1,
+                channel: channel.clone(),
+                inviter_name: String::new(),
+                invitee_name: "mochi".into(),
+            })
+            .await
+            .unwrap();
+        let role = |info: &Value, of: &str| {
+            info["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["address"] == of)
+                .unwrap_or_else(|| panic!("{of} in {info}"))["role"]
+                .clone()
+        };
+        let info = rig
+            .ask("group_info", json!({ "channel": channel }))
+            .await
+            .unwrap();
+        assert_eq!(role(&info, &mochi), "member");
+
+        let done = rig
+            .ask(
+                "group_admin",
+                json!({ "channel": channel, "member": mochi }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            done,
+            json!({ "channel": channel, "member": mochi, "admin": true })
+        );
+        let info = rig
+            .ask("group_info", json!({ "channel": channel }))
+            .await
+            .unwrap();
+        assert_eq!(role(&info, &mochi), "admin");
+        // What a phone changed says which phone.
+        let audited = rig.app.observability.get_audit_log(100).await;
+        assert!(
+            audited.iter().any(|e| e.event_type == "group.roster_change"
+                && e.details["via_device"] == rig.phone.device_id.as_str()),
+            "the change is audited with the device"
+        );
+        let done = rig
+            .ask(
+                "group_admin",
+                json!({ "channel": channel, "member": mochi, "remove": true }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(done["admin"], false);
+        let info = rig
+            .ask("group_info", json!({ "channel": channel }))
+            .await
+            .unwrap();
+        assert_eq!(role(&info, &mochi), "member");
+
+        // A rename and a hand-over are links on a signed roster; without
+        // one the computer says so, and a phone is told in its words.
+        let refused = rig
+            .ask(
+                "group_rename",
+                json!({ "channel": channel, "name": "long weekend" }),
+            )
+            .await
+            .unwrap_err();
+        assert!(refused.contains("signed roster"), "{refused}");
+        let refused = rig
+            .ask("group_transfer", json!({ "channel": channel, "to": mochi }))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("signed roster"), "{refused}");
+        let info = rig
+            .ask("group_info", json!({ "channel": channel }))
+            .await
+            .unwrap();
+        assert_eq!(info["name"], "weekend");
+        assert_eq!(role(&info, &mochi), "member");
+
+        // In someone else's peko's group the person is a plain member:
+        // nothing is theirs to change, and a phone is refused as the
+        // desktop is.
+        let other = PrincipalId("prin_other".into());
+        let group = rig
+            .app
+            .store()
+            .create(&other, CreateOpts::runtime("trip"))
+            .await
+            .unwrap();
+        rig.app.store().invite(&group, &other, &me()).await.unwrap();
+        let info = rig
+            .ask("group_info", json!({ "channel": group.as_str() }))
+            .await
+            .unwrap();
+        assert_eq!(
+            info["can"],
+            json!({ "admin": false, "rename": false, "transfer": false })
+        );
+        let you = info["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["you"] == true)
+            .unwrap();
+        assert_eq!(you["role"], "member");
+        let you = you["address"].as_str().unwrap().to_string();
+        for (verb, args) in [
+            (
+                "group_rename",
+                json!({ "channel": group.as_str(), "name": "mine now" }),
+            ),
+            (
+                "group_transfer",
+                json!({ "channel": group.as_str(), "to": you }),
+            ),
+            (
+                "group_admin",
+                json!({ "channel": group.as_str(), "member": you }),
+            ),
+        ] {
+            let refused = rig.ask(verb, args).await.unwrap_err();
+            assert!(!refused.starts_with("[unknown_verb]"), "{verb}: {refused}");
+        }
+        let after = rig
+            .ask("group_info", json!({ "channel": group.as_str() }))
+            .await
+            .unwrap();
+        assert_eq!(after, info, "nothing changed");
+
+        // A DM has no roster to read.
+        let (dm, _) = rig.dm().await;
+        let refused = rig
+            .ask("group_info", json!({ "channel": dm.as_str() }))
+            .await
+            .unwrap_err();
+        assert!(refused.starts_with("[bad_request]"), "{refused}");
+    }
+
+    /// ADR-108 D16: a profile card is what this computer holds about a
+    /// person or a peko, and nothing it would have to ask PekoHub for.
+    #[tokio::test]
+    async fn a_phone_reads_a_profile_card() {
+        const NOAH: &str = "7a1d0c7e-52c4-4c58-9d0b-3f0a6c1e2b11";
+        let mut rig = Rig::new().await;
+        for args in [
+            json!({}),
+            json!({ "actor": "" }),
+            json!({ "actor": "noah" }),
+            json!({ "actor": "visitor:hub:abc" }),
+            json!({ "actor": "public" }),
+        ] {
+            let refused = rig.ask("profile", args.clone()).await.unwrap_err();
+            assert!(refused.starts_with("[bad_request]"), "{args}: {refused}");
+        }
+
+        // The person themself, by either address.
+        for actor in [
+            "user:local:local".to_string(),
+            format!("user:hub:{ACCOUNT}"),
+        ] {
+            let card = rig.ask("profile", json!({ "actor": actor })).await.unwrap();
+            assert_eq!(card["you"], true, "{card}");
+            assert_eq!(card["kind"], "user");
+            assert!(card.get("mine").is_none() && card.get("owner").is_none());
+        }
+
+        // Another person: who they are here, and nothing of a peko's.
+        let card = rig
+            .ask("profile", json!({ "actor": format!("user:hub:{NOAH}") }))
+            .await
+            .unwrap();
+        assert_eq!(card["address"], format!("user:hub:{NOAH}"));
+        assert_eq!(card["kind"], "user");
+        assert_eq!(card["you"], false);
+        for absent in ["bio", "description", "owner", "mine", "here"] {
+            assert!(card.get(absent).is_none(), "{absent}: {card}");
+        }
+
+        // A peko on another computer: its address and what it is called.
+        let (_, peer) = rig.dm().await;
+        let card = rig
+            .ask("profile", json!({ "actor": peer.canonical_address() }))
+            .await
+            .unwrap();
+        assert_eq!(card["kind"], "principal");
+        assert_eq!(card["you"], false);
+        assert!(card.get("here").is_none() && card.get("description").is_none());
+
+        // A peko hosted here: what it is for and whose it is.
+        let peko = hosted_peko(&rig, "mochi").await;
+        let address = ActorRef::from(&peko.id).canonical_address();
+        let card = rig
+            .ask("profile", json!({ "actor": address }))
+            .await
+            .unwrap();
+        assert_eq!(card["kind"], "principal");
+        assert_eq!(card["name"], "mochi");
+        assert_eq!(card["display_name"], "Mochi");
+        assert_eq!(card["description"], "Plans trips");
+        assert_eq!(card["here"], true);
+        assert_eq!(card["mine"], true);
+        assert!(
+            card["owner"].as_str().unwrap().starts_with("user:"),
+            "{card}"
+        );
+        assert!(card.get("owner_name").is_none(), "the owner is the person");
+        // ADR-112: the code this computer holds for it, as the desktop shows.
+        let digits = card["code"].as_str().unwrap().replace(' ', "");
+        assert_eq!(digits.len(), 30, "{card}");
+    }
+
+    /// A new message request is told to a watching phone and notified by
+    /// who asks, never by what they wrote; answered, its notification is
+    /// taken away.
+    #[tokio::test]
+    async fn a_phone_is_told_of_a_new_message_request() {
+        const NOAH: &str = "7a1d0c7e-52c4-4c58-9d0b-3f0a6c1e2b11";
+        let mut rig = Rig::new().await;
+        rig.ask("watch", json!({})).await.unwrap();
+        // The first look only learns what waits.
+        tokio::time::sleep(POLL * 3).await;
+        assert!(rig.sent().is_empty());
+
+        let from = format!("user:hub:{NOAH}");
+        let request = peko_channel::DmRequest {
+            channel: crate::tunnel::person_dm_channel_id(&from, &format!("user:hub:{ACCOUNT}")),
+            from,
+            name: Some("Noah".into()),
+            source_runtime: "did:key:z6MkOtherComputer".into(),
+            account: ACCOUNT.into(),
+            received_at: chrono::Utc::now(),
+        };
+        rig.app.store().save_dm_request(&request).await.unwrap();
+        let sent = rig.sent_within(POLL * 6).await;
+        let events: Vec<DeviceEventPayload> = sent
+            .iter()
+            .filter_map(|m| match m {
+                TunnelMessage::TunnelDeviceEvent { signature, .. } => {
+                    Some(TestDevice::read(&rig.runtime, signature).unwrap())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events.len(), 1, "{sent:?}");
+        assert_eq!(events[0].event, json!({ "kind": "requests" }));
+        let key = format!("request:{}", request.channel);
+        let pushed: Vec<_> = sent
+            .iter()
+            .filter_map(|m| match m {
+                TunnelMessage::TunnelDeviceNotify {
+                    collapse_key,
+                    sealed: Some(sealed),
+                    clear: false,
+                    ..
+                } => Some((collapse_key.clone(), sealed.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pushed.len(), 1, "{sent:?}");
+        assert_eq!(pushed[0].0, key);
+        let opened = rig
+            .phone
+            .open_notification(&rig.runtime, &pushed[0].1)
+            .unwrap();
+        assert_eq!(opened.title, "Noah");
+        assert_eq!(opened.body, "wants to message you");
+        assert_eq!(opened.channel, "");
+        assert!(opened.msg_id.is_none() && opened.approval.is_none());
+
+        // Declined on the phone: said once more, and the notification goes.
+        rig.ask(
+            "request_answer",
+            json!({ "channel": request.channel.as_str(), "answer": "decline" }),
+        )
+        .await
+        .unwrap();
+        let sent = rig.sent_within(POLL * 6).await;
+        assert!(sent.iter().any(|m| matches!(
+            m,
+            TunnelMessage::TunnelDeviceNotify { collapse_key, sealed: None, clear: true, .. }
+                if *collapse_key == key
+        )));
+        assert!(sent.iter().any(|m| match m {
+            TunnelMessage::TunnelDeviceEvent { signature, .. } => {
+                let event: DeviceEventPayload = TestDevice::read(&rig.runtime, signature).unwrap();
+                event.event["kind"] == "requests"
+            }
+            _ => false,
+        }));
     }
 
     /// While the app is open the phone gets signed events; while it is

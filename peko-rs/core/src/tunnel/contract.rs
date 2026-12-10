@@ -21,6 +21,15 @@ use peko_protocol::channel::{
     Attachment, ChannelEvent, ChannelId, ConversationKind, InitialMember,
 };
 
+/// A roster link as PekoHub stores one (ADR-150 D7).
+fn roster_link() -> peko_protocol::channel::RosterLink {
+    peko_protocol::channel::RosterLink {
+        by: format!("user:hub:{ACCOUNT}"),
+        device: Some(RUNTIME_A.into()),
+        signed: "signer-signed-link".into(),
+    }
+}
+
 const FIXTURE: &str = include_str!("fixtures/tunnel_messages.json");
 const FIXTURE_PATH: &str = "src/tunnel/fixtures/tunnel_messages.json";
 
@@ -82,6 +91,9 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::TunnelPekoBrowser { .. } => "tunnel_peko_browser",
         TunnelMessage::TunnelDirectAddresses { .. } => "tunnel_direct_addresses",
         TunnelMessage::TunnelChannelActivity { .. } => "tunnel_channel_activity",
+        TunnelMessage::TunnelGroupHeads { .. } => "tunnel_group_heads",
+        TunnelMessage::TunnelGroupPosts { .. } => "tunnel_group_posts",
+        TunnelMessage::TunnelGroupRoster { .. } => "tunnel_group_roster",
         TunnelMessage::TunnelToolCall { .. } => "tunnel_tool_call",
         TunnelMessage::TunnelToolResult { .. } => "tunnel_tool_result",
         TunnelMessage::TunnelToolCancel { .. } => "tunnel_tool_cancel",
@@ -103,6 +115,14 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::AccountGroups { .. } => "account_groups",
         TunnelMessage::GroupLookupRequest { .. } => "group_lookup_request",
         TunnelMessage::GroupLookup { .. } => "group_lookup",
+        TunnelMessage::GroupChainPublish { .. } => "group_chain_publish",
+        TunnelMessage::GroupChainPublished { .. } => "group_chain_published",
+        TunnelMessage::GroupChainRejected { .. } => "group_chain_rejected",
+        TunnelMessage::GroupChainRequest { .. } => "group_chain_request",
+        TunnelMessage::GroupChain { .. } => "group_chain",
+        TunnelMessage::GroupChainHead { .. } => "group_chain_head",
+        TunnelMessage::GroupJoinAsk { .. } => "group_join_ask",
+        TunnelMessage::GroupJoinAsked { .. } => "group_join_asked",
         TunnelMessage::RuntimeKeysRequest { .. } => "runtime_keys_request",
         TunnelMessage::RuntimeKeys { .. } => "runtime_keys",
         TunnelMessage::DeviceListRequest { .. } => "device_list_request",
@@ -167,6 +187,9 @@ const ALL_VARIANTS: &[&str] = &[
     "tunnel_peko_browser",
     "tunnel_direct_addresses",
     "tunnel_channel_activity",
+    "tunnel_group_heads",
+    "tunnel_group_posts",
+    "tunnel_group_roster",
     "tunnel_tool_call",
     "tunnel_tool_result",
     "tunnel_tool_cancel",
@@ -188,6 +211,14 @@ const ALL_VARIANTS: &[&str] = &[
     "account_groups",
     "group_lookup_request",
     "group_lookup",
+    "group_chain_publish",
+    "group_chain_published",
+    "group_chain_rejected",
+    "group_chain_request",
+    "group_chain",
+    "group_chain_head",
+    "group_join_ask",
+    "group_join_asked",
     "runtime_keys_request",
     "runtime_keys",
     "device_list_request",
@@ -213,6 +244,11 @@ fn device_link() -> crate::security::device_list::Link {
 
 fn channel_envelope(event: ChannelEvent) -> TunnelMessage {
     TunnelMessage::TunnelChannelEvent {
+        post_from: Some(peko_protocol::channel::PostFrom {
+            device: RUNTIME_A.into(),
+            n: 1,
+        }),
+        post_proof: Some("author-proof".into()),
         request_id: format!("evt-{}", event.kind()),
         source_runtime_id: RUNTIME_A.into(),
         recipient_runtime_id: RUNTIME_B.into(),
@@ -374,6 +410,8 @@ fn samples() -> Vec<TunnelMessage> {
             at: at.clone(),
         }),
         channel_envelope(ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -400,6 +438,8 @@ fn samples() -> Vec<TunnelMessage> {
         }),
         // ADR-114: a peko's questions, and a person's answers to them.
         channel_envelope(ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -433,6 +473,8 @@ fn samples() -> Vec<TunnelMessage> {
             react: None,
         }),
         channel_envelope(ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: channel.clone(),
@@ -499,6 +541,7 @@ fn samples() -> Vec<TunnelMessage> {
             author_signature: String::new(),
         },
         TunnelMessage::TunnelChannelHistoryRequest {
+            proofs: true,
             request_id: "hist-1".into(),
             source_runtime_id: RUNTIME_A.into(),
             recipient_runtime_id: RUNTIME_B.into(),
@@ -515,6 +558,8 @@ fn samples() -> Vec<TunnelMessage> {
             recipient_runtime_id: RUNTIME_A.into(),
             channel_id: "dm_0123".into(),
             events: vec![ChannelEvent::Posted {
+                from: None,
+                proof: None,
                 acted_for: None,
                 notice: None,
                 channel: ChannelId("dm_0123".into()),
@@ -753,6 +798,24 @@ fn samples() -> Vec<TunnelMessage> {
             recipient_runtime_id: RUNTIME_B.into(),
             statement: "runtime-signed-activity".into(),
         },
+        TunnelMessage::TunnelGroupHeads {
+            request_id: "heads-1".into(),
+            source_runtime_id: RUNTIME_A.into(),
+            recipient_runtime_id: RUNTIME_B.into(),
+            statement: "runtime-signed-heads".into(),
+        },
+        TunnelMessage::TunnelGroupPosts {
+            request_id: "gposts-1".into(),
+            source_runtime_id: RUNTIME_B.into(),
+            recipient_runtime_id: RUNTIME_A.into(),
+            statement: "runtime-signed-posts".into(),
+        },
+        TunnelMessage::TunnelGroupRoster {
+            request_id: "groster-1".into(),
+            source_runtime_id: RUNTIME_A.into(),
+            recipient_runtime_id: RUNTIME_B.into(),
+            statement: "runtime-signed-roster".into(),
+        },
         TunnelMessage::TunnelToolCall {
             request_id: "lend-1".into(),
             source_runtime_id: RUNTIME_A.into(),
@@ -845,6 +908,7 @@ fn samples() -> Vec<TunnelMessage> {
                 runtime_id: Some(RUNTIME_B.into()),
             }],
             signature: "runtime-signature".into(),
+            roster: Vec::new(),
         },
         TunnelMessage::TunnelGroupJoin {
             request_id: "gjoin-1".into(),
@@ -893,8 +957,10 @@ fn samples() -> Vec<TunnelMessage> {
             groups: vec![AccountGroup {
                 group_id: "1234567890123456789".into(),
                 name: "book club".into(),
-                home_runtime: RUNTIME_B.into(),
+                home_runtime: Some(RUNTIME_B.into()),
                 channel_id: "chan_0123abcd".into(),
+                chain: true,
+                page_url: Some("https://pekohub.ai/g/1234567890123456789".into()),
             }],
         },
         TunnelMessage::GroupLookupRequest {
@@ -907,9 +973,64 @@ fn samples() -> Vec<TunnelMessage> {
             group: Some(AccountGroup {
                 group_id: "1234567890123456789".into(),
                 name: "book club".into(),
-                home_runtime: RUNTIME_B.into(),
+                home_runtime: Some(RUNTIME_B.into()),
                 channel_id: "chan_0123abcd".into(),
+                chain: true,
+                page_url: Some("https://pekohub.ai/g/1234567890123456789".into()),
             }),
+        },
+        TunnelMessage::GroupChainPublish {
+            request_id: "gchain-1".into(),
+            group_id: Some("1234567890123456789".into()),
+            channel_id: "chan_0123abcd".into(),
+            links: vec![roster_link()],
+        },
+        TunnelMessage::GroupChainPublished {
+            request_id: "gchain-1".into(),
+            group_id: "1234567890123456789".into(),
+            seq: 0,
+            hash: "link-hash".into(),
+        },
+        TunnelMessage::GroupChainRejected {
+            request_id: "gchain-2".into(),
+            message: "does not follow the last link".into(),
+            seq: Some(3),
+            hash: Some("link-hash".into()),
+        },
+        TunnelMessage::GroupChainRequest {
+            request_id: "gchain-3".into(),
+            group_id: Some("1234567890123456789".into()),
+            channel_id: "chan_0123abcd".into(),
+            from_seq: Some(0),
+        },
+        TunnelMessage::GroupChain {
+            request_id: "gchain-3".into(),
+            group_id: Some("1234567890123456789".into()),
+            channel_id: "chan_0123abcd".into(),
+            from_seq: 0,
+            links: vec![roster_link()],
+        },
+        TunnelMessage::GroupChainHead {
+            group_id: "1234567890123456789".into(),
+            channel_id: "chan_0123abcd".into(),
+            seq: 4,
+            hash: "link-hash".into(),
+        },
+        TunnelMessage::GroupJoinAsk {
+            request_id: "gask-1".into(),
+            source_runtime_id: RUNTIME_A.into(),
+            source_principal_did: format!("user:hub:{ACCOUNT}"),
+            group_id: "1234567890123456789".into(),
+            channel_id: "chan_0123abcd".into(),
+            invite: Some("admin-signed-invite".into()),
+            source_hub_id: Some(HUB_ID.into()),
+            signature: "runtime-signature".into(),
+        },
+        TunnelMessage::GroupJoinAsked {
+            request_id: "gask-1".into(),
+            delivered: false,
+            waiting: true,
+            message: Some("no computer that admits is connected".into()),
         },
         TunnelMessage::RuntimeKeysRequest {
             request_id: "keys-1".into(),

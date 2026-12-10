@@ -5,6 +5,7 @@
     "folder": "Dossier",
     "privacy": "Confidentialité",
     "ready": "Prêt",
+    "account": "Compte",
     "model": "Modèle",
     "peko": "Votre peko",
     "hello": "Dites bonjour"
@@ -88,5 +89,18 @@
     "start": "Démarrer Peko",
     "starting": "Démarrage du moteur…",
     "failed": "Le moteur n'a pas démarré : {{message}}"
+  },
+  "skipHintSignedIn": "Vous pourrez ajouter un modèle et des pekos à tout moment. Discuter avec des personnes ne demande ni l'un ni l'autre.",
+  "account": {
+    "title": "Connectez-vous pour discuter avec des personnes",
+    "body": "Un compte PekoHub permet aux autres de vous trouver. Vous pouvez passer cette étape et vous connecter plus tard.",
+    "people": "Discutez avec d'autres personnes et rejoignez leurs groupes.",
+    "computers": "Retrouvez vos pekos depuis votre téléphone et vos autres ordinateurs.",
+    "stays": "Vos pekos, leurs conversations et vos clés restent sur cet ordinateur.",
+    "signIn": "Se connecter ou créer un compte",
+    "opens": "PekoHub s'ouvre dans votre navigateur.",
+    "signedInAs": "Connecté en tant que @{{handle}}",
+    "signedIn": "Connecté à PekoHub",
+    "skipHint": "Vous pouvez vous connecter à tout moment depuis votre profil, en bas à gauche."
   }
 }

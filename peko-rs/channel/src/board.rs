@@ -155,22 +155,51 @@ enum Mode {
 }
 
 impl Board {
-    /// Fold a channel's events, oldest first.
+    /// Fold a channel's events (in any order). Ops apply in
+    /// `(at, msg_id)` order (ADR-150 D4), so every copy that holds the
+    /// same posts folds the same board, however they arrived. An op on
+    /// an item whose `add` sorts after it (the two computers' clocks
+    /// disagree) applies right after that `add`, in the same order.
     pub fn fold<'e>(
         events: impl IntoIterator<Item = &'e ChannelEvent>,
         auth: &Authority<'_>,
     ) -> Self {
+        let mut ops: Vec<(&str, &str, &str, &BoardOp)> = events
+            .into_iter()
+            .filter_map(|ev| match ev {
+                ChannelEvent::Posted {
+                    author,
+                    at,
+                    msg_id: Some(msg_id),
+                    board: Some(op),
+                    ..
+                } => Some((at.as_str(), msg_id.as_str(), author.as_str(), op)),
+                _ => None,
+            })
+            .collect();
+        ops.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        let adds: std::collections::HashSet<&str> = ops
+            .iter()
+            .filter(|(_, _, _, op)| matches!(op, BoardOp::Add { .. }))
+            .map(|(_, msg_id, _, _)| *msg_id)
+            .collect();
+        let mut early: HashMap<&str, Vec<(&str, &str, &str, &BoardOp)>> = HashMap::new();
         let mut board = Self::default();
-        for ev in events {
-            if let ChannelEvent::Posted {
-                author,
-                at,
-                msg_id: Some(msg_id),
-                board: Some(op),
-                ..
-            } = ev
-            {
-                board.apply(author, at, msg_id, op, auth);
+        for (at, msg_id, author, op) in ops {
+            if let Some(item) = op.item() {
+                if board.index(item).is_none() && adds.contains(item) {
+                    early
+                        .entry(item)
+                        .or_default()
+                        .push((at, msg_id, author, op));
+                    continue;
+                }
+            }
+            board.apply(author, at, msg_id, op, auth);
+            if matches!(op, BoardOp::Add { .. }) {
+                for (at, id, author, op) in early.remove(msg_id).unwrap_or_default() {
+                    board.apply(author, at, id, op, auth);
+                }
             }
         }
         board
@@ -757,6 +786,8 @@ mod tests {
 
     fn posted(author: &str, at: &str, id: &str, op: BoardOp) -> ChannelEvent {
         ChannelEvent::Posted {
+            from: None,
+            proof: None,
             acted_for: None,
             notice: None,
             channel: peko_protocol::channel::ChannelId("chan_t".into()),
@@ -912,6 +943,36 @@ mod tests {
         assert_eq!(two.items[0].claimant.as_deref(), Some(KIT));
         assert_eq!(one.items[0].state, BoardState::Doing);
         assert_eq!(two.items[0].state, BoardState::Doing);
+    }
+
+    /// ADR-150 D4: two claims made at the same instant are settled by
+    /// `msg_id`, the same on every copy; and an op whose item's `add`
+    /// carries a later time (the two computers' clocks disagree) still
+    /// applies, right after it.
+    #[test]
+    fn a_double_claim_resolves_the_same_on_every_copy() {
+        let auth = Authority::new(&CanonicalKeys, Some(MAYA), &[]);
+        let at = "2026-12-10T10:01:00Z";
+        let a = posted(MAYA, "2026-12-10T10:00:00Z", "msg_item", add("ship it"));
+        let kit = posted(KIT, at, "msg_b", claim("msg_item"));
+        let rex = posted(REX, at, "msg_a", claim("msg_item"));
+        let one = Board::fold([&a, &kit, &rex], &auth);
+        let two = Board::fold([&rex, &kit, &a], &auth);
+        assert_eq!(one, two);
+        assert_eq!(
+            one.items[0].claimant.as_deref(),
+            Some(REX),
+            "the smaller msg_id holds"
+        );
+
+        // kit's clock runs behind the adder's: its claim is stamped
+        // before the add it answers.
+        let early = posted(KIT, "2026-12-10T09:59:58Z", "msg_k", claim("msg_item"));
+        let late = posted(REX, "2026-12-10T10:00:30Z", "msg_r", claim("msg_item"));
+        let one = Board::fold([&a, &early, &late], &auth);
+        let two = Board::fold([&late, &a, &early], &auth);
+        assert_eq!(one, two);
+        assert_eq!(one.items[0].claimant.as_deref(), Some(KIT));
     }
 
     #[test]

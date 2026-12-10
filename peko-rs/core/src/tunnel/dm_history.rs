@@ -24,7 +24,7 @@ use tracing::{debug, warn};
 /// Most posts in one page.
 pub const HISTORY_PAGE_LIMIT: u32 = 100;
 /// How long the person's side waits for the host's answer.
-const HISTORY_WAIT: Duration = Duration::from_secs(15);
+pub(super) const HISTORY_WAIT: Duration = Duration::from_secs(15);
 /// Most pages one catch-up fetches.
 const CATCH_UP_PAGES: usize = 20;
 
@@ -140,20 +140,118 @@ impl TunnelChannelPort {
         Ok((mine, peer))
     }
 
-    /// Ask `channel`'s host for one page; the receiver yields the answer.
-    async fn ask_history(
+    /// Who asks for `channel`'s history, and the computers to ask, in
+    /// order: the one [`Self::history_requester`] names (a group's home),
+    /// then, for a group, the other members' computers (ADR-150 D5: any
+    /// member's computer serves what it holds).
+    async fn history_hosts(
+        &self,
+        ctx: &crate::tunnel::cross_runtime_channel::CrossRuntimeChannelCtx,
+        channel: &ChannelId,
+    ) -> anyhow::Result<(String, Vec<String>)> {
+        let (requester, first) = self.history_requester(ctx, channel).await?;
+        let mut hosts = vec![first];
+        if self.is_group(channel).await {
+            for runtime in self.member_computers(channel, &ctx.caller_runtime_id).await {
+                if !hosts.contains(&runtime) {
+                    hosts.push(runtime);
+                }
+            }
+        }
+        Ok((requester, hosts))
+    }
+
+    /// One page of `channel` from the first computer that has one: the
+    /// computer `sticky` names when set, else the group's home, else each
+    /// other member's computer in turn (ADR-150 D5). The home's answer
+    /// settles it, as before; another member's does when it holds
+    /// something. A page from a computer that is not the group's home is
+    /// only what [`Self::accept_forwarded_post`] accepts of it. Returns
+    /// the page, who served it, and the last `msg_id` it named.
+    async fn history_from_any(
         &self,
         channel: &ChannelId,
         before: Option<&str>,
         after: Option<&str>,
-    ) -> anyhow::Result<(tokio::sync::oneshot::Receiver<HistoryPage>, String)> {
+        sticky: &mut Option<String>,
+        keep_held: bool,
+    ) -> anyhow::Result<(HistoryPage, String, Option<String>)> {
         let ctx = self
             .ctx
             .read()
             .await
             .clone()
             .ok_or_else(|| anyhow::anyhow!("This runtime has no PekoHub connection"))?;
-        let (person, host) = self.history_requester(&ctx, channel).await?;
+        let (requester, hosts) = self.history_hosts(&ctx, channel).await?;
+        let first = hosts.first().cloned().unwrap_or_default();
+        let candidates = match sticky.clone() {
+            Some(host) => vec![host],
+            None => hosts,
+        };
+        let home = self.local.group_home(channel).await?.map(|h| h.runtime);
+        let group = self.is_group(channel).await;
+        let mut failed = None;
+        let mut empty = None;
+        for host in candidates {
+            let answer = match self
+                .ask_history(&requester, &host, channel, before, after)
+                .await
+            {
+                Ok(answer) => answer,
+                Err(e) => {
+                    failed = Some(e);
+                    continue;
+                }
+            };
+            let mut page = match self.await_history(answer).await {
+                Ok(page) => page,
+                Err(e) => {
+                    failed = Some(e);
+                    continue;
+                }
+            };
+            let last = page.events.iter().rev().find_map(|ev| match ev {
+                ChannelEvent::Posted { msg_id, .. } => msg_id.clone(),
+                _ => None,
+            });
+            // Only the home is believed without proofs (ADR-092 D3).
+            if group && home.as_ref().is_some_and(|home| home != &host) {
+                page.events = self
+                    .accepted_from(channel, &host, page.events, keep_held)
+                    .await;
+            } else if group {
+                page.events = self.proofs_checked(channel, &host, page.events).await;
+            }
+            if host == first || !page.events.is_empty() || page.has_more {
+                *sticky = Some(host.clone());
+                return Ok((page, host, last));
+            }
+            empty.get_or_insert((page, host, last));
+        }
+        match (empty, failed) {
+            (Some(answer), _) => Ok(answer),
+            (None, Some(e)) => Err(e),
+            (None, None) => anyhow::bail!("No other computer in this conversation is known yet"),
+        }
+    }
+
+    /// Ask `host` for one page of `channel` as `person`; the receiver
+    /// yields the answer.
+    async fn ask_history(
+        &self,
+        person: &str,
+        host: &str,
+        channel: &ChannelId,
+        before: Option<&str>,
+        after: Option<&str>,
+    ) -> anyhow::Result<tokio::sync::oneshot::Receiver<HistoryPage>> {
+        let ctx = self
+            .ctx
+            .read()
+            .await
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("This runtime has no PekoHub connection"))?;
+        let (person, host) = (person.to_string(), host.to_string());
         let handle = ctx
             .tunnel
             .read()
@@ -163,6 +261,8 @@ impl TunnelChannelPort {
         let request_id = uuid::Uuid::new_v4().to_string();
         let iat = chrono::Utc::now().timestamp();
         let payload = ChannelHistoryRequestPayload {
+            // ADR-150 D3: this runtime checks and keeps author proofs.
+            proofs: true,
             v: CHANNEL_HISTORY_REQUEST_VERSION.into(),
             request_id: request_id.clone(),
             source_runtime_id: ctx.caller_runtime_id.clone(),
@@ -189,6 +289,7 @@ impl TunnelChannelPort {
                 },
             );
         let sent = handle.send(TunnelMessage::TunnelChannelHistoryRequest {
+            proofs: payload.proofs,
             request_id: request_id.clone(),
             source_runtime_id: payload.source_runtime_id,
             recipient_runtime_id: host.clone(),
@@ -206,7 +307,7 @@ impl TunnelChannelPort {
                 .remove(&request_id);
             anyhow::bail!("Not connected to PekoHub: {e}");
         }
-        Ok((answer, host))
+        Ok(answer)
     }
 
     /// Wait for an answer, forgetting the request when none comes.
@@ -214,7 +315,11 @@ impl TunnelChannelPort {
         &self,
         answer: tokio::sync::oneshot::Receiver<HistoryPage>,
     ) -> anyhow::Result<HistoryPage> {
-        match tokio::time::timeout(HISTORY_WAIT, answer).await {
+        let wait = Duration::from_millis(
+            self.history_wait_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
+        match tokio::time::timeout(wait, answer).await {
             Ok(Ok(page)) => Ok(page),
             _ => {
                 self.history_pending
@@ -248,8 +353,9 @@ impl TunnelChannelPort {
         channel: &ChannelId,
         before: &str,
     ) -> anyhow::Result<HistoryPage> {
-        let (answer, _) = self.ask_history(channel, Some(before), None).await?;
-        let page = self.await_history(answer).await?;
+        let (page, _, _) = self
+            .history_from_any(channel, Some(before), None, &mut None, true)
+            .await?;
         Ok(HistoryPage {
             events: page
                 .events
@@ -275,13 +381,12 @@ impl TunnelChannelPort {
         // The newest page answered a fresh copy with nothing older: the
         // whole conversation is here.
         let mut whole = false;
+        // The computer that answered the first page serves the rest.
+        let mut serving = None;
         for _ in 0..CATCH_UP_PAGES {
-            let (answer, host) = self.ask_history(channel, None, after.as_deref()).await?;
-            let page = self.await_history(answer).await?;
-            let last = page.events.iter().rev().find_map(|ev| match ev {
-                ChannelEvent::Posted { msg_id, .. } => msg_id.clone(),
-                _ => None,
-            });
+            let (page, host, last) = self
+                .history_from_any(channel, None, after.as_deref(), &mut serving, false)
+                .await?;
             let has_more = page.has_more;
             whole |= after.is_none() && !has_more;
             added += self.apply_page(channel, page, host).await?;
@@ -302,8 +407,9 @@ impl TunnelChannelPort {
                 let Some(before) = self.local.oldest_msg_id(channel).await? else {
                     break;
                 };
-                let (answer, host) = self.ask_history(channel, Some(&before), None).await?;
-                let page = self.await_history(answer).await?;
+                let (page, host, _) = self
+                    .history_from_any(channel, Some(&before), None, &mut serving, false)
+                    .await?;
                 let has_more = page.has_more;
                 let new = self.apply_page(channel, page, host).await?;
                 added += new;
@@ -469,9 +575,11 @@ impl TunnelChannelPort {
         let Some(ctx) = self.ctx.read().await.clone() else {
             return;
         };
+        // ADR-150 D3: proofs only to an asker that knows them; a runtime
+        // that predates them could not verify a page that carries them.
         let mut events = Vec::with_capacity(page.events.len());
         for event in page.events {
-            events.push(self.served(event).await);
+            events.push(self.served(event, request.proofs).await);
         }
         let events_bytes = serde_json::to_vec(&events).unwrap_or_default();
         let iat = chrono::Utc::now().timestamp();
@@ -510,7 +618,7 @@ impl TunnelChannelPort {
         let page = self.history_page(channel, before, after, limit).await;
         let mut events = Vec::with_capacity(page.events.len());
         for event in page.events {
-            events.push(self.served(event).await);
+            events.push(self.served(event, false).await);
         }
         HistoryPage {
             events,
@@ -538,8 +646,9 @@ impl TunnelChannelPort {
     /// A post as the host serves it (ADR-091 D3): its author by Hub
     /// address, as live envelopes name it; no session path (`via`), no
     /// line-number `parent` (it is the host's own); attachments without
-    /// their path on the host's disk.
-    async fn served(&self, event: ChannelEvent) -> ChannelEvent {
+    /// their path on the host's disk. With `proofs`, a post that carries
+    /// an author proof keeps it and what it signs (ADR-150 D3).
+    pub(super) async fn served(&self, event: ChannelEvent, proofs: bool) -> ChannelEvent {
         let ChannelEvent::Posted { author, .. } = &event else {
             return event;
         };
@@ -552,6 +661,10 @@ impl TunnelChannelPort {
             .await
             .hub_address()
             .unwrap_or_else(|| author.clone());
-        peko_channel::portable_post(event, wire_author)
+        if proofs {
+            peko_channel::portable_proven_post(event, wire_author)
+        } else {
+            peko_channel::portable_post(event, wire_author)
+        }
     }
 }

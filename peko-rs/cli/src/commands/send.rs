@@ -21,8 +21,13 @@
 //! ActorRef membership is the write authorization. `--wait` and `--model`
 //! stay refused — a group post fans out to one run per member
 //! principal, so there is no single run to await or steer.
+//!
+//! A person (`user:hub:<account>`) or a channel id (`dm_…`, `chan_…`)
+//! is posted to the same way, as the caller: `peko send user:hub:<account>
+//! "hi"` finds or opens the DM with that person first. `--wait`,
+//! `--model` and `--as` are refused there too.
 
-use crate::commands::{parse_recipient, GlobalPaths, Recipient};
+use crate::commands::{parse_conversation, parse_recipient, Conversation, GlobalPaths, Recipient};
 use anyhow::{Context, Result};
 use clap::Args;
 use peko_channel::{ChannelCliRouter, ChannelConfig, ChannelStore};
@@ -33,12 +38,13 @@ use std::io::Write;
 use std::sync::Arc;
 use tracing::info;
 
-/// Send a message to a peko
+/// Send a message to a peko, a person or a group
 #[derive(Args, Clone, Debug)]
 #[command(disable_version_flag = true)]
 pub struct SendArgs {
-    /// Peko name
-    #[arg(value_name = "PEKO")]
+    /// A peko's name, a person as `user:hub:<account>`, a group as
+    /// `group:<slug>`, or a DM or group by its channel id
+    #[arg(value_name = "TO")]
     pub principal: String,
 
     /// Message to send (optional if --file or --stdin is used)
@@ -139,6 +145,15 @@ pub async fn handle_send(args: SendArgs, paths: &GlobalPaths) -> Result<()> {
             args.reply_to.clone(),
         )
         .await;
+    }
+
+    // A person or a channel id: post there as the caller. The engine
+    // opens the DM with a person when there is none yet.
+    if let Some(conversation) = parse_conversation(&args.principal) {
+        refuse_run_flags(&args)?;
+        let attachments = absolute_attachments(&args.attach)?;
+        return post_to_conversation(conversation, message, attachments, args.reply_to.clone())
+            .await;
     }
 
     info!("Sending message to peko '{}'", args.principal);
@@ -270,6 +285,79 @@ async fn post_to_group(
         .await?;
     println!("posted → {}", resp.task_id);
     Ok(())
+}
+
+/// `--as`, `--wait` and `--model` belong to a peko's run; a post to a
+/// person or to a channel by its id has none.
+fn refuse_run_flags(args: &SendArgs) -> Result<()> {
+    if args.send_as.is_some() {
+        anyhow::bail!("--as sends a visitor's message to a peko; here you post as yourself");
+    }
+    if args.wait {
+        anyhow::bail!(
+            "--wait waits for a peko's reply; read this conversation with `peko log {}`",
+            args.principal
+        );
+    }
+    if args.model.is_some() {
+        anyhow::bail!("--model chooses a peko's model; this message goes to a conversation");
+    }
+    Ok(())
+}
+
+/// The channel a message for `conversation` is posted to: the id given,
+/// or the DM with that person, opened when there is none yet (they get
+/// a message request first, as with `peko channel dm`).
+async fn conversation_channel(client: &DaemonClient, conversation: Conversation) -> Result<String> {
+    let account = match conversation {
+        Conversation::Channel(channel) => return Ok(channel),
+        Conversation::Person(account) => account,
+    };
+    let packet = RequestPacket::ChannelOpenPersonDm {
+        request_id: 0,
+        account,
+        name: None,
+    };
+    match client.request_response(packet).await? {
+        ResponsePacket::ChannelPersonDmOpened { channel, .. } => Ok(channel.to_string()),
+        ResponsePacket::Error { message, .. } => anyhow::bail!("{message}"),
+        other => Err(peko_core::ipc::unexpected_response(&other)),
+    }
+}
+
+/// `peko send user:hub:<account>` / `peko send <channel id>`: post
+/// `message` there as the caller (`sender_name: None`, ADR-057).
+async fn post_to_conversation(
+    conversation: Conversation,
+    message: String,
+    attachments: Vec<String>,
+    reply_to: Option<String>,
+) -> Result<()> {
+    let client = DaemonClient::connect()
+        .await
+        .context("Engine is not running. Start it with: peko engine start")?;
+    let channel = conversation_channel(&client, conversation).await?;
+    let packet = RequestPacket::ChannelPost {
+        request_id: 0,
+        channel: channel.clone(),
+        sender_name: None,
+        text: message,
+        parent: None,
+        attachments,
+        model: None,
+        answers: None,
+        reply_to,
+        react: None,
+    };
+    match client.request_response(packet).await? {
+        ResponsePacket::ChannelPosted { task_id, .. } => {
+            println!("posted → {task_id}");
+            println!("Read replies with: peko log {channel}");
+            Ok(())
+        }
+        ResponsePacket::Error { message, .. } => anyhow::bail!("{message}"),
+        other => Err(peko_core::ipc::unexpected_response(&other)),
+    }
 }
 
 /// `--attach` paths made absolute: the engine reads attachments by
@@ -728,6 +816,64 @@ mod tests {
     use crate::commands::{from_cli, Cli, Commands};
     use clap::Parser;
     use peko_channel::ChannelPort as _;
+
+    fn send_args(argv: &[&str]) -> super::SendArgs {
+        match Cli::try_parse_from(argv)
+            .expect("should parse send")
+            .command
+        {
+            Commands::Send(args) => args,
+            _ => panic!("expected Send"),
+        }
+    }
+
+    /// A person and a DM's channel id parse as the recipient, with the
+    /// same `--attach` / `--reply-to` a peko takes.
+    #[test]
+    fn send_takes_a_person_or_a_channel_id() {
+        let args = send_args(&[
+            "peko",
+            "send",
+            "user:hub:9a2f",
+            "hi",
+            "--attach",
+            "a.png",
+            "--reply-to",
+            "msg_1",
+        ]);
+        assert_eq!(
+            crate::commands::parse_conversation(&args.principal),
+            Some(crate::commands::Conversation::Person("9a2f".into()))
+        );
+        assert_eq!(args.attach, vec!["a.png".to_string()]);
+        assert_eq!(args.reply_to.as_deref(), Some("msg_1"));
+        assert!(super::refuse_run_flags(&args).is_ok());
+    }
+
+    /// The flags that steer a peko's run are refused for a person, not
+    /// dropped.
+    #[test]
+    fn send_to_a_person_refuses_run_flags() {
+        for flag in [
+            vec!["--wait"],
+            vec!["--model", "m"],
+            vec!["--as", "visitor:x"],
+        ] {
+            let mut argv = vec!["peko", "send", "user:hub:9a2f", "hi"];
+            argv.extend(&flag);
+            let err = super::refuse_run_flags(&send_args(&argv)).expect_err("refused");
+            assert!(err.to_string().contains(flag[0]), "{err}");
+        }
+    }
+
+    #[test]
+    fn send_help_names_every_kind_of_recipient() {
+        let mut cmd = <Cli as clap::CommandFactory>::command();
+        let send = cmd.find_subcommand_mut("send").expect("send");
+        let help = send.render_long_help().to_string();
+        assert!(help.contains("<TO>"), "{help}");
+        assert!(help.contains("user:hub:<account>"), "{help}");
+    }
 
     /// Bug 4 (scripts/e2e/reports/2026-08-01-non-technical-user-field-test.md):
     /// `peko send <name> ""` previously called the LLM with empty content

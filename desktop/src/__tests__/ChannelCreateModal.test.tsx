@@ -136,45 +136,34 @@ describe("ChannelCreateModal", () => {
     expect(screen.getByText(/creator not loaded/)).toBeInTheDocument();
   });
 
-  it("with no peko here, offers to make one", () => {
-    usePrincipalsMock.mockReturnValue({ data: [] });
-    remotesMock.mockReturnValue({ data: [] });
-    const onCreatePeko = vi.fn();
-    renderModal({ onCreatePeko });
-    expect(screen.getByTestId("channel-create-no-peko")).toHaveTextContent(
-      "none of your pekos live on this one",
+  // Runtime ADR-150 D1: you start a group yourself; no peko is needed.
+  it("starts the group as you unless a peko is chosen", () => {
+    const mutateMock = vi.fn();
+    useChannelCreateMock.mockReturnValue({ ...idleMut, mutate: mutateMock });
+    renderModal();
+    const creator = screen.getByTestId("channel-create-creator") as HTMLSelectElement;
+    expect(creator.value).toBe("");
+    expect(creator.options[0].textContent).toBe("You");
+    fireEvent.change(screen.getByTestId("channel-create-name"), { target: { value: "book club" } });
+    fireEvent.click(screen.getByTestId("channel-create-submit"));
+    expect(mutateMock).toHaveBeenCalledWith(
+      { creatorName: null, name: "book club" },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
-    expect(screen.queryByTestId("channel-create-creator")).toBeNull();
-    expect(screen.queryByTestId("channel-create-submit")).toBeNull();
-    fireEvent.click(screen.getByTestId("channel-create-new-peko"));
-    expect(onCreatePeko).toHaveBeenCalled();
   });
 
-  // Found live: a computer with no pekos could not start a group. One of
-  // your pekos on another computer starts it and adds you.
-  it("with no peko here, asks one of yours elsewhere to start it", () => {
+  it("with no peko on this computer, still starts a group, and offers no peko to pick", () => {
     usePrincipalsMock.mockReturnValue({ data: [] });
-    remotesMock.mockReturnValue({
-      data: [
-        { principalName: "ada", displayName: "ada", runtimeId: "hub:rt1", fromAccount: true },
-        { principalName: "bix", displayName: "bix", runtimeId: "hub:rt2", fromAccount: false },
-      ],
-    });
-    const { onClose } = renderModal();
-    expect(screen.queryByTestId("channel-create-ask-bix")).toBeNull();
-    const ask = screen.getByTestId("channel-create-ask-ada");
-    expect(ask).toBeDisabled();
-    fireEvent.change(screen.getByTestId("channel-create-name"), { target: { value: "tinytodo" } });
-    fireEvent.click(ask);
-    expect(onClose).toHaveBeenCalled();
-    expect(navigateMock).toHaveBeenCalledWith({
-      to: "/chat/$pekoName",
-      params: { pekoName: "ada" },
-      search: {
-        runtimeId: "hub:rt1",
-        say: 'Please start a group called "tinytodo", add me to it, and register it on PekoHub (invite only) so it reaches my other computers.',
-      },
-    });
+    const mutateMock = vi.fn();
+    useChannelCreateMock.mockReturnValue({ ...idleMut, mutate: mutateMock });
+    renderModal();
+    expect(screen.queryByTestId("channel-create-creator")).toBeNull();
+    fireEvent.change(screen.getByTestId("channel-create-name"), { target: { value: "family" } });
+    fireEvent.click(screen.getByTestId("channel-create-submit"));
+    expect(mutateMock).toHaveBeenCalledWith(
+      { creatorName: null, name: "family" },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
   });
 
   // P1.5: Escape closes the modal. Uses the modal-level keydown

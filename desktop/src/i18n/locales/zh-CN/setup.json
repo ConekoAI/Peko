@@ -5,6 +5,7 @@
     "folder": "文件夹",
     "privacy": "隐私",
     "ready": "就绪",
+    "account": "账户",
     "model": "模型",
     "peko": "你的 peko",
     "hello": "打个招呼"
@@ -86,5 +87,18 @@
     "start": "启动 Peko",
     "starting": "正在启动引擎…",
     "failed": "引擎没有启动：{{message}}"
+  },
+  "skipHintSignedIn": "模型和 peko 随时都可以添加。与用户聊天两者都不需要。",
+  "account": {
+    "title": "登录后与其他用户聊天",
+    "body": "有了 PekoHub 账户，其他用户才能找到你。可以先跳过，以后再登录。",
+    "people": "与其他用户聊天，加入他们的群组。",
+    "computers": "在手机和其他电脑上使用你的 peko。",
+    "stays": "你的 peko、它们的对话和你的密钥都留在这台电脑上。",
+    "signIn": "登录或创建账户",
+    "opens": "PekoHub 会在浏览器中打开。",
+    "signedInAs": "已以 @{{handle}} 登录",
+    "signedIn": "已登录 PekoHub",
+    "skipHint": "随时可以从左下角的个人资料登录。"
   }
 }

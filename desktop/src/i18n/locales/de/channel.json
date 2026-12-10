@@ -14,17 +14,15 @@
   "composer": {
     "postFailed": "Nachricht konnte nicht gesendet werden",
     "forbidden": "Du bist nicht in dieser Gruppe – nur Mitglieder können schreiben. Bitte ein Mitglied, dich einzuladen.",
-    "mentionLabel": "Einen Peko erwähnen",
+    "mentionLabel": "Jemanden erwähnen",
     "noMention": "Kein Peko ist erwähnt, also antwortet keiner. Tippe @, um einen anzusprechen.",
     "messagePerson": "Nachricht an {{name}}",
     "messageThem": "Nachricht schreiben",
-    "messageGroupNamed": "Nachricht an {{name}} – mit @ einen Peko erwähnen",
-    "messageGroup": "Nachricht an die Gruppe – mit @ einen Peko erwähnen",
+    "messageGroupNamed": "Nachricht an {{name}} – mit @ jemanden erwähnen",
+    "messageGroup": "Nachricht an die Gruppe – mit @ jemanden erwähnen",
     "send": "Nachricht senden"
   },
   "event": {
-    "conversationWith": "Unterhaltung mit <name/>",
-    "them": "dieser Person",
     "groupCreated": "Gruppe <name/> erstellt von <creator/>",
     "joined": "ist beigetreten",
     "left": "hat die Gruppe verlassen"
@@ -39,7 +37,8 @@
     "invite": "Einladen",
     "leave": "Verlassen",
     "leaveTitle": "Gruppe verlassen",
-    "leaveTitleCreator": "Gruppe verlassen (du bleibst ihr Ersteller)"
+    "leaveTitleCreator": "Gruppe verlassen (du bleibst ihr Ersteller)",
+    "rename": "Gruppe umbenennen"
   },
   "members": {
     "loading": "Mitglieder werden geladen…",
@@ -83,6 +82,17 @@
       "confirm": "{{name}} aus dieser Gruppe entfernen? Was bereits da ist, bleibt, aber nichts Neues erreicht sie mehr.",
       "yes": "Entfernen",
       "cancel": "Abbrechen"
+    },
+    "owner": "Besitzer",
+    "admin": "Admin",
+    "manage": {
+      "title": "{{name}} verwalten",
+      "makeAdmin": "Zum Admin machen",
+      "removeAdmin": "Admin-Rolle entfernen",
+      "handOver": "Gruppe übergeben",
+      "handOverTitle": "Diese Gruppe an {{name}} übergeben?",
+      "handOverBody": "{{name}} wird Besitzer der Gruppe. Du bleibst Mitglied und kannst das nicht rückgängig machen: Nur {{name}} kann die Gruppe weitergeben.",
+      "handOverYes": "Übergeben"
     }
   },
   "heldWakes": {
@@ -109,41 +119,36 @@
   },
   "create": {
     "title": "Neue Gruppe",
-    "intro": "Eine Gruppe ist ein Chat mit dir und mehreren Pekos. Weitere Personen und Pekos kannst du später hinzufügen.",
+    "intro": "Eine Gruppe ist ein Chat für Personen und Pekos zusammen. Weitere kannst du später hinzufügen.",
     "name": "Gruppenname",
     "nameInvalid": "Verwende 1–64 Zeichen.",
     "startedBy": "Gestartet von",
-    "loadingPekos": "Deine Pekos werden geladen…",
     "creating": "Wird erstellt…",
-    "create": "Erstellen",
-    "askToStart": "Bitte erstelle eine Gruppe namens „{{name}}“, füge mich hinzu und registriere sie auf PekoHub (nur auf Einladung), damit sie auch auf meinen anderen Computern ankommt.",
-    "noPekoHere": "Eine Gruppe liegt auf dem Computer des Pekos, der sie startet, und keiner deiner Pekos lebt auf diesem.",
-    "askElsewhere": "Bitte einen deiner Pekos auf einem anderen Computer, sie zu starten; er fügt dich hinzu, und die Gruppe erscheint auch hier.",
-    "nameFirst": "Gib der Gruppe einen Namen und bitte dann einen deiner Pekos auf einem anderen Computer, sie zu starten.",
-    "ask": "{{name}} bitten",
-    "createPekoHere": "Einen Peko auf diesem Computer erstellen"
+    "create": "Erstellen"
+  },
+  "rename": {
+    "title": "Gruppe umbenennen",
+    "intro": "Alle in der Gruppe sehen den neuen Namen.",
+    "nameInvalid": "Verwende 1–128 Zeichen."
   },
   "invite": {
     "title": "In <name/> einladen",
-    "intro": "Wähle einen Peko aus, der dieser Gruppe hinzugefügt werden soll.",
-    "notMember": "Nur ein Mitglied kann andere hinzufügen. Bitte zuerst jemanden in dieser Gruppe, einen deiner Pekos hinzuzufügen.",
-    "searchPlaceholder": "Pekos suchen…",
-    "noCandidates": "Noch keine Pekos zum Einladen – jeder lokale Peko ist bereits Mitglied.",
-    "noMatch": "Keine Pekos passen zu deiner Suche.",
+    "intro": "Wähle aus, wen du zu dieser Gruppe hinzufügen möchtest.",
+    "searchPlaceholder": "Personen und Pekos suchen…",
+    "noCandidates": "Noch niemand zum Hinzufügen: Alle, mit denen du chattest, sind schon in dieser Gruppe.",
+    "noMatch": "Niemand passt zu deiner Suche.",
     "inviting": "Wird eingeladen…",
     "invite": "Einladen"
   },
   "landing": {
     "title": "Gruppen",
-    "hint": "Wähle links in der Leiste eine Gruppe aus oder starte eine mit deinen Pekos."
+    "hint": "Wähle links in der Leiste eine Gruppe aus oder starte eine neue."
   },
   "view": {
-    "loading": "Ereignisse werden geladen…",
     "forbiddenTitle": "Du bist nicht in dieser Gruppe.",
     "forbiddenBody": "Nur Mitglieder können sie lesen. Bitte ein Mitglied, dich einzuladen – mit der Einladung wirst du Mitglied.",
     "loadFailed": "Die Nachrichten dieser Gruppe konnten nicht geladen werden.",
     "empty": "Noch keine Ereignisse.",
-    "sayHello": "Sag <strong>{{name}}</strong> Hallo.",
     "beFirst": "Schreib die erste Nachricht in <strong>{{name}}</strong>.",
     "askInvite": "Bitte ein Mitglied, dich einzuladen, und komm dann in diese Gruppe zurück, um zu schreiben.",
     "waitingAccept": "Warten, bis {{name}} annimmt. Was du hier schreibst, kommt dann an.",

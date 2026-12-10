@@ -240,6 +240,75 @@ or heard from the computer that hosts it; `phase` is `thinking`,
 hold the entries (`ChannelPort::answering`); `PeerChildTurns::drive_turn`
 makes one per conversation turn; `tunnel::tunnel_channel_port::activity`
 signs, sends and checks the `tunnel_channel_activity` frame.
+
+**Group posts that prove their author (ADR-150 D3–D5).**
+`peko_protocol::channel::{PostFrom, canonical_post_bytes, post_body_bytes,
+GROUP_POST_DOMAIN}`: a post's `from { device, n }`, and the bytes its
+`proof` signs. `peko_channel::PostProver` (the store calls it for each new
+group post; `ChannelStore::set_post_prover`), `ChannelStore::{group_heads,
+proven_counts, proven_posts_beyond, post_from_device, groups,
+signing_did_of}`, `peko_channel::{DeviceHead, post_order,
+portable_proven_post}`. `tunnel::tunnel_channel_port::group_sync`:
+`sign_post_proof` / `verify_post_proof`, `RuntimePostProver`,
+`GroupHeadsStatement` / `GroupPostsStatement`, and on `TunnelChannelPort`
+`accept_forwarded_post` (the one function that admits a post from a
+computer that did not write it), `group_catch_up`, `on_group_heads`,
+`on_group_posts`, `is_member_computer`, `person_device_strict`,
+`set_observability`. Tunnel frames `tunnel_group_heads` and
+`tunnel_group_posts` (sealed; `docs/reference/DATA_MODEL.md`). No IPC
+request is added: `channel_peek` and `channel_events_watch` carry the two
+new fields on `posted` events (`docs/reference/ipc-schema.json`).
+**A group's roster chain (ADR-150 D2, D6, D10).**
+`peko_protocol::channel::{RosterLink, RosterHead}`. `tunnel::roster_chain`
+(pure): `Roster` (a verified chain and its fold: `owner`, `admins`,
+`members`, `rank`, `may`, `successor`, `head`, `next_payload`, `replay`),
+`RosterOp`, `RosterPayload`, `RosterMember`, `Rank`, `SignerDevice`,
+`Held`, `ChainVerdict`, `create_payload`, `sign_link`, `link_hash`, and
+`accept_roster_links` (the one function that takes a chain).
+`tunnel::tunnel_channel_port::group_roster`: `GroupRosterStatement`, and
+on `TunnelChannelPort` `roster`, `take_roster`, `roster_append`,
+`push_roster`, `on_group_roster`, `mint_rosters`, `signer_device`.
+`peko_channel`: `ChannelStore::{roster_links, write_roster_links,
+apply_group_roster}`, `GroupRosterView`, `GroupInvitation.roster`,
+`ChannelPort::{transfer_group, members_admit_people}`.
+`security::device_list::{ComputerStanding, DeviceList::computer_standing}`.
+`GroupHeadsStatement.roster`. Tunnel frame `tunnel_group_roster` (sealed)
+and `roster` on `tunnel_group_invitation`. IPC `channel_admin { channel,
+member, remove? }` and `channel_transfer { channel, to }` (both `stable`,
+answered with `Done`). CLI: `peko channel admin <channel> <who>
+[--remove]`, `peko channel transfer <channel> <who>`.
+
+**A registered group has no home (ADR-150 D6, D7, D9).**
+`tunnel::roster_chain`: `Held::Legacy { owner, owner_key, home }` and
+`legacy_chain_allowed` (rule 3 of `accept_roster_links`, for a person's
+group and a peko's), `InviteLinkToken`, `INVITE_LINK_VERSION`,
+`sign_invite_link`, `peek_invite_link`, `link_admits`, `join_admission`
+(the admission check), `Roster::used_links`.
+`tunnel::tunnel_channel_port::group_chain_hub`: `PEKOHUB`, and on
+`TunnelChannelPort` `publish_chain`, `publish_chains`, `take_hub_chain`
+(the one way a link PekoHub serves is taken), `on_chain_head`,
+`join_from_hub_chain`, `ask_group_join`, `on_group_join_ask`,
+`admit_by_chain`, `invite_link_by_chain`, `revoke_links_by_chain`,
+`managed_here`, `note_hub_group`.
+`tunnel::{GroupJoinAskPayload, verify_group_join_ask,
+GROUP_JOIN_ASK_VERSION, GROUP_JOIN_ASK_SECS}`. Tunnel messages to and from
+PekoHub, unsealed: `group_chain_publish`, `group_chain_published`,
+`group_chain_rejected`, `group_chain_request`, `group_chain`,
+`group_chain_head`, `group_join_ask`, `group_join_asked`; `AccountGroup`
+gains `chain` and `page_url`, and its `home_runtime` is optional and
+deprecated. `peko_channel::ChannelPort::rename_group`. IPC
+`channel_rename { channel, name }` (`stable`, answered with `Done`);
+`ChannelGroupSummary.home_here` is, for a group with a chain, whether its
+owner or an admin is on this computer; it also carries `admins` (the
+admins' addresses, as this computer holds them; left out when there are
+none) and `signed` (the group has a roster chain, so it can be renamed and
+handed over and its admins manage it; left out when false), both optional
+so older clients are unaffected; `channel_group_register` switches a
+registered chain-backed group between public and invite-only on any
+admin's computer. CLI: `peko channel rename <channel> <name>`. Deprecated,
+for one minor release: `tunnel_group_join_request`, home-signed invite
+tokens (`GroupInviteToken`), `group_roster` reports and the home-signed
+roster of a peko's group.
 CLI: `peko device add | join <code> | list | remove <id> | approve <id> |
 deny <id>`.
 
@@ -259,7 +328,38 @@ A phone's own requests never use IPC. They arrive as `tunnel_device_request`
 and are carried out by the verb table in `daemon/state/devices.rs`:
 `conversations`, `read`, `post`, `mark_read`, `approvals`,
 `approval_decide`, `secrets`, `secret_provide`, `secret_decline`, `access`,
-`access_set`, `access_undo` (ADR-134 D11), `stop`, `board`, `watch`, `unwatch`, `unpair`.
+`access_set`, `access_undo` (ADR-134 D11), `stop`, `board`, `watch`, `unwatch`, `unpair`,
+and for chats with people (ADR-108 D14, ADR-095 D6) `requests` →
+`{ requests: [{ channel, from, account, name, received_at }] }`,
+`request_answer { channel, answer: accept | decline | block }` →
+`{ answer, channel?, peer? }` (`channel` and `peer` on accept), and
+`open_dm { account, name? }` → `{ channel, peer, created }`. Each is carried
+out as `channel_dm_requests`, `channel_dm_request_answer` and
+`channel_open_person_dm` from the local user. `group_create { name }` →
+`{ channel, name }` (ADR-150 D8, ADR-108 D15) creates a group the person
+owns, with no peko in it, as `channel_create` without a creator does; the
+computer holds it and signs its roster, the phone holds no copy.
+For a group's controls and profile cards (ADR-108 D16):
+`group_info { channel }` → `{ channel, name, created_at?, members:
+[{ address, kind, name?, display_name?, handle?, you, role: owner | admin
+| member }], can: { admin, rename, transfer } }` (`channel_info` as the
+local user, with the group's admins; `can` is what the person's own
+changes would be allowed, a hint the computer does not rely on);
+`group_admin { channel, member, remove? }` → `{ channel, member, admin }`,
+`group_transfer { channel, to }` → `{ channel, owner }` and
+`group_rename { channel, name }` → `{ channel, name }`, carried out as
+`channel_admin`, `channel_transfer` and `channel_rename` from the local
+user, only in a conversation the person is in, each audited as
+`group.roster_change` with `via_device`; and `profile { actor }` →
+`{ address, kind, name?, you, handle?, bio?, display_name?, description?,
+owner?, owner_name?, here?, mine?, code? }`: what this computer holds
+about a person or a peko (`principal_get` for a peko hosted here,
+`identity_code` for the code), with nothing asked of PekoHub. A `conversations` row for a
+chat with a person carries `waiting` (as `channel_person_dms` does). A
+message request that arrives or is answered sends a watching phone
+`{ kind: "requests" }`; a new one is notified under the collapse key
+`request:<channel>` with the asker's name and no channel, and cleared when
+it is answered.
 `tunnel::devices::DeviceGate` decides whether a device message is believed;
 `TunnelHost::device_message` is the dispatcher's way in.
 `peko_channel::ChannelStore` gains `mark_person_read`, `person_read`,
@@ -311,6 +411,21 @@ and are carried out by the verb table in `daemon/state/devices.rs`:
 | `TunnelMessage::{TunnelPekoApprovalsRequest, TunnelPekoApprovals, TunnelPekoApprovalDecide, TunnelPekoApprovalDecided}`, `PekoApproval`, `PekoApprovals{Request,}Payload`, `PekoApprovalDecide{,d}Payload`, `verify_peko_approvals{_request,}`, `verify_peko_approval_decide{,d}`; `TunnelChannelPort::{peko_approvals, decide_peko_approval}`; `TunnelHost::{peko_approvals_for_owner, decide_peko_approval_for_owner}`; `policy_gate::decide_request_via` | `core::tunnel`, `principal::policy_gate` | ✅ New (ADR-099) | The owner's other computer lists and decides a peko's approval requests on its host, only for the owner |
 | `RequestPacket::{ChannelPekoApprovals, ChannelPekoApprovalDecide}` / `ResponsePacket::ChannelPekoApprovalsResult` (decisions answer `ApprovalDecided`) | `ipc::packet` | ✅ New (ADR-099 D3) | The desktop's Approve / Deny for one of your pekos on another computer |
 | `ChannelHandler` caller registration | `ipc::handlers::channel` | ⚠️ Changed | Registers only an unknown caller; no longer drops the local user's Hub account on every request |
+
+## A group a person owns (ADR-150 D1)
+
+| Item | Where | Status | Notes |
+|---|---|---|---|
+| `RequestPacket::ChannelCreate.creator_name` | `ipc::packet` | ⚠️ Changed | Now `#[serde(default)]`: absent or empty creates the group as the calling local person (`caller.is_local()` only), who owns it with no peko in it. A name still means that peko |
+| `RequestPacket::ChannelInvite.inviter_name` | `ipc::packet` | ⚠️ Changed | Now `#[serde(default)]`: absent or empty invites as the calling local person, when they own the group or are an admin. `invitee_name` is a peko's name, `peko:hub:<id>`, or `user:hub:<account>` |
+| `ChannelGroupRegister`, `ChannelGroupLink`, `ChannelRemove` | `ipc::handlers::channel` | ⚠️ Changed | Also work when the group's owner is the calling local person, not only a peko the caller owns |
+| `[not_registered]` | IPC error code | ✅ New | A signed-out person invites someone on another computer, or registers their group |
+| `ChannelPort::{create_as, invite_as, set_group_admin_as, register_group_as, group_invite_link_as, revoke_group_links_as}` | `peko_channel::port` | ✅ New | The actor is an `ActorRef`: a peko hosted here or `user:local`. The `PrincipalId` methods are these for a peko |
+| `ChannelCliRouter::{handle_create_as, handle_invite_as}` | `peko_channel::cli_handlers` | ✅ New | As above |
+| `peko_channel::local_principal` | `peko_channel::port` | ✅ New | The hosted peko an `ActorRef` names, if any |
+| `ChannelStore::channel_created_at` | `peko_channel::store` | ✅ New | A channel's start time |
+| `DmChannelInviteBootstrap::person_owned` | `tunnel::host` | ✅ New | Set by the dispatcher when its person-owned group check passed; a group invite with a `user:` creator is bootstrapped only with it |
+| Inbound `TunnelChannelInvite` | `tunnel::dispatcher` | ⚠️ Changed | A `group` invite whose creator is `user:hub:<account>` is taken under `check_person_owned_group_invite` (device list, owner named on the sender, no change of a held copy's owner or home); `TunnelGroupInvitation` in a person's name also needs the sender on their device list |
 
 ## Channel kind, bindings, and group management (ADR-082)
 
