@@ -11,6 +11,7 @@ import { t as translate } from "../../i18n";
 
 import { copyText } from "./copy";
 import { AttachmentView, baseName } from "./Attachments";
+import ImageViewer from "./ImageViewer";
 import { attachmentOpen } from "../../lib/api";
 
 /**
@@ -236,10 +237,29 @@ function remarkLineBreaks() {
 
 // ─── Images and links ────────────────────────────────────────────
 
+/** An image in a reply that opens in the image viewer when clicked. */
+function ViewableImage({ src, alt, className }: { src: string; alt: string; className: string }) {
+  const { t } = useTranslation();
+  const [viewing, setViewing] = useState(false);
+  const name = alt || t("chat.markdown.image");
+  return (
+    <>
+      <img
+        src={src}
+        alt={alt}
+        title={t("chat.attachments.view", { name })}
+        onClick={() => setViewing(true)}
+        className={`cursor-zoom-in ${className}`}
+      />
+      {viewing && <ImageViewer src={src} name={name} onClose={() => setViewing(false)} />}
+    </>
+  );
+}
+
 function MarkdownImage({ src, alt }: { src: string; alt?: string }) {
   if (/^data:image\//i.test(src)) {
     return (
-      <img
+      <ViewableImage
         src={src}
         alt={alt ?? ""}
         className="not-prose my-1 inline-block max-h-96 max-w-full rounded-lg border border-line bg-surface-card object-contain"
@@ -376,7 +396,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
         </pre>
       ) : (
         <div className="flex justify-center bg-surface-card p-3">
-          <img src={svgDataUrl(code)} alt={t("chat.markdown.svgImage")} className="max-h-96 max-w-full object-contain" />
+          <ViewableImage src={svgDataUrl(code)} alt={t("chat.markdown.svgImage")} className="max-h-96 max-w-full object-contain" />
         </div>
       )}
     </div>

@@ -3,12 +3,18 @@
     "listLabel": "已附加的檔案",
     "remove": "移除 {{name}}",
     "open": "開啟 {{name}}",
+    "view": "檢視 {{name}}",
     "play": "播放 {{name}}",
     "cantPlay": "無法在此播放；請直接開啟檔案",
     "missingTitle": "{{name}} 尚未從另一台電腦傳到",
     "missing": "尚未收到",
     "pageFull": "全螢幕開啟 {{name}}",
     "pageBrowser": "在瀏覽器中開啟 {{name}}"
+  },
+  "imageViewer": {
+    "fit": "符合視窗",
+    "actualSize": "實際大小",
+    "openExternal": "用預設應用程式開啟"
   },
   "composer": {
     "label": "訊息",

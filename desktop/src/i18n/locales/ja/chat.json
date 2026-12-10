@@ -3,12 +3,18 @@
     "listLabel": "添付ファイル",
     "remove": "{{name}} を削除",
     "open": "{{name}} を開く",
+    "view": "{{name}} を表示",
     "play": "{{name}} を再生",
     "cantPlay": "ここでは再生できません。ファイルを開いてください",
     "missingTitle": "{{name}} はまだ別のコンピューターから届いていません",
     "missing": "未受信",
     "pageFull": "{{name}} を大きく開く",
     "pageBrowser": "{{name}} をブラウザで開く"
+  },
+  "imageViewer": {
+    "fit": "ウィンドウに合わせる",
+    "actualSize": "実際のサイズ",
+    "openExternal": "既定のアプリで開く"
   },
   "composer": {
     "label": "メッセージ",

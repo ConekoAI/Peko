@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const api = vi.hoisted(() => ({
@@ -117,6 +117,58 @@ describe("attachments", () => {
     fireEvent.click(screen.getByTitle("Open voice.wav"));
     expect(api.attachmentOpen).toHaveBeenCalledWith("/p/voice.wav");
     expect(screen.getByText("2.0 KB")).toBeInTheDocument();
+  });
+
+  it("opens an image in the app's own viewer, not the system's", async () => {
+    api.attachmentPreview.mockResolvedValue("data:image/png;base64,AAAA");
+    api.attachmentOpen.mockReset().mockResolvedValue(undefined);
+    wrap(
+      <MessageAttachments attachments={[{ name: "photo.png", path: "/p/photo.png", mime: "image/png", size: 10 }]} />,
+    );
+    fireEvent.click(await screen.findByTitle("View photo.png"));
+    expect(api.attachmentOpen).not.toHaveBeenCalled();
+    const viewer = screen.getByRole("dialog", { name: "photo.png" });
+    const big = within(viewer).getByRole("img", { name: "photo.png" });
+    expect(big).toHaveAttribute("src", "data:image/png;base64,AAAA");
+
+    // A click on the image shows it at actual size, and back.
+    fireEvent.click(big);
+    expect(within(viewer).getByRole("button", { name: "Fit to window" })).toBeInTheDocument();
+    fireEvent.click(big);
+    expect(within(viewer).getByRole("button", { name: "Actual size" })).toBeInTheDocument();
+
+    // The system's viewer is still a click away.
+    fireEvent.click(within(viewer).getByRole("button", { name: "Open in default app" }));
+    expect(api.attachmentOpen).toHaveBeenCalledWith("/p/photo.png");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes the viewer on a click outside the image", async () => {
+    api.attachmentPreview.mockResolvedValue("data:image/png;base64,AAAA");
+    wrap(
+      <MessageAttachments attachments={[{ name: "photo.png", path: "/p/photo.png", mime: "image/png", size: 10 }]} />,
+    );
+    fireEvent.click(await screen.findByTitle("View photo.png"));
+    const viewer = screen.getByRole("dialog", { name: "photo.png" });
+    // Clicking the image itself keeps it open.
+    fireEvent.click(within(viewer).getByRole("img"));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(within(viewer).getByRole("img").parentElement!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("previews an image about to be sent in the viewer", async () => {
+    api.attachmentPendingPreview.mockReset().mockResolvedValue("data:image/png;base64,ONE");
+    render(<PendingAttachments paths={["/a/photo.png"]} onRemove={() => {}} />);
+    fireEvent.click(await screen.findByTitle("View photo.png"));
+    const viewer = screen.getByRole("dialog", { name: "photo.png" });
+    expect(within(viewer).getByRole("img")).toHaveAttribute("src", "data:image/png;base64,ONE");
+    // Not yet in the pekos' folder, so there is nothing to open it from.
+    expect(within(viewer).queryByRole("button", { name: "Open in default app" })).toBeNull();
+    fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("sends files alone and offers the paperclip only when attaching works", () => {
