@@ -297,6 +297,9 @@ export function channelInfoQuery(channelId: string | undefined) {
     enabled: !!channelId,
     queryFn: () => channelInfo(channelId!).catch(rethrowAsChannelError),
     staleTime: 10_000,
+    // A new admin, owner or name made on another computer leaves no
+    // message to wake this on: look again now and then.
+    refetchInterval: 30_000,
     // Not a member is an answer, not a hiccup: don't retry it.
     retry: (count: number, error: ChannelError) => !isChannelForbidden(error) && count < 3,
   };

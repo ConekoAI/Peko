@@ -2937,8 +2937,9 @@ impl ChannelStore {
         self.account_channels(account, ConversationKind::Dm).await
     }
 
-    /// Every group `account`'s person joined from another runtime (ADR-092
-    /// D2), with its name and home runtime.
+    /// Every group `account`'s person is in: those joined from another
+    /// runtime (ADR-092 D2) and those that began on this one with the
+    /// person in them (ADR-150 D1), with its name and home runtime.
     pub async fn person_groups(
         &self,
         account: &str,
@@ -2949,6 +2950,22 @@ impl ChannelStore {
             .await?
         {
             let meta = MetaJson::load(&self.cfg.channel_dir(&channel), &channel).await?;
+            out.push((channel, meta.name, meta.home.map(|h| h.runtime)));
+        }
+        // ADR-150 D1: and every group this computer's person is in that
+        // began here, such as one they created themself.
+        for channel in self.groups().await? {
+            if out.iter().any(|(held, _, _)| *held == channel) {
+                continue;
+            }
+            let dir = self.cfg.channel_dir(&channel);
+            let Ok(members) = MembersJson::load(&dir).await else {
+                continue;
+            };
+            if !members.members.iter().any(|row| row == "user:local:local") {
+                continue;
+            }
+            let meta = MetaJson::load(&dir, &channel).await?;
             out.push((channel, meta.name, meta.home.map(|h| h.runtime)));
         }
         Ok(out)

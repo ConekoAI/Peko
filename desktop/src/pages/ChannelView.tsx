@@ -18,6 +18,7 @@ import ChannelInviteToast, {
 import {
   useChannel,
   useChannelMembers,
+  useChannelInfo,
   useChannelLeave, LOCAL_USER } from "../hooks/useChannels";
 import {
   useChannelLog,
@@ -126,6 +127,9 @@ export default function ChannelView() {
     return () => window.removeEventListener("focus", read);
   }, [channelId, newestAt]);
   const { data: detail } = useChannel(channelId, runtimeId);
+  // What the group is called now: `detail` keeps the name it began with.
+  const { data: liveInfo } = useChannelInfo(channelId);
+  const groupName = liveInfo?.name || detail?.name;
   const { data: membersData } = useChannelMembers(channelId, runtimeId);
   const { data: principals } = usePrincipals();
 
@@ -170,7 +174,9 @@ export default function ChannelView() {
     () => (person ? { [person.peer]: personLabel(person) } : undefined),
     [person],
   );
-  const fromAnotherComputer = (joinedGroups ?? []).some((g) => g.channelId === channelId);
+  // A group kept on this computer has nothing earlier to ask another for.
+  const fromAnotherComputer =
+    (joinedGroups ?? []).some((g) => g.channelId === channelId) && !liveInfo?.group?.homeHere;
   const [older, setOlder] = useState<ChannelEvent[]>([]);
   const [olderDone, setOlderDone] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -252,7 +258,7 @@ export default function ChannelView() {
   const picked = picking.picked;
   const carried = picking.carried;
   const you = useYou();
-  const conversation = person ? personLabel(person) : (detail?.name ?? channelId);
+  const conversation = person ? personLabel(person) : (groupName ?? channelId);
   function isYourPeko(author: string): boolean {
     const id = author.replace(/^principal:(local:)?/, "");
     return localPrincipals.some((p) => (p.localId && p.localId === id) || p.name === id);
@@ -612,7 +618,7 @@ export default function ChannelView() {
           {!person && <HeldWakes channelId={channelId} />}
           <ChannelComposer
             channelId={channelId}
-            channelName={person ? personLabel(person) : detail?.name}
+            channelName={person ? personLabel(person) : groupName}
             runtimeId={runtimeId}
             withPerson={!!person}
             replying={replying}
@@ -653,7 +659,7 @@ export default function ChannelView() {
       <ChannelLeaveConfirmModal
         open={leaveOpen}
         channelId={channelId}
-        channelName={detail?.name}
+        channelName={groupName}
         // You leave as yourself; the creator is one of your pekos.
         isCreator={false}
         onConfirm={handleLeaveConfirm}
