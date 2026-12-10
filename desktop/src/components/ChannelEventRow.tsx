@@ -16,6 +16,7 @@ import type { Reaction } from "../lib/reactions";
 import { QuotedLine, ReactionChips } from "./chat/Reactions";
 import { useMessageActions } from "./chat/MessageActions";
 import { MessageAttachments } from "./chat/Attachments";
+import { PageSendContext } from "./chat/pageSend";
 import NoticeLine from "./chat/NoticeLine";
 
 /**
@@ -48,6 +49,7 @@ export default function ChannelEventRow({
   onJumpToQuote,
   onReply,
   onReact,
+  onPageSend,
   onForward,
   onSelect,
   selecting = false,
@@ -72,6 +74,11 @@ export default function ChannelEventRow({
   onJumpToQuote?: () => void;
   /** Reply to this post; absent where you can't post. */
   onReply?: () => void;
+  /**
+   * Send what a button in one of a peko's pages holds, as your reply to
+   * this post (runtime ADR-149); absent where you can't post.
+   */
+  onPageSend?: (text: string) => void;
   /** Put an emoji on this post or take yours off. */
   onReact?: (emoji: string, remove: boolean) => void;
   /** This post's question card state (runtime ADR-114), if it asks. */
@@ -171,19 +178,22 @@ export default function ChannelEventRow({
             </div>
             {/* Under the name, as in a DM (Chat.tsx). */}
             {quote !== undefined && <QuotedLine quoted={quote} onJump={onJumpToQuote} />}
-            {/* A post may be files alone. */}
-            {event.text && (
-              <div className="mt-0.5 text-sm text-fg-soft">
-                {who.isYou ? (
-                  <p className="whitespace-pre-wrap break-words">{directory.named(event.text)}</p>
-                ) : (
-                  <Markdown>{directory.named(event.text)}</Markdown>
-                )}
-              </div>
-            )}
-            {event.attachments && event.attachments.length > 0 && (
-              <MessageAttachments attachments={event.attachments} />
-            )}
+            {/* A page a peko answered with may send its reader's reply (not a page a person attached). */}
+            <PageSendContext.Provider value={(event.author.startsWith("principal:") && onPageSend) || null}>
+              {/* A post may be files alone. */}
+              {event.text && (
+                <div className="mt-0.5 text-sm text-fg-soft">
+                  {who.isYou ? (
+                    <p className="whitespace-pre-wrap break-words">{directory.named(event.text)}</p>
+                  ) : (
+                    <Markdown>{directory.named(event.text)}</Markdown>
+                  )}
+                </div>
+              )}
+              {event.attachments && event.attachments.length > 0 && (
+                <MessageAttachments attachments={event.attachments} />
+              )}
+            </PageSendContext.Provider>
             {reactions && reactions.length > 0 && (
               <ReactionChips
                 reactions={reactions}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -18,6 +18,13 @@ import {
 import { attachmentOpen, attachmentPendingPreview, attachmentPreview } from "../../lib/api";
 import type { ChatLogAttachment } from "../../types";
 import ImageViewer from "./ImageViewer";
+import {
+  PAGE_PORT_MESSAGE,
+  PageSendContext,
+  pageSendAllowed,
+  pageSendText,
+  type PageSendState,
+} from "./pageSend";
 
 /** At most this many files per message (the engine's limit). */
 export const MAX_ATTACHMENTS = 8;
@@ -289,16 +296,6 @@ function PageView({ attachment }: { attachment: ChatLogAttachment }) {
   const { t } = useTranslation();
   const [full, setFull] = useState(false);
   const src = convertFileSrc(attachment.path, "pekopage");
-  const frame = (className: string) => (
-    <iframe
-      src={src}
-      title={attachment.name}
-      sandbox="allow-scripts"
-      referrerPolicy="no-referrer"
-      className={className}
-      data-testid="page-frame"
-    />
-  );
   return (
     <div className="w-full max-w-[40rem] overflow-hidden rounded-xl border border-line bg-surface-card" data-testid="page-view">
       <div className="flex items-center gap-1.5 border-b border-line px-2.5 py-1.5 text-xs text-fg-soft">
@@ -323,7 +320,7 @@ function PageView({ attachment }: { attachment: ChatLogAttachment }) {
           <ExternalLink className="h-3.5 w-3.5" />
         </button>
       </div>
-      {frame("block h-80 w-full bg-white")}
+      <PageFrame src={src} name={attachment.name} className="block h-80 w-full bg-white" />
       {full && (
         <div className="modal-backdrop" role="dialog" aria-label={attachment.name}>
           <div className="modal-panel flex h-[90vh] w-[90vw] max-w-none flex-col">
@@ -333,11 +330,125 @@ function PageView({ attachment }: { attachment: ChatLogAttachment }) {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {frame("block min-h-0 w-full flex-1 bg-white")}
+            <PageFrame src={src} name={attachment.name} className="block min-h-0 w-full flex-1 bg-white" />
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A page's frame and, under it, the strip for its page sends (runtime
+ * ADR-149). The frame's gate reports, over a port only it holds, the
+ * text of the marked button the reader points at and each real click on
+ * one. The strip shows that text here, outside the page, and a click
+ * sends only what the strip was already showing (D3).
+ */
+function PageFrame({ src, name, className }: { src: string; name: string; className: string }) {
+  const { t } = useTranslation();
+  const send = useContext(PageSendContext);
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const canSend = send !== null;
+  const frame = useRef<HTMLIFrameElement>(null);
+  const port = useRef<MessagePort | null>(null);
+  const loaded = useRef(false);
+  const state = useRef<PageSendState>({ text: null, since: 0, sent: 0 });
+  // The page has marked buttons: the strip keeps its place from then on,
+  // so pointing at one moves nothing.
+  const [marked, setMarked] = useState(false);
+  const [shown, setShown] = useState<string | null>(null);
+
+  function show(text: string | null) {
+    if (text === state.current.text) return;
+    state.current.text = text;
+    state.current.since = Date.now();
+    setShown(text);
+  }
+
+  function hear(data: unknown) {
+    if (typeof data !== "object" || data === null) return;
+    const { kind, text } = data as { kind?: unknown; text?: unknown };
+    if (kind === "marked") {
+      setMarked(true);
+    } else if (kind === "show") {
+      const next = pageSendText(text);
+      if (next) setMarked(true);
+      show(next);
+    } else if (kind === "send") {
+      const now = Date.now();
+      const wanted = pageSendText(text);
+      const focused = document.activeElement === frame.current;
+      if (!pageSendAllowed(state.current, wanted, now, focused)) return;
+      state.current.sent = now;
+      sendRef.current?.(wanted);
+    }
+  }
+
+  /** Hand the loaded page a fresh port, when its reader can post. */
+  function connect() {
+    port.current?.close();
+    port.current = null;
+    setMarked(false);
+    show(null);
+    const target = frame.current?.contentWindow;
+    if (!loaded.current || !sendRef.current || !target) return;
+    const channel = new MessageChannel();
+    channel.port1.onmessage = (event) => hear(event.data);
+    port.current = channel.port1;
+    // The page's origin is opaque, so it cannot be named; only pages the
+    // app serves load in this frame (the app's `frame-src`).
+    target.postMessage(PAGE_PORT_MESSAGE, "*", [channel.port2]);
+  }
+
+  // The message may gain or lose a way to reply after the page loaded.
+  useEffect(() => {
+    connect();
+    return () => {
+      port.current?.close();
+      port.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canSend]);
+
+  return (
+    <>
+      <iframe
+        ref={frame}
+        src={src}
+        title={name}
+        // Besides ADR-118's reasons: without this attribute a page can
+        // take the app's focus by script, and the focus check on a page
+        // send (ADR-149 D3) would prove nothing.
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        className={className}
+        data-testid="page-frame"
+        onLoad={() => {
+          loaded.current = true;
+          connect();
+        }}
+      />
+      {canSend && marked && (
+        <div
+          role="status"
+          data-testid="page-send-strip"
+          className={`max-h-32 shrink-0 overflow-y-auto border-t border-line px-2.5 py-1.5 text-xs ${
+            shown ? "bg-brand-soft text-fg" : "text-fg-subtle"
+          }`}
+        >
+          {shown ? (
+            <>
+              <span className="font-semibold">{t("chat.attachments.pageSends")}</span>{" "}
+              <span className="whitespace-pre-wrap break-words">{shown}</span>
+            </>
+          ) : (
+            t("chat.attachments.pageSendsHint")
+          )}
+        </div>
+      )}
+    </>
   );
 }
 

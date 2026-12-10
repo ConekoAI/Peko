@@ -18,6 +18,13 @@ All notable changes to Peko.
   quiet centred line, in the reader's language for the three a visitor sees.
   Older apps show the text as a message, as before. A script that matched the
   old wording should read `notice.code`.
+- **A page's buttons can answer the peko** (ADR-149). In a page a peko
+  answers with, an element marked `data-peko-send="text"` sends that text as
+  your own message, in reply to the peko's, when you click it. Peko Desktop
+  shows the text in a strip under the page while you point at the button, and
+  a click sends only what the strip was already showing; a page cannot send
+  by itself. `Attach`'s description tells a peko how. Nothing changes in the
+  runtime or on the wire. Other apps show the page without it.
 - **`kb/REFLECTION.md`: how the nightly pass reflects is the peko's own
   file.** The pass's message used to say what counts as a lesson and when one
   becomes a rule in `kb/CONVENTIONS.md`; those two steps are now this file,

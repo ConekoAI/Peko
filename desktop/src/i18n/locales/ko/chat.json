@@ -9,7 +9,9 @@
     "missingTitle": "{{name}}이(가) 아직 다른 컴퓨터에서 도착하지 않았습니다",
     "missing": "아직 받지 못함",
     "pageFull": "{{name}} 크게 열기",
-    "pageBrowser": "{{name}} 브라우저에서 열기"
+    "pageBrowser": "{{name}} 브라우저에서 열기",
+    "pageSends": "클릭하면 전송:",
+    "pageSendsHint": "이 페이지의 버튼을 가리키면 무엇을 보내는지 볼 수 있습니다."
   },
   "imageViewer": {
     "fit": "창에 맞추기",
