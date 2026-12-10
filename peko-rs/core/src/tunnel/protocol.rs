@@ -1282,6 +1282,110 @@ pub enum TunnelMessage {
         group: Option<AccountGroup>,
     },
 
+    // --- ADR-149 D7: PekoHub's copy of a registered group's roster chain ---
+    /// A member's computer hands PekoHub the roster chain of a registered
+    /// group, from its first link. PekoHub keeps what it lacks. It checks
+    /// each link only as a filter (the signature, `seq`, `prev`, who may)
+    /// and takes links only from a computer of a current member; every
+    /// computer checks the chain again itself
+    /// (`roster_chain::accept_roster_links`), so PekoHub can withhold a
+    /// link but cannot make one. `group_id` may be left out: the channel
+    /// id names the group to its members.
+    #[serde(rename = "group_chain_publish", rename_all = "camelCase")]
+    GroupChainPublish {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group_id: Option<String>,
+        channel_id: String,
+        links: Vec<peko_protocol::channel::RosterLink>,
+    },
+    /// PekoHub → the publisher: where its copy of the chain ends now.
+    #[serde(rename = "group_chain_published", rename_all = "camelCase")]
+    GroupChainPublished {
+        request_id: String,
+        group_id: String,
+        seq: u64,
+        hash: String,
+    },
+    /// PekoHub → the publisher: nothing was kept. `seq` and `hash` are
+    /// where PekoHub's copy ends, when it has one.
+    #[serde(rename = "group_chain_rejected", rename_all = "camelCase")]
+    GroupChainRejected {
+        request_id: String,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hash: Option<String>,
+    },
+    /// A member's computer asks PekoHub for its copy of a group's chain,
+    /// from `from_seq` (the whole chain when absent).
+    #[serde(rename = "group_chain_request", rename_all = "camelCase")]
+    GroupChainRequest {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group_id: Option<String>,
+        channel_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_seq: Option<u64>,
+    },
+    /// PekoHub's copy: `links` from `from_seq`, empty when PekoHub has no
+    /// chain for the group or the asker is not a member's computer.
+    #[serde(rename = "group_chain", rename_all = "camelCase")]
+    GroupChain {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group_id: Option<String>,
+        channel_id: String,
+        #[serde(default)]
+        from_seq: u64,
+        links: Vec<peko_protocol::channel::RosterLink>,
+    },
+    /// PekoHub → the connected computers of a group's members: its copy
+    /// of the chain ends somewhere new. A computer whose own chain ends
+    /// elsewhere asks for it (`group_chain_request`).
+    #[serde(rename = "group_chain_head", rename_all = "camelCase")]
+    GroupChainHead {
+        group_id: String,
+        channel_id: String,
+        seq: u64,
+        hash: String,
+    },
+    /// ADR-149 D6: a person (or a peko, for itself) asks to join a
+    /// registered group with an invite link, or a public one without.
+    /// No computer is the group's home: PekoHub hands the request, as it
+    /// is, to a connected computer of the group's owner or an admin (any
+    /// member's, for a public group), or keeps it until one connects.
+    /// That computer decides by the chain it holds
+    /// (`roster_chain::join_admission`); PekoHub's handing it over admits
+    /// nobody. `signature` is the asking runtime's compact JWS over
+    /// `GroupJoinAskPayload`.
+    #[serde(rename = "group_join_ask", rename_all = "camelCase")]
+    GroupJoinAsk {
+        request_id: String,
+        source_runtime_id: String,
+        source_principal_did: String,
+        group_id: String,
+        channel_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invite: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_hub_id: Option<String>,
+        signature: String,
+    },
+    /// PekoHub → the asker: `delivered` when a computer was handed the
+    /// request now; otherwise it waits on PekoHub (`waiting`) or was
+    /// refused (`message`).
+    #[serde(rename = "group_join_asked", rename_all = "camelCase")]
+    GroupJoinAsked {
+        request_id: String,
+        delivered: bool,
+        #[serde(default)]
+        waiting: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+
     // --- ADR-110: keys to seal to ---
     /// Ask PekoHub for the key statements of some runtimes, or of every
     /// computer of an account (`user:hub:<id>`).
@@ -1377,8 +1481,19 @@ pub struct RuntimeKeyEntry {
 pub struct AccountGroup {
     pub group_id: String,
     pub name: String,
-    pub home_runtime: String,
+    /// Deprecated (ADR-149 D7): the computer that registered the group,
+    /// for runtimes that still ask a home. Nothing new reads it once
+    /// `chain` is set; PekoHub stops sending it after one minor release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_runtime: Option<String>,
     pub channel_id: String,
+    /// ADR-149 D7: PekoHub holds a roster chain for the group, so it has
+    /// no home: a join is asked with `group_join_ask`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chain: bool,
+    /// The group's page on the website.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_url: Option<String>,
 }
 
 /// One of a person's DMs as another of their runtimes reports it

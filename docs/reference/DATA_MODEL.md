@@ -262,9 +262,12 @@ it checks out.
 ## A group's roster chain (ADR-149 D2, D6, D10)
 
 Who is in a group, who owns it, who its admins are, its name and whether
-it is public are one chain of signed links per group. In this phase only a
-group a person owns has one; a group a peko owns keeps its home-signed
-roster (below, ADR-092) until ADR-149 phase 4.
+it is public are one chain of signed links per group. A group a person
+owns has one from its first moment. A group a peko owns has one, signed
+with the peko's own key, once it reaches another computer or is registered
+on PekoHub and everyone in it can be named by a chain (a person by PekoHub
+account, a peko by its key); otherwise it keeps its home-signed roster
+(below, ADR-092).
 
 **On disk.** `channels/<id>/roster.json`, beside `meta.json`:
 
@@ -365,7 +368,98 @@ for a group confirms those and changes nothing by them; a member's own
 `member_left` from an older runtime is put on the chain as a `remove` by
 whoever on the receiving computer may sign one. A group made before chains
 gets its chain from its owner's computer when that computer starts
-(`create`, an `add` per member, an `admin` per admin).
+(`create`, an `add` per member, an `admin` per admin); a peko's group the
+same way, signed by the peko.
+
+**A registered group has no home (ADR-149 D6, D7, D9).**
+
+*A chain for a group held without one* (rule 3 of `accept_roster_links`,
+`roster_chain::legacy_chain_allowed`). It is taken once, only from the
+computer the copy records as the group's home, and only when its first
+link names the owner the copy records: for a person, their account, signed
+on the home computer; for a peko, the signing key the copy's registry
+already holds for it (a copy that holds no key takes no chain), with no
+computer named. PekoHub's copy never passes this rule.
+
+*PekoHub's copy.* A member's computer hands PekoHub the chain of a
+registered group when the tunnel comes up, after a change it signs, and
+when a fork drops links it held:
+
+```json
+{ "type": "group_chain_publish", "requestId": "…", "groupId": "123…", "channelId": "chan_…", "links": [ RosterLink ] }
+{ "type": "group_chain_published", "requestId": "…", "groupId": "123…", "seq": 4, "hash": "…" }
+{ "type": "group_chain_rejected", "requestId": "…", "message": "…", "seq": 3, "hash": "…" }
+{ "type": "group_chain_request", "requestId": "…", "groupId": "123…", "channelId": "chan_…", "fromSeq": 0 }
+{ "type": "group_chain", "requestId": "…", "groupId": "123…", "channelId": "chan_…", "fromSeq": 0, "links": [ RosterLink ] }
+{ "type": "group_chain_head", "groupId": "123…", "channelId": "chan_…", "seq": 4, "hash": "…" }
+```
+
+`links` in a publish is the whole chain; `groupId` may be left out (a
+member's copy that does not know it yet learns it from the answer).
+PekoHub tells the group's other connected computers `group_chain_head`
+when its copy moves. These are not sealed: PekoHub stores the chain. It
+checks links only as a filter. Whatever it serves is taken by a computer
+only through `TunnelChannelPort::take_hub_chain`, which is
+`accept_roster_links` with `from = "pekohub"`, the strict device-list rule
+and no routes: a forged link or a rival first link is refused and logged
+(`group.roster_refused`), an older copy changes nothing, and a group held
+without a chain takes none from PekoHub.
+
+*Invite links.* A link to a chain-backed group is a compact JWS by its
+owner or an admin, on a person's computer (`device`) or with a peko's key:
+
+```json
+{ "v": "peko-group-invite/2", "g": "<PekoHub group id>", "c": "chan_…", "by": "user:hub:<account>", "device": "did:key:z6Mk…", "n": "<nonce>", "exp": 1797500000, "uses": 5 }
+```
+
+`uses` is optional. `roster_chain::link_admits` passes it only when the
+signature is by the key it names, `by` is the owner or an admin on the
+chain now, a person's `device` is on their device list as held here, it has
+not expired, the chain has not revoked `n` (`settings.revoke`), and the
+chain's `add` links name `n` fewer than `uses` times. Revoking stops the
+links made on this computer and every link the chain shows admitted
+someone. `peko-group-invite/1` tokens (signed by the home runtime) are
+deprecated: the home that minted one still admits with it for as long as
+it lasts.
+
+*Joining.* `GroupLookup` / `AccountGroups` rows gain `chain` (PekoHub holds
+the group's chain) and `pageUrl`; `homeRuntime` is optional and
+deprecated. For a group with `chain`, the asker sends PekoHub
+
+```json
+{ "type": "group_join_ask", "requestId": "…", "sourceRuntimeId": "did:key:…", "sourcePrincipalDid": "user:hub:<account>",
+  "groupId": "123…", "channelId": "chan_…", "invite": "<link token>", "sourceHubId": "<a peko's>", "signature": "<JWS>" }
+{ "type": "group_join_asked", "requestId": "…", "delivered": true, "waiting": false, "message": "…" }
+```
+
+`signature` is the asking runtime's JWS over `{ v: "peko-group-join-ask/1",
+request_id, source_runtime_id, source_principal_did, group_id, channel_id,
+invite?, source_hub_id?, name?, iat, exp }`; it names no recipient and
+lives 7 days, since it may wait on PekoHub. PekoHub hands it, unchanged,
+to one connected computer of the owner or an admin (any member's for a
+person asking to join a public group), or keeps it until one connects. The
+computer that gets it (`admit_by_chain`) admits only when: it holds the
+group with a chain; the request is signed by the computer it names; a
+person asks from a computer on their device list as held here (strict;
+the list is asked for and waited for five seconds), a peko from the
+computer the directory says hosts it; `join_admission` passes (already a
+member, a link `link_admits` passes, or no link and the chain says
+public); and someone on that computer may sign the `add`, which names the
+link's nonce and is taken through `accept_roster_links`. A person's
+computer is then sent the invitation with the chain, which it joins from
+at once because its person asked.
+
+*A person's new computer.* `account_groups` lists a group for an account
+once one of that account's computers handed PekoHub its chain. For a row
+with `chain`, the computer asks for the chain (`group_chain_request`),
+checks it with nothing held and the strict rule, joins only if it names
+the account, and catches up from any member (D5).
+
+*Deprecated, served for one minor release.* `tunnel_group_join_request`
+(answered by the computer PekoHub still names as `homeRuntime`),
+`peko-group-invite/1` tokens, `group_roster` reports, and the home-signed
+roster of a peko's group (`tunnel_channel_invite`), which the owner's
+computer keeps sending beside the chain.
 
 **Membership for posts.** In a group with a chain, the checks of the
 section above (`is_member_computer`, the author of a forwarded post) read

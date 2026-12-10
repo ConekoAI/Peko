@@ -574,6 +574,63 @@ pub const GROUP_JOIN_REQUEST_VERSION: &str = "peko-group-join-request/1";
 /// checks it too.
 pub const GROUP_INVITE_TOKEN_VERSION: &str = "peko-group-invite/1";
 
+/// Version tag of a `GroupJoinAsk`'s signed payload (ADR-149 D6).
+pub const GROUP_JOIN_ASK_VERSION: &str = "peko-group-join-ask/1";
+/// How long a join request may wait on PekoHub for a computer that
+/// admits (seconds): as long as an invite link lasts by default.
+pub const GROUP_JOIN_ASK_SECS: i64 = 7 * 86_400;
+
+/// The signed payload of a `GroupJoinAsk` (ADR-149 D6). It names no
+/// recipient: whichever computer admits checks it. It lives for
+/// [`GROUP_JOIN_ASK_SECS`], because it may wait on PekoHub; admitting
+/// the same asker twice changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupJoinAskPayload {
+    pub v: String,
+    pub request_id: String,
+    pub source_runtime_id: String,
+    pub source_principal_did: String,
+    pub group_id: String,
+    pub channel_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_hub_id: Option<String>,
+    /// The person's PekoHub display name, so the group names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+/// Verify a join ask's runtime signature, version tag, and that it has
+/// not expired (it may be up to [`GROUP_JOIN_ASK_SECS`] old).
+///
+/// # Errors
+///
+/// The JWS does not verify, the version tag differs, or it expired.
+pub fn verify_group_join_ask(
+    runtime_key: &VerifyingKey,
+    compact: &str,
+) -> Result<GroupJoinAskPayload> {
+    let (_, bytes) = jws_verify(runtime_key, compact)?;
+    let payload: GroupJoinAskPayload = serde_json::from_slice(&bytes)
+        .map_err(|e| anyhow!("group join ask payload is not valid JSON: {e}"))?;
+    if payload.v != GROUP_JOIN_ASK_VERSION {
+        return Err(anyhow!(
+            "group join ask version must be {GROUP_JOIN_ASK_VERSION:?}"
+        ));
+    }
+    let now = chrono::Utc::now().timestamp();
+    if payload.iat > now + 60
+        || payload.exp <= now
+        || payload.exp - payload.iat > GROUP_JOIN_ASK_SECS + 60
+    {
+        return Err(anyhow!("group join ask is expired or not yet valid"));
+    }
+    Ok(payload)
+}
+
 /// The signed payload of a `TunnelGroupInvitation`. `initial_members_b64u`
 /// is base64url-no-pad of the serialized roster.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

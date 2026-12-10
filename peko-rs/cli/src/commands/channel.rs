@@ -216,6 +216,21 @@ pub enum ChannelCommands {
         json: bool,
     },
 
+    /// Rename a group you own or are an admin of.
+    ///
+    /// The new name reaches every member's computer. This works for a
+    /// group with a signed member list: one shared with another computer
+    /// or registered on PekoHub.
+    Rename {
+        /// The group's channel id.
+        channel: String,
+        /// The new name.
+        name: String,
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Copy a channel into shared storage (maintenance).
     #[command(hide = true)]
     PinToShared {
@@ -336,8 +351,12 @@ pub enum ChannelCommands {
     },
 
     /// Give a group an ID on PekoHub, or change who may find it.
+    ///
+    /// Registering is done on a computer of the group's owner. Once it
+    /// is registered, the owner or an admin switches it between public
+    /// and invite-only on any of their computers.
     Register {
-        /// The group's channel id (its home is this computer).
+        /// The group's channel id.
         channel: String,
         /// Anyone with the ID may join; otherwise only with an invite link.
         #[arg(long)]
@@ -482,6 +501,7 @@ impl ChannelCommands {
             | ChannelCommands::Remove { json, .. }
             | ChannelCommands::Admin { json, .. }
             | ChannelCommands::Transfer { json, .. }
+            | ChannelCommands::Rename { json, .. }
             | ChannelCommands::PinToShared { json, .. }
             | ChannelCommands::Dm { json, .. }
             | ChannelCommands::Dms { json }
@@ -1354,6 +1374,23 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                 println!("{}", serde_json::json!({ "channel": channel, "owner": to }));
             } else {
                 println!("{to} now owns {channel}. You are still a member.");
+            }
+            Ok(())
+        }
+        ChannelCommands::Rename { channel, name, .. } => {
+            group_request(RequestPacket::ChannelRename {
+                request_id: 0,
+                channel: channel.clone(),
+                name: name.clone(),
+            })
+            .await?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "channel": channel, "name": name })
+                );
+            } else {
+                println!("{channel} is now called {name}.");
             }
             Ok(())
         }

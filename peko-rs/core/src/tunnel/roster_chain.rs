@@ -620,6 +620,11 @@ impl Roster {
         self.link_uses.get(nonce).copied().unwrap_or(0)
     }
 
+    /// The nonces of the invite links that admitted someone.
+    pub fn used_links(&self) -> impl Iterator<Item = &str> {
+        self.link_uses.keys().map(String::as_str)
+    }
+
     /// The links, oldest first.
     #[must_use]
     pub fn links(&self) -> &[RosterLink] {
@@ -716,10 +721,12 @@ pub enum Held<'a> {
     /// Nothing: the group is not here.
     Nothing,
     /// The group, without a chain (made before chains): the owner this
-    /// copy records (a canonical address) and the computer it knows as
-    /// the group's home.
+    /// copy records (a canonical address), the signing key this copy's
+    /// registry holds for that owner when it is a peko, and the computer
+    /// this copy knows as the group's home.
     Legacy {
         owner: &'a str,
+        owner_key: Option<&'a str>,
         home: Option<&'a str>,
     },
     /// The group, with this chain.
@@ -771,11 +778,21 @@ pub enum ChainVerdict {
 ///    chain for the group, the offered first link is that same link,
 ///    byte for byte. A chain from another first link is never taken,
 ///    whoever signed it.
-/// 3. **A group held without a chain keeps its owner** (a group made
-///    before chains, D9). Its chain is taken once, and only when its
-///    first link names the owner this copy records, that owner is a
-///    person, the link was signed on the computer this copy knows as the
-///    group's home, and that same computer hands the chain over.
+/// 3. **A group held without a chain keeps its owner and its home** (a
+///    group made before chains, D9). Its chain is taken once, and only
+///    when that copy knows a home for the group, the computer that hands
+///    the chain over is that home, and the first link names the owner
+///    this copy records:
+///    - a **person** owner (`user:hub:<account>`): the first link names
+///      that account and was signed on the home computer;
+///    - a **peko** owner: the first link names, and is signed by, the
+///      signing key this copy's registry already holds for that peko
+///      (`owner_key`), and names no computer. A copy that holds no key
+///      for its owner takes no chain.
+///
+///    A chain from PekoHub's copy never passes this rule (PekoHub is not
+///    a computer, so it is nobody's home): a group held without a chain
+///    gets its chain from its home, or not at all.
 /// 4. Links this computer already holds (the common start of both
 ///    chains) are not checked again. Every link after them must be, in
 ///    order, all of:
@@ -871,21 +888,16 @@ pub fn accept_roster_links(
             }
         }
     }
-    // 3. A group held without a chain keeps its owner.
-    if let Held::Legacy { owner, home } = held {
-        let first = &roster.payloads()[0];
-        let RosterOp::Create { owner: named, .. } = &first.op else {
-            return ChainVerdict::Forged("its first link does not create the group".into());
-        };
-        if !is_person(owner) || named.address != owner {
-            return ChainVerdict::Forged(
-                "it names another owner than the group has on this computer".into(),
-            );
-        }
-        if home.is_none() || first.device.as_deref() != home || home != Some(from) {
-            return ChainVerdict::Forged(
-                "it does not come from the computer this group's roster comes from".into(),
-            );
+    // 3. A group held without a chain keeps its owner and its home.
+    if let Held::Legacy {
+        owner,
+        owner_key,
+        home,
+    } = held
+    {
+        if let Err(why) = legacy_chain_allowed(&roster.payloads()[0], owner, owner_key, home, from)
+        {
+            return ChainVerdict::Forged(why.into());
         }
     }
     // 5. It extends what is held, or forks it.
@@ -929,6 +941,207 @@ pub fn accept_roster_links(
         }
     } else {
         ChainVerdict::Lost
+    }
+}
+
+/// ADR-149 D9, rule 3 of [`accept_roster_links`]: whether `first`, the
+/// first link of a chain that already passed every signature and rule,
+/// may become the chain of a group this computer holds without one.
+/// `owner` is the owner this copy records, `owner_key` the signing key
+/// its registry holds for a peko owner, `home` the computer it knows as
+/// the group's home, `from` the computer that hands the chain over.
+///
+/// # Errors
+///
+/// Why not. Every refusal is logged at Security severity by the caller.
+pub fn legacy_chain_allowed(
+    first: &RosterPayload,
+    owner: &str,
+    owner_key: Option<&str>,
+    home: Option<&str>,
+    from: &str,
+) -> Result<(), &'static str> {
+    const OWNER: &str = "it names another owner than the group has on this computer";
+    const HOME: &str = "it does not come from the computer this group's roster comes from";
+    let RosterOp::Create { owner: named, .. } = &first.op else {
+        return Err("its first link does not create the group");
+    };
+    // The link's signer is its owner (`Roster::may`), so `first.by` is
+    // `named.address` and the signature was checked against that key (a
+    // peko's) or against `first.device` (a person's computer).
+    if first.by != named.address {
+        return Err(OWNER);
+    }
+    // The owner this copy records, and no other.
+    if is_person(owner) {
+        if named.address != owner {
+            return Err(OWNER);
+        }
+    } else {
+        // A peko: the key this copy already holds for it.
+        let Some(key) = owner_key.filter(|key| is_peko(key)) else {
+            return Err(OWNER);
+        };
+        if is_person(&named.address) || named.address != key || first.device.is_some() {
+            return Err(OWNER);
+        }
+    }
+    // The home is known, and it is the computer handing the chain over.
+    let Some(home) = home else {
+        return Err(HOME);
+    };
+    if from != home {
+        return Err(HOME);
+    }
+    // A person's first link was signed on the home computer.
+    if is_person(owner) && first.device.as_deref() != Some(home) {
+        return Err(HOME);
+    }
+    Ok(())
+}
+
+/// Version tag of an invite link a chain-backed group's owner or admin
+/// signs (ADR-149 D6).
+pub const INVITE_LINK_VERSION: &str = "peko-group-invite/2";
+
+/// An invite link to a chain-backed group (ADR-149 D6): a compact JWS by
+/// the owner or an admin (`by`), on a person's computer (`device`) or
+/// with a peko's own key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteLinkToken {
+    pub v: String,
+    /// The group's PekoHub ID.
+    pub g: String,
+    /// The group's channel id: the `group` of its roster chain.
+    pub c: String,
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// The nonce an `add` it admitted names, and a `settings` link revokes.
+    pub n: String,
+    pub exp: i64,
+    /// How many members it may admit; absent for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uses: Option<u64>,
+}
+
+/// What an invite link says, read without checking it.
+#[must_use]
+pub fn peek_invite_link(compact: &str) -> Option<InviteLinkToken> {
+    let segment = compact.split('.').nth(1)?;
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(segment).ok()?).ok()
+}
+
+/// Sign an invite link with `key`: the computer's (`token.device`) or the
+/// peko's (`token.by`).
+#[must_use]
+pub fn sign_invite_link(key: &SigningKey, token: &InviteLinkToken) -> String {
+    jws_sign(
+        key,
+        &serde_json::to_vec(token).expect("an invite link serializes"),
+    )
+}
+
+/// ADR-149 D6: whether the invite link `compact` admits one more member
+/// to the group of `roster`, judged by the chain alone. Returns its
+/// nonce, which the `add` it admits must name.
+///
+/// It admits only when **all** of these hold:
+///
+/// 1. it is a JWS by the key of `device` (a person's link) or of `by` (a
+///    peko's), with version [`INVITE_LINK_VERSION`], naming this group's
+///    channel;
+/// 2. `by` is the group's owner or an admin **now**, by the chain: a link
+///    signed by someone since demoted or removed admits nobody;
+/// 3. a person's link was signed on a computer that is on their device
+///    list as this computer holds it (strict: without the list, nobody
+///    is admitted);
+/// 4. it has not expired;
+/// 5. the chain has not revoked its nonce (`settings`);
+/// 6. the chain's `add` links name its nonce fewer times than `uses`.
+///
+/// # Errors
+///
+/// Why not, in words for whoever asked.
+pub fn link_admits(
+    roster: &Roster,
+    compact: &str,
+    now: i64,
+    devices: &dyn Fn(&str, &str) -> SignerDevice,
+) -> Result<String, String> {
+    let claimed = peek_invite_link(compact).ok_or("that is not an invite link to this group")?;
+    let key_of = match (&claimed.device, is_person(&claimed.by)) {
+        (Some(device), true) => device.as_str(),
+        (None, false) if is_peko(&claimed.by) => claimed.by.as_str(),
+        _ => return Err("that invite link names no signer".into()),
+    };
+    let key = did_key_to_verifying_key(key_of).map_err(|e| format!("invite link signer: {e}"))?;
+    let (_, bytes) =
+        jws_verify(&key, compact).map_err(|e| format!("invite link signature: {e}"))?;
+    let token: InviteLinkToken =
+        serde_json::from_slice(&bytes).map_err(|e| format!("invite link: {e}"))?;
+    if token.v != INVITE_LINK_VERSION || token.c != roster.group() {
+        return Err("that is not an invite link to this group".into());
+    }
+    if roster.rank(&token.by).is_none_or(|rank| rank < Rank::Admin) {
+        return Err("whoever made that invite link no longer manages the group".into());
+    }
+    if let Some(device) = &token.device {
+        if devices(&token.by, device) != SignerDevice::On {
+            return Err(
+                "that invite link was not made on a computer of its maker's device list".into(),
+            );
+        }
+    }
+    if token.exp <= now {
+        return Err("that invite link has expired".into());
+    }
+    if roster.link_revoked(&token.n) {
+        return Err("that invite link no longer admits anyone".into());
+    }
+    if token
+        .uses
+        .is_some_and(|uses| roster.link_uses(&token.n) >= uses)
+    {
+        return Err("that invite link has admitted everyone it could".into());
+    }
+    Ok(token.n)
+}
+
+/// ADR-149 D6: whether `joiner` (a person's `user:hub:<account>` or a
+/// peko's signing `did:key`), who asked to join with `invite` or without
+/// one, is let in, judged by the chain this computer holds and nothing
+/// else. PekoHub relaying the request says nothing: it is not asked
+/// whether the link is good or the group public.
+///
+/// - Someone already on the chain is in: `Ok(None)`, and no link is signed.
+/// - With an invite link: only when [`link_admits`] passes it; the nonce
+///   comes back for the `add`.
+/// - Without one: only when the chain says the group is public.
+///
+/// Whether anyone on this computer may then sign the `add` is
+/// [`Roster::may`]'s to say.
+///
+/// # Errors
+///
+/// Why not, in words for whoever asked.
+pub fn join_admission(
+    roster: &Roster,
+    joiner: &str,
+    invite: Option<&str>,
+    now: i64,
+    devices: &dyn Fn(&str, &str) -> SignerDevice,
+) -> Result<Option<String>, String> {
+    if !is_person(joiner) && !is_peko(joiner) {
+        return Err("only a person on PekoHub or a peko asks to join".into());
+    }
+    if roster.is_member(joiner) {
+        return Ok(None);
+    }
+    match invite {
+        Some(compact) => link_admits(roster, compact, now, devices).map(Some),
+        None if roster.public() => Ok(None),
+        None => Err("the group is not public, and no invite link was given".into()),
     }
 }
 

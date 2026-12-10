@@ -22,7 +22,7 @@ fn person_of(account: &str) -> String {
 
 /// People, each on their own computer, who all hold each other's device
 /// lists and their own.
-async fn people(n: usize) -> (Vec<DmRuntime>, Vec<String>) {
+pub(super) async fn people(n: usize) -> (Vec<DmRuntime>, Vec<String>) {
     let accounts: Vec<String> = (0..n).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     let mut runtimes = Vec::new();
     for account in &accounts {
@@ -68,7 +68,7 @@ async fn trio() -> Trio {
 }
 
 /// Route until every one of `runtimes` holds the same roster chain.
-async fn settle(runtimes: &mut [&mut DmRuntime], channel: &ChannelId) {
+pub(super) async fn settle(runtimes: &mut [&mut DmRuntime], channel: &ChannelId) {
     for rt in runtimes.iter() {
         rt.app
             .tunnel_channel_port()
@@ -93,7 +93,10 @@ async fn settle(runtimes: &mut [&mut DmRuntime], channel: &ChannelId) {
     .await;
 }
 
-async fn head_of(rt: &DmRuntime, channel: &ChannelId) -> peko_protocol::channel::RosterHead {
+pub(super) async fn head_of(
+    rt: &DmRuntime,
+    channel: &ChannelId,
+) -> peko_protocol::channel::RosterHead {
     head_on(&rt.app.tunnel_channel_port(), channel).await
 }
 
@@ -105,7 +108,7 @@ async fn head_on(
 }
 
 /// A `tunnel_group_roster` frame `from` signs, handing `links` to `to`.
-fn roster_frame(
+pub(super) fn roster_frame(
     from: &DmRuntime,
     to: &DmRuntime,
     channel: &ChannelId,
@@ -131,7 +134,7 @@ fn roster_frame(
     }
 }
 
-async fn roster_refusals(rt: &DmRuntime) -> usize {
+pub(super) async fn roster_refusals(rt: &DmRuntime) -> usize {
     rt.app
         .observability()
         .get_audit_log(1000)
@@ -148,7 +151,7 @@ fn me() -> ActorRef {
     ActorRef::User("local".into())
 }
 
-async fn make_admin(rt: &DmRuntime, channel: &ChannelId, member: &str) {
+pub(super) async fn make_admin(rt: &DmRuntime, channel: &ChannelId, member: &str) {
     let done = rt
         .ipc(RequestPacket::ChannelAdmin {
             request_id: 9,
@@ -993,7 +996,7 @@ async fn a_group_from_before_chains_gets_one_from_its_owners_computer() {
     for (rt, account) in [(&a, &accounts[0]), (&b, &accounts[1]), (&c, &accounts[2])] {
         holds_device_list(rt, account, &[rt]);
     }
-    a_port.mint_person_rosters().await;
+    a_port.mint_rosters().await;
     let minted = a_port
         .roster(&channel)
         .await
@@ -1002,7 +1005,7 @@ async fn a_group_from_before_chains_gets_one_from_its_owners_computer() {
     assert!(minted.is_member(&pb) && minted.is_member(&pc));
     assert_eq!(minted.head().seq, 2);
     // Again changes nothing.
-    a_port.mint_person_rosters().await;
+    a_port.mint_rosters().await;
     assert_eq!(a_port.roster(&channel).await.unwrap().head(), minted.head());
 
     // The owner's chain from another member's computer is not taken;

@@ -739,6 +739,8 @@ impl TunnelClient {
             | TunnelMessage::GroupRoster { .. }
             | TunnelMessage::AccountGroupsRequest { .. }
             | TunnelMessage::GroupLookupRequest { .. }
+            | TunnelMessage::GroupChainPublish { .. }
+            | TunnelMessage::GroupChainRequest { .. }
             | TunnelMessage::PrincipalTransfer { .. }
             | TunnelMessage::PrincipalTransferRejected { .. }
             | TunnelMessage::PrincipalTransferOffered { .. }
@@ -814,6 +816,12 @@ impl TunnelClient {
             | TunnelMessage::GroupRegistered { .. }
             | TunnelMessage::GroupRegisterRejected { .. }
             | TunnelMessage::AccountGroups { .. }
+            | TunnelMessage::GroupChainPublished { .. }
+            | TunnelMessage::GroupChainRejected { .. }
+            | TunnelMessage::GroupChain { .. }
+            | TunnelMessage::GroupChainHead { .. }
+            | TunnelMessage::GroupJoinAsk { .. }
+            | TunnelMessage::GroupJoinAsked { .. }
             | TunnelMessage::GroupLookup { .. } => {
                 if let Some(handler) = request_handler {
                     handler(msg, handle.clone()).await;

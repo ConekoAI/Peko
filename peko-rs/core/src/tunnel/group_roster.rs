@@ -15,8 +15,11 @@
 //!   with their heads (`tunnel_group_heads`) and hand over the chain in a
 //!   `tunnel_group_roster`; an invitation carries it too.
 //!
-//! Only a group a person owns has a chain in this phase. A group a peko
-//! owns keeps its home-signed roster until ADR-149 phase 4.
+//! A group a person owns and a group a peko owns both have a chain
+//! (ADR-149 D9, phase 4): the owner's computer starts it, signed on that
+//! computer for a person and with the peko's own key for a peko. A group
+//! with a member no chain can name (a signed-out person, a visitor)
+//! keeps its home-signed roster.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -88,10 +91,10 @@ pub(crate) enum RosterTaken {
 }
 
 /// Who signs a link on this computer.
-struct RosterSigner {
-    address: String,
-    device: Option<String>,
-    key: Arc<ed25519_dalek::SigningKey>,
+pub(super) struct RosterSigner {
+    pub(super) address: String,
+    pub(super) device: Option<String>,
+    pub(super) key: Arc<ed25519_dalek::SigningKey>,
 }
 
 fn adapter(message: impl Into<String>) -> peko_channel::ChannelError {
@@ -215,7 +218,7 @@ impl TunnelChannelPort {
 
     /// This computer's name for a member of a chain, recording what the
     /// chain says of them.
-    async fn roster_subject(&self, member: &RosterMember) -> ActorRef {
+    pub(super) async fn roster_subject(&self, member: &RosterMember) -> ActorRef {
         if let Some((person, account)) = hub_person(&member.address) {
             let known = self.local.actor_info(&person).await;
             if known.local_id.as_deref() == Some("local") {
@@ -334,7 +337,7 @@ impl TunnelChannelPort {
         }
     }
 
-    async fn audit_roster_refused(&self, channel: &ChannelId, from: &str, why: &str) {
+    pub(super) async fn audit_roster_refused(&self, channel: &ChannelId, from: &str, why: &str) {
         warn!(%channel, %from, "a roster chain was refused: {why}");
         if let Some(observability) = self.observability.get() {
             let _ = observability
@@ -393,6 +396,8 @@ impl TunnelChannelPort {
                 "another branch of the roster chain won; this copy follows it"
             );
             self.sign_again(channel, dropped).await;
+            // ADR-149 D7: PekoHub's copy follows the branch that won.
+            self.publish_chain_if_registered(channel).await;
         }
         taken
     }
@@ -417,15 +422,18 @@ impl TunnelChannelPort {
             }
         }
         let held = self.roster(channel).await;
-        let owner = match self.local.group_owner(channel).await {
-            Ok(owner) => self
-                .local
-                .resolve_actor(&owner)
-                .await
-                .ok()
-                .and_then(|a| a.hub_address())
-                .unwrap_or(owner),
-            Err(_) => String::new(),
+        // What a copy without a chain records (rule 3): its owner, the
+        // signing key its registry holds for a peko owner, and its home.
+        let (owner, owner_key) = match self.local.group_owner(channel).await {
+            Ok(owner) => match self.local.resolve_actor(&owner).await {
+                Ok(actor) if actor.kind == "principal" => (
+                    actor.hub_address().unwrap_or(owner),
+                    self.roster_address(None, &actor.subject()).await,
+                ),
+                Ok(actor) => (actor.hub_address().unwrap_or(owner), None),
+                Err(_) => (owner, None),
+            },
+            Err(_) => (String::new(), None),
         };
         let home = self
             .local
@@ -440,6 +448,7 @@ impl TunnelChannelPort {
                 Some(roster) => Held::Chain(roster),
                 None => Held::Legacy {
                     owner: &owner,
+                    owner_key: owner_key.as_deref(),
                     home: home.as_deref(),
                 },
             },
@@ -538,10 +547,22 @@ impl TunnelChannelPort {
             owner,
             admins,
             members,
-            home: roster.payloads()[0]
-                .device
-                .clone()
-                .unwrap_or_else(|| from.to_string()),
+            // Only for a copy that records no home yet: the computer the
+            // first link was signed on (a person's group) or names for
+            // its owner (a peko's), never whoever handed the chain over
+            // when the chain itself says.
+            home: {
+                let first = &roster.payloads()[0];
+                let named = match &first.op {
+                    RosterOp::Create { owner, .. } => owner.runtime.clone(),
+                    _ => None,
+                };
+                first
+                    .device
+                    .clone()
+                    .or(named)
+                    .unwrap_or_else(|| from.to_string())
+            },
         };
         match self.local.apply_group_roster(channel, &view).await {
             Ok(gone) if !gone.is_empty() => {
@@ -669,7 +690,7 @@ impl TunnelChannelPort {
 
     /// Who signs for `address` on this computer: its own person, on this
     /// computer's key, or a peko hosted here, on its own.
-    async fn roster_signer(&self, address: &str) -> Option<RosterSigner> {
+    pub(super) async fn roster_signer(&self, address: &str) -> Option<RosterSigner> {
         let ctx = self.ctx.read().await.clone()?;
         if is_person(address) {
             let me = self
@@ -720,10 +741,13 @@ impl TunnelChannelPort {
             .await
             .0
         {
-            RosterTaken::Taken => self
-                .roster(channel)
-                .await
-                .ok_or_else(|| "the chain was not kept".to_string()),
+            RosterTaken::Taken => {
+                // ADR-149 D7: PekoHub keeps a registered group's chain.
+                self.publish_chain_if_registered(channel).await;
+                self.roster(channel)
+                    .await
+                    .ok_or_else(|| "the chain was not kept".to_string())
+            }
             RosterTaken::Unchanged => Ok(held),
             RosterTaken::Waiting => Err(
                 "this computer does not hold its own person's device list yet; try again in a \
@@ -804,7 +828,7 @@ impl TunnelChannelPort {
 
     /// The first actor on this computer the chain allows `op`: its
     /// person, else a peko hosted here.
-    async fn local_signer_for(&self, roster: &Roster, op: &RosterOp) -> Option<String> {
+    pub(super) async fn local_signer_for(&self, roster: &Roster, op: &RosterOp) -> Option<String> {
         let ctx = self.ctx.read().await.clone()?;
         let mut candidates = Vec::new();
         if let Some(me) = self
@@ -987,28 +1011,27 @@ impl TunnelChannelPort {
         Ok(())
     }
 
-    /// A group this computer's person owns starts its chain (ADR-149
-    /// D2): the `create` link, signed here, then an `add` for everyone
-    /// already on this copy and an `admin` for each of its admins (a new
-    /// group has neither). Nothing happens for a person without a PekoHub
-    /// account, or while this computer does not hold its own person's
-    /// device list: the group works here as before and gets its chain
-    /// later ([`Self::mint_person_rosters`]).
+    /// A group whose owner is on this computer starts its chain (ADR-149
+    /// D2, D9): the `create` link, then an `add` for everyone already on
+    /// this copy and an `admin` for each of its admins (a new group has
+    /// neither). A person's group is signed on this computer's key, in
+    /// their account's name; a peko's with the peko's own key.
+    ///
+    /// Nothing happens, and the group works as before, when: this
+    /// computer is not the group's home; the owner is a person without a
+    /// PekoHub account, or this computer does not hold its own person's
+    /// device list yet; the owner is a peko not hosted here or without a
+    /// key; or (a peko's group) the group is neither registered on
+    /// PekoHub nor has a member on another computer, or someone on this
+    /// copy cannot be named by a chain, since following the chain would
+    /// take them off the copy. It gets its chain later
+    /// ([`Self::mint_rosters`], or when it first reaches another
+    /// computer).
     pub(super) async fn start_roster(&self, channel: &ChannelId) -> bool {
         let Some(ctx) = self.ctx.read().await.clone() else {
             return false;
         };
         if self.roster(channel).await.is_some() || !self.is_home_here(channel).await {
-            return false;
-        }
-        let Some(owner) = self.person_owner_here(channel).await else {
-            return false;
-        };
-        let info = self.local.actor_info(&owner).await;
-        let Some(address) = info.hub_address().filter(|a| is_person(a)) else {
-            return false;
-        };
-        if self.signer_device(&address, &ctx.caller_runtime_id) != SignerDevice::On {
             return false;
         }
         let Ok(name) = self.local.channel_name(channel).await else {
@@ -1018,25 +1041,88 @@ impl TunnelChannelPort {
             self.local.hub_group(channel).await,
             Ok(Some(hub)) if hub.visibility == peko_channel::GroupVisibility::Public
         );
-        let payload = create_payload(
-            channel.as_str(),
-            RosterMember {
-                name: self.local.person_display_name().await,
-                ..RosterMember::of(address.clone())
-            },
-            Some(&ctx.caller_runtime_id),
-            &name,
-            public,
-        );
-        let Ok(mut ahead) =
-            Roster::replay(channel.as_str(), &[sign_link(&ctx.signing_key, &payload)])
-        else {
+        // Who owns it, and the key that signs for them here.
+        let (owner, first, key, strict) = if let Some(owner) = self.person_owner_here(channel).await
+        {
+            let info = self.local.actor_info(&owner).await;
+            let Some(address) = info.hub_address().filter(|a| is_person(a)) else {
+                return false;
+            };
+            if self.signer_device(&address, &ctx.caller_runtime_id) != SignerDevice::On {
+                return false;
+            }
+            let payload = create_payload(
+                channel.as_str(),
+                RosterMember {
+                    name: self.local.person_display_name().await,
+                    ..RosterMember::of(address)
+                },
+                Some(&ctx.caller_runtime_id),
+                &name,
+                public,
+            );
+            (owner, payload, Arc::clone(&ctx.signing_key), false)
+        } else {
+            // ADR-149 D9: a peko hosted here signs with its own key. A
+            // group that never left this computer and is not on PekoHub
+            // needs no chain: it may hold people no chain can name (a
+            // signed-out person, another local user).
+            let shared = matches!(self.local.hub_group(channel).await, Ok(Some(_)))
+                || self
+                    .local
+                    .list_remote_members(channel)
+                    .await
+                    .is_ok_and(|rows| !rows.is_empty());
+            if !shared {
+                return false;
+            }
+            let Ok(owner) = self.local.group_owner(channel).await else {
+                return false;
+            };
+            let Ok(info) = self.local.resolve_actor(&owner).await else {
+                return false;
+            };
+            let Some(local_id) = info.local_id.clone().filter(|_| info.kind == "principal") else {
+                return false;
+            };
+            let Some(did) = ctx
+                .principal_keys
+                .did_for_principal(&PrincipalId(local_id))
+                .await
+                .filter(|did| is_peko(did))
+            else {
+                return false;
+            };
+            let Some(key) = ctx.principal_keys.signing_key_for_did(&did).await else {
+                return false;
+            };
+            let payload = create_payload(
+                channel.as_str(),
+                RosterMember {
+                    address: did,
+                    hub_id: info.hub_id.clone(),
+                    identity_key: Some(info.identity_key.clone()),
+                    name: info.name.clone(),
+                    runtime: Some(ctx.caller_runtime_id.clone()),
+                },
+                None,
+                &name,
+                public,
+            );
+            (info.subject(), payload, key, true)
+        };
+        let address = first.by.clone();
+        let Ok(mut ahead) = Roster::replay(channel.as_str(), &[sign_link(&key, &first)]) else {
             return false;
         };
         if let Some(why) = self
             .sign_pending_adds(channel, &mut ahead, Some(&owner), None)
             .await
         {
+            if strict {
+                debug!(%channel, "this group keeps its home-signed roster: {why}");
+                return false;
+            }
             warn!(%channel, "a member of this group is not on its roster chain: {why}");
         }
         for admin in self.local.group_admins(channel).await.unwrap_or_default() {
@@ -1053,16 +1139,23 @@ impl TunnelChannelPort {
                 debug!(%channel, "an admin was not put on the roster chain: {e}");
             }
         }
-        self.take_roster(channel, &ctx.caller_runtime_id, ahead.links(), &[])
+        let started = self
+            .take_roster(channel, &ctx.caller_runtime_id, ahead.links(), &[])
             .await
-            == RosterTaken::Taken
+            == RosterTaken::Taken;
+        if started {
+            self.publish_chain_if_registered(channel).await;
+        }
+        started
     }
 
-    /// ADR-149 phase 3: a group this computer's person owns and made
-    /// before chains gets one, from its current roster: `create`, an
-    /// `add` per member, an `admin` per admin. Only on the owner's
-    /// computer, only for a group that has no chain.
-    pub(crate) async fn mint_person_rosters(&self) {
+    /// ADR-149 D9: a group whose owner is on this computer and that was
+    /// made before chains gets one, from its current roster: `create`,
+    /// an `add` per member, an `admin` per admin. Only on the owner's
+    /// computer (the home its members know), only for a group that has
+    /// no chain. Members take it once, from this computer, under rule 3
+    /// of `accept_roster_links`.
+    pub(crate) async fn mint_rosters(&self) {
         let Ok(groups) = self.local.groups().await else {
             return;
         };

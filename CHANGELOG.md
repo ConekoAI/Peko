@@ -6,6 +6,41 @@ All notable changes to Peko.
 
 ### Added
 
+- **A registered group has no home computer: PekoHub keeps its signed
+  member list, and any admin's computer lets people in** (ADR-149, phase
+  4). **Wire change**: a minor version; PekoHub must be updated first.
+  A member's computer hands PekoHub the group's roster chain
+  (`group_chain_publish`) when it connects and after each change it signs,
+  PekoHub tells the group's other connected computers when its copy moves
+  (`group_chain_head`), and a computer asks for it (`group_chain_request`).
+  PekoHub stores, serves and routes, and is never believed: a link it
+  serves is taken only through `take_hub_chain`, the same check as a chain
+  from any computer, with the signer's device list as this computer holds
+  it. A forged link or a rival first link is refused and logged; an older
+  copy changes nothing.
+  Joining by link or by ID no longer goes to one computer: the request
+  (`group_join_ask`) goes to PekoHub, which hands it to a connected
+  computer of the owner or an admin (any member's for a public group) or
+  keeps it until one connects, and that computer decides by the chain it
+  holds. Invite links are signed by the owner or an admin on any of their
+  computers (`peko-group-invite/2`), counted and revoked on the chain. A
+  person's new computer finds their groups in PekoHub's list, checks each
+  chain itself and catches up from any member.
+  A group a peko owns gets a chain too, signed with the peko's own key,
+  once it reaches another computer or is registered and everyone in it is
+  on PekoHub; its members take that chain once, only from the computer
+  they know as its home and only when it is signed with the key they
+  already hold for the peko. Adding someone a chain cannot name (a
+  signed-out person, another local user) to such a group is refused.
+  New: `peko channel rename <channel> <name>` (IPC `channel_rename`);
+  `peko channel register` switches a registered group between public and
+  invite-only on any admin's computer; a paired phone creates a group
+  (`group_create`, ADR-108 D15). `ChannelGroupSummary.home_here` now
+  means "managed on this computer" for a group with a chain.
+  Deprecated, served for one more minor release for computers that do not
+  know chains: `tunnel_group_join_request` to a home, home-signed invite
+  links, `group_roster` reports, the home-signed roster of a peko's group,
+  and `homeRuntime` in PekoHub's answers.
 - **A group's member list is a chain its owner and admins sign, and any
   admin's computer admits people** (ADR-149, phase 3). **Wire change**: a
   minor version, and PekoHub must relay one new frame. A group a person

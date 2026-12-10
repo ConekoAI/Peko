@@ -330,6 +330,13 @@ impl TunnelChannelPort {
         // ADR-149 D2: a chain-backed group hands every member's computer
         // its chain. Only the computer older runtimes know as its home
         // also sends them the roster they understand.
+        // ADR-149 D9: a group that now reaches another computer, or is
+        // on PekoHub, gets its chain when its owner is here.
+        if self.roster(channel).await.is_none() {
+            // Boxed: this rarely-taken path would otherwise grow every
+            // future that syncs a roster.
+            Box::pin(self.start_roster(channel)).await;
+        }
         let chain = self.roster(channel).await.is_some();
         if chain {
             self.roster_settle(channel, None, None)
@@ -353,14 +360,20 @@ impl TunnelChannelPort {
             self.report_group_roster(ctx, channel).await;
             return Ok(());
         }
-        if chain {
-            self.push_roster(channel, &[]).await;
-            self.report_group_roster(ctx, channel).await;
-            return Ok(());
-        }
+        // Deprecated (ADR-149 D9): a peko's group at its home also sends
+        // the home-signed roster below, for runtimes that do not know
+        // chains; a copy that holds the chain confirms it and changes
+        // nothing by it.
         let owner = self.local.group_owner(channel).await?;
         let owner = self.local.resolve_actor(&owner).await?;
         let Some(local_id) = owner.local_id.filter(|_| owner.kind == "principal") else {
+            // A chain-backed group handed to an owner elsewhere: older
+            // runtimes get no more home-signed rosters (ADR-149 §4.2).
+            if chain {
+                self.push_roster(channel, &[]).await;
+                self.report_group_roster(ctx, channel).await;
+                return Ok(());
+            }
             anyhow::bail!("the group's owner is not a peko hosted here");
         };
         let inviter = PrincipalId(local_id);
@@ -382,6 +395,11 @@ impl TunnelChannelPort {
             )
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
+        }
+        // The chain after the roster older runtimes follow: a copy that
+        // roster just made takes its chain from this computer.
+        if chain {
+            self.push_roster(channel, &[]).await;
         }
         // ADR-092 D6: PekoHub hears who is in a registered group.
         self.report_group_roster(ctx, channel).await;
@@ -494,8 +512,29 @@ impl TunnelChannelPort {
             requested: false,
             roster,
         };
+        // ADR-149 D6: the person asked to join this group (by link or
+        // ID) and a computer admitted them: its invitation, with the
+        // chain, is the yes. The chain is checked again as they join.
+        let asked = !invitation.roster.is_empty()
+            && self
+                .local
+                .invitations(&invitation.account)
+                .await
+                .unwrap_or_default()
+                .iter()
+                .any(|i| i.channel == invitation.channel && i.requested);
         if let Err(e) = self.local.save_invitation(&invitation).await {
             warn!("could not keep a group invitation: {e}");
+            return;
+        }
+        if asked {
+            let port = self.clone();
+            let channel = invitation.channel.clone();
+            tokio::spawn(async move {
+                if let Err(e) = port.answer_group_invitation(&channel, true).await {
+                    warn!(%channel, "a group this person asked to join was not joined: {e}");
+                }
+            });
         }
     }
 
@@ -683,7 +722,7 @@ impl TunnelChannelPort {
 
     /// Join (or refresh) a group as this runtime's person from a roster the
     /// home signed: record each member, then the copy.
-    async fn join_as_person(
+    pub(super) async fn join_as_person(
         &self,
         channel: &ChannelId,
         invitation: &GroupInvitation,

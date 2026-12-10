@@ -971,6 +971,7 @@ Commands:
   remove       Take someone out of a group you own (through one of your pekos) or are an admin of
   admin        Make a member an admin of a group, or stop them being one
   transfer     Hand a group you own to another of its members
+  rename       Rename a group you own or are an admin of
   dm           Open a DM with a peko on another computer, or with a person
   dms          Your DMs with people
   invitations  Groups on other computers that invited you
@@ -1173,6 +1174,24 @@ Arguments:
 
 ```
 
+### `peko channel rename`
+
+```text
+Rename a group you own or are an admin of.
+
+The new name reaches every member's computer. This works for a group with a signed member list: one shared with another computer or registered on PekoHub.
+
+Usage: peko channel rename [OPTIONS] <CHANNEL> <NAME>
+
+Arguments:
+  <CHANNEL>
+          The group's channel id
+
+  <NAME>
+          The new name
+
+```
+
 ### `peko channel dm`
 
 ```text
@@ -1297,15 +1316,19 @@ Usage: peko channel blocked [OPTIONS]
 ### `peko channel register`
 
 ```text
-Give a group an ID on PekoHub, or change who may find it
+Give a group an ID on PekoHub, or change who may find it.
+
+Registering is done on a computer of the group's owner. Once it is registered, the owner or an admin switches it between public and invite-only on any of their computers.
 
 Usage: peko channel register [OPTIONS] <CHANNEL>
 
 Arguments:
-  <CHANNEL>  The group's channel id (its home is this computer)
+  <CHANNEL>
+          The group's channel id
 
 Options:
-      --public                   Anyone with the ID may join; otherwise only with an invite link
+      --public
+          Anyone with the ID may join; otherwise only with an invite link
 ```
 
 ### `peko channel link`

@@ -1643,6 +1643,18 @@ pub enum RequestPacket {
         to: String,
     },
 
+    /// Rename a group (ADR-149 D2): its owner or an admin, on any of
+    /// their computers. Only a group with a signed roster: the new name
+    /// is a link on it, which every member's computer follows. Answered
+    /// with `Done`.
+    #[serde(rename = "channel_rename")]
+    ChannelRename {
+        request_id: u64,
+        channel: String,
+        /// The new name: 1 to 128 characters.
+        name: String,
+    },
+
     /// Set what starts a turn for `principal_name` in a group
     /// (`human` / `mention` / `off`, ADR-082 D3). Groups only — a DM
     /// always wakes on human posts — and only the peko's owner.
@@ -2049,6 +2061,7 @@ impl RequestPacket {
             | Self::ChannelRemove { request_id, .. }
             | Self::ChannelAdmin { request_id, .. }
             | Self::ChannelTransfer { request_id, .. }
+            | Self::ChannelRename { request_id, .. }
             | Self::AccessShow { request_id, .. }
             | Self::AccessSet { request_id, .. }
             | Self::AccessUndo { request_id, .. }
@@ -4374,8 +4387,10 @@ impl std::fmt::Debug for ModelDiscoverArgs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ChannelGroupSummary {
-    /// This runtime is the group's home: its settings, roster, PekoHub
-    /// registration and invite links are managed here.
+    /// The group is managed on this computer: its settings, roster and
+    /// invite links. For a group with a signed roster (ADR-149) that is
+    /// any computer of its owner or an admin, since it has no home;
+    /// otherwise the group's home.
     pub home_here: bool,
     /// The owner's address.
     pub owner: String,

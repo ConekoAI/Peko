@@ -610,6 +610,7 @@ fn a_group_held_without_a_chain_keeps_its_owner() {
     let home = owner.device.clone().unwrap();
     let legacy = Held::Legacy {
         owner: &owner.address,
+        owner_key: None,
         home: Some(&home),
     };
     let honest = grown(&created(&owner, false), &owner, add(&taker));
@@ -641,12 +642,14 @@ fn a_group_held_without_a_chain_keeps_its_owner() {
         &lists.check(),
     ));
     assert!(why.contains("names another owner"), "{why}");
-    // A group a peko owns has no chain yet.
+    // A peko signs a chain for a group this copy records a person as
+    // the owner of.
     let bot = peko();
     let why = forged(accept_roster_links(
         GROUP,
         Held::Legacy {
-            owner: &bot.address,
+            owner: &owner.address,
+            owner_key: Some(&bot.address),
             home: Some(&home),
         },
         &home,
@@ -654,6 +657,130 @@ fn a_group_held_without_a_chain_keeps_its_owner() {
         &lists.check(),
     ));
     assert!(why.contains("names another owner"), "{why}");
+    // A copy that knows no home takes no chain.
+    let why = forged(accept_roster_links(
+        GROUP,
+        Held::Legacy {
+            owner: &owner.address,
+            owner_key: None,
+            home: None,
+        },
+        &home,
+        honest.links(),
+        &lists.check(),
+    ));
+    assert!(why.contains("does not come from the computer"), "{why}");
+    // PekoHub's copy is nobody's home.
+    let why = forged(accept_roster_links(
+        GROUP,
+        legacy,
+        "pekohub",
+        honest.links(),
+        &lists.check(),
+    ));
+    assert!(why.contains("does not come from the computer"), "{why}");
+}
+
+/// ADR-149 D9: a group a peko owns gets its chain from the computer its
+/// members know as the home, signed by the key they already hold for it.
+#[test]
+fn a_peko_owned_group_held_without_a_chain_keeps_its_owner_and_home() {
+    let (bot, rival, member, admin) = (peko(), peko(), person("member"), person("admin"));
+    let lists = Lists::of(&[&member, &admin]);
+    let home = "did:key:z6MkhomeHomeHomeHomeHomeHomeHomeHomeHomeHome".to_string();
+    let elsewhere = member.device.clone().unwrap();
+    // The copy names its owner by PekoHub ID; the registry holds its key.
+    let legacy = Held::Legacy {
+        owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
+        owner_key: Some(&bot.address),
+        home: Some(&home),
+    };
+    let honest = grown(&created(&bot, false), &bot, add(&member));
+
+    // Signed by the key held for the owner, handed over by the home.
+    let (roster, dropped) = taken(accept_roster_links(
+        GROUP,
+        legacy,
+        &home,
+        honest.links(),
+        &lists.check(),
+    ));
+    assert_eq!(roster.owner(), Some(bot.address.as_str()));
+    assert!(dropped.is_empty());
+
+    let refused = |held: Held<'_>, from: &str, links: &[RosterLink]| {
+        forged(accept_roster_links(
+            GROUP,
+            held,
+            from,
+            links,
+            &lists.check(),
+        ))
+    };
+    // The same chain from a computer that is not the home (a member's,
+    // or PekoHub's copy): the group is not taken over from elsewhere.
+    for from in [elsewhere.as_str(), "pekohub"] {
+        let why = refused(legacy, from, honest.links());
+        assert!(why.contains("does not come from the computer"), "{why}");
+    }
+    // Another peko's chain, even from the home: the owner does not change.
+    let why = refused(legacy, &home, created(&rival, false).links());
+    assert!(why.contains("names another owner"), "{why}");
+    // A person's chain for a group a peko owns, signed on the home.
+    let person_owned = created(&admin, false);
+    let why = refused(
+        legacy,
+        admin.device.as_deref().unwrap(),
+        person_owned.links(),
+    );
+    assert!(why.contains("names another owner"), "{why}");
+    let why = refused(
+        Held::Legacy {
+            owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
+            owner_key: Some(&bot.address),
+            home: admin.device.as_deref(),
+        },
+        admin.device.as_deref().unwrap(),
+        person_owned.links(),
+    );
+    assert!(why.contains("names another owner"), "{why}");
+    // A copy that holds no key for its owner takes no chain.
+    let why = refused(
+        Held::Legacy {
+            owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
+            owner_key: None,
+            home: Some(&home),
+        },
+        &home,
+        honest.links(),
+    );
+    assert!(why.contains("names another owner"), "{why}");
+    // Nor one that knows no home.
+    let why = refused(
+        Held::Legacy {
+            owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
+            owner_key: Some(&bot.address),
+            home: None,
+        },
+        &home,
+        honest.links(),
+    );
+    assert!(why.contains("does not come from the computer"), "{why}");
+    // A key that is not a peko's (a person's address) is no key.
+    let why = refused(
+        Held::Legacy {
+            owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
+            owner_key: Some(&member.address),
+            home: Some(&home),
+        },
+        &home,
+        honest.links(),
+    );
+    assert!(why.contains("names another owner"), "{why}");
+    // Once a chain is held, the legacy rule no longer applies: a second
+    // first link is refused whoever hands it over.
+    let why = refused(Held::Chain(&roster), &home, created(&rival, false).links());
+    assert!(why.contains("first link"), "{why}");
 }
 
 #[test]
@@ -894,4 +1021,264 @@ fn invite_links_are_counted_and_revoked_on_the_chain() {
         .may(&owner.address, &by_link(&two))
         .unwrap_err()
         .contains("no longer admits"));
+}
+
+fn invite(roster: &Roster, by: &Who, nonce: &str, exp: i64, uses: Option<u64>) -> String {
+    sign_invite_link(
+        &by.key,
+        &InviteLinkToken {
+            v: INVITE_LINK_VERSION.into(),
+            g: "1234567890".into(),
+            c: roster.group().into(),
+            by: by.address.clone(),
+            device: by.device.clone(),
+            n: nonce.into(),
+            exp,
+            uses,
+        },
+    )
+}
+
+/// ADR-149 D6: a join PekoHub relays admits nobody by itself. The
+/// admitting computer judges the link by the chain.
+#[test]
+fn an_invite_link_admits_only_as_the_chain_allows() {
+    let (owner, admin, member, joiner, bot) = (
+        person("owner"),
+        person("admin"),
+        person("member"),
+        person("joiner"),
+        peko(),
+    );
+    let lists = Lists::of(&[&owner, &admin, &member]);
+    let roster = created(&owner, false);
+    let roster = grown(&roster, &owner, add(&admin));
+    let roster = grown(&roster, &owner, add(&member));
+    let roster = grown(&roster, &owner, add(&bot));
+    let roster = grown(
+        &roster,
+        &owner,
+        RosterOp::Admin {
+            member: admin.address.clone(),
+        },
+    );
+    let now = 1_000;
+    let ask = |roster: &Roster, link: Option<&str>| {
+        join_admission(roster, &joiner.address, link, now, &lists.check())
+    };
+
+    // An admin's link, live: admitted, and the nonce comes back.
+    let good = invite(&roster, &admin, "n-1", now + 60, None);
+    assert_eq!(ask(&roster, Some(&good)), Ok(Some("n-1".into())));
+    // Without a link, a group that is not public admits nobody.
+    assert!(ask(&roster, None).unwrap_err().contains("not public"));
+    // Someone already in is in, link or not.
+    assert_eq!(
+        join_admission(&roster, &member.address, None, now, &lists.check()),
+        Ok(None)
+    );
+    // Neither a person on PekoHub nor a peko.
+    assert!(join_admission(&roster, "user:local", Some(&good), now, &lists.check()).is_err());
+
+    // Expired.
+    let old = invite(&roster, &admin, "n-2", now, None);
+    assert!(ask(&roster, Some(&old)).unwrap_err().contains("expired"));
+    // Made by a plain member, or by someone not in the group.
+    for maker in [&member, &joiner] {
+        let theirs = invite(&roster, maker, "n-3", now + 60, None);
+        assert!(ask(&roster, Some(&theirs))
+            .unwrap_err()
+            .contains("no longer manages"));
+    }
+    // Signed with another key than the computer it names.
+    let mut forged_token = peek_invite_link(&good).unwrap();
+    forged_token.n = "n-4".into();
+    let forged_link = sign_invite_link(&member.key, &forged_token);
+    assert!(ask(&roster, Some(&forged_link))
+        .unwrap_err()
+        .contains("signature"));
+    // Signed on a computer that is not on the admin's device list.
+    let stray = person("admin");
+    let strays = invite(&roster, &stray, "n-5", now + 60, None);
+    assert!(ask(&roster, Some(&strays))
+        .unwrap_err()
+        .contains("device list"));
+    // The admin's device list is not held here: nobody is admitted.
+    let blind = Lists::of(&[&owner]);
+    assert!(
+        join_admission(&roster, &joiner.address, Some(&good), now, &blind.check())
+            .unwrap_err()
+            .contains("device list")
+    );
+    // A link to another group.
+    let mut other = peek_invite_link(&good).unwrap();
+    other.c = "chan_zzzzzzzz".into();
+    let other = sign_invite_link(&admin.key, &other);
+    assert!(ask(&roster, Some(&other)).is_err());
+    // An older, home-signed token is not one of these.
+    assert!(ask(&roster, Some("not.a.link")).is_err());
+
+    // A peko that manages the group signs with its own key.
+    let managed = grown(
+        &roster,
+        &owner,
+        RosterOp::Admin {
+            member: bot.address.clone(),
+        },
+    );
+    let bots = invite(&managed, &bot, "n-6", now + 60, None);
+    assert_eq!(ask(&managed, Some(&bots)), Ok(Some("n-6".into())));
+    assert!(ask(&roster, Some(&bots))
+        .unwrap_err()
+        .contains("no longer manages"));
+
+    // Revoked on the chain.
+    let revoked = grown(
+        &roster,
+        &owner,
+        RosterOp::Settings {
+            public: None,
+            revoke: vec!["n-1".into()],
+        },
+    );
+    assert!(ask(&revoked, Some(&good))
+        .unwrap_err()
+        .contains("no longer admits"));
+    // Its maker demoted since.
+    let demoted = grown(
+        &roster,
+        &owner,
+        RosterOp::Unadmin {
+            member: admin.address.clone(),
+        },
+    );
+    assert!(ask(&demoted, Some(&good))
+        .unwrap_err()
+        .contains("no longer manages"));
+
+    // Counted: a link for one admits one.
+    let once = invite(&roster, &admin, "n-7", now + 60, Some(1));
+    assert_eq!(ask(&roster, Some(&once)), Ok(Some("n-7".into())));
+    let used = grown(
+        &roster,
+        &admin,
+        RosterOp::Add {
+            member: RosterMember::of("user:hub:first"),
+            link: Some("n-7".into()),
+        },
+    );
+    assert!(ask(&used, Some(&once))
+        .unwrap_err()
+        .contains("admitted everyone"));
+
+    // A public group, by the chain's own flag, admits without a link; a
+    // bad link is still refused there.
+    let public = grown(
+        &roster,
+        &owner,
+        RosterOp::Settings {
+            public: Some(true),
+            revoke: Vec::new(),
+        },
+    );
+    assert_eq!(ask(&public, None), Ok(None));
+    assert!(ask(&public, Some(&old)).is_err());
+    // And any member may then sign the add of a person, not of a peko.
+    assert!(public.may(&member.address, &add(&joiner)).is_ok());
+    assert!(public.may(&member.address, &add(&peko())).is_err());
+    assert!(roster.may(&member.address, &add(&joiner)).is_err());
+}
+
+/// What PekoHub can do with its copy of a chain: withhold it or serve an
+/// old one, never change who is in a group.
+#[test]
+fn a_chain_from_pekohub_is_checked_like_any_other() {
+    let (owner, admin, joiner, intruder) = (
+        person("owner"),
+        person("admin"),
+        person("joiner"),
+        person("intruder"),
+    );
+    let lists = Lists::of(&[&owner, &admin, &joiner, &intruder]);
+    let short = grown(&created(&owner, false), &owner, add(&admin));
+    let held = grown(&short, &owner, add(&joiner));
+    let from = "pekohub";
+
+    // An older copy (truncated): nothing changes.
+    assert!(matches!(
+        accept_roster_links(
+            GROUP,
+            Held::Chain(&held),
+            from,
+            short.links(),
+            &lists.check()
+        ),
+        ChainVerdict::Unchanged
+    ));
+    // The same chain: nothing changes.
+    assert!(matches!(
+        accept_roster_links(
+            GROUP,
+            Held::Chain(&held),
+            from,
+            held.links(),
+            &lists.check()
+        ),
+        ChainVerdict::Unchanged
+    ));
+    // A link nobody with standing signed (PekoHub adds a reader).
+    let why = forged(accept_roster_links(
+        GROUP,
+        Held::Chain(&held),
+        from,
+        &with(&held, link(&held, &intruder, add(&intruder))),
+        &lists.check(),
+    ));
+    assert!(why.contains("not a member"), "{why}");
+    // A link in the owner's name, signed with another key.
+    let mut fake = link(&held, &owner, add(&intruder));
+    fake.signed = link(&held, &intruder, add(&intruder)).signed;
+    let why = forged(accept_roster_links(
+        GROUP,
+        Held::Chain(&held),
+        from,
+        &with(&held, fake),
+        &lists.check(),
+    ));
+    assert!(why.contains("signature") || why.contains("signer"), "{why}");
+    // A link in the owner's name on a computer that is not theirs.
+    let imposter = Who {
+        address: owner.address.clone(),
+        ..person("x")
+    };
+    assert!(matches!(
+        accept_roster_links(
+            GROUP,
+            Held::Chain(&held),
+            from,
+            &with(&held, link(&held, &imposter, add(&intruder))),
+            &lists.check(),
+        ),
+        ChainVerdict::Refused { .. }
+    ));
+    // A rival first link.
+    let rival = created(&intruder, false);
+    let why = forged(accept_roster_links(
+        GROUP,
+        Held::Chain(&held),
+        from,
+        rival.links(),
+        &lists.check(),
+    ));
+    assert!(why.contains("first link"), "{why}");
+    // More of the real chain: taken, as from anyone.
+    let more = grown(&held, &owner, add(&intruder));
+    let (roster, dropped) = taken(accept_roster_links(
+        GROUP,
+        Held::Chain(&held),
+        from,
+        more.links(),
+        &lists.check(),
+    ));
+    assert!(roster.is_member(&intruder.address) && dropped.is_empty());
 }

@@ -99,6 +99,7 @@ pub const REQUESTS: &[(&str, Stability)] = &[
     ("channel_post", Stable),
     ("channel_read_state", Stable),
     ("channel_remove", Stable),
+    ("channel_rename", Stable),
     ("channel_set_wake", Internal),
     ("channel_transfer", Stable),
     ("channel_undelivered", Internal),

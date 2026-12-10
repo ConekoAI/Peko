@@ -84,9 +84,10 @@ pub use tunnel_channel_signature::{
     AVATAR_REQUEST_VERSION, AVATAR_VERSION,
 };
 pub use tunnel_channel_signature::{
-    verify_group_invitation, verify_group_join, verify_group_join_request, GroupInvitationPayload,
-    GroupInviteToken, GroupJoinPayload, GroupJoinRequestPayload, GROUP_INVITATION_VERSION,
-    GROUP_INVITE_TOKEN_VERSION, GROUP_JOIN_REQUEST_VERSION, GROUP_JOIN_VERSION,
+    verify_group_invitation, verify_group_join, verify_group_join_ask, verify_group_join_request,
+    GroupInvitationPayload, GroupInviteToken, GroupJoinAskPayload, GroupJoinPayload,
+    GroupJoinRequestPayload, GROUP_INVITATION_VERSION, GROUP_INVITE_TOKEN_VERSION,
+    GROUP_JOIN_ASK_SECS, GROUP_JOIN_ASK_VERSION, GROUP_JOIN_REQUEST_VERSION, GROUP_JOIN_VERSION,
 };
 pub use tunnel_channel_signature::{
     verify_peko_approval_decide, verify_peko_approval_decided, verify_peko_approvals,

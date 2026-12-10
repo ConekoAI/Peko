@@ -1954,16 +1954,63 @@ impl TunnelDispatcher {
                     )
                     .await;
             }
-            // ADR-092 D4/D5: PekoHub's answers to this runtime's group
-            // requests.
+            // ADR-149 D7: PekoHub's copy of a group's roster chain ends
+            // somewhere new. Its links are taken only through
+            // `take_hub_chain`, so `accept_roster_links`.
+            TunnelMessage::GroupChainHead {
+                channel_id,
+                seq,
+                hash,
+                ..
+            } => {
+                let port = self.host.tunnel_channel_port();
+                tokio::spawn(async move { port.on_chain_head(&channel_id, seq, &hash).await });
+            }
+            // ADR-149 D6: PekoHub hands over a request to join a group.
+            // It admits nobody: the chain held here decides.
+            TunnelMessage::GroupJoinAsk {
+                request_id,
+                source_runtime_id,
+                source_principal_did,
+                group_id,
+                channel_id,
+                invite,
+                source_hub_id,
+                signature,
+            } => {
+                let port = self.host.tunnel_channel_port();
+                tokio::spawn(async move {
+                    port.on_group_join_ask(
+                        request_id,
+                        source_runtime_id,
+                        source_principal_did,
+                        group_id,
+                        channel_id,
+                        invite,
+                        source_hub_id,
+                        signature,
+                    )
+                    .await;
+                });
+            }
+            // ADR-092 D4/D5, ADR-149 D7: PekoHub's answers to this
+            // runtime's group requests.
             answer @ (TunnelMessage::GroupRegistered { .. }
             | TunnelMessage::GroupRegisterRejected { .. }
             | TunnelMessage::AccountGroups { .. }
-            | TunnelMessage::GroupLookup { .. }) => {
+            | TunnelMessage::GroupLookup { .. }
+            | TunnelMessage::GroupChainPublished { .. }
+            | TunnelMessage::GroupChainRejected { .. }
+            | TunnelMessage::GroupChain { .. }
+            | TunnelMessage::GroupJoinAsked { .. }) => {
                 let request_id = match &answer {
                     TunnelMessage::GroupRegistered { request_id, .. }
                     | TunnelMessage::GroupRegisterRejected { request_id, .. }
                     | TunnelMessage::AccountGroups { request_id, .. }
+                    | TunnelMessage::GroupChainPublished { request_id, .. }
+                    | TunnelMessage::GroupChainRejected { request_id, .. }
+                    | TunnelMessage::GroupChain { request_id, .. }
+                    | TunnelMessage::GroupJoinAsked { request_id, .. }
                     | TunnelMessage::GroupLookup { request_id, .. } => request_id.clone(),
                     _ => unreachable!(),
                 };
@@ -8000,6 +8047,9 @@ mod tests {
                 | TunnelMessage::GroupRegister { .. }
                 | TunnelMessage::AccountGroupsRequest { .. }
                 | TunnelMessage::GroupLookupRequest { .. }
+                | TunnelMessage::GroupChainPublish { .. }
+                | TunnelMessage::GroupChainRequest { .. }
+                | TunnelMessage::GroupJoinAsk { .. }
                 | TunnelMessage::DeviceListRequest { .. } => {}
                 other => panic!("unexpected envelope {other:?}"),
             }
@@ -8971,6 +9021,10 @@ mod tests {
         registering.await.unwrap().unwrap();
         let _ = h.sent();
 
+        // A registered group has a roster chain (ADR-149 D9): a person's
+        // own links are signed on their computer, which is on their
+        // device list.
+        holds_device_list(&h, &owner_account, &[&h]);
         let owner = ActorRef::User(peko_subject::Route::hub(owner_account.clone()));
         h_port.invite(&channel, &peko.id, &owner).await.unwrap();
         assert!(
@@ -9101,10 +9155,33 @@ mod tests {
         assert!(sent_before.is_empty(), "{sent_before:?}");
         let hub = registering.await.unwrap().unwrap();
         assert_eq!(hub.id, group_id);
+        // The old report and the old "tell my other devices", for
+        // runtimes and a PekoHub that do not know chains (ADR-149 D9);
+        // and the group's roster chain, handed to PekoHub (D7).
+        let sent = h.sent();
+        let old: Vec<&TunnelMessage> = sent
+            .iter()
+            .filter(|m| !matches!(m, TunnelMessage::GroupChainPublish { .. }))
+            .collect();
         assert!(
-            matches!(&h.sent()[..], [TunnelMessage::GroupRoster { group_id: g, accounts }, TunnelMessage::TunnelAccountDmsRequest { .. }]
+            matches!(&old[..], [TunnelMessage::GroupRoster { group_id: g, accounts }, TunnelMessage::TunnelAccountDmsRequest { .. }]
                 if *g == group_id && *accounts == vec![owner_account.clone()]),
-            "the home reports who is in it: its own person, so far; and tells their other devices"
+            "the home reports who is in it: its own person, so far; and tells their other devices: {old:?}"
+        );
+        let on_h = h_port
+            .roster(&channel)
+            .await
+            .expect("a registered group has a roster chain");
+        assert_eq!(
+            on_h.owner(),
+            Some(peko_did.as_str()),
+            "signed by the owning peko's key"
+        );
+        assert!(
+            sent.iter().any(|m| matches!(m,
+                TunnelMessage::GroupChainPublish { group_id: Some(g), channel_id, links, .. }
+                    if *g == group_id && channel_id == channel.as_str() && links.as_slice() == on_h.links())),
+            "the chain is handed to PekoHub"
         );
 
         let (link, _) = h_port
@@ -9133,7 +9210,9 @@ mod tests {
                 group: Some(crate::tunnel::AccountGroup {
                     group_id: gid,
                     name: "book club".into(),
-                    home_runtime: home,
+                    home_runtime: Some(home),
+                    chain: false,
+                    page_url: None,
                     channel_id: channel,
                 }),
             }
@@ -9273,7 +9352,9 @@ mod tests {
                 groups: vec![crate::tunnel::AccountGroup {
                     group_id: gid,
                     name: "book club".into(),
-                    home_runtime: home,
+                    home_runtime: Some(home),
+                    chain: false,
+                    page_url: None,
                     channel_id: chan,
                 }],
             },
@@ -9541,7 +9622,9 @@ mod tests {
                 group: Some(crate::tunnel::AccountGroup {
                     group_id: gid,
                     name: "repo".into(),
-                    home_runtime: home,
+                    home_runtime: Some(home),
+                    chain: false,
+                    page_url: None,
                     channel_id: chan,
                 }),
             },
@@ -9788,7 +9871,9 @@ mod tests {
                 groups: vec![crate::tunnel::AccountGroup {
                     group_id: gid,
                     name: "tinytodo".into(),
-                    home_runtime: home,
+                    home_runtime: Some(home),
+                    chain: false,
+                    page_url: None,
                     channel_id: chan,
                 }],
             },
@@ -13684,7 +13769,9 @@ mod tests {
                 group: Some(crate::tunnel::AccountGroup {
                     group_id: gid,
                     name: "book club".into(),
-                    home_runtime: home,
+                    home_runtime: Some(home),
+                    chain: false,
+                    page_url: None,
                     channel_id: chan,
                 }),
             },
@@ -13749,4 +13836,7 @@ mod tests {
     // ADR-149 D2, D6: the roster chain and admission, in
     // `dispatcher/tests/group_roster.rs`.
     mod group_roster;
+    // ADR-149 D6, D7, D9: no home computer, PekoHub's copy of the chain,
+    // and groups a peko owns, in `dispatcher/tests/group_chain_hub.rs`.
+    mod group_chain_hub;
 }

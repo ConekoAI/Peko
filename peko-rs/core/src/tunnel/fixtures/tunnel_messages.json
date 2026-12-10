@@ -597,10 +597,12 @@
   {
     "groups": [
       {
+        "chain": true,
         "channelId": "chan_0123abcd",
         "groupId": "1234567890123456789",
         "homeRuntime": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
-        "name": "book club"
+        "name": "book club",
+        "pageUrl": "https://pekohub.ai/g/1234567890123456789"
       }
     ],
     "requestId": "agroups-1",
@@ -614,13 +616,88 @@
   },
   {
     "group": {
+      "chain": true,
       "channelId": "chan_0123abcd",
       "groupId": "1234567890123456789",
       "homeRuntime": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
-      "name": "book club"
+      "name": "book club",
+      "pageUrl": "https://pekohub.ai/g/1234567890123456789"
     },
     "requestId": "glookup-1",
     "type": "group_lookup"
+  },
+  {
+    "channelId": "chan_0123abcd",
+    "groupId": "1234567890123456789",
+    "links": [
+      {
+        "by": "user:hub:0b6c7a4e-1d2f-4a3b-8c9d-0e1f2a3b4c5d",
+        "device": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+        "signed": "signer-signed-link"
+      }
+    ],
+    "requestId": "gchain-1",
+    "type": "group_chain_publish"
+  },
+  {
+    "groupId": "1234567890123456789",
+    "hash": "link-hash",
+    "requestId": "gchain-1",
+    "seq": 0,
+    "type": "group_chain_published"
+  },
+  {
+    "hash": "link-hash",
+    "message": "does not follow the last link",
+    "requestId": "gchain-2",
+    "seq": 3,
+    "type": "group_chain_rejected"
+  },
+  {
+    "channelId": "chan_0123abcd",
+    "fromSeq": 0,
+    "groupId": "1234567890123456789",
+    "requestId": "gchain-3",
+    "type": "group_chain_request"
+  },
+  {
+    "channelId": "chan_0123abcd",
+    "fromSeq": 0,
+    "groupId": "1234567890123456789",
+    "links": [
+      {
+        "by": "user:hub:0b6c7a4e-1d2f-4a3b-8c9d-0e1f2a3b4c5d",
+        "device": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+        "signed": "signer-signed-link"
+      }
+    ],
+    "requestId": "gchain-3",
+    "type": "group_chain"
+  },
+  {
+    "channelId": "chan_0123abcd",
+    "groupId": "1234567890123456789",
+    "hash": "link-hash",
+    "seq": 4,
+    "type": "group_chain_head"
+  },
+  {
+    "channelId": "chan_0123abcd",
+    "groupId": "1234567890123456789",
+    "invite": "admin-signed-invite",
+    "requestId": "gask-1",
+    "signature": "runtime-signature",
+    "sourceHubId": "156f1a95-d977-4c4a-979e-8ed4848ae6eb",
+    "sourcePrincipalDid": "user:hub:0b6c7a4e-1d2f-4a3b-8c9d-0e1f2a3b4c5d",
+    "sourceRuntimeId": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+    "type": "group_join_ask"
+  },
+  {
+    "delivered": false,
+    "message": "no computer that admits is connected",
+    "requestId": "gask-1",
+    "type": "group_join_asked",
+    "waiting": true
   },
   {
     "account": "user:hub:5f0c1e2a-0000-4000-8000-000000000001",

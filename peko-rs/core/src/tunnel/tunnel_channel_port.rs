@@ -83,6 +83,9 @@ pub(crate) mod group_sync;
 // ADR-149 D2: a group's roster chain on this computer.
 #[path = "group_roster.rs"]
 pub(crate) mod group_roster;
+// ADR-149 D6/D7: a registered group has no home computer.
+#[path = "group_chain_hub.rs"]
+pub(crate) mod group_chain_hub;
 
 #[path = "attachment_transfer.rs"]
 mod attachment_transfer;
@@ -514,9 +517,12 @@ impl TunnelChannelPort {
 
     /// The tunnel (re)connected: resend everything pending now.
     pub(crate) async fn on_tunnel_ready(&self) {
-        // ADR-149 phase 3: this person's groups from before chains.
-        self.mint_person_rosters().await;
+        // ADR-149 D9: groups from before chains whose owner is here.
+        self.mint_rosters().await;
         self.flush(true).await;
+        // ADR-149 D9b: PekoHub keeps the chain of each registered group.
+        let port = self.clone();
+        tokio::spawn(async move { port.publish_chains().await });
     }
 
     /// The Hub says `runtime_id` is back: resend what waits for it now,
@@ -1624,8 +1630,13 @@ impl TunnelChannelPort {
         let Some(ctx) = self.ctx.read().await.clone() else {
             return Ok(());
         };
+        // ADR-149 D9: a group that now reaches another computer gets
+        // its chain, when its owner is here.
+        let minted =
+            self.roster(channel).await.is_none() && Box::pin(self.start_roster(channel)).await;
         // ADR-149 D2: whoever was just added gets their link.
-        if self.roster(channel).await.is_some() {
+        let chain = self.roster(channel).await.is_some();
+        if chain {
             self.roster_settle(channel, Some(&ActorRef::from(inviter)), None)
                 .await
                 .map_err(peko_channel::ChannelError::Adapter)?;
@@ -1640,6 +1651,9 @@ impl TunnelChannelPort {
                 .await
                 .map_err(|e| peko_channel::ChannelError::Adapter(e.to_string()));
         }
+        // Deprecated (ADR-149 D9): the home-signed roster, for runtimes
+        // that do not know chains. A copy that holds the chain confirms
+        // it and changes nothing by it.
         for member in self.local.list_remote_members(channel).await? {
             if !member.principal_id.starts_with("did:key:") {
                 continue;
@@ -1656,6 +1670,11 @@ impl TunnelChannelPort {
             )
             .await
             .map_err(peko_channel::ChannelError::Adapter)?;
+        }
+        // The chain after the roster a new copy was just made from: that
+        // copy takes its chain from this computer, its home.
+        if minted {
+            self.push_roster(channel, &[]).await;
         }
         Ok(())
     }
@@ -2127,6 +2146,28 @@ impl ChannelPort for TunnelChannelPort {
         to: &ActorRef,
     ) -> Result<()> {
         self.transfer_group_here(channel, by, to).await
+    }
+    async fn rename_group(&self, channel: &ChannelId, by: &ActorRef, name: &str) -> Result<()> {
+        // ADR-149 D2: the name is on the roster chain; a group without
+        // one keeps the name it was made with.
+        if self.roster(channel).await.is_none() {
+            return Err(peko_channel::ChannelError::Adapter(
+                "This group cannot be renamed yet: it has no signed roster (a group gets one \
+                 once it is shared with another computer or registered on PekoHub, with \
+                 everyone in it on PekoHub)"
+                    .into(),
+            ));
+        }
+        self.roster_append(
+            channel,
+            by,
+            crate::tunnel::roster_chain::RosterOp::Rename {
+                name: name.trim().to_string(),
+            },
+        )
+        .await
+        .map(|_| ())
+        .map_err(peko_channel::ChannelError::Adapter)
     }
     async fn remove_member(
         &self,
@@ -3078,6 +3119,20 @@ mod tests {
     /// Build a `CrossRuntimeChannelCtx` for unit tests. Centralizes
     /// the boilerplate so the fan-out tests stay focused on the
     /// assertion shape.
+    /// The next frame an older runtime follows: a group that reaches
+    /// another computer also hands over its roster chain
+    /// (`tunnel_group_roster`, ADR-149 D9), which these tests skip.
+    async fn recv_legacy(
+        rx: &mut mpsc::Receiver<crate::tunnel::TunnelMessage>,
+    ) -> crate::tunnel::TunnelMessage {
+        loop {
+            match rx.recv().await.unwrap() {
+                crate::tunnel::TunnelMessage::TunnelGroupRoster { .. } => {}
+                other => return other,
+            }
+        }
+    }
+
     async fn build_test_ctx(
         port: &TunnelChannelPort,
         caller_runtime_id: &str,
@@ -4114,11 +4169,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let _ = rx.recv().await.unwrap();
+        let _ = recv_legacy(&mut rx).await;
         port.invite(&channel, &alice, &ActorRef::from(&bob))
             .await
             .unwrap();
-        match rx.recv().await.unwrap() {
+        match recv_legacy(&mut rx).await {
             crate::tunnel::TunnelMessage::TunnelChannelInvite {
                 initial_members, ..
             } => {
@@ -4130,7 +4185,7 @@ mod tests {
             other => panic!("Expected updated roster, got {other:?}"),
         }
         port.leave(&channel, &bob).await.unwrap();
-        match rx.recv().await.unwrap() {
+        match recv_legacy(&mut rx).await {
             crate::tunnel::TunnelMessage::TunnelChannelEvent {
                 event: ChannelEvent::MemberLeft { member, .. },
                 author_signature,
@@ -4176,7 +4231,7 @@ mod tests {
         port.remove_member(&channel, &ActorRef::from(&alice), &remote)
             .await
             .unwrap();
-        match rx.recv().await.unwrap() {
+        match recv_legacy(&mut rx).await {
             crate::tunnel::TunnelMessage::TunnelChannelEvent {
                 event: ChannelEvent::MemberLeft { member, .. },
                 recipient_runtime_id,
@@ -4323,6 +4378,8 @@ mod tests {
             )
             .await
             .unwrap();
+        // A copy from before chains: its roster is the home's.
+        port.local.write_roster_links(&channel, &[]).await.unwrap();
         let removal = port
             .remove_member(&channel, &ActorRef::from(&alice), &target)
             .await

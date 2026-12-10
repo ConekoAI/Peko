@@ -330,10 +330,9 @@ impl TunnelChannelPort {
                 member = true;
             }
         }
-        anyhow::ensure!(
-            member || Self::link_admits(ctx, channel, hub, invite)?,
-            "no live invite, and the group is not public"
-        );
+        if !member {
+            Box::pin(self.invite_admits_here(ctx, channel, hub, signing_did, invite)).await?;
+        }
         if member {
             // Asked again: the roster goes out once more.
             return self.sync_person_roster(ctx, channel).await;

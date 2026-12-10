@@ -4274,6 +4274,34 @@
           "type": "object"
         },
         {
+          "description": "Rename a group (ADR-149 D2): its owner or an admin, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "name": {
+              "description": "The new name: 1 to 128 characters.",
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_rename",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Set what starts a turn for `principal_name` in a group\n(`human` / `mention` / `off`, ADR-082 D3). Groups only — a DM\nalways wakes on human posts — and only the peko's owner.",
           "properties": {
             "channel": {
@@ -5577,7 +5605,7 @@
       "description": "A group's home and PekoHub registration in a `ChannelInfoResult`\n(ADR-092 D1/D5).",
       "properties": {
         "home_here": {
-          "description": "This runtime is the group's home: its settings, roster, PekoHub\nregistration and invite links are managed here.",
+          "description": "The group is managed on this computer: its settings, roster and\ninvite links. For a group with a signed roster (ADR-149) that is\nany computer of its owner or an admin, since it has no home;\notherwise the group's home.",
           "type": "boolean"
         },
         "hub_id": {
@@ -11915,6 +11943,35 @@
             "request_id",
             "channel",
             "to"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "description": "Rename a group (ADR-149 D2): its owner or an admin, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "name": {
+              "description": "The new name: 1 to 128 characters.",
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_rename",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "name"
           ],
           "type": "object",
           "x-stability": "stable"

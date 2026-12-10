@@ -371,9 +371,18 @@ impl ChannelHandler {
                             .filter(|p| !p.is_empty()),
                         None => None,
                     };
+                    // ADR-149 D7: a group with a roster chain has no home;
+                    // it is managed wherever its owner or an admin is.
+                    let managed_here = match self.host.tunnel_channel_port() {
+                        Some(tunnel) => tunnel.managed_here(&ch).await,
+                        None => None,
+                    };
                     Some(crate::ipc::packet::ChannelGroupSummary {
-                        // Only the home records the owner in its `GroupHome`.
-                        home_here: info.home.as_ref().is_none_or(|h| h.owner.is_some()),
+                        // Without a chain, only the home records the owner
+                        // in its `GroupHome`.
+                        home_here: managed_here.unwrap_or_else(|| {
+                            info.home.as_ref().is_none_or(|h| h.owner.is_some())
+                        }),
                         owner: info.owner,
                         hub_id: info.hub_id,
                         page,
@@ -1494,6 +1503,45 @@ impl ChannelHandler {
         }
     }
 
+    /// ADR-149 D2: the caller renames a group they own or are an admin
+    /// of. The chain decides whether they may.
+    async fn channel_rename(
+        &self,
+        request_id: u64,
+        channel: &str,
+        name: &str,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        if !self
+            .gate_principal_operator(caller, request_id, sink)
+            .await?
+        {
+            return Ok(());
+        }
+        let Some(ch) = ChannelId::parse(channel) else {
+            return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
+        };
+        let by = match self.roster_actor_for_caller(&ch, caller).await {
+            Ok(by) => by,
+            Err(e) => return error_reply(sink, request_id, e).await,
+        };
+        match self.host.channel_port().rename_group(&ch, &by, name).await {
+            Ok(()) => {
+                send_response(
+                    sink,
+                    ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
+                    },
+                )
+                .await
+            }
+            Err(e) => error_reply(sink, request_id, format!("{e}")).await,
+        }
+    }
+
     async fn channel_group_link(
         &self,
         request_id: u64,
@@ -1922,6 +1970,7 @@ impl RequestHandler for ChannelHandler {
                 | RequestPacket::ChannelRemove { .. }
                 | RequestPacket::ChannelAdmin { .. }
                 | RequestPacket::ChannelTransfer { .. }
+                | RequestPacket::ChannelRename { .. }
                 | RequestPacket::ChannelBoard { .. }
                 | RequestPacket::ChannelWakes { .. }
                 | RequestPacket::VisitorBlockSet { .. }
@@ -3041,6 +3090,15 @@ impl RequestHandler for ChannelHandler {
                 to,
             } => {
                 self.channel_transfer(request_id, &channel, &to, caller, sink)
+                    .await?
+            }
+
+            RequestPacket::ChannelRename {
+                request_id,
+                channel,
+                name,
+            } => {
+                self.channel_rename(request_id, &channel, &name, caller, sink)
                     .await?
             }
 

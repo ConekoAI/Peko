@@ -343,6 +343,14 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
+    /// ADR-149 D2: a group's owner or an admin (`by`) renames it.
+    async fn rename_group(&self, channel: &ChannelId, by: &ActorRef, name: &str) -> Result<()> {
+        let _ = (channel, by, name);
+        Err(ChannelError::Adapter(
+            "this channel port does not rename a group".into(),
+        ))
+    }
+
     /// ADR-149 D1: [`Self::register_group`] by a peko or a person.
     async fn register_group_as(
         &self,

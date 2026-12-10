@@ -934,6 +934,11 @@ impl TunnelChannelPort {
         waiting.extend(self.roster_on_device_list(account).await);
         for (peer, channel) in waiting {
             if let Some(channel) = ChannelId::parse(&channel) {
+                // A chain from PekoHub's copy waited: read it again.
+                if peer == super::group_chain_hub::PEKOHUB {
+                    self.retake_hub_chain(&channel).await;
+                    continue;
+                }
                 self.send_heads(&channel, &peer, false).await;
             }
         }

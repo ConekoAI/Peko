@@ -68,6 +68,8 @@ const NOTIFY_BODY_CHARS: usize = 240;
 const REQUEST_ANSWERS: &[&str] = &["accept", "decline", "block"];
 /// Longest name a phone gives a person it opens a chat with.
 const MAX_PERSON_NAME_CHARS: usize = 80;
+/// Longest group name a phone may give (as a roster chain allows).
+const MAX_GROUP_NAME_CHARS: usize = 128;
 
 /// What the daemon keeps for phones and the device list.
 pub(crate) struct DeviceRuntime {
@@ -305,6 +307,7 @@ impl AppState {
             "requests" => self.verb_requests().await,
             "request_answer" => self.verb_request_answer(args).await,
             "open_dm" => self.verb_open_dm(args).await,
+            "group_create" => self.verb_group_create(args).await,
             "board" => {
                 let channel = self.person_channel(arg_str(args, "channel")?).await?;
                 match self
@@ -566,6 +569,33 @@ impl AppState {
                 created,
                 ..
             } => Ok(json!({ "channel": channel.as_str(), "peer": peer, "created": created })),
+            _ => Err("unexpected answer".into()),
+        }
+    }
+
+    /// ADR-149 D8 (ADR-108 D15): the person creates a group from their
+    /// phone, as the desktop does: owned by them, with no peko in it.
+    /// The computer holds the group and signs for it; the phone holds no
+    /// copy and signs no roster link.
+    async fn verb_group_create(&self, args: &Value) -> Result<Value, String> {
+        let name = arg_str(args, "name")?.trim();
+        if name.is_empty() || name.chars().count() > MAX_GROUP_NAME_CHARS {
+            return Err(format!(
+                "[bad_request] `name` is 1 to {MAX_GROUP_NAME_CHARS} characters"
+            ));
+        }
+        match self
+            .as_local_user(RequestPacket::ChannelCreate {
+                request_id: 1,
+                creator_name: String::new(),
+                name: name.to_string(),
+                id: None,
+            })
+            .await?
+        {
+            ResponsePacket::ChannelCreated { channel, .. } => {
+                Ok(json!({ "channel": channel.as_str(), "name": name }))
+            }
             _ => Err("unexpected answer".into()),
         }
     }
@@ -2977,6 +3007,32 @@ mod tests {
         rig.ask("open_dm", json!({ "account": ACCOUNT }))
             .await
             .expect_err("nor is the person's own account");
+
+        // ADR-149 D8: a group the phone creates is the person's own, on
+        // their computer, with no peko in it.
+        for args in [
+            json!({}),
+            json!({ "name": "  " }),
+            json!({ "name": "x".repeat(129) }),
+        ] {
+            let refused = rig.ask("group_create", args).await.unwrap_err();
+            assert!(refused.starts_with("[bad_request]"), "{refused}");
+        }
+        let made = rig
+            .ask("group_create", json!({ "name": " weekend plans " }))
+            .await
+            .unwrap();
+        assert_eq!(made["name"], "weekend plans");
+        let made_channel = made["channel"].as_str().unwrap().to_string();
+        let listed = rig.ask("conversations", json!({})).await.unwrap();
+        assert!(
+            listed["conversations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["channel"] == made_channel.as_str() && r["kind"] == "group"),
+            "{listed}"
+        );
 
         // A chat the phone starts waits until the other person accepts.
         let opened = rig
