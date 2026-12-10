@@ -35,6 +35,10 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Suggested replies stack on the right, one per line.** In Peko Desktop a
+  peko's suggested replies are larger pills on your side of the chat, and
+  the one you point at or reach with the keyboard is filled and marked; only
+  one at a time. ↑/↓ move between them, and Enter sends the one that is lit.
 - **A peko's model is picked in its usage settings, not under each
   message.** The desktop's composer no longer has a model picker, and the
   pick it remembered per peko is gone. The peko's preferred model moved from
