@@ -5604,6 +5604,13 @@
     "ChannelGroupSummary": {
       "description": "A group's home and PekoHub registration in a `ChannelInfoResult`\n(ADR-092 D1/D5).",
       "properties": {
+        "admins": {
+          "description": "The admins' addresses, as this computer holds them: every copy of\na group with a signed roster, else the home's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "home_here": {
           "description": "The group is managed on this computer: its settings, roster and\ninvite links. For a group with a signed roster (ADR-149) that is\nany computer of its owner or an admin, since it has no home;\notherwise the group's home.",
           "type": "boolean"
@@ -5625,6 +5632,10 @@
             "string",
             "null"
           ]
+        },
+        "signed": {
+          "description": "The group has a signed roster (ADR-149 D2), so it can be renamed\nand handed over, and its admins manage it from their computers.",
+          "type": "boolean"
         },
         "visibility": {
           "description": "`invite_only` or `public`, once registered.",

@@ -316,6 +316,89 @@ pub async fn channel_events(
     ))
 }
 
+/// One page of a conversation, oldest first: the newest `tail` events, or
+/// the `tail` events before the line `before`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelEventsPage {
+    pub events: Vec<ChannelEvent>,
+    /// The log line each of `events` is on, in step with it.
+    pub ids: Vec<String>,
+    /// The line this page starts at: pass it as `before` for the page
+    /// before it. `None` for an empty page.
+    pub first_id: Option<String>,
+    /// The log holds events older than this page.
+    pub has_more: bool,
+}
+
+/// Read a conversation a page at a time, newest first (`channel_peek`
+/// with `tail`): the page a chat opens on, then each earlier one as the
+/// reader asks for it. Reads are membership-gated runtime-side.
+#[tauri::command]
+pub async fn channel_events_page(
+    channel_id: String,
+    tail: usize,
+    before: Option<String>,
+) -> Result<ChannelEventsPage, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .channel_peek(
+            &channel_id,
+            None,
+            Some(tail.max(1)),
+            before.as_deref(),
+            None,
+            None,
+        )
+        .await
+        .map_err(|e| format!("channel_events failed: {e}"))?;
+    Ok(project_channel_events_page(&value, &channel_id))
+}
+
+/// Project a tail read into a page. Events this app does not know are
+/// left out, and their line ids with them; `first_id` is the first line
+/// the runtime returned, known or not, so paging skips nothing.
+fn project_channel_events_page(value: &serde_json::Value, channel_id: &str) -> ChannelEventsPage {
+    let empty = Vec::new();
+    let raw_events = value
+        .get("events")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&empty);
+    let raw_ids: Vec<String> = value
+        .get("event_ids")
+        .and_then(|v| v.as_array())
+        .map(|ids| {
+            ids.iter()
+                .map(|id| id.as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    // A runtime that sends no line ids cannot be paged.
+    let paged = raw_ids.len() == raw_events.len();
+    let mut events = Vec::new();
+    let mut ids = Vec::new();
+    for (i, raw) in raw_events.iter().enumerate() {
+        if let Some(event) = parse_channel_event(raw, channel_id) {
+            events.push(event);
+            if paged {
+                ids.push(raw_ids[i].clone());
+            }
+        }
+    }
+    ChannelEventsPage {
+        events,
+        ids,
+        first_id: raw_ids.first().filter(|_| paged).cloned(),
+        has_more: paged
+            && value
+                .get("has_more")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+    }
+}
+
 /// List the principal DIDs currently in `channel_id`. Delegates to
 /// the runtime's `ChannelMembers` IPC variant, which derives the
 /// authoritative membership from the `MemberJoined` / `MemberLeft`
@@ -410,6 +493,11 @@ pub struct ChannelGroupSummary {
     pub page: Option<String>,
     /// `invite_only` or `public`.
     pub visibility: Option<String>,
+    /// The admins' addresses. Empty from runtimes before it.
+    pub admins: Vec<String>,
+    /// The group has a signed roster (runtime ADR-149): it can be renamed
+    /// and handed over, and its admins manage it too.
+    pub signed: bool,
 }
 
 /// Read a channel's kind, members, and pekos' wake policies
@@ -619,6 +707,16 @@ fn project_channel_info_envelope(value: &serde_json::Value) -> Result<ChannelInf
                 hub_id: opt("hub_id"),
                 page: opt("page"),
                 visibility: opt("visibility"),
+                admins: g
+                    .get("admins")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                signed: g.get("signed").and_then(serde_json::Value::as_bool) == Some(true),
             }
         }),
         people: list("people")
@@ -1239,6 +1337,62 @@ mod tests {
     }
 
     #[test]
+    fn project_channel_events_page_keeps_ids_in_step_and_the_first_line() {
+        let v = json!({
+            "type": "channel_peek_result",
+            "channel": "chan_aaaaaaaa",
+            "events": [
+                {"kind": "something_new", "at": "t0"},
+                {"kind": "posted", "channel": "chan_aaaaaaaa", "author": "user:local", "parent": null, "text": "one", "at": "t1"},
+                {"kind": "posted", "channel": "chan_aaaaaaaa", "author": "user:local", "parent": null, "text": "two", "at": "t2"},
+            ],
+            "event_ids": ["7", "8", "9"],
+            "has_more": true,
+        });
+        let page = project_channel_events_page(&v, "chan_aaaaaaaa");
+        assert_eq!(page.events.len(), 2);
+        assert_eq!(page.ids, vec!["8", "9"]);
+        // The unknown event's line still bounds the next page.
+        assert_eq!(page.first_id.as_deref(), Some("7"));
+        assert!(page.has_more);
+    }
+
+    #[test]
+    fn project_channel_events_page_without_line_ids_cannot_page() {
+        let v = json!({
+            "type": "channel_peek_result",
+            "events": [
+                {"kind": "posted", "author": "user:local", "parent": null, "text": "one", "at": "t1"},
+            ],
+            "has_more": true,
+        });
+        let page = project_channel_events_page(&v, "chan_aaaaaaaa");
+        assert_eq!(page.events.len(), 1);
+        assert!(page.ids.is_empty());
+        assert_eq!(page.first_id, None);
+        assert!(!page.has_more);
+    }
+
+    #[test]
+    fn done_from_passes_the_runtimes_refusal_on() {
+        assert!(done_from(&json!({"type": "done", "success": true}), "channel_rename").is_ok());
+        assert_eq!(
+            done_from(
+                &json!({"type": "error", "message": "only the group's owner hands it over"}),
+                "channel_transfer"
+            ),
+            Err("only the group's owner hands it over".to_string())
+        );
+        assert_eq!(
+            done_from(
+                &json!({"type": "done", "success": false, "error": "no"}),
+                "channel_admin"
+            ),
+            Err("no".to_string())
+        );
+    }
+
+    #[test]
     fn project_channel_get_envelope_returns_none_without_created() {
         // Empty events = runtime's miss signal.
         let v = json!({"type": "channel_peek_result", "events": []});
@@ -1349,7 +1503,8 @@ mod tests {
             "members": [{"kind": "principal", "id": "prin_alice"}, {"kind": "user", "id": "local"}],
             "pekos": [{"name": "alice", "local_id": "prin_alice", "wake": "mention"}],
             "group": {"home_here": true, "owner": "principal:local:prin_alice", "hub_id": "123",
-                "page": "https://pekohub.ai/g/123", "visibility": "invite_only"},
+                "page": "https://pekohub.ai/g/123", "visibility": "invite_only",
+                "admins": ["user:hub:maya"], "signed": true},
             "people": [
                 {"address": "user:local:local", "aliases": ["user:hub:66"], "kind": "user",
                     "name": "Frank", "you": true, "here": true},
@@ -1383,6 +1538,8 @@ mod tests {
         assert_eq!(info.kind, "group");
         let group = info.group.clone().unwrap();
         assert!(group.home_here);
+        assert_eq!(group.admins, vec!["user:hub:maya"]);
+        assert!(group.signed);
         assert_eq!(group.hub_id.as_deref(), Some("123"));
         assert_eq!(info.members, vec!["principal:prin_alice", "user:local"]);
         assert_eq!(
@@ -2143,6 +2300,72 @@ pub async fn group_remove_member(channel_id: String, member: String) -> Result<(
         .await
         .map_err(|e| format!("channel_remove failed: {e}"))?;
     member_removed_from(&value)
+}
+
+/// Make `member` an admin of a group, or (`remove`) stop them being one
+/// (runtime ADR-149 D2). The runtime decides whether you may.
+#[tauri::command]
+pub async fn group_set_admin(
+    channel_id: String,
+    member: String,
+    remove: bool,
+) -> Result<(), String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .channel_admin(&channel_id, &member, remove)
+        .await
+        .map_err(|e| format!("channel_admin failed: {e}"))?;
+    done_from(&value, "channel_admin")
+}
+
+/// Hand a group to another of its members, who becomes its owner (runtime
+/// ADR-149 D10). Only its owner, and only a group with a signed roster.
+#[tauri::command]
+pub async fn group_transfer(channel_id: String, to: String) -> Result<(), String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .channel_transfer(&channel_id, &to)
+        .await
+        .map_err(|e| format!("channel_transfer failed: {e}"))?;
+    done_from(&value, "channel_transfer")
+}
+
+/// Rename a group (runtime ADR-149 D2): its owner or an admin, and only a
+/// group with a signed roster.
+#[tauri::command]
+pub async fn group_rename(channel_id: String, name: String) -> Result<(), String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .channel_rename(&channel_id, &name)
+        .await
+        .map_err(|e| format!("channel_rename failed: {e}"))?;
+    done_from(&value, "channel_rename")
+}
+
+/// A `done` reply as a result: the runtime's own words when it refused.
+fn done_from(value: &serde_json::Value, request: &str) -> Result<(), String> {
+    if let Some(message) = refusal_of(value) {
+        return Err(message);
+    }
+    match value.get("type").and_then(|v| v.as_str()) {
+        Some("done")
+            if value.get("success").and_then(serde_json::Value::as_bool) != Some(false) =>
+        {
+            Ok(())
+        }
+        Some("done") => Err(value
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("refused")
+            .to_string()),
+        other => Err(format!("unexpected reply to {request}: {other:?}")),
+    }
 }
 
 fn member_removed_from(value: &serde_json::Value) -> Result<(), String> {

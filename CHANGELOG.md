@@ -6,6 +6,39 @@ All notable changes to Peko.
 
 ### Added
 
+- **A paired phone shows who someone is and manages a group** (ADR-108
+  D16). Five device verbs, each carried out as the computer's local user
+  through the request the desktop sends: `group_info` (a group's members,
+  its owner and admins, and what the person may change), `group_admin`,
+  `group_transfer` and `group_rename` (`channel_admin`, `channel_transfer`,
+  `channel_rename`; audited as `group.roster_change` with `via_device`),
+  and `profile` (what this computer holds about a person or a peko: name,
+  handle, identity code, and for a peko hosted here its description and
+  owner). A phone still cannot invite into a group or remove a member.
+- **Peko Desktop: earlier messages in chats with people and in groups, and
+  who runs a group.** A chat with a person and a group now open on their
+  newest messages and offer *Load earlier messages* as a chat with a peko
+  does, a page at a time back to the start, with the message you were
+  reading kept in place; reactions, quoted replies and question cards
+  follow their message across pages. Before, the app read these
+  conversations from their first message forward in one answer, so a long
+  one showed only as much of its beginning as fit. A group joined from
+  another computer still reads what is older than this computer's copy
+  from the group's home. No new request: the app reads `channel_peek`
+  with `tail` and `before`.
+  A group's member list marks its owner and its admins. The owner, or an
+  admin, gets a menu on each member to make them an admin or stop them
+  being one, and the owner can hand the group over to a member (after a
+  confirmation that says it cannot be taken back); the pencil beside the
+  group's name renames it, and the header shows the name it has now. Only
+  what the engine would allow is offered (an admin does not hand over,
+  touch the owner or remove another admin; a group without a signed
+  member list is not renamed or handed over), and a refusal is shown in
+  the engine's words. The app now sends `channel_admin`,
+  `channel_transfer` and `channel_rename`. `ChannelGroupSummary` (in
+  `channel_info_result`) gains two optional fields a client needs for
+  this: `admins` (their addresses) and `signed` (the group has a roster
+  chain); older clients ignore them.
 - **A registered group has no home computer: PekoHub keeps its signed
   member list, and any admin's computer lets people in** (ADR-149, phase
   4). **Wire change**: a minor version; PekoHub must be updated first.

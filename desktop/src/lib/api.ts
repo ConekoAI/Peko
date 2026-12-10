@@ -2461,6 +2461,27 @@ export async function groupRemoveMember(channelId: string, member: string): Prom
   return invoke<void>("group_remove_member", { channelId, member });
 }
 
+/**
+ * Make a member an admin of a group, or (`remove`) stop them being one
+ * (runtime ADR-149 D2). The engine decides whether you may.
+ */
+export async function groupSetAdmin(channelId: string, member: string, remove: boolean): Promise<void> {
+  return invoke<void>("group_set_admin", { channelId, member, remove });
+}
+
+/**
+ * Hand a group to another of its members, who becomes its owner (runtime
+ * ADR-149 D10). Only its owner can, and they cannot take it back.
+ */
+export async function groupTransfer(channelId: string, to: string): Promise<void> {
+  return invoke<void>("group_transfer", { channelId, to });
+}
+
+/** Rename a group (runtime ADR-149 D2): its owner or an admin. */
+export async function groupRename(channelId: string, name: string): Promise<void> {
+  return invoke<void>("group_rename", { channelId, name });
+}
+
 /** Groups you joined from other computers; empty when not signed in. */
 export async function personGroups(): Promise<PersonGroup[]> {
   return invoke<PersonGroup[]>("person_groups");
@@ -2873,6 +2894,33 @@ export async function channelEvents(
   });
 }
 
+/** One page of a conversation, oldest first. */
+export interface ChannelEventsPage {
+  events: ChannelEvent[];
+  /** The log line each of `events` is on, in step with it. */
+  ids: string[];
+  /** The line the page starts at: `before` for the page before it. */
+  firstId: string | null;
+  /** The conversation holds events older than this page. */
+  hasMore: boolean;
+}
+
+/**
+ * Read a conversation a page at a time: its newest `tail` events, or the
+ * `tail` events before line `before` (a page's `firstId`).
+ */
+export async function channelEventsPage(
+  channelId: string,
+  tail: number,
+  before?: string | null,
+): Promise<ChannelEventsPage> {
+  return invoke<ChannelEventsPage>("channel_events_page", {
+    channelId,
+    tail,
+    before: before ?? null,
+  });
+}
+
 /**
  * List the principal DIDs currently in `channelId`. Delegates to
  * the runtime's `ChannelMembers` IPC variant, which derives the
@@ -2907,6 +2955,13 @@ export interface ChannelInfo {
     hubId: string | null;
     page: string | null;
     visibility: "invite_only" | "public" | null;
+    /** The admins' addresses. Absent from older engines. */
+    admins?: string[];
+    /**
+     * The group has a signed member list (runtime ADR-149): it can be
+     * renamed and handed over, and its admins manage it too.
+     */
+    signed?: boolean;
   } | null;
   /**
    * Everyone in it once, with names — those on other computers too

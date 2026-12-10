@@ -299,7 +299,11 @@ gains `chain` and `page_url`, and its `home_runtime` is optional and
 deprecated. `peko_channel::ChannelPort::rename_group`. IPC
 `channel_rename { channel, name }` (`stable`, answered with `Done`);
 `ChannelGroupSummary.home_here` is, for a group with a chain, whether its
-owner or an admin is on this computer; `channel_group_register` switches a
+owner or an admin is on this computer; it also carries `admins` (the
+admins' addresses, as this computer holds them; left out when there are
+none) and `signed` (the group has a roster chain, so it can be renamed and
+handed over and its admins manage it; left out when false), both optional
+so older clients are unaffected; `channel_group_register` switches a
 registered chain-backed group between public and invite-only on any
 admin's computer. CLI: `peko channel rename <channel> <name>`. Deprecated,
 for one minor release: `tunnel_group_join_request`, home-signed invite
@@ -334,7 +338,23 @@ out as `channel_dm_requests`, `channel_dm_request_answer` and
 `channel_open_person_dm` from the local user. `group_create { name }` →
 `{ channel, name }` (ADR-149 D8, ADR-108 D15) creates a group the person
 owns, with no peko in it, as `channel_create` without a creator does; the
-computer holds it and signs its roster, the phone holds no copy. A `conversations` row for a
+computer holds it and signs its roster, the phone holds no copy.
+For a group's controls and profile cards (ADR-108 D16):
+`group_info { channel }` → `{ channel, name, created_at?, members:
+[{ address, kind, name?, display_name?, handle?, you, role: owner | admin
+| member }], can: { admin, rename, transfer } }` (`channel_info` as the
+local user, with the group's admins; `can` is what the person's own
+changes would be allowed, a hint the computer does not rely on);
+`group_admin { channel, member, remove? }` → `{ channel, member, admin }`,
+`group_transfer { channel, to }` → `{ channel, owner }` and
+`group_rename { channel, name }` → `{ channel, name }`, carried out as
+`channel_admin`, `channel_transfer` and `channel_rename` from the local
+user, only in a conversation the person is in, each audited as
+`group.roster_change` with `via_device`; and `profile { actor }` →
+`{ address, kind, name?, you, handle?, bio?, display_name?, description?,
+owner?, owner_name?, here?, mine?, code? }`: what this computer holds
+about a person or a peko (`principal_get` for a peko hosted here,
+`identity_code` for the code), with nothing asked of PekoHub. A `conversations` row for a
 chat with a person carries `waiting` (as `channel_person_dms` does). A
 message request that arrives or is answered sends a watching phone
 `{ kind: "requests" }`; a new one is notified under the collapse key

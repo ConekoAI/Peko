@@ -818,7 +818,15 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
           { name: "aria", localId: "prin_aria", wake: "mention" },
           { name: "bolt", localId: "prin_bolt", wake: "human" },
         ],
-        group: { homeHere: true, owner: "user:local", hubId: null, page: null, visibility: null },
+        group: {
+          homeHere: true,
+          owner: "user:local",
+          hubId: null,
+          page: null,
+          visibility: null,
+          admins: ["principal:local:prin_aria"],
+          signed: true,
+        },
         people: [
           { address: "user:local", aliases: [], kind: "user", name: "mira", you: true, here: true },
           { address: "principal:local:prin_aria", aliases: [], kind: "principal", name: "aria", you: false, here: true },
@@ -838,6 +846,21 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       };
     case "channel_events":
       return channelEvents(String(args.channelId));
+    case "channel_events_page": {
+      const all = channelEvents(String(args.channelId));
+      const end = args.before == null ? all.length : Math.min(all.length, Number(args.before));
+      const start = Math.max(0, end - Number(args.tail ?? 100));
+      return {
+        events: all.slice(start, end),
+        ids: all.slice(start, end).map((_, i) => String(start + i)),
+        firstId: end > start ? String(start) : null,
+        hasMore: start > 0,
+      };
+    }
+    case "group_set_admin":
+    case "group_transfer":
+    case "group_rename":
+      return null;
     case "channel_board":
       return board;
     case "model_list":

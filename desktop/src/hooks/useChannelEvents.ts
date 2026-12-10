@@ -1,10 +1,12 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   channelEvents,
+  channelEventsPage,
   channelEventsWatch,
   type ChannelEvent,
+  type ChannelEventsPage,
   type RuntimeId,
 } from "../lib/api";
 import { rethrowAsChannelError, type ChannelError } from "../lib/channelErrors";
@@ -44,6 +46,132 @@ export function useChannelEvents(
     staleTime: 5_000,
     refetchInterval: 10_000,
   });
+}
+
+/** How many events a chat opens on, and each earlier page holds. */
+export const CHANNEL_PAGE = 100;
+
+/**
+ * What is loaded of a conversation: one unbroken run of its log, oldest
+ * first, from `firstId` to its newest event.
+ */
+export type ChannelLog = ChannelEventsPage;
+
+function line(id: string | undefined): number | null {
+  if (id === undefined || !/^\d+$/.test(id)) return null;
+  return Number(id);
+}
+
+/**
+ * Join the newest page onto what is already loaded. The log only grows,
+ * and a line never changes, so the lines `held` has from before `page`
+ * starts stay, and `page` replaces the rest. When `page` starts after
+ * `held` ends (more arrived between two reads than a page holds), or
+ * either has no line numbers, `page` stands alone: a run with a hole in
+ * it would show a conversation missing its middle.
+ */
+export function joinNewest(held: ChannelLog | undefined, page: ChannelEventsPage): ChannelLog {
+  const pageStart = line(page.ids[0]);
+  if (!held || pageStart === null || page.ids.length !== page.events.length) return page;
+  if (held.ids.length !== held.events.length || held.ids.length === 0) return page;
+  const heldStart = line(held.ids[0]);
+  const heldEnd = line(held.ids[held.ids.length - 1]);
+  if (heldStart === null || heldEnd === null || pageStart > heldEnd + 1) return page;
+  // Nothing held is older than the page: the page is the whole of it.
+  if (pageStart <= heldStart) return page;
+  const keep = held.ids.findIndex((id) => (line(id) ?? Infinity) >= pageStart);
+  const cut = keep === -1 ? held.ids.length : keep;
+  return {
+    events: [...held.events.slice(0, cut), ...page.events],
+    ids: [...held.ids.slice(0, cut), ...page.ids],
+    firstId: held.firstId,
+    hasMore: held.hasMore,
+  };
+}
+
+/** Put an earlier page in front of what is loaded. */
+export function joinEarlier(held: ChannelLog, page: ChannelEventsPage): ChannelLog {
+  const heldStart = line(held.ids[0]);
+  // Only what is older than the loaded run: a page read twice adds nothing.
+  const older = page.ids
+    .map((id, i) => ({ id, event: page.events[i] }))
+    .filter(({ id }) => heldStart === null || (line(id) ?? Infinity) < heldStart);
+  return {
+    events: [...older.map((o) => o.event), ...held.events],
+    ids: [...older.map((o) => o.id), ...held.ids],
+    firstId: page.firstId ?? held.firstId,
+    // An empty page means there was nothing before, whatever was said.
+    hasMore: page.hasMore && page.firstId !== null,
+  };
+}
+
+/**
+ * A conversation as a chat shows it: its newest page when it opens, kept
+ * up to date as posts arrive, and earlier pages as the reader asks for
+ * them (`loadEarlier`, while `hasEarlier`). Chats with a person and
+ * groups page the way a chat with a peko does.
+ *
+ * What is loaded lives in the query cache as one run of the log, so a
+ * refresh joins onto it and never drops the earlier pages.
+ */
+export function useChannelLog(channelId: string | undefined, runtimeId?: RuntimeId) {
+  const qc = useQueryClient();
+  const rid = effectiveRuntimeId(runtimeId);
+  const queryKey = ["channel-events", rid, channelId, "log"] as const;
+  const query = useQuery<ChannelLog, ChannelError>({
+    queryKey,
+    enabled: !!channelId,
+    queryFn: async () => {
+      const page = await channelEventsPage(channelId!, CHANNEL_PAGE).catch(rethrowAsChannelError);
+      // Read after the await: an earlier page may have been added meanwhile.
+      return joinNewest(qc.getQueryData<ChannelLog>(queryKey), page);
+    },
+    staleTime: 5_000,
+    refetchInterval: 10_000,
+  });
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [earlierError, setEarlierError] = useState<string | null>(null);
+  useEffect(() => {
+    setLoadingEarlier(false);
+    setEarlierError(null);
+  }, [channelId, rid]);
+
+  const log = query.data;
+  const hasEarlier = !!log && log.hasMore && log.firstId !== null;
+  const loadEarlier = useCallback(
+    async (beforeJoin?: () => void): Promise<boolean> => {
+      const key = ["channel-events", rid, channelId, "log"] as const;
+      const held = qc.getQueryData<ChannelLog>(key);
+      if (!channelId || !held || !held.hasMore || held.firstId === null) return false;
+      setLoadingEarlier(true);
+      setEarlierError(null);
+      try {
+        const page = await channelEventsPage(channelId, CHANNEL_PAGE, held.firstId);
+        beforeJoin?.();
+        qc.setQueryData<ChannelLog>(key, (now) => (now ? joinEarlier(now, page) : now));
+        return true;
+      } catch (err) {
+        setEarlierError(err instanceof Error ? err.message : String(err));
+        return false;
+      } finally {
+        setLoadingEarlier(false);
+      }
+    },
+    [qc, rid, channelId],
+  );
+
+  return {
+    events: log?.events,
+    /** The log line of each event, in step with `events`. */
+    ids: log?.ids,
+    isLoading: query.isLoading,
+    error: query.error,
+    refetch: query.refetch,
+    hasEarlier,
+    loadingEarlier,
+    earlierError,
+    loadEarlier,
+  };
 }
 
 /**

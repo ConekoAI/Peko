@@ -4403,6 +4403,14 @@ pub struct ChannelGroupSummary {
     /// `invite_only` or `public`, once registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
+    /// The admins' addresses, as this computer holds them: every copy of
+    /// a group with a signed roster, else the home's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub admins: Vec<String>,
+    /// The group has a signed roster (ADR-149 D2), so it can be renamed
+    /// and handed over, and its admins manage it from their computers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed: bool,
 }
 
 /// One member of a channel in a `ChannelInfoResult`, as people read it.

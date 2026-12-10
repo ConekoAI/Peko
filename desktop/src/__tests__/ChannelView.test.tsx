@@ -65,6 +65,14 @@ vi.mock("../hooks/useScheduled", () => {
 vi.mock("../lib/api", () => ({
   markRead: (channel: string, at: string) => markReadMock(channel, at),
   channelEvents: (...args: unknown[]) => channelEventsMock(...args),
+  // The view reads a page at a time. Tests that say only what the
+  // conversation holds (an array) get it as one page that reaches its start.
+  channelEventsPage: async (...args: unknown[]) => {
+    const answer = await channelEventsMock(...args);
+    return Array.isArray(answer)
+      ? { events: answer, ids: answer.map((_, i) => String(i)), firstId: answer.length ? "0" : null, hasMore: false }
+      : answer;
+  },
   channelEventsWatch: (...args: unknown[]) => channelEventsWatchMock(...args),
   channelGet: (...args: unknown[]) => channelGetMock(...args),
   channelMembers: (...args: unknown[]) => channelMembersMock(...args),
@@ -425,6 +433,154 @@ describe("ChannelView", () => {
     renderView();
     expect(await screen.findByText("latest")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
+  });
+
+  // A chat with a person and a group page back as a chat with a peko does:
+  // the newest page first, earlier ones on request, until the start.
+  describe("earlier messages", () => {
+    const post = (n: number, extra: Record<string, unknown> = {}) => ({
+      kind: "posted" as const,
+      author: n % 2 ? "user:hub:bob-id" : "user:local",
+      text: `message ${n}`,
+      at: `2026-11-04T10:${String(n).padStart(2, "0")}:00Z`,
+      msg_id: `m${n}`,
+      ...extra,
+    });
+    /** A conversation of `all`, served a page of `size` at a time. */
+    function serve(all: Record<string, unknown>[], size: number) {
+      channelEventsMock.mockImplementation(async (_channel: string, _tail: number, before?: string | null) => {
+        const end = before == null ? all.length : Number(before);
+        const start = Math.max(0, end - size);
+        return {
+          events: all.slice(start, end),
+          ids: all.slice(start, end).map((_, i) => String(start + i)),
+          firstId: end > start ? String(start) : null,
+          hasMore: start > 0,
+        };
+      });
+    }
+    const rowTexts = () => screen.getAllByTestId("channel-event-row").map((r) => r.textContent ?? "");
+    const loadEarlier = () => screen.findByRole("button", { name: "Load earlier messages" });
+
+    it("pages a chat with a person back to its start, then offers no more", async () => {
+      personDmsMock.mockResolvedValue([
+        { channelId: "chan_alpha", peer: "user:hub:bob-id", account: "bob-id", name: "Bob", waiting: false },
+      ]);
+      serve([1, 2, 3, 4, 5, 6].map((n) => post(n)), 2);
+      renderView();
+      expect(await screen.findByText("message 6")).toBeInTheDocument();
+      expect(screen.queryByText("message 4")).toBeNull();
+      expect(channelEventsMock).toHaveBeenLastCalledWith("chan_alpha", 100);
+
+      fireEvent.click(await loadEarlier());
+      expect(await screen.findByText("message 4")).toBeInTheDocument();
+      expect(channelEventsMock).toHaveBeenLastCalledWith("chan_alpha", 100, "4");
+
+      fireEvent.click(await loadEarlier());
+      expect(await screen.findByText("message 1")).toBeInTheDocument();
+      expect(channelEventsMock).toHaveBeenLastCalledWith("chan_alpha", 100, "2");
+      // In order, each once, and the start is the end of it.
+      expect(rowTexts().map((t) => t.match(/message \d/)?.[0])).toEqual(
+        [1, 2, 3, 4, 5, 6].map((n) => `message ${n}`),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull(),
+      );
+    });
+
+    it("pages a group the same way", async () => {
+      serve(
+        [
+          { kind: "created", name: "alpha", creator: "alice", at: "2026-11-04T09:00:00Z" },
+          ...[1, 2, 3, 4].map((n) => post(n)),
+        ],
+        2,
+      );
+      renderView();
+      expect(await screen.findByText("message 4")).toBeInTheDocument();
+      expect(screen.queryByText("message 2")).toBeNull();
+      fireEvent.click(await loadEarlier());
+      expect(await screen.findByText("message 1")).toBeInTheDocument();
+      fireEvent.click(await loadEarlier());
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull(),
+      );
+      expect(rowTexts().filter((t) => /message \d/.test(t))).toHaveLength(4);
+    });
+
+    it("keeps the message you were reading in place when earlier ones arrive", async () => {
+      serve([1, 2, 3, 4].map((n) => post(n)), 2);
+      renderView();
+      await screen.findByText("message 4");
+      const scroller = screen.getByTestId("channel-events");
+      // Each row 100 tall: scrolled to the top, the earlier page adds 200 above.
+      Object.defineProperty(scroller, "scrollHeight", {
+        configurable: true,
+        get: () => 100 * screen.queryAllByTestId("channel-event-row").length,
+      });
+      scroller.scrollTop = 0;
+      fireEvent.click(await loadEarlier());
+      await screen.findByText("message 1");
+      expect(scroller.scrollTop).toBe(200);
+    });
+
+    it("stitches reactions, replies and cards across pages", async () => {
+      serve(
+        [
+          post(1),
+          post(2),
+          // On the newest page, about messages on the page before it.
+          post(3, { text: "", react: { to: "m1", emoji: "👍" }, parent: "m1" }),
+          post(4, { text: "answering the first", reply_to: "m1", parent: "m1" }),
+        ],
+        2,
+      );
+      renderView();
+      expect(await screen.findByText("answering the first")).toBeInTheDocument();
+      // A reaction is never a row of its own.
+      expect(rowTexts()).toHaveLength(1);
+      fireEvent.click(await loadEarlier());
+      expect(await screen.findByText("message 2")).toBeInTheDocument();
+      const rows = screen.getAllByTestId("channel-event-row");
+      expect(rows).toHaveLength(3);
+      // The reaction sits on its message, now that the message is loaded,
+      // and the reply quotes it.
+      expect(rows[0]).toHaveTextContent("message 1");
+      expect(rows[0]).toHaveTextContent("👍");
+      expect(rows[2]).toHaveTextContent("message 1");
+    });
+
+    it("keeps earlier pages when the newest one is read again", async () => {
+      const all = [1, 2, 3, 4].map((n) => post(n));
+      serve(all, 2);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ChannelView />
+        </QueryClientProvider>,
+      );
+      await screen.findByText("message 4");
+      fireEvent.click(await loadEarlier());
+      await screen.findByText("message 1");
+      // A new post arrives; the newest page moves on by one.
+      all.push(post(5));
+      await qc.invalidateQueries({ queryKey: ["channel-events", "local", "chan_alpha"] });
+      expect(await screen.findByText("message 5")).toBeInTheDocument();
+      expect(rowTexts().map((t) => t.match(/message \d/)?.[0])).toEqual(
+        [1, 2, 3, 4, 5].map((n) => `message ${n}`),
+      );
+    });
+
+    it("says why an earlier page could not be read, and lets you try again", async () => {
+      serve([1, 2, 3, 4].map((n) => post(n)), 2);
+      renderView();
+      await screen.findByText("message 4");
+      channelEventsMock.mockRejectedValueOnce(new Error("the computer is busy"));
+      fireEvent.click(await loadEarlier());
+      expect(await screen.findByRole("alert")).toHaveTextContent("the computer is busy");
+      fireEvent.click(await loadEarlier());
+      expect(await screen.findByText("message 1")).toBeInTheDocument();
+    });
   });
 
   // Issue #817: posts are picked, exported and forwarded as in a peko's chat.

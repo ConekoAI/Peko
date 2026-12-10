@@ -36,7 +36,8 @@
     "invite": "招待",
     "leave": "退出",
     "leaveTitle": "グループから退出",
-    "leaveTitleCreator": "グループから退出（作成者であることは変わりません）"
+    "leaveTitleCreator": "グループから退出（作成者であることは変わりません）",
+    "rename": "グループ名を変更"
   },
   "members": {
     "loading": "メンバーを読み込み中…",
@@ -80,6 +81,17 @@
       "confirm": "{{name}} をこのグループから外しますか？これまでの内容は残りますが、新しいメッセージは届かなくなります。",
       "yes": "外す",
       "cancel": "キャンセル"
+    },
+    "owner": "オーナー",
+    "admin": "管理者",
+    "manage": {
+      "title": "{{name}} を管理",
+      "makeAdmin": "管理者にする",
+      "removeAdmin": "管理者から外す",
+      "handOver": "グループを譲る",
+      "handOverTitle": "このグループを {{name}} に譲りますか？",
+      "handOverBody": "{{name}} がグループのオーナーになります。あなたはメンバーとして残りますが、元には戻せません。次に譲れるのは {{name}} だけです。",
+      "handOverYes": "譲る"
     }
   },
   "heldWakes": {
@@ -112,6 +124,11 @@
     "startedBy": "開始する peko",
     "creating": "作成中…",
     "create": "作成"
+  },
+  "rename": {
+    "title": "グループ名を変更",
+    "intro": "グループの全員に新しい名前が表示されます。",
+    "nameInvalid": "1〜128 文字で入力してください。"
   },
   "invite": {
     "title": "<name/> に招待",

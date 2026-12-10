@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { AlertCircle, Loader2, MessageCircle, RefreshCw } from "lucide-react";
@@ -20,7 +20,7 @@ import {
   useChannelMembers,
   useChannelLeave, LOCAL_USER } from "../hooks/useChannels";
 import {
-  useChannelEvents,
+  useChannelLog,
   useChannelEventsWatch,
   useChannelStreamInvalidator,
 } from "../hooks/useChannelEvents";
@@ -92,12 +92,19 @@ export default function ChannelView() {
     inviteToastQueue.enqueue({ channelId: incomingChannelId });
   });
 
+  // The newest page of the conversation, and earlier ones as you ask for
+  // them: a chat with a person and a group page as a chat with a peko does.
   const {
-    data: events,
+    events,
+    ids: eventIds,
     isLoading,
     error: eventsError,
     refetch: refetchEvents,
-  } = useChannelEvents(channelId, null, runtimeId);
+    hasEarlier,
+    loadingEarlier,
+    earlierError,
+    loadEarlier,
+  } = useChannelLog(channelId, runtimeId);
   // PR-2b: kick off the long-lived `ChannelEventsWatch` subscription
   // for this channel. The runtime replays events from the start of
   // the log (since=null) then forwards live events via the
@@ -105,7 +112,7 @@ export default function ChannelView() {
   // (above) is the listener half and invalidates the matching query
   // keys. The hook is best-effort: failures log a `console.warn`
   // and the page falls back to the `refetchInterval` polling path
-  // baked into `useChannelEvents`.
+  // baked into `useChannelLog`.
   useChannelEventsWatch(channelId, null, runtimeId);
   // What is on screen is read (runtime ADR-108 D5): your phone and your
   // other computers are told, and this group's dot clears.
@@ -137,8 +144,9 @@ export default function ChannelView() {
   const leaveMut = useChannelLeave(channelId, runtimeId);
 
   // Runtime ADR-092 D3: in a group you joined from another computer, this
-  // copy goes back as far as it caught up; earlier messages come from the
-  // group's home on request, and aren't stored here.
+  // copy goes back as far as it caught up; once it is read to its start,
+  // earlier messages come from the group's home on request, and aren't
+  // stored here.
   const { data: joinedGroups } = useQuery({ queryKey: ["person-groups"], queryFn: personGroups });
   // Runtime ADR-095 D6: a DM with another person. No peko is in it; until
   // they accept, what you write stays on your computers.
@@ -283,12 +291,30 @@ export default function ChannelView() {
     }
     return null;
   }, [shown]);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // Keeps the view on the same message while earlier ones are added above.
+  const scrollAnchorRef = useRef<number | null>(null);
+  function holdPlace() {
+    const el = scrollerRef.current;
+    scrollAnchorRef.current = el ? el.scrollHeight - el.scrollTop : null;
+  }
+  // Earlier messages: this computer's copy first, then (a group joined
+  // from another computer) its home's.
+  const olderAtHome = !hasEarlier && fromAnotherComputer && !!oldestId && !olderDone;
+  const canLoadOlder = hasEarlier || olderAtHome;
+  const loadingAnyOlder = loadingEarlier || loadingOlder;
   async function loadOlder() {
-    if (!oldestId || loadingOlder) return;
+    if (loadingAnyOlder) return;
+    if (hasEarlier) {
+      await loadEarlier(holdPlace);
+      return;
+    }
+    if (!olderAtHome || !oldestId) return;
     setLoadingOlder(true);
     setOlderError(null);
     try {
       const page = await groupHistoryOlder(channelId, oldestId);
+      holdPlace();
       setOlder((prev) => [...page.events, ...prev]);
       if (!page.hasMore) setOlderDone(true);
     } catch (err) {
@@ -297,17 +323,31 @@ export default function ChannelView() {
       setLoadingOlder(false);
     }
   }
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (el && scrollAnchorRef.current !== null) {
+      el.scrollTop = el.scrollHeight - scrollAnchorRef.current;
+      scrollAnchorRef.current = null;
+    }
+  }, [shown]);
+  // A row keeps its key when earlier ones are added above it: its line in
+  // the log, else its place counted from the end.
+  function rowKey(i: number): string {
+    const id = eventIds?.[i - older.length];
+    return id !== undefined ? `l:${id}` : `e:${shown.length - i}`;
+  }
 
-  const scrollerRef = useRef<HTMLDivElement | null>(null);
   // The newest post stays in view as posts arrive, the composer grows a
   // line or a reply bar opens — unless you have scrolled up to read, when
   // a button brings you back. A conversation opens at its newest post;
   // re-bind when the posts replace the loading state.
   const { atBottom, stick } = useStickToBottom(scrollerRef, [channelId, isLoading, !!eventsError]);
+  // Follows the newest post, so earlier ones added above move nothing.
+  const newestLine = eventIds?.[eventIds.length - 1] ?? events?.length;
   useEffect(() => {
     const el = scrollerRef.current;
     if (el && atBottom) el.scrollTop = el.scrollHeight;
-  }, [events?.length, atBottom]);
+  }, [newestLine, atBottom]);
 
   // Computed outside the JSX: the `isChannelForbidden` type guard
   // narrows `eventsError` to `never` in the generic branch.
@@ -410,25 +450,30 @@ export default function ChannelView() {
           )
         ) : hasShown ? (
           <>
-            {fromAnotherComputer && oldestId && !olderDone && (
-              <div className="mb-3 flex flex-col items-center gap-1">
+            {canLoadOlder && (
+              <div className="mb-1 flex flex-col items-center gap-1">
                 <button
                   type="button"
                   onClick={() => void loadOlder()}
-                  disabled={loadingOlder}
+                  disabled={loadingAnyOlder}
                   className="btn-secondary btn-xs rounded-full px-3"
+                  data-testid="load-earlier"
                 >
-                  {loadingOlder && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {loadingAnyOlder && <Loader2 className="h-3 w-3 animate-spin" />}
                   {t("common.loadEarlier")}
                 </button>
-                {olderError && <span className="text-xs text-danger">{olderError}</span>}
+                {(earlierError ?? olderError) && (
+                  <span role="alert" className="text-xs text-danger">
+                    {earlierError ?? olderError}
+                  </span>
+                )}
               </div>
             )}
             <ul className="space-y-1">
               {shown.map((e, i) =>
                 (e.kind === "posted" && e.react) || (person && e.kind !== "posted") ? null : (
                   <li
-                    key={i}
+                    key={rowKey(i)}
                     data-testid="channel-event-row"
                     data-msg-id={e.kind === "posted" ? e.msg_id : undefined}
                   >

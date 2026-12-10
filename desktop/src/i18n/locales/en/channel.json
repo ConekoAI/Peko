@@ -37,7 +37,8 @@
     "invite": "Invite",
     "leave": "Leave",
     "leaveTitle": "Leave group",
-    "leaveTitleCreator": "Leave group (you'll stay its creator)"
+    "leaveTitleCreator": "Leave group (you'll stay its creator)",
+    "rename": "Rename group"
   },
   "members": {
     "loading": "Loading members…",
@@ -81,6 +82,17 @@
       "confirm": "Remove {{name}} from this group? They keep what they already have, and nothing new reaches them.",
       "yes": "Remove",
       "cancel": "Cancel"
+    },
+    "owner": "Owner",
+    "admin": "Admin",
+    "manage": {
+      "title": "Manage {{name}}",
+      "makeAdmin": "Make admin",
+      "removeAdmin": "Remove admin",
+      "handOver": "Hand over the group",
+      "handOverTitle": "Hand this group over to {{name}}?",
+      "handOverBody": "{{name}} will own the group. You stay a member, and you can't take it back: only {{name}} can hand it on.",
+      "handOverYes": "Hand over"
     }
   },
   "heldWakes": {
@@ -113,6 +125,11 @@
     "startedBy": "Started by",
     "creating": "Creating…",
     "create": "Create"
+  },
+  "rename": {
+    "title": "Rename group",
+    "intro": "Everyone in the group will see the new name.",
+    "nameInvalid": "Use 1–128 characters."
   },
   "invite": {
     "title": "Invite to <name/>",

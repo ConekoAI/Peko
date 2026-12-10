@@ -32,7 +32,22 @@ const removeState = {
   error: null as Error | null,
 };
 
+const adminState = {
+  mutate: vi.fn(),
+  reset: vi.fn(),
+  isPending: false,
+  error: null as Error | null,
+};
+const transferState = {
+  mutate: vi.fn(),
+  reset: vi.fn(),
+  isPending: false,
+  error: null as Error | null,
+};
+
 vi.mock("../hooks/useChannels", () => ({
+  useSetGroupAdmin: () => adminState,
+  useTransferGroup: () => transferState,
   useRemoveGroupMember: () => removeState,
   useChannelWakes: () => wakesState,
   useChangeChannelWakes: () => changeWakesState,
@@ -178,6 +193,150 @@ describe("MemberList", () => {
     };
     renderList();
     expect(screen.queryByTestId("remove-member-user:hub:7777")).toBeNull();
+  });
+
+  // Runtime ADR-149: who owns a group, who its admins are, and what the
+  // owner and an admin may change, as the engine would allow it.
+  describe("who runs the group", () => {
+    const frank = { address: "user:hub:6666", aliases: ["user:local:local"], kind: "user", name: "Frank", you: true, here: true };
+    const gina = { address: "user:hub:7777", aliases: [], kind: "user", name: "Gina", you: false, here: false };
+    const hal = { address: "user:hub:8888", aliases: [], kind: "user", name: "Hal", you: false, here: false };
+    const ada = { address: "principal:hub:b1ec", aliases: ["did:key:z6Mk"], kind: "principal", name: "ada", you: false, here: false };
+    function group(over: Record<string, unknown>, people = [frank, gina, hal, ada]) {
+      useChannelMembersMock.mockReturnValue({ data: { members: [] }, isLoading: false });
+      infoState.data = {
+        kind: "group",
+        pekos: [],
+        group: { homeHere: true, owner: frank.address, hubId: null, page: null, visibility: null, admins: [], signed: true, ...over },
+        people,
+      };
+      renderList();
+    }
+    const menu = (address: string) => screen.queryByTestId(`manage-member-${address}`);
+    function open(address: string) {
+      fireEvent.click(screen.getByTestId(`manage-member-${address}`));
+    }
+
+    beforeEach(() => {
+      adminState.mutate.mockReset();
+      adminState.error = null;
+      transferState.mutate.mockReset();
+      transferState.error = null;
+    });
+
+    it("marks the owner and the admins for everyone", () => {
+      // A plain member sees who runs the group and can change nothing.
+      group({ homeHere: false, owner: gina.address, admins: [ada.address] });
+      expect(screen.getByTestId(`member-rank-${gina.address}`)).toHaveTextContent("Owner");
+      expect(screen.getByTestId(`member-rank-${ada.address}`)).toHaveTextContent("Admin");
+      expect(screen.queryByTestId(`member-rank-${hal.address}`)).toBeNull();
+      expect(screen.queryByTestId(`member-rank-${frank.address}`)).toBeNull();
+      for (const p of [frank, gina, hal, ada]) {
+        expect(menu(p.address)).toBeNull();
+        expect(screen.queryByTestId(`remove-member-${p.address}`)).toBeNull();
+      }
+    });
+
+    it("names an admin by any form the engine knows them as", () => {
+      group({ admins: ["did:key:z6Mk"] });
+      expect(screen.getByTestId(`member-rank-${ada.address}`)).toHaveTextContent("Admin");
+    });
+
+    it("lets the owner make an admin, unmake one, and hand the group over", () => {
+      group({ admins: [gina.address] });
+      // Nothing to change about yourself, the owner.
+      expect(menu(frank.address)).toBeNull();
+      open(hal.address);
+      expect(screen.queryByTestId(`remove-admin-${hal.address}`)).toBeNull();
+      expect(screen.getByTestId(`hand-over-${hal.address}`)).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId(`make-admin-${hal.address}`));
+      expect(adminState.mutate).toHaveBeenCalledWith({ member: hal.address, remove: false });
+
+      open(gina.address);
+      expect(screen.queryByTestId(`make-admin-${gina.address}`)).toBeNull();
+      fireEvent.click(screen.getByTestId(`remove-admin-${gina.address}`));
+      expect(adminState.mutate).toHaveBeenCalledWith({ member: gina.address, remove: true });
+      // The owner removes anyone else, an admin too.
+      expect(screen.getByTestId(`remove-member-${gina.address}`)).toBeInTheDocument();
+    });
+
+    it("asks before handing the group over, and says it cannot be taken back", () => {
+      group({});
+      open(gina.address);
+      fireEvent.click(screen.getByTestId(`hand-over-${gina.address}`));
+      expect(transferState.mutate).not.toHaveBeenCalled();
+      const dialog = screen.getByRole("alertdialog");
+      expect(dialog).toHaveTextContent("Hand this group over to Gina?");
+      expect(dialog).toHaveTextContent("you can't take it back");
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(transferState.mutate).not.toHaveBeenCalled();
+
+      open(gina.address);
+      fireEvent.click(screen.getByTestId(`hand-over-${gina.address}`));
+      fireEvent.click(screen.getByRole("button", { name: "Hand over" }));
+      expect(transferState.mutate).toHaveBeenCalledWith({ to: gina.address });
+    });
+
+    it("lets an admin choose admins and remove members, not hand over or touch the owner", () => {
+      group({ owner: gina.address, admins: [frank.address, ada.address] });
+      expect(menu(gina.address)).toBeNull();
+      expect(screen.queryByTestId(`remove-member-${gina.address}`)).toBeNull();
+      open(hal.address);
+      expect(screen.getByTestId(`make-admin-${hal.address}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`hand-over-${hal.address}`)).toBeNull();
+      expect(screen.getByTestId(`remove-member-${hal.address}`)).toBeInTheDocument();
+      // Another admin: no longer an admin, yes; out of the group, the owner's call.
+      open(ada.address);
+      expect(screen.getByTestId(`remove-admin-${ada.address}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`remove-member-${ada.address}`)).toBeNull();
+      // An admin may step down, and nobody removes themself.
+      open(frank.address);
+      expect(screen.getByTestId(`remove-admin-${frank.address}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`remove-member-${frank.address}`)).toBeNull();
+    });
+
+    it("owns the group through a peko of yours that owns it", () => {
+      useChannelMembersMock.mockReturnValue({ data: { members: [] }, isLoading: false });
+      const alice = { address: "principal:local:prin_a", aliases: [], kind: "principal", name: "alice", you: false, here: true };
+      infoState.data = {
+        kind: "group",
+        pekos: [{ name: "alice", localId: "prin_a", wake: "mention" }],
+        group: { homeHere: true, owner: alice.address, hubId: null, page: null, visibility: null, admins: [], signed: true },
+        people: [frank, alice, gina],
+      };
+      renderList();
+      expect(screen.getByTestId(`member-rank-${alice.address}`)).toHaveTextContent("Owner");
+      expect(menu(alice.address)).toBeNull();
+      open(gina.address);
+      expect(screen.getByTestId(`hand-over-${gina.address}`)).toBeInTheDocument();
+      // The peko can make you an admin of its group.
+      open(frank.address);
+      expect(screen.getByTestId(`make-admin-${frank.address}`)).toBeInTheDocument();
+    });
+
+    it("offers an older group's owner admins only: it cannot be handed over", () => {
+      group({ signed: false });
+      open(gina.address);
+      expect(screen.getByTestId(`make-admin-${gina.address}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`hand-over-${gina.address}`)).toBeNull();
+    });
+
+    it("offers an older group's admin nothing: its owner runs it, at its home", () => {
+      group({ signed: undefined, homeHere: false, owner: gina.address, admins: [frank.address] });
+      for (const p of [frank, gina, hal, ada]) {
+        expect(menu(p.address)).toBeNull();
+        expect(screen.queryByTestId(`remove-member-${p.address}`)).toBeNull();
+      }
+    });
+
+    it("shows the engine's own words when a change is refused", () => {
+      adminState.error = new Error("only the group's owner or an admin makes admins");
+      group({});
+      expect(screen.getAllByRole("alert")[0]).toHaveTextContent(
+        "only the group's owner or an admin makes admins",
+      );
+    });
   });
 
   it("lets you choose when each of your pekos replies in a group", () => {

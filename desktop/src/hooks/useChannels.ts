@@ -7,6 +7,9 @@ import { isChannelForbidden } from "../lib/channelErrors";
 import type { BoardItem, BoardOp } from "../types";
 import {
   groupRemoveMember,
+  groupRename,
+  groupSetAdmin,
+  groupTransfer,
   channelBoard,
   channelCreate,
   channelGet,
@@ -364,6 +367,56 @@ export function useRemoveGroupMember(channelId: string | undefined) {
       void qc.invalidateQueries({ queryKey: ["channel-info", channelId] });
       void qc.invalidateQueries({ queryKey: ["channel-members"] });
     },
+  });
+}
+
+// ─── Who runs a group (runtime ADR-149) ──────────────────────────
+
+/** Read a group again everywhere it is shown, after its roster changed. */
+function useGroupChanged(channelId: string | undefined) {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: ["channel-info", channelId] });
+    void qc.invalidateQueries({ queryKey: ["channel-members"] });
+    void qc.invalidateQueries({ queryKey: ["channels"] });
+    void qc.invalidateQueries({ queryKey: ["channel"] });
+    void qc.invalidateQueries({ queryKey: ["person-groups"] });
+  };
+}
+
+/** Make a member an admin of a group, or (`remove`) stop them being one. */
+export function useSetGroupAdmin(channelId: string | undefined) {
+  const changed = useGroupChanged(channelId);
+  return useMutation<void, ChannelError, { member: string; remove: boolean }>({
+    mutationFn: (vars) => {
+      if (!channelId) return Promise.reject(new Error("channel id required"));
+      return groupSetAdmin(channelId, vars.member, vars.remove).catch(rethrowAsChannelError);
+    },
+    onSuccess: changed,
+  });
+}
+
+/** Hand a group to another of its members, who becomes its owner. */
+export function useTransferGroup(channelId: string | undefined) {
+  const changed = useGroupChanged(channelId);
+  return useMutation<void, ChannelError, { to: string }>({
+    mutationFn: (vars) => {
+      if (!channelId) return Promise.reject(new Error("channel id required"));
+      return groupTransfer(channelId, vars.to).catch(rethrowAsChannelError);
+    },
+    onSuccess: changed,
+  });
+}
+
+/** Rename a group. */
+export function useRenameGroup(channelId: string | undefined) {
+  const changed = useGroupChanged(channelId);
+  return useMutation<void, ChannelError, { name: string }>({
+    mutationFn: (vars) => {
+      if (!channelId) return Promise.reject(new Error("channel id required"));
+      return groupRename(channelId, vars.name).catch(rethrowAsChannelError);
+    },
+    onSuccess: changed,
   });
 }
 

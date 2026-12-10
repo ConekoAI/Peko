@@ -38,7 +38,8 @@
     "invite": "Invita",
     "leave": "Esci",
     "leaveTitle": "Esci dal gruppo",
-    "leaveTitleCreator": "Esci dal gruppo (ne resterai il creatore)"
+    "leaveTitleCreator": "Esci dal gruppo (ne resterai il creatore)",
+    "rename": "Rinomina gruppo"
   },
   "members": {
     "loading": "Caricamento dei membri…",
@@ -82,6 +83,17 @@
       "confirm": "Rimuovere {{name}} da questo gruppo? Conserva ciò che ha già, ma non riceverà nulla di nuovo.",
       "yes": "Rimuovi",
       "cancel": "Annulla"
+    },
+    "owner": "Proprietario",
+    "admin": "Admin",
+    "manage": {
+      "title": "Gestisci {{name}}",
+      "makeAdmin": "Rendi admin",
+      "removeAdmin": "Rimuovi come admin",
+      "handOver": "Cedi il gruppo",
+      "handOverTitle": "Cedere questo gruppo a {{name}}?",
+      "handOverBody": "{{name}} diventerà proprietario del gruppo. Tu resti membro e non potrai annullare: solo {{name}} potrà cederlo di nuovo.",
+      "handOverYes": "Cedi"
     }
   },
   "heldWakes": {
@@ -114,6 +126,11 @@
     "startedBy": "Avviato da",
     "creating": "Creazione…",
     "create": "Crea"
+  },
+  "rename": {
+    "title": "Rinomina gruppo",
+    "intro": "Tutti nel gruppo vedranno il nuovo nome.",
+    "nameInvalid": "Usa da 1 a 128 caratteri."
   },
   "invite": {
     "title": "Invita in <name/>",

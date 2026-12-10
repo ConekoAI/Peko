@@ -300,6 +300,152 @@ async fn a_persons_group_keeps_its_roster_as_a_chain_every_copy_follows() {
     }
 }
 
+/// ADR-108 D16: a paired phone manages a chain-backed group through its
+/// computer exactly as the person at that computer may: the owner makes
+/// admins, renames and hands over; an admin makes admins and renames; a
+/// plain member changes nothing.
+#[tokio::test]
+async fn a_phone_manages_a_chain_backed_group() {
+    use serde_json::json;
+    let Trio {
+        mut a,
+        mut b,
+        mut c,
+        accounts,
+        channel,
+    } = trio().await;
+    let (pb, pc) = (person_of(&accounts[1]), person_of(&accounts[2]));
+    let ch = channel.as_str();
+    let can = |admin: bool, rename: bool, transfer: bool| json!({ "admin": admin, "rename": rename, "transfer": transfer });
+    let role = |info: &serde_json::Value, of: &str| {
+        info["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["address"] == of)
+            .map(|m| m["role"].clone())
+    };
+    let you = |info: &serde_json::Value| {
+        info["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["you"] == true)
+            .unwrap_or_else(|| panic!("you in {info}"))["role"]
+            .clone()
+    };
+
+    // The owner's phone.
+    let info = a
+        .app
+        .device_verb_for_test("group_info", json!({ "channel": ch }))
+        .await
+        .unwrap();
+    assert_eq!(info["members"].as_array().unwrap().len(), 3, "{info}");
+    assert_eq!(you(&info), "owner");
+    assert_eq!(info["can"], can(true, true, true));
+    // A plain member's phone: nothing to change, and every change refused.
+    let info = c
+        .app
+        .device_verb_for_test("group_info", json!({ "channel": ch }))
+        .await
+        .unwrap();
+    assert_eq!(you(&info), "member");
+    assert_eq!(info["can"], can(false, false, false));
+    for (verb, args) in [
+        ("group_rename", json!({ "channel": ch, "name": "c's club" })),
+        ("group_transfer", json!({ "channel": ch, "to": pc })),
+        ("group_admin", json!({ "channel": ch, "member": pc })),
+        (
+            "group_admin",
+            json!({ "channel": ch, "member": pb, "remove": true }),
+        ),
+    ] {
+        c.app
+            .device_verb_for_test(verb, args)
+            .await
+            .expect_err("a plain member changes nothing");
+    }
+
+    // The owner makes B an admin and renames the group, from the phone.
+    a.app
+        .device_verb_for_test("group_admin", json!({ "channel": ch, "member": pb }))
+        .await
+        .unwrap();
+    let renamed = a
+        .app
+        .device_verb_for_test(
+            "group_rename",
+            json!({ "channel": ch, "name": " reading club " }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed, json!({ "channel": ch, "name": "reading club" }));
+    settle(&mut [&mut a, &mut b, &mut c], &channel).await;
+    for rt in [&a, &b, &c] {
+        let info = rt
+            .app
+            .device_verb_for_test("group_info", json!({ "channel": ch }))
+            .await
+            .unwrap();
+        assert_eq!(info["name"], "reading club");
+        // On B's own computer, B is "you".
+        let b_is = role(&info, &pb).unwrap_or_else(|| you(&info));
+        assert_eq!(b_is, "admin", "{info}");
+    }
+
+    // The admin's phone: admins and the name, not the hand-over.
+    let info = b
+        .app
+        .device_verb_for_test("group_info", json!({ "channel": ch }))
+        .await
+        .unwrap();
+    assert_eq!(you(&info), "admin");
+    assert_eq!(info["can"], can(true, true, false));
+    b.app
+        .device_verb_for_test("group_transfer", json!({ "channel": ch, "to": pb }))
+        .await
+        .expect_err("only the owner hands the group over");
+    b.app
+        .device_verb_for_test("group_rename", json!({ "channel": ch, "name": "b's club" }))
+        .await
+        .unwrap();
+    settle(&mut [&mut a, &mut b, &mut c], &channel).await;
+
+    // The owner hands the group to C; the old owner's phone can change
+    // nothing after.
+    let handed = a
+        .app
+        .device_verb_for_test("group_transfer", json!({ "channel": ch, "to": pc }))
+        .await
+        .unwrap();
+    assert_eq!(handed, json!({ "channel": ch, "owner": pc }));
+    settle(&mut [&mut a, &mut b, &mut c], &channel).await;
+    let info = a
+        .app
+        .device_verb_for_test("group_info", json!({ "channel": ch }))
+        .await
+        .unwrap();
+    assert_eq!(info["name"], "b's club");
+    assert_eq!(role(&info, &pc).unwrap(), "owner");
+    assert_eq!(you(&info), "member");
+    assert_eq!(info["can"], can(false, false, false));
+    a.app
+        .device_verb_for_test(
+            "group_rename",
+            json!({ "channel": ch, "name": "mine again" }),
+        )
+        .await
+        .expect_err("no longer the owner");
+    let info = c
+        .app
+        .device_verb_for_test("group_info", json!({ "channel": ch }))
+        .await
+        .unwrap();
+    assert_eq!(you(&info), "owner");
+    assert_eq!(info["can"], can(true, true, true));
+}
+
 /// ADR-149 D6: an admin admits someone from their own computer while
 /// the owner's computer is off. The new member's computer takes the
 /// chain, whose last link is the admin's, and the three talk; the

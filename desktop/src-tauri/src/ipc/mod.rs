@@ -2393,6 +2393,53 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Make `member` an admin of a group, or (`remove`) stop them being
+    /// one (runtime ADR-149 D2). Answered with `done`.
+    pub async fn channel_admin(
+        &self,
+        channel: &str,
+        member: &str,
+        remove: bool,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_admin",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel": channel,
+            "member": member,
+            "remove": remove,
+        });
+        self.request_response(req).await
+    }
+
+    /// Hand a group to another of its members (runtime ADR-149 D10).
+    /// Answered with `done`.
+    pub async fn channel_transfer(&self, channel: &str, to: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_transfer",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel": channel,
+            "to": to,
+        });
+        self.request_response(req).await
+    }
+
+    /// Rename a group (runtime ADR-149 D2). Answered with `done`.
+    pub async fn channel_rename(&self, channel: &str, name: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_rename",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel": channel,
+            "name": name,
+        });
+        self.request_response(req).await
+    }
+
     /// Groups this runtime's person joined from other computers (runtime
     /// ADR-092 D2). Answered with `channel_person_groups_result`.
     pub async fn channel_person_groups(&self) -> Result<serde_json::Value> {

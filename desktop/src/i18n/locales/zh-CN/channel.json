@@ -36,7 +36,8 @@
     "invite": "邀请",
     "leave": "退出",
     "leaveTitle": "退出群组",
-    "leaveTitleCreator": "退出群组（你仍是创建者）"
+    "leaveTitleCreator": "退出群组（你仍是创建者）",
+    "rename": "重命名群组"
   },
   "members": {
     "loading": "正在加载成员…",
@@ -80,6 +81,17 @@
       "confirm": "将 {{name}} 移出此群组？已收到的内容会保留，但不会再收到新消息。",
       "yes": "移出",
       "cancel": "取消"
+    },
+    "owner": "群主",
+    "admin": "管理员",
+    "manage": {
+      "title": "管理 {{name}}",
+      "makeAdmin": "设为管理员",
+      "removeAdmin": "取消管理员",
+      "handOver": "转让群组",
+      "handOverTitle": "把这个群组转让给 {{name}}？",
+      "handOverBody": "{{name}} 将成为群主。你仍是成员，且无法撤回：之后只有 {{name}} 能再转让。",
+      "handOverYes": "转让"
     }
   },
   "heldWakes": {
@@ -112,6 +124,11 @@
     "startedBy": "发起者",
     "creating": "正在创建…",
     "create": "创建"
+  },
+  "rename": {
+    "title": "重命名群组",
+    "intro": "群组里的所有人都会看到新名称。",
+    "nameInvalid": "请使用 1–128 个字符。"
   },
   "invite": {
     "title": "邀请加入 <name/>",

@@ -387,6 +387,8 @@ impl ChannelHandler {
                         hub_id: info.hub_id,
                         page,
                         visibility: info.visibility.map(|v| v.as_str().to_string()),
+                        admins: info.admins,
+                        signed: managed_here.is_some(),
                     })
                 }
                 None => None,
@@ -5975,6 +5977,37 @@ mod wake_tests {
             wakes,
             vec![("alice", WakePolicy::Mention), ("bob", WakePolicy::Mention)]
         );
+    }
+
+    /// A group's info names its admins, and says a group without a
+    /// signed roster has none (so a client offers no rename or handover).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn info_names_the_groups_admins() {
+        let fx = Fixture::new().await;
+        fx.port
+            .set_group_admin_as(
+                &fx.group,
+                &ActorRef::from(&fx.alice.id),
+                &ActorRef::from(&fx.bob.id),
+                true,
+            )
+            .await
+            .unwrap();
+        let ResponsePacket::ChannelInfoResult { group, people, .. } =
+            fx.info(&fx.group, &CallerContext::local()).await
+        else {
+            panic!("expected ChannelInfoResult");
+        };
+        let group = group.expect("a group");
+        assert!(!group.signed);
+        assert_eq!(group.admins.len(), 1, "{group:?}");
+        let bob = fx
+            .port
+            .actor_info(&ActorRef::from(&fx.bob.id))
+            .await
+            .address;
+        assert_eq!(group.admins[0], bob);
+        assert!(people.iter().any(|p| p.address == bob), "{people:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
