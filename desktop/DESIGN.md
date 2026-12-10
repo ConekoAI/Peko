@@ -151,7 +151,7 @@ Eyebrow: micro, 600, uppercase, 0.08em tracking, `fg-subtle`.
 | 8 | `rounded-lg` | Buttons, inputs, menu and nav rows, tiles |
 | 12 | `rounded-xl` | Cards, row lists, popovers, message bubbles |
 | 16 | `rounded-2xl` | Modals |
-| full | `rounded-full` | Faces (people and pekos), dots, count badges |
+| full | `rounded-full` | Faces (people and pekos), dots, count badges, chips |
 
 Nesting: an inner radius is one step smaller than its container's.
 
@@ -243,6 +243,10 @@ colour channels in `pekohub/frontend/src/index.css`, mapped in its
 - **Buttons** `btn-primary` (one per view), `btn-secondary` (default),
   `btn-ghost` (toolbars, cancel), `btn-danger` (text) and `btn-danger-solid`
   (the confirm in a destructive modal). Sizes `btn-sm`, `btn-xs`; `btn-icon`.
+  `chip` is `btn-secondary` as a pill whose label wraps: words you can send
+  as your own, such as a peko's suggested replies, never a decision. Its
+  highlight is `chip-on`: `hover:chip-on` on a lone chip; in a set, on the
+  one chip the pointer or the keyboard last moved to, never two at once.
   Labels are verbs in sentence case: "Create peko", "Sign in".
 - **Fields** `input`, `textarea`, `select`, with `field-label` above and
   `field-hint` below. Focus is a teal border plus a soft teal ring; an error
@@ -311,6 +315,7 @@ which is why the numbers skip.
 | 1 | PekoHub has the semantic tokens with light and dark values, but ships dark only (`<html class="dark">`) | A light theme can follow: a toggle, and a check of each page in light |
 | 8 | Phone: primary buttons are black/white, dark accent is `#30a097` | Teal `brand` (`#008880` / `#4eb8af` with dark text) |
 | 11 | No `prefers-reduced-motion` handling on the phone | One global rule, as in the desktop and Hub stylesheets |
+| 12 | `chip` is only in the desktop stylesheet | The Hub's gets it when a Hub page needs one |
 
 ---
 
