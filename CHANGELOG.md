@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-11
+
 ### Added
 
 - **A paired phone shows who someone is and manages a group** (ADR-108
