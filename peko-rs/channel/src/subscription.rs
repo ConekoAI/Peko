@@ -80,6 +80,10 @@ pub struct ChannelSubscriber {
     cursors: ChannelCursors,
     channel_dir: std::path::PathBuf,
     cfg: SubscriptionConfig,
+    /// While it answers true, a tick reads nothing and moves no cursor:
+    /// what arrives waits (the engine holds a signed-out folder's posts
+    /// until its person signs in again, runtime ADR-151 D7).
+    hold: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl std::fmt::Debug for ChannelSubscriber {
@@ -115,7 +119,16 @@ impl ChannelSubscriber {
             cursors,
             channel_dir,
             cfg,
+            hold: None,
         }
+    }
+
+    /// Hold every event while `hold` answers true; it is handled once it
+    /// answers false, on the next tick.
+    #[must_use]
+    pub fn with_hold(mut self, hold: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.hold = Some(hold);
+        self
     }
 
     /// Borrow the configured poll interval (for tests asserting
@@ -140,6 +153,9 @@ impl ChannelSubscriber {
     /// Public so tests can drive ticks deterministically without
     /// needing a real timer. Production callers should use [`Self::spawn`].
     pub async fn tick_once(&mut self) -> Result<Vec<ChannelEvent>> {
+        if self.hold.as_ref().is_some_and(|hold| hold()) {
+            return Ok(Vec::new());
+        }
         let since = Checkpoint(self.cursor());
         // `peek_with_ids` carries the source line number alongside
         // each event. The cursor semantics are count-based (the

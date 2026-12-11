@@ -25,7 +25,8 @@ All notable changes to Peko.
   yours and this computer on your list, and pauses its pekos until you sign
   in again: no turn starts, no schedule fires, and no tunnel or door opens.
   `tunnel_status` reports `signed_out`; Peko Desktop shows a banner with a
-  way to sign in. *Disconnect this computer* still removes it.
+  way to sign in. Posts that arrive meanwhile wait, and the pekos answer
+  them once you sign in. *Disconnect this computer* still removes it.
 - **Peko Desktop: chat and group menus are words only, in a messenger's
   order.** Right-clicking a chat no longer offers *Open Chat* (a click
   opens it). A chat with a person offers *Mark as read*, *Profile*,

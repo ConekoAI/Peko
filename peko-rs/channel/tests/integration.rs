@@ -274,6 +274,45 @@ async fn subscriber_calls_responder_for_each_new_event() {
     );
 }
 
+/// Runtime ADR-151 D7: while held, a subscriber handles nothing and keeps
+/// its place; once released, it handles what waited.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_subscriber_keeps_what_arrives_for_later() {
+    let (tmp, adapter) = adapter_in_tempdir();
+    let port: Arc<dyn ChannelPort> = as_port(adapter.clone());
+    let alice = PrincipalId::generate();
+    let chan = port
+        .create(&alice, CreateOpts::runtime("held"))
+        .await
+        .expect("create");
+    let responder = Arc::new(CountResponder::default());
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let gate = Arc::clone(&held);
+    let mut sub = peko_channel::ChannelSubscriber::new(
+        chan.clone(),
+        alice.clone(),
+        tmp.path().join("channels").join(chan.as_str()),
+        port.clone(),
+        responder.clone(),
+        peko_channel::cost::noop_meter(),
+        ChannelCursors::new(),
+        SubscriptionConfig {
+            poll_interval: Duration::from_millis(50),
+        },
+    )
+    .with_hold(Arc::new(move || gate.load(Ordering::SeqCst)));
+    port.post(&chan, &ActorRef::from(&alice), PostMsg::root("while away"))
+        .await
+        .expect("post");
+    assert!(sub.tick_once().await.unwrap().is_empty());
+    assert_eq!(responder.count.load(Ordering::Relaxed), 0);
+    held.store(false, Ordering::SeqCst);
+    let later = sub.tick_once().await.unwrap();
+    assert!(later
+        .iter()
+        .any(|e| matches!(e, ChannelEvent::Posted { text, .. } if text == "while away")));
+}
+
 // ---------------------------------------------------------------------------
 // Test B2: members share one cursors file
 // ---------------------------------------------------------------------------
