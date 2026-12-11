@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/logo.svg" height="96" alt="Peko">
+  <img src="docs/media/peko-lockup.svg" height="86" alt="Peko">
 </p>
 
 <h1 align="center">Peko</h1>
