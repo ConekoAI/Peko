@@ -1243,7 +1243,8 @@ impl ChannelHandler {
 
     /// Who manages `channel` for the caller: the group's owner peko when
     /// the caller owns that peko, or the caller themself when this
-    /// computer's person owns the group (ADR-150 D1; local callers only).
+    /// computer's person owns the group or is an admin of a group with a
+    /// signed roster (ADR-150 D1, D6; local callers only).
     async fn group_manager_for_caller(
         &self,
         channel: &ChannelId,
@@ -1254,8 +1255,19 @@ impl ChannelHandler {
             Err(e) => e,
         };
         let person = ActorRef::User("local".into());
-        if caller.is_local() && self.person_owns(channel, &person).await {
+        if !caller.is_local() {
+            return Err(refused);
+        }
+        if self.person_owns(channel, &person).await {
             return Ok(person);
+        }
+        // ADR-150 D6: an admin of a group with a signed roster manages it
+        // from their own computer. Whoever signs is checked again against
+        // the roster when the link or the change is made.
+        if let Some(tunnel) = self.host.tunnel_channel_port() {
+            if tunnel.managed_here(channel).await == Some(true) {
+                return Ok(person);
+            }
         }
         Err(refused)
     }

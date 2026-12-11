@@ -207,7 +207,6 @@ function PeopleList({
     return (
       <li
         key={p.address}
-        title={shownAddress(p.address)}
         className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
         data-testid={`channel-member-${p.address}`}
       >
@@ -222,7 +221,8 @@ function PeopleList({
             size="sm"
           />
         )}
-        <span className="min-w-0 flex-1 truncate">
+        {/* The address shows over the name only: on the whole row it covered the row's menu. */}
+        <span className="min-w-0 flex-1 truncate" title={shownAddress(p.address)}>
           <span className="font-medium">{who.label}</span>
           {who.handle && (
             <span className="ml-1.5 text-xs text-fg-muted" data-testid="member-handle">

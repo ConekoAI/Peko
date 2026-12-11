@@ -37,6 +37,7 @@ use tracing::{debug, warn};
 use super::TunnelChannelPort;
 use crate::tunnel::cross_runtime_channel::CrossRuntimeChannelCtx;
 use crate::tunnel::did_key::did_key_to_verifying_key;
+use crate::tunnel::roster_chain::{is_person, Roster, SignerDevice};
 use crate::tunnel::tunnel_channel_signature::{jws_sign, jws_verify};
 use crate::tunnel::TunnelMessage;
 
@@ -920,9 +921,128 @@ impl TunnelChannelPort {
         }
     }
 
+    /// ADR-150 D2, ADR-111 D5: a post arrived from `runtime` in the
+    /// name of the person `author`, and this copy does not reach that
+    /// person there yet (a computer they added after this copy learned
+    /// of them). It is taken as theirs only when the group's roster
+    /// chain names them a member and `runtime` is on their device list
+    /// as this computer holds it (strict: without the list it is asked
+    /// for and the post waits, unanswered, to be sent again). The
+    /// computer is then one this copy reaches them at.
+    pub(crate) async fn learn_person_computer(
+        &self,
+        channel: &ChannelId,
+        author: &str,
+        runtime: &str,
+    ) -> bool {
+        let Some(roster) = self.roster(channel).await else {
+            return false;
+        };
+        if !is_person(author) || !roster.is_member(author) {
+            return false;
+        }
+        match self.signer_device(author, runtime) {
+            SignerDevice::On => self
+                .local
+                .add_remote_member(channel, runtime, author)
+                .await
+                .is_ok(),
+            SignerDevice::ListNotHeld => {
+                self.ask_device_list(author).await;
+                false
+            }
+            SignerDevice::RemovedAt(_) | SignerDevice::Never => false,
+        }
+    }
+
+    /// A member's device list is here (new, or changed): reach them at
+    /// every computer on it, in each group whose roster chain names
+    /// them, so a computer they added gets what is said from now on.
+    async fn reach_member_computers(&self, account: &str) {
+        let Some(me) = self
+            .ctx
+            .read()
+            .await
+            .as_ref()
+            .map(|c| c.caller_runtime_id.clone())
+        else {
+            return;
+        };
+        let computers: Vec<String> = self
+            .device_lists
+            .get()
+            .and_then(|lists| lists.list(account))
+            .map(|list| list.computers().map(|d| d.id.clone()).collect())
+            .unwrap_or_default();
+        if computers.is_empty() {
+            return;
+        }
+        for channel in self.local.groups().await.unwrap_or_default() {
+            let Some(roster) = self.roster(&channel).await else {
+                continue;
+            };
+            if !roster.is_member(account) {
+                continue;
+            }
+            for computer in computers.iter().filter(|c| **c != me) {
+                if !self
+                    .local
+                    .is_remote_member(&channel, computer, account)
+                    .await
+                    .unwrap_or(true)
+                {
+                    let _ = self
+                        .local
+                        .add_remote_member(&channel, computer, account)
+                        .await;
+                }
+            }
+        }
+    }
+
+    /// Reach every person `roster` names at the computers of their
+    /// device list as held here; a list not held is asked for, and
+    /// [`Self::reach_member_computers`] finishes when it arrives.
+    pub(super) async fn reach_roster_people(&self, channel: &ChannelId, roster: &Roster) {
+        let Some(me) = self
+            .ctx
+            .read()
+            .await
+            .as_ref()
+            .map(|c| c.caller_runtime_id.clone())
+        else {
+            return;
+        };
+        for member in roster.members().filter(|m| is_person(&m.address)) {
+            let listed = self
+                .device_lists
+                .get()
+                .and_then(|lists| lists.list(&member.address))
+                .map(|list| list.computers().map(|d| d.id.clone()).collect::<Vec<_>>());
+            let Some(computers) = listed else {
+                self.ask_device_list(&member.address).await;
+                continue;
+            };
+            for computer in computers.iter().filter(|c| **c != me) {
+                if !self
+                    .local
+                    .is_remote_member(channel, computer, &member.address)
+                    .await
+                    .unwrap_or(true)
+                {
+                    let _ = self
+                        .local
+                        .add_remote_member(channel, computer, &member.address)
+                        .await;
+                }
+            }
+        }
+    }
+
     /// An author's device list arrived: ask again for the posts held
     /// back for it.
     pub(crate) async fn on_device_list(&self, account: &str) {
+        self.reach_member_computers(account).await;
         let mut waiting = self
             .group_sync
             .waiting
