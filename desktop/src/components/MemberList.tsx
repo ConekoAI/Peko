@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   useChangeChannelWakes,
   useChannelInfo,
@@ -9,10 +9,9 @@ import {
   useSetGroupAdmin,
   useTransferGroup,
 } from "../hooks/useChannels";
-import type { ChannelInfo, ChannelPerson, WakePolicy } from "../lib/api";
+import type { ChannelInfo, ChannelPerson, ChannelWakes, WakePolicy } from "../lib/api";
 import { isGroupAdmin, isGroupOwner, memberPowers, type MemberPowers } from "../lib/channelPeople";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
-import { shownAddress } from "../lib/format";
 import { Check, Crown, Gauge, Loader2, ShieldMinus, ShieldPlus, UserMinus, UserRound } from "lucide-react";
 import ConfirmModal from "./modals/ConfirmModal";
 import { useTranslation } from "react-i18next";
@@ -20,10 +19,7 @@ import { usePekoDirectory } from "../hooks/usePekoDirectory";
 import PekoAvatar from "./peko/PekoAvatar";
 import { PersonFace, PersonProfileModal } from "./PersonFace";
 import ContextMenu, { MenuDivider } from "./ContextMenu";
-import UsageMeter from "./peko/UsageMeter";
 import PekoProfileModal from "./modals/PekoProfileModal";
-import PrincipalProfileModal from "./modals/PrincipalProfileModal";
-import { openSettings } from "../lib/settingsModal";
 import RuntimeBadge from "./RuntimeBadge";
 import type { MemberProvenance } from "../types";
 
@@ -239,9 +235,11 @@ function MemberRow({
   const transfer = useTransferGroup(channelId);
   const remove = useRemoveGroupMember(channelId);
   const setWake = useSetChannelWake(channelId);
+  const { data: wakes } = useChannelWakes(wakePeko ? channelId : undefined, wakePeko?.name);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // The profile card opens beside the row.
+  const row = useRef<HTMLLIElement>(null);
   const [profile, setProfile] = useState(false);
-  const [usage, setUsage] = useState(false);
   const [limit, setLimit] = useState(false);
   const [handing, setHanding] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -262,7 +260,11 @@ function MemberRow({
 
   return (
     <li
-      className="rounded-lg text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
+      ref={row}
+      className={[
+        "rounded-lg text-sm text-fg-soft transition-colors hover:bg-surface-sunken",
+        profile ? "bg-surface-sunken" : "",
+      ].join(" ")}
       data-testid={`channel-member-${address}`}
       onContextMenu={(e) => {
         if (!hasMenu) return;
@@ -273,9 +275,8 @@ function MemberRow({
       <div className="flex items-center gap-1 pr-1">
         <button
           type="button"
-          onClick={() => hasProfile && setProfile(true)}
-          // The address shows over the name only.
-          title={shownAddress(address)}
+          onClick={() => hasProfile && setProfile((was) => !was)}
+          aria-expanded={hasProfile ? profile : undefined}
           aria-haspopup={hasMenu ? "menu" : undefined}
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
         >
@@ -299,13 +300,6 @@ function MemberRow({
           </span>
         )}
         {badge}
-        {wakePeko && (
-          <UsageMeter
-            name={wakePeko.name}
-            onOpen={() => setUsage(true)}
-            onSeeAll={() => openSettings("usage")}
-          />
-        )}
       </div>
       {error && (
         <p role="alert" className="px-2 pb-1.5 text-2xs text-danger">
@@ -351,11 +345,6 @@ function MemberRow({
                   {t(`channel.members.wake.${o}.label`)}
                 </button>
               ))}
-              <WakeLimitItem
-                channelId={channelId}
-                pekoName={wakePeko.name}
-                onOpen={() => pick(() => setLimit(true))}
-              />
             </>
           )}
           {manages && (
@@ -434,17 +423,33 @@ function MemberRow({
           name={name}
           handle={who.handle}
           isYou={who.isYou}
+          anchor={row.current}
           onClose={() => setProfile(false)}
         />
       )}
       {wakePeko && (
         <>
-          <PekoProfileModal open={profile} principalName={wakePeko.name} onClose={() => setProfile(false)} />
-          <PrincipalProfileModal
-            open={usage}
-            focus="usage"
+          <PekoProfileModal
+            open={profile}
             principalName={wakePeko.name}
-            onClose={() => setUsage(false)}
+            anchor={row.current}
+            onClose={() => setProfile(false)}
+            // How often other pekos woke it here, in its usage card (runtime ADR-128).
+            usageExtra={
+              wakes
+                ? (close) => (
+                    <WakeLimitRow
+                      pekoName={wakePeko.name}
+                      wakes={wakes}
+                      onOpen={() => {
+                        close();
+                        setProfile(false);
+                        setLimit(true);
+                      }}
+                    />
+                  )
+                : undefined
+            }
           />
           {limit && (
             <WakeLimitDialog channelId={channelId} pekoName={wakePeko.name} onClose={() => setLimit(false)} />
@@ -496,39 +501,38 @@ function limitValue(field: string): string | null {
 }
 
 /**
- * In a peko's menu: how often other pekos may wake it in this group
- * (runtime ADR-128), with what is spent of the hourly limit. Shows nothing
- * on an engine that does not know the request.
+ * In a peko's usage card: how often other pekos may wake it in this group
+ * (runtime ADR-128), with what is spent of the hourly limit. Not shown on
+ * an engine that does not know the request.
  */
-function WakeLimitItem({
-  channelId,
+function WakeLimitRow({
   pekoName,
+  wakes,
   onOpen,
 }: {
-  channelId: string;
   pekoName: string;
+  wakes: ChannelWakes;
   onOpen: () => void;
 }) {
   const { t } = useTranslation();
-  const { data: wakes } = useChannelWakes(channelId, pekoName);
-  if (!wakes) return null;
   return (
-    <button
-      type="button"
-      role="menuitem"
-      className="menu-item"
-      title={t("channel.members.wakeLimit.title", { name: pekoName })}
-      data-testid={`wake-limit-${pekoName}`}
-      onClick={onOpen}
-    >
-      <Gauge className={["h-4 w-4", wakes.held > 0 ? "text-warn" : "text-fg-subtle"].join(" ")} />
-      <span className="min-w-0 flex-1">{t("channel.members.wakeLimit.menu")}</span>
-      <span className="shrink-0 text-xs tabular-nums text-fg-muted">
-        {wakes.perHour === "none"
-          ? t("channel.members.wakeLimit.noLimit")
-          : t("channel.members.wakeLimit.spent", { spent: wakes.spentHour, limit: wakes.perHour })}
-      </span>
-    </button>
+    <div className="border-t border-line pt-2">
+      <button
+        type="button"
+        className="menu-item -mx-2.5 w-[calc(100%+1.25rem)] py-1.5 text-xs"
+        aria-label={t("channel.members.wakeLimit.title", { name: pekoName })}
+        data-testid={`wake-limit-${pekoName}`}
+        onClick={onOpen}
+      >
+        <Gauge className={["h-3.5 w-3.5", wakes.held > 0 ? "text-warn" : "text-fg-muted"].join(" ")} />
+        <span className="min-w-0 flex-1">{t("channel.members.wakeLimit.menu")}</span>
+        <span className={["shrink-0 tabular-nums", wakes.held > 0 ? "text-warn" : "text-fg-muted"].join(" ")}>
+          {wakes.perHour === "none"
+            ? t("channel.members.wakeLimit.noLimit")
+            : t("channel.members.wakeLimit.spent", { spent: wakes.spentHour, limit: wakes.perHour })}
+        </span>
+      </button>
+    </div>
   );
 }
 

@@ -271,8 +271,6 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} ({{period}})",
     "tokens": "{{n}} tokens ({{period}})",
-    "hint": "Haz clic para ver el uso y fijar un presupuesto.",
-    "overHint": "Presupuesto agotado: no habrá más llamadas al modelo hasta que se renueve o lo subas. Haz clic para cambiarlo.",
     "seeAll": "Todo el uso"
   },
   "settings": {

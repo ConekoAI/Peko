@@ -17,6 +17,9 @@ vi.mock("../hooks/usePrincipalStatus", () => ({
   statusBadge: () => ({ label: "Online", color: "text-lime" }),
 }));
 vi.mock("../components/IdentityCode", () => ({ IdentityCodeRow: () => null }));
+vi.mock("../components/peko/UsageMeter", () => ({
+  default: () => <button type="button" data-testid="usage-meter" />,
+}));
 vi.mock("../components/modals/PrincipalProfileModal", () => ({
   default: ({ open, runtimeId }: { open: boolean; runtimeId?: string }) =>
     open ? <div data-testid="peko-settings" data-runtime={runtimeId ?? "local"} /> : null,
@@ -54,6 +57,8 @@ describe("PekoProfileModal", () => {
     expect(screen.getByText("Fast model")).toBeInTheDocument();
     expect(screen.getByText("Owner").parentElement).toHaveTextContent("Mei");
 
+    // Its spend shows in the card's header, to its owner.
+    expect(screen.getByTestId("usage-meter")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Peko settings" }));
     expect(screen.getByTestId("peko-settings")).toBeInTheDocument();
     expect(screen.queryByTestId("peko-profile-card")).toBeNull();
@@ -72,6 +77,23 @@ describe("PekoProfileModal", () => {
     principalState.data = { ...HELPER, owner: "user:hub:9a2f0000-0000-4000-8000-000000000000" };
     render(<PekoProfileModal open principalName="helper" onClose={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Peko settings" })).toBeNull();
+    expect(screen.queryByTestId("usage-meter")).toBeNull();
+  });
+
+  it("opens beside what it was opened from, and closes from a click elsewhere", () => {
+    const onClose = vi.fn();
+    const face = document.createElement("button");
+    document.body.appendChild(face);
+    render(<PekoProfileModal open principalName="helper" anchor={face} onClose={onClose} />);
+    expect(screen.getByRole("dialog", { name: "Helper Bot's profile" })).toBeInTheDocument();
+    // No close button and no backdrop: a card, not a window.
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    fireEvent.mouseDown(screen.getByTestId("peko-profile-card"));
+    fireEvent.mouseDown(face);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.mouseDown(document.body);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    face.remove();
   });
 
   it("opens the profile of a peko on another computer as before", () => {

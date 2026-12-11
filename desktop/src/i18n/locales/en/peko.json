@@ -270,8 +270,6 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} {{period}}",
     "tokens": "{{n}} tokens {{period}}",
-    "hint": "Click to see usage and set a budget.",
-    "overHint": "Over budget: no more model calls until it resets or you raise it. Click to change.",
     "seeAll": "All usage"
   },
   "settings": {

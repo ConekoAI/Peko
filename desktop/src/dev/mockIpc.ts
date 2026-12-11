@@ -286,6 +286,9 @@ const channels = [
 ];
 
 /** A person you chat with: the mock's one DM with no peko in it. */
+/** How often other pekos woke one of yours in a group (runtime ADR-128). */
+const mockWakes = { perHour: "60", perDay: "300", spentHour: 12, spentDay: 40, held: 0, freeAt: null };
+
 const RIN = { channelId: "dm_rin", peer: "user:hub:rin-account", account: "rin-account", name: "Rin" };
 const rinPost = (author: string, text: string, mins: number, id: string) => ({
   kind: "posted",
@@ -838,6 +841,12 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         ],
         createdAt: ago(600),
       };
+    }
+    case "channel_wakes": {
+      const a = args as { perHour: string | null; perDay: string | null };
+      if (a.perHour != null) mockWakes.perHour = a.perHour;
+      if (a.perDay != null) mockWakes.perDay = a.perDay;
+      return mockWakes;
     }
     case "channel_members":
       if (args.channelId === RIN.channelId) {

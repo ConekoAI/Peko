@@ -7,7 +7,7 @@
 //   • row uses the principal DID as the visible label
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const useChannelMembersMock = vi.fn();
@@ -58,6 +58,20 @@ vi.mock("../hooks/useChannels", () => ({
   useSetChannelWake: () => setWakeState,
 }));
 
+// A peko's card (its own test covers it): here, what its usage card is given.
+vi.mock("../components/modals/PekoProfileModal", () => ({
+  default: ({
+    open,
+    principalName,
+    usageExtra,
+  }: {
+    open: boolean;
+    principalName: string;
+    usageExtra?: (close: () => void) => React.ReactNode;
+  }) =>
+    open ? <div data-testid={`peko-card-${principalName}`}>{usageExtra?.(() => {})}</div> : null,
+}));
+
 import MemberList from "../components/MemberList";
 
 /** A member's menu: a right-click on their row. Any menu open closes first. */
@@ -103,12 +117,16 @@ describe("MemberList", () => {
     };
     wakesState.data = { perHour: "60", perDay: "none", spentHour: 12, spentDay: 40, held: 0, freeAt: null };
     renderList();
-    // Nothing about it shows on the row: it is in the peko's menu.
-    expect(screen.queryByTestId("wake-limit-alice")).toBeNull();
+    // It is in the usage card of the peko's profile, not in its menu or on its row.
     openMenu("principal:prin_a");
+    expect(screen.queryByTestId("wake-limit-alice")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(within(screen.getByTestId("channel-member-principal:prin_a")).getAllByRole("button")[0]);
     const button = screen.getByTestId("wake-limit-alice");
     expect(button).toHaveTextContent("12/60 an hour");
     fireEvent.click(button);
+    // Opening the limit closes the profile.
+    expect(screen.queryByTestId("peko-card-alice")).toBeNull();
     const hour = screen.getByRole("textbox", { name: "Per hour" });
     const day = screen.getByRole("textbox", { name: "Per day" });
     expect(hour).toHaveValue("60");
@@ -138,6 +156,8 @@ describe("MemberList", () => {
       pekos: [{ name: "alice", localId: "prin_a", wake: "mention" }],
     };
     renderList();
+    fireEvent.click(within(screen.getByTestId("channel-member-principal:prin_a")).getAllByRole("button")[0]);
+    expect(screen.getByTestId("peko-card-alice")).toBeEmptyDOMElement();
     openMenu("principal:prin_a");
     expect(screen.queryByTestId("wake-limit-alice")).toBeNull();
     expect(screen.getByText("When alice replies")).toBeInTheDocument();

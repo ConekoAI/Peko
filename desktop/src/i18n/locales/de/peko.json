@@ -270,8 +270,6 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} ({{period}})",
     "tokens": "{{n}} Tokens ({{period}})",
-    "hint": "Klicken für Verbrauch und Budget.",
-    "overHint": "Budget erreicht: keine Modellaufrufe mehr bis zum Zurücksetzen oder bis du es erhöhst. Klicken zum Ändern.",
     "seeAll": "Gesamte Nutzung"
   },
   "settings": {

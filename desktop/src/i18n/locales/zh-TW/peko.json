@@ -269,8 +269,6 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}}（{{period}}）",
     "tokens": "{{n}} token（{{period}}）",
-    "hint": "點擊查看用量並設定預算。",
-    "overHint": "已超出預算：在重置或你調高預算前不會再呼叫模型。點擊修改。",
     "seeAll": "全部用量"
   },
   "settings": {

@@ -49,6 +49,7 @@ import { useNetworkStatus } from "../hooks/useNetwork";
 import { useAnsweringLine } from "../hooks/useAnswering";
 import { workStatusLine, type WorkPhase } from "../lib/answering";
 import PekoAvatar from "../components/peko/PekoAvatar";
+import PekoFaceButton from "../components/peko/PekoFaceButton";
 import { PersonFaceButton } from "../components/PersonFace";
 import SetupPanel from "../components/peko/SetupPanel";
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
@@ -206,6 +207,7 @@ const HANDOFF_LOOKS_MS = [0, 1000, 3000];
 function ChatMessage({
   item,
   peko,
+  pekoProfile,
   onRetry,
   onPick,
   onPageSend,
@@ -258,6 +260,8 @@ function ChatMessage({
   waitsForNetwork?: boolean;
   /** The reply's author. */
   peko: PekoIdentity;
+  /** Where the reply's author runs; its face opens its profile. */
+  pekoProfile?: { name: string; runtimeId: string };
   /** Present on the latest reply: send the message before it again. */
   onRetry?: () => void;
   /**
@@ -327,6 +331,8 @@ function ChatMessage({
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-danger-soft">
             <X className="h-4 w-4 text-danger" />
           </div>
+        ) : pekoProfile ? (
+          <PekoFaceButton peko={peko} principalName={pekoProfile.name} runtimeId={pekoProfile.runtimeId} />
         ) : (
           <PekoAvatar peko={peko} size="md" />
         )}
@@ -1858,6 +1864,7 @@ export default function Chat() {
                 <ChatMessage
                   item={item}
                   peko={pekoFace}
+                  pekoProfile={selectedPrincipal ? { name: selectedPrincipal, runtimeId } : undefined}
                   quote={quoteOf(idx)}
                   onJumpToQuote={item.replyTo ? () => jumpTo(item.replyTo!) : undefined}
                   onReply={
