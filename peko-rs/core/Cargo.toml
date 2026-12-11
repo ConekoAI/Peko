@@ -174,7 +174,7 @@ toml_edit = "0.25.12"
 
 # HTTP client (used by registry, MCP transport, providers, message tool)
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
-rmcp = { version = "=3.12.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "elicitation"] }
+rmcp = { version = "=3.12.1", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "elicitation"] }
 http = "1"
 # The HTTP door (ADR-121): hyper's own server, no web framework.
 hyper = { version = "1", features = ["server", "http1"] }
