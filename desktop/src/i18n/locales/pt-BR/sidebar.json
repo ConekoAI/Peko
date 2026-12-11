@@ -15,8 +15,16 @@
   "noMatch": "Nenhuma conversa encontrada",
   "unread": "{{n}} não lidas",
   "newChat": "Nova conversa",
-  "openChat": "Abrir conversa",
   "profile": "Perfil",
+  "context": {
+    "markRead": "Marcar como lida",
+    "copyAccountId": "Copiar ID da conta",
+    "blockTitle": "Bloquear {{name}}?",
+    "blockBody": "{{name}} não poderá mais enviar mensagens a você. Você pode desbloquear nas Configurações.",
+    "invite": "Convidar pessoas",
+    "groupProfile": "Perfil do grupo",
+    "copyGroupId": "Copiar ID do grupo"
+  },
   "menu": {
     "create": "Criar um peko",
     "import": "Importar um arquivo .peko",

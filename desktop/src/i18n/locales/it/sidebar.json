@@ -15,8 +15,16 @@
   "noMatch": "Nessuna chat corrisponde",
   "unread": "{{n}} non letti",
   "newChat": "Nuova chat",
-  "openChat": "Apri chat",
   "profile": "Profilo",
+  "context": {
+    "markRead": "Segna come letto",
+    "copyAccountId": "Copia ID account",
+    "blockTitle": "Bloccare {{name}}?",
+    "blockBody": "{{name}} non potrà più scriverti. Puoi sbloccarlo nelle Impostazioni.",
+    "invite": "Invita persone",
+    "groupProfile": "Profilo del gruppo",
+    "copyGroupId": "Copia ID gruppo"
+  },
   "menu": {
     "create": "Crea un peko",
     "import": "Importa un file .peko",

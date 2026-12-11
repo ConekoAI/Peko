@@ -27,9 +27,7 @@ import PekoProfileModal from "./modals/PekoProfileModal";
 import {
   Search,
   Loader2,
-  UserCircle,
   Plus,
-  Settings,
   Link as LinkIcon,
   Compass,
   Circle,
@@ -39,17 +37,25 @@ import {
   ChevronRight,
   AlertTriangle,
 } from "lucide-react";
-import { configuredHubUrl, type RemotePrincipalSummary } from "../lib/api";
+import {
+  blockedPeople,
+  configuredHubUrl,
+  setPersonBlocked,
+  type RemotePrincipalSummary,
+} from "../lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import ContextMenu, { MenuDivider, MenuItem } from "./ContextMenu";
+import ConfirmModal from "./modals/ConfirmModal";
+import { copyText } from "./chat/copy";
 import PekoAvatar from "./peko/PekoAvatar";
 import { pekoIdentity, pekoTitle } from "../lib/pekoIdentity";
-import { byRecency, channelOf, unreadKey, useLastActivity, useUnreadCounts } from "../lib/unread";
+import { byRecency, channelOf, markSeen, unreadKey, useLastActivity, useUnreadCounts } from "../lib/unread";
 import { useAnsweringIn } from "../hooks/useAnswering";
 import {
   DmRequests,
   MessagePersonForm,
   PersonRow,
   usePeople,
-  usePersonDmNavigate,
 } from "./PeopleSection";
 import { PersonProfileModal } from "./PersonFace";
 import { personLabel } from "../lib/people";
@@ -140,59 +146,57 @@ function NewChatMenu({
   );
 }
 
-function PrincipalContextMenu({
-  position,
+/**
+ * A chat's menu on a right-click: words only, as a messenger has it. A
+ * left-click already opens the chat, so the menu doesn't offer it. A DM
+ * with a person adds Block and their account ID.
+ */
+function ChatContextMenu({
+  at,
+  label,
+  unread,
   onClose,
-  onOpenChat,
+  onMarkRead,
   onOpenProfile,
+  person,
 }: {
-  position: { x: number; y: number };
+  at: { x: number; y: number };
+  label: string;
+  unread: number;
   onClose: () => void;
-  onOpenChat: () => void;
+  onMarkRead: () => void;
   onOpenProfile: () => void;
+  person?: { account: string; blocked: boolean; onBlock: () => void; onUnblock: () => void };
 }) {
   const { t } = useTranslation();
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [onClose]);
-
+  function pick(run: () => void) {
+    onClose();
+    run();
+  }
   return (
-    <div
-      ref={menuRef}
-      className="popover fixed z-50 w-48"
-      style={{ left: position.x, top: position.y }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <button
-        onClick={() => {
-          onOpenChat();
-          onClose();
-        }}
-        className="menu-item"
-      >
-        <UserCircle className="h-4 w-4" />
-        {t("sidebar.openChat")}
-      </button>
-      <div className="my-1 h-px bg-line" />
-      <button
-        onClick={() => {
-          onOpenProfile();
-          onClose();
-        }}
-        className="menu-item"
-      >
-        <Settings className="h-4 w-4" />
-        {t("sidebar.profile")}
-      </button>
-    </div>
+    <ContextMenu at={at} label={label} onClose={onClose} testId="chat-menu">
+      <MenuItem disabled={unread === 0} onClick={() => pick(onMarkRead)}>
+        {t("sidebar.context.markRead")}
+      </MenuItem>
+      <MenuDivider />
+      <MenuItem onClick={() => pick(onOpenProfile)}>{t("sidebar.profile")}</MenuItem>
+      {person && (
+        <>
+          <MenuDivider />
+          {person.blocked ? (
+            <MenuItem onClick={() => pick(person.onUnblock)}>{t("people.blocked.unblock")}</MenuItem>
+          ) : (
+            <MenuItem danger onClick={() => pick(person.onBlock)}>
+              {t("common.block")}
+            </MenuItem>
+          )}
+          <MenuDivider />
+          <MenuItem onClick={() => pick(() => void copyText(person.account))}>
+            {t("sidebar.context.copyAccountId")}
+          </MenuItem>
+        </>
+      )}
+    </ContextMenu>
   );
 }
 
@@ -328,16 +332,31 @@ export default function PrincipalSidebar({
     window.addEventListener(MESSAGE_PERSON_EVENT, ask);
     return () => window.removeEventListener(MESSAGE_PERSON_EVENT, ask);
   }, []);
-  const openPerson = usePersonDmNavigate();
-  // A person's row has the menu a peko's has: open the chat, see the profile.
+  // A person's row has the menu a peko's has, with Block and their ID.
   const [personMenu, setPersonMenu] = useState<{
     channelId: string;
     address: string;
+    account: string;
     name: string;
     x: number;
     y: number;
   } | null>(null);
   const [profilePerson, setProfilePerson] = useState<{ address: string; name: string } | null>(null);
+  // Whether the person whose menu is open is blocked: Block or Unblock.
+  const qc = useQueryClient();
+  const { data: blocked } = useQuery({
+    queryKey: ["blocked-people"],
+    queryFn: blockedPeople,
+    enabled: !!personMenu,
+  });
+  const setBlocked = useMutation({
+    mutationFn: (v: { account: string; blocked: boolean }) => setPersonBlocked(v.account, v.blocked),
+    onSuccess: (now) => {
+      qc.setQueryData(["blocked-people"], now);
+      void qc.invalidateQueries({ queryKey: ["person-dms"] });
+    },
+  });
+  const [blocking, setBlocking] = useState<{ account: string; name: string } | null>(null);
   // The whole URL's search: the sidebar renders at the `/chat` level,
   // where the child route's `runtimeId` isn't in its own match.
   const routeSearch = useRouterState({ select: (s) => s.location.search }) as Record<
@@ -553,6 +572,7 @@ export default function PrincipalSidebar({
                       setPersonMenu({
                         channelId: person.channelId,
                         address: person.peer,
+                        account: person.account,
                         name: personLabel(person),
                         x: e.clientX,
                         y: e.clientY,
@@ -693,10 +713,12 @@ export default function PrincipalSidebar({
       {messagingPerson && <MessagePersonForm onClose={() => setMessagingPerson(false)} />}
 
       {contextMenu && (
-        <PrincipalContextMenu
-          position={{ x: contextMenu.x, y: contextMenu.y }}
+        <ChatContextMenu
+          at={{ x: contextMenu.x, y: contextMenu.y }}
+          label={contextMenu.principalName}
+          unread={unread[unreadKey(contextMenu.principalName, contextMenu.runtimeId)] ?? 0}
           onClose={() => setContextMenu(null)}
-          onOpenChat={() => handleSelect(contextMenu.principalName, contextMenu.runtimeId)}
+          onMarkRead={() => markSeen(unreadKey(contextMenu.principalName, contextMenu.runtimeId))}
           onOpenProfile={() =>
             setProfilePeko({ name: contextMenu.principalName, runtimeId: contextMenu.runtimeId })
           }
@@ -704,13 +726,34 @@ export default function PrincipalSidebar({
       )}
 
       {personMenu && (
-        <PrincipalContextMenu
-          position={{ x: personMenu.x, y: personMenu.y }}
+        <ChatContextMenu
+          at={{ x: personMenu.x, y: personMenu.y }}
+          label={personMenu.name}
+          unread={unread[personMenu.channelId] ?? 0}
           onClose={() => setPersonMenu(null)}
-          onOpenChat={() => openPerson(personMenu.channelId)}
+          onMarkRead={() => markSeen(personMenu.channelId)}
           onOpenProfile={() => setProfilePerson({ address: personMenu.address, name: personMenu.name })}
+          person={{
+            account: personMenu.account,
+            blocked: (blocked ?? []).some((b) => b.account === personMenu.account),
+            onBlock: () => setBlocking({ account: personMenu.account, name: personMenu.name }),
+            onUnblock: () => setBlocked.mutate({ account: personMenu.account, blocked: false }),
+          }}
         />
       )}
+
+      <ConfirmModal
+        open={!!blocking}
+        variant="danger"
+        title={t("sidebar.context.blockTitle", { name: blocking?.name ?? "" })}
+        message={t("sidebar.context.blockBody", { name: blocking?.name ?? "" })}
+        confirmText={t("common.block")}
+        onCancel={() => setBlocking(null)}
+        onConfirm={() => {
+          if (blocking) setBlocked.mutate({ account: blocking.account, blocked: true });
+          setBlocking(null);
+        }}
+      />
 
       {profilePerson && (
         <PersonProfileModal

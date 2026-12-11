@@ -1,7 +1,7 @@
 {
   "blocked": {
     "title": "Blocked people",
-    "hint": "They can't message you or ask to. Blocking is done from a message request.",
+    "hint": "They can't message you or ask to. Block someone from their message request or their chat's menu.",
     "empty": "You haven't blocked anyone.",
     "unblock": "Unblock"
   },

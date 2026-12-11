@@ -15,8 +15,16 @@
   "noMatch": "沒有符合的聊天",
   "unread": "{{n}} 則未讀",
   "newChat": "新增聊天",
-  "openChat": "開啟聊天",
   "profile": "個人檔案",
+  "context": {
+    "markRead": "標記為已讀",
+    "copyAccountId": "複製帳號 ID",
+    "blockTitle": "封鎖 {{name}}？",
+    "blockBody": "{{name}} 將無法再傳訊息給你。你可以在設定中解除封鎖。",
+    "invite": "邀請成員",
+    "groupProfile": "群組資料",
+    "copyGroupId": "複製群組 ID"
+  },
   "menu": {
     "create": "建立 peko",
     "import": "匯入 .peko 檔案",

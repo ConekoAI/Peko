@@ -150,9 +150,18 @@ describe("GroupRail", () => {
     renderSidebar();
     fireEvent.contextMenu(screen.getByTestId("channel-row-chan_bravo"));
     const menu = screen.getByTestId("group-menu-chan_bravo");
-    expect(menu).toHaveTextContent("Profile");
-    expect(menu).toHaveTextContent("Invite");
-    expect(menu).toHaveTextContent("Leave group");
+    // Words only, in a messenger's order.
+    expect(Array.from(menu.querySelectorAll("[role=menuitem]")).map((i) => i.textContent)).toEqual([
+      "Mark as read",
+      "Invite people",
+      "Group profile",
+      "Group settings",
+      "Leave group",
+      "Copy group ID",
+    ]);
+    expect(menu.querySelector("svg")).toBeNull();
+    // Nothing unread here: greyed out.
+    expect(screen.getByRole("menuitem", { name: "Mark as read" })).toBeDisabled();
     const asked: string[] = [];
     function Page() {
       useGroupActions("chan_bravo", (action) => asked.push(action));
