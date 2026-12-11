@@ -15,8 +15,8 @@ import { PEKOHUB_SIGN_IN_EVENT } from "../lib/pekohubSignIn";
 type DisconnectStep = { kind: "confirm" } | { kind: "unsent"; count: number };
 
 /**
- * Chrome-level profile menu — top of the AppRail, accessible from any
- * route. Owns the PekoHub OAuth sign-in / signed-in / sign-in-flight /
+ * Chrome-level profile menu — in the profile bar at the foot of the left
+ * panel, accessible from any route. Owns the PekoHub OAuth sign-in / signed-in / sign-in-flight /
  * sign-out lifecycle, replacing the buried Settings → Connected
  * Runtimes → "Sign in with PekoHub" button (and the now-removed
  * Registry → Log In modal).
@@ -34,7 +34,15 @@ type DisconnectStep = { kind: "confirm" } | { kind: "unsent"; count: number };
  *   - start_oauth_callback_listener Tauri command is already called
  *     by runOAuthFlow.
  */
-export default function ProfileMenu() {
+export default function ProfileMenu({
+  variant = "face",
+}: {
+  /**
+   * `face` is your face alone; `bar` adds your name and handle beside it,
+   * for the profile bar under the chat list.
+   */
+  variant?: "face" | "bar";
+} = {}) {
   const { t } = useTranslation();
   const { data: settings } = useSettings();
   const { data: bundle, isPending } = usePekohubBundle();
@@ -128,11 +136,13 @@ export default function ProfileMenu() {
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className={variant === "bar" ? "relative min-w-0 flex-1" : "relative"}>
       <button
         onClick={() => setOpen((v) => !v)}
         disabled={isPending}
         aria-label={t("hub.menu.label")}
+        aria-haspopup="menu"
+        aria-expanded={open}
         title={
           isPending
             ? t("hub.menu.loading")
@@ -142,21 +152,39 @@ export default function ProfileMenu() {
                 : t("hub.menu.signedIn")
               : t("hub.menu.signIn")
         }
-        className={[
-          "flex h-11 w-11 items-center justify-center overflow-hidden rounded-full transition-all duration-200",
-          isPending
-            ? "animate-pulse bg-surface-sunken"
-            : "ring-2 ring-transparent hover:ring-fg-subtle/60",
-          !isPending && !profile ? "bg-surface-sunken text-fg-soft" : "",
-        ].join(" ")}
+        className={
+          variant === "bar"
+            ? "flex w-full min-w-0 items-center gap-2 rounded-lg p-1 text-left transition-colors hover:bg-surface-sunken"
+            : "flex rounded-full transition-opacity hover:opacity-80"
+        }
         data-testid="your-face"
       >
-        {isPending ? null : signingIn ? (
-          <Loader2 className="h-5 w-5 animate-spin" />
-        ) : profile ? (
-          <YourFace profile={profile} size="xl" />
-        ) : (
-          <User className="h-5 w-5" />
+        <span
+          className={[
+            "flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full",
+            isPending ? "animate-pulse bg-surface-sunken" : "",
+            !isPending && (!profile || signingIn) ? "bg-surface-sunken text-fg-soft" : "",
+          ].join(" ")}
+        >
+          {isPending ? null : signingIn ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : profile ? (
+            <YourFace profile={profile} size="md" />
+          ) : (
+            <User className="h-4 w-4" />
+          )}
+        </span>
+        {variant === "bar" && !isPending && (
+          <span className="min-w-0 flex-1" data-testid="your-bar-name">
+            <span className="block truncate text-sm font-semibold leading-tight text-fg">
+              {profile?.name ?? t("hub.menu.signIn")}
+            </span>
+            {profile && (
+              <span className="block truncate text-xs leading-tight text-fg-muted">
+                {handle ? `@${handle}` : signedIn ? "PekoHub" : t("hub.profile.notOnHub")}
+              </span>
+            )}
+          </span>
         )}
       </button>
 
@@ -167,7 +195,7 @@ export default function ProfileMenu() {
       {open && (
         <div
           role="menu"
-          className="popover absolute bottom-0 left-full z-50 ml-3 max-h-[calc(100vh-3rem)] w-72 overflow-y-auto"
+          className="popover absolute bottom-full left-0 z-50 mb-3 max-h-[calc(100vh-8rem)] w-72 overflow-y-auto"
         >
           {profile && (
             <>

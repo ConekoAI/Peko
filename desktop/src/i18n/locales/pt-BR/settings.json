@@ -1,8 +1,14 @@
 {
   "title": "Configurações",
   "sectionsLabel": "Seções das configurações",
+  "groups": {
+    "you": "Você",
+    "app": "Aplicativo",
+    "computer": "Este computador"
+  },
   "sections": {
-    "general": "Geral",
+    "account": "Conta",
+    "computer": "Uso do computador",
     "models": "Modelos",
     "usage": "Uso",
     "advanced": "Avançado",

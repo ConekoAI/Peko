@@ -142,7 +142,6 @@
     "hub": "PekoHub",
     "preferredModel": "優先モデル",
     "owner": "所有者",
-    "manage": "使用量・共有など",
     "shareLink": "共有リンク",
     "copyLink": "リンクをコピー",
     "inviteLink": "招待リンク",
@@ -270,8 +269,11 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}}（{{period}}）",
     "tokens": "{{n}} トークン（{{period}}）",
-    "hint": "クリックで使用量と予算を設定。",
-    "overHint": "予算に達しました。リセットされるか予算を上げるまでモデルを呼びません。クリックで変更。",
     "seeAll": "すべての使用量"
+  },
+  "settings": {
+    "title": "peko の設定",
+    "profile": "プロフィール",
+    "model": "モデルと使用量"
   }
 }

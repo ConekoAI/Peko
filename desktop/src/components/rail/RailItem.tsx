@@ -18,6 +18,7 @@ export function RailItem({
   testId,
   ariaCurrent,
   buttonRef,
+  onContextMenu,
 }: {
   label: string;
   active?: boolean;
@@ -32,6 +33,8 @@ export function RailItem({
   testId?: string;
   ariaCurrent?: boolean;
   buttonRef?: React.Ref<HTMLButtonElement>;
+  /** A right-click on the tile (a group's menu). */
+  onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   const tip = useRailTooltip(label);
   const tile =
@@ -60,6 +63,7 @@ export function RailItem({
         ref={buttonRef}
         type="button"
         onClick={onClick}
+        onContextMenu={onContextMenu}
         aria-label={label}
         aria-current={ariaCurrent ? "page" : undefined}
         data-testid={testId}

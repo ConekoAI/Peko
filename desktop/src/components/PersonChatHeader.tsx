@@ -11,10 +11,13 @@ import { PersonFace, PersonProfileModal, accountOf, usePersonFace } from "./Pers
 export default function PersonChatHeader({
   address,
   name,
+  search,
 }: {
   /** Their address (`user:hub:<account>`). */
   address: string;
   name: string;
+  /** The field that searches this chat's messages. */
+  search?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -36,6 +39,7 @@ export default function PersonChatHeader({
           </p>
         </div>
       </button>
+      {search}
       {open && (
         <PersonProfileModal
           address={address}

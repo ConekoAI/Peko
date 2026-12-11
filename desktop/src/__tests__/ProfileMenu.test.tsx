@@ -279,6 +279,25 @@ describe("ProfileMenu", () => {
     expect(screen.queryByTestId("use-sign-in-picture")).toBeNull();
   });
 
+  it("in the profile bar, your name stands beside your face; alone it is only the face", async () => {
+    localPersonMock.mockResolvedValue({
+      name: "Mira",
+      handle: null,
+      avatar: "garden:tortoise",
+      avatarChosen: false,
+      bio: null,
+    });
+    const { unmount } = render(<ProfileMenu variant="bar" />, { wrapper: makeWrapper() });
+    await waitFor(() => expect(screen.getByTestId("your-bar-name")).toHaveTextContent("Mira"));
+    expect(screen.getByTestId("your-bar-name")).toHaveTextContent("Not on PekoHub");
+    unmount();
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    await waitFor(() =>
+      expect(screen.getByTestId("your-face").querySelector("[data-preset]")).not.toBeNull(),
+    );
+    expect(screen.queryByTestId("your-bar-name")).toBeNull();
+  });
+
   it("signed-out: no account is fetched", () => {
     render(<ProfileMenu />, { wrapper: makeWrapper() });
     expect(hubAccountMock).not.toHaveBeenCalled();
@@ -346,7 +365,7 @@ describe("ProfileMenu", () => {
     );
   });
 
-  it("is the account menu only: Settings lives in the rail", () => {
+  it("is the account menu only: Settings has its own button beside it", () => {
     const wrapper = makeWrapper();
     render(<ProfileMenu />, { wrapper });
 

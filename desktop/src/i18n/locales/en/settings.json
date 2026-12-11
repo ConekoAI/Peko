@@ -1,8 +1,14 @@
 {
   "title": "Settings",
   "sectionsLabel": "Settings sections",
+  "groups": {
+    "you": "You",
+    "app": "App",
+    "computer": "This computer"
+  },
   "sections": {
-    "general": "General",
+    "account": "Account",
+    "computer": "Computer use",
     "models": "Models",
     "usage": "Usage",
     "advanced": "Advanced",

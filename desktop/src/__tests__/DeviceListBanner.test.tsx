@@ -1,5 +1,5 @@
 // Runtime ADR-111: a computer signed in but not on its account's devices
-// says so above every page, and goes to where it joins.
+// says so above every page, and opens Settings where it joins.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -11,8 +11,8 @@ vi.mock("../lib/api", () => ({
   accountDevices: () => accountDevicesMock(),
   identityCode: (of: string) => identityCodeMock(of),
 }));
-const navigateMock = vi.fn(() => Promise.resolve());
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock }));
+const openSettingsMock = vi.fn();
+vi.mock("../lib/settingsModal", () => ({ openSettings: (tab: string) => openSettingsMock(tab) }));
 
 import DeviceListBanner from "../components/DeviceListBanner";
 import { IdentityCodeRow } from "../components/IdentityCode";
@@ -27,14 +27,14 @@ const base = { runtime: "did:key:zDesk", devices: [], security: [] };
 describe("DeviceListBanner", () => {
   beforeEach(() => {
     accountDevicesMock.mockReset();
-    navigateMock.mockClear();
+    openSettingsMock.mockClear();
   });
 
   it("asks a signed-in computer that is not on the list to join, and goes there", async () => {
     accountDevicesMock.mockResolvedValue({ ...base, account: "user:hub:a", onList: false });
     wrap(<DeviceListBanner />);
     fireEvent.click(await screen.findByTestId("device-list-banner-join"));
-    expect(navigateMock).toHaveBeenCalledWith({ to: "/settings", hash: "devices" });
+    expect(openSettingsMock).toHaveBeenCalledWith("devices");
   });
 
   it("says nothing once it is on the list, or before it signs in", async () => {

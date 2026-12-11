@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import PekoAvatar from "./peko/PekoAvatar";
+import AnchoredCard from "./AnchoredCard";
 import { YourFace, YourProfileCard, YourProfileModal } from "./YourProfile";
 import { useYourProfile } from "../hooks/useYourProfile";
 import { useSettings } from "../hooks/useSettings";
@@ -97,7 +98,7 @@ function OtherFace({ address, name, size }: { address?: string | null; name: str
   return <HubFace name={name} face={face} size={size} />;
 }
 
-/** A person's face that opens their profile card. */
+/** A person's face that opens their profile card beside it. */
 export function PersonFaceButton({
   address,
   name,
@@ -112,26 +113,30 @@ export function PersonFaceButton({
   size?: FaceSize;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   return (
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={(e) => {
+          const at = e.currentTarget;
+          setAnchor((was) => (was ? null : at));
+        }}
+        aria-expanded={!!anchor}
         className="shrink-0 rounded-full transition-opacity hover:opacity-80"
         aria-label={t("hub.profile.of", { name })}
-        title={t("hub.profile.of", { name })}
         data-testid="person-face"
       >
         <PersonFace address={address} name={name} isYou={isYou} size={size} />
       </button>
-      {open && (
+      {anchor && (
         <PersonProfileModal
           address={address}
           name={name}
           handle={handle}
           isYou={isYou}
-          onClose={() => setOpen(false)}
+          anchor={anchor}
+          onClose={() => setAnchor(null)}
         />
       )}
     </>
@@ -140,7 +145,8 @@ export function PersonFaceButton({
 
 /**
  * A person's profile card: their face, name, handle and bio. Yours shows
- * your profile with Edit; anyone else's comes from PekoHub.
+ * your profile with Edit; anyone else's comes from PekoHub. Given an
+ * `anchor`, it opens beside it; else in the middle of the window.
  */
 export function PersonProfileModal({
   address,
@@ -148,6 +154,7 @@ export function PersonProfileModal({
   handle,
   isYou,
   inChat,
+  anchor,
   onClose,
 }: {
   address?: string | null;
@@ -156,6 +163,8 @@ export function PersonProfileModal({
   isYou?: boolean;
   /** Opened from your chat with them: there is nowhere to go from here. */
   inChat?: boolean;
+  /** What it was opened from (a face, a member's row): it opens beside it. */
+  anchor?: HTMLElement | null;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -172,16 +181,9 @@ export function PersonProfileModal({
     return <YourProfileModal profile={profile} onClose={onClose} />;
   }
 
-  return (
-    <div className="modal-backdrop" onClick={onClose} data-testid="person-profile-modal">
-      <div className="modal-panel w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
-        <div className="flex justify-end p-2 pb-0">
-          <button onClick={onClose} className="btn-icon" aria-label={t("common.close")} title={t("common.close")}>
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        {isYou && profile ? (
-          <div className="px-3 pb-4">
+  const body =
+        isYou && profile ? (
+          <div className={anchor ? "px-3 py-4" : "px-3 pb-4"}>
             <YourProfileCard profile={profile} />
             <div className="mt-2 flex justify-end px-2.5">
               <button onClick={() => setEditing(true)} className="btn-secondary btn-sm">
@@ -191,7 +193,10 @@ export function PersonProfileModal({
             </div>
           </div>
         ) : (
-          <div className="flex items-start gap-3 px-5 pb-5" data-testid="person-profile-card">
+          <div
+            className={["flex items-start gap-3 px-5 pb-5", anchor ? "pt-5" : ""].join(" ")}
+            data-testid="person-profile-card"
+          >
             <HubFace name={shownName} face={shown} size="lg" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-fg">{shownName}</p>
@@ -206,7 +211,29 @@ export function PersonProfileModal({
               )}
             </div>
           </div>
-        )}
+        );
+
+  if (anchor) {
+    return (
+      <AnchoredCard
+        anchor={anchor}
+        onClose={onClose}
+        label={t("hub.profile.of", { name: shownName })}
+        testId="person-profile-modal"
+      >
+        {body}
+      </AnchoredCard>
+    );
+  }
+  return (
+    <div className="modal-backdrop" onClick={onClose} data-testid="person-profile-modal">
+      <div className="modal-panel w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
+        <div className="flex justify-end p-2 pb-0">
+          <button onClick={onClose} className="btn-icon" aria-label={t("common.close")} title={t("common.close")}>
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        {body}
       </div>
     </div>
   );

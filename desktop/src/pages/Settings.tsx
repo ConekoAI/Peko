@@ -51,18 +51,26 @@ import {
   Cpu,
   Eye,
   EyeOff,
-  SlidersHorizontal,
   Wrench,
   ExternalLink,
   ChartColumn,
+  UserRound,
+  MonitorSmartphone,
+  ShieldCheck,
+  Palette,
+  Laptop,
+  Network,
 } from "lucide-react";
+import SettingsShell, { type ShellGroup } from "../components/SettingsShell";
+import { YourFace } from "../components/YourProfile";
+import { useYourProfile } from "../hooks/useYourProfile";
+import { useAccountDevices } from "../hooks/useAccountDevices";
+import type { SettingsTab } from "../lib/settingsModal";
 import type { CredentialDetail, CredentialKind } from "../types";
-
-type Section = "general" | "models" | "usage" | "advanced" | "about";
 
 const CARD = "card p-5";
 
-function GeneralSection() {
+function AppearanceSection() {
   const { t } = useTranslation();
   const [theme, setThemeState] = useState(getTheme);
   const [language, setLanguageState] = useState<LanguageChoice>(getLanguageChoice);
@@ -75,11 +83,10 @@ function GeneralSection() {
 
   return (
     <div className="space-y-4">
-      <YourNameSetting className={CARD} />
       <div className={CARD}>
         <div className="flex items-center justify-between gap-4">
           <div>
-            <h3 className="h-section">{t("settings.appearance.title")}</h3>
+            <h3 className="h-section">{t("settings.appearance.theme")}</h3>
             <p className="field-hint mt-0.5">{t("settings.appearance.hint")}</p>
           </div>
         <div role="radiogroup" aria-label={t("settings.appearance.theme")} className="segmented">
@@ -128,13 +135,25 @@ function GeneralSection() {
           </select>
         </div>
       </div>
+    </div>
+  );
+}
+
+function AccountSection() {
+  return (
+    <div className="space-y-4">
+      <YourNameSetting className={CARD} />
+      <BlockedPeople className={CARD} />
+    </div>
+  );
+}
+
+function ComputerSection() {
+  return (
+    <div className="space-y-4">
       <KeepAwakeSetting className={CARD} />
       <ComputerSetting className={CARD} />
       <LendingSetting className={CARD} />
-      <AccountDevices className={CARD} />
-      <NetworkSetting className={CARD} />
-      <BlockedPeople className={CARD} />
-      <PrivacySettings className={CARD} />
     </div>
   );
 }
@@ -415,7 +434,7 @@ function ModelsSection() {
           <div
             data-testid="models-gallery"
           >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {models?.map((m) => <ModelGalleryCard key={m.id} model={m} />)}
             </div>
           </div>
@@ -576,55 +595,89 @@ function AboutSection() {
   );
 }
 
-const SECTIONS: { id: Section; icon: React.ElementType }[] = [
-  { id: "general", icon: SlidersHorizontal },
-  { id: "models", icon: Cpu },
-  { id: "usage", icon: ChartColumn },
-  { id: "advanced", icon: Wrench },
-  { id: "about", icon: Info },
-];
-
-export default function Settings() {
+/** You, over the pages: your face, name and handle. */
+function You() {
   const { t } = useTranslation();
-  // `/settings#usage` opens Usage (the peko profile's "See all usage").
-  const [active, setActive] = useState<Section>(() =>
-    typeof window !== "undefined" && window.location.hash === "#usage" ? "usage" : "general",
-  );
-
+  const { profile } = useYourProfile();
+  if (!profile) return <h2 className="h-section px-1 py-1.5">{t("settings.title")}</h2>;
   return (
-    <div className="flex h-full">
-      <nav
-        aria-label={t("settings.sectionsLabel")}
-        className="flex w-64 shrink-0 flex-col border-r border-line bg-surface-raised"
-      >
-        <div className="flex h-12 shrink-0 items-center border-b border-line px-4">
-          <h2 className="h-section">{t("settings.title")}</h2>
-        </div>
-        <div className="space-y-0.5 p-2">
-          {SECTIONS.map(({ id, icon: Icon }) => (
-            <button
-              key={id}
-              onClick={() => setActive(id)}
-              aria-current={active === id ? "page" : undefined}
-              className={["nav-item", active === id ? "nav-item-active" : ""].join(" ")}
-            >
-              <Icon className={["h-4 w-4", active === id ? "text-brand-text" : ""].join(" ")} />
-              {t(`settings.sections.${id}`)}
-            </button>
-          ))}
-        </div>
-      </nav>
-
-      <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl px-8 py-8">
-          <h1 className="h-page mb-6">{t(`settings.sections.${active}`)}</h1>
-          {active === "general" && <GeneralSection />}
-          {active === "models" && <ModelsSection />}
-          {active === "usage" && <UsageSection />}
-          {active === "advanced" && <AdvancedSection />}
-          {active === "about" && <AboutSection />}
-        </div>
+    <div className="flex min-w-0 items-center gap-2.5 px-1">
+      <YourFace profile={profile} size="md" />
+      <div className="min-w-0">
+        <p className="truncate text-sm font-semibold leading-tight text-fg">{profile.name}</p>
+        <p className="truncate text-xs leading-tight text-fg-muted">
+          {profile.onHub && profile.handle ? `@${profile.handle}` : t("settings.title")}
+        </p>
       </div>
     </div>
+  );
+}
+
+/**
+ * Settings: a window over the page you are on, its pages grouped down the
+ * left. Opened with `openSettings` (`lib/settingsModal`).
+ */
+export default function Settings({
+  initial = "account",
+  onClose = () => {},
+}: {
+  /** The page it opens on. */
+  initial?: SettingsTab;
+  onClose?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [active, setActive] = useState<SettingsTab>(initial);
+  // Runtime ADR-111 D6: what waits about your account shows on Devices.
+  const waiting = useAccountDevices().data?.security.length ?? 0;
+
+  const groups: ShellGroup<SettingsTab>[] = [
+    {
+      label: t("settings.groups.you"),
+      items: [
+        { id: "account", label: t("settings.sections.account"), icon: UserRound },
+        { id: "devices", label: t("settings.devices.title"), icon: MonitorSmartphone, badge: waiting },
+        { id: "privacy", label: t("settings.privacy.title"), icon: ShieldCheck },
+      ],
+    },
+    {
+      label: t("settings.groups.app"),
+      items: [
+        { id: "appearance", label: t("settings.appearance.title"), icon: Palette },
+        { id: "models", label: t("settings.sections.models"), icon: Cpu },
+        { id: "usage", label: t("settings.sections.usage"), icon: ChartColumn },
+      ],
+    },
+    {
+      label: t("settings.groups.computer"),
+      items: [
+        { id: "computer", label: t("settings.sections.computer"), icon: Laptop },
+        { id: "network", label: t("settings.network.title"), icon: Network },
+        { id: "advanced", label: t("settings.sections.advanced"), icon: Wrench },
+      ],
+    },
+    { items: [{ id: "about", label: t("settings.sections.about"), icon: Info }] },
+  ];
+
+  return (
+    <SettingsShell
+      label={t("settings.title")}
+      head={<You />}
+      groups={groups}
+      active={active}
+      onSelect={setActive}
+      onClose={onClose}
+      testId="settings-modal"
+    >
+      {active === "account" && <AccountSection />}
+      {active === "devices" && <AccountDevices className={CARD} />}
+      {active === "privacy" && <PrivacySettings className={CARD} />}
+      {active === "appearance" && <AppearanceSection />}
+      {active === "models" && <ModelsSection />}
+      {active === "usage" && <UsageSection />}
+      {active === "computer" && <ComputerSection />}
+      {active === "network" && <NetworkSetting className={CARD} />}
+      {active === "advanced" && <AdvancedSection />}
+      {active === "about" && <AboutSection />}
+    </SettingsShell>
   );
 }

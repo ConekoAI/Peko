@@ -277,6 +277,37 @@ A new component earns a class here when it appears a third time.
 - **Desktop** is three columns: a 72px rail (`surface-rail`), a 256px
   sidebar (`surface-raised`), and the conversation (`surface`). Modals are
   `max-w-md` by default, `max-w-lg` for forms with two columns.
+- **The profile bar** (`ProfileBar`) is you: your face, name and handle,
+  then notifications and Settings. It is a `surface-card` with a hairline
+  and `shadow-pop`, floating 8px from the bottom-left corner over the rail
+  and the sidebar and spanning both (312px). Where a page has no sidebar
+  (a group) it is only your face, and the rail's foot carries the rest.
+- **A chat's header** ends with its search field (`ChatSearch`): a small
+  `input` that lists matching messages in a `popover` under it, the match
+  marked in `lime-soft`; choosing one goes to the message, which is marked
+  `lime-soft` for a moment.
+- **A group's members** stand in a 288px column on the right of its
+  conversation (`surface-raised`, hairline on its left), under an eyebrow
+  with a count. A row is a face and a name, the same for a person and a
+  peko, with the owner's or an admin's badge; one of your pekos also
+  carries its spend meter. Nothing is set on the row. The button with the
+  member count in the header shows and hides the column.
+- **Profile cards** are one small modal (`max-w-sm`) for a person, a peko
+  and a group: face or monogram, name, a line under it, a few facts, and
+  one secondary button at the bottom right that goes on to the settings.
+- **Context menus** (`ContextMenu`) open on a right-click, at the pointer:
+  a `popover` of `menu-item`s, the destructive one last under a divider.
+  A member's settings and a group's actions live there, never as controls
+  on a list row. Everything a menu offers is also reachable by a click
+  (the card, then the settings).
+- **A chat or group header** shows who it is and what is happening now,
+  and nothing that changes it: no rename, share, invite or leave.
+- **Settings windows** (`SettingsShell`) are the one large modal: up to
+  1040 × 720, pages listed down a 240px `surface-raised` column in groups
+  under eyebrows (`nav-item`), the chosen page on the right under its
+  title. Settings, a peko's settings and a group's settings use it, and
+  nothing else does. A page that saves as a whole has its Save in a `modal-footer`;
+  a danger zone is the last page, alone in its group, in `danger`.
 - **PekoHub** pages are a centred column: `max-w-5xl` for lists and the
   console, `max-w-2xl` for reading and forms. Phone width first, 16px
   gutters, no horizontal scroll.

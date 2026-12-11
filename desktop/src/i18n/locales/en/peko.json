@@ -143,7 +143,6 @@
     "hub": "PekoHub",
     "preferredModel": "Preferred model",
     "owner": "Owner",
-    "manage": "Usage, sharing & more",
     "shareLink": "Share link",
     "copyLink": "Copy link",
     "inviteLink": "Invite link",
@@ -271,8 +270,11 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} {{period}}",
     "tokens": "{{n}} tokens {{period}}",
-    "hint": "Click to see usage and set a budget.",
-    "overHint": "Over budget: no more model calls until it resets or you raise it. Click to change.",
     "seeAll": "All usage"
+  },
+  "settings": {
+    "title": "Peko settings",
+    "profile": "Profile",
+    "model": "Model and usage"
   }
 }

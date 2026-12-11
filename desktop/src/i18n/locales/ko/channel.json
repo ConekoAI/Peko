@@ -37,7 +37,9 @@
     "leave": "나가기",
     "leaveTitle": "그룹 나가기",
     "leaveTitleCreator": "그룹 나가기 (만든 사람 자격은 유지됩니다)",
-    "rename": "그룹 이름 바꾸기"
+    "rename": "그룹 이름 바꾸기",
+    "showMembers": "멤버 목록 표시",
+    "hideMembers": "멤버 목록 숨기기"
   },
   "members": {
     "loading": "멤버를 불러오는 중…",
@@ -73,7 +75,8 @@
       "none": "제한 없음",
       "used": "사용: 이번 시간 {{hour}}, 오늘 {{day}}",
       "cancel": "취소",
-      "save": "저장"
+      "save": "저장",
+      "menu": "깨우기 한도…"
     },
     "remove": {
       "button": "내보내기",
@@ -126,7 +129,6 @@
     "create": "만들기"
   },
   "rename": {
-    "title": "그룹 이름 바꾸기",
     "intro": "그룹의 모든 사람에게 새 이름이 표시됩니다.",
     "nameInvalid": "1~128자로 입력하세요."
   },
@@ -152,5 +154,12 @@
     "askInvite": "현재 멤버에게 초대를 요청한 다음, 이 그룹으로 돌아와 글을 올리세요.",
     "waitingAccept": "{{name}}의 수락을 기다리는 중입니다. 여기에 쓴 내용은 수락하면 상대에게 전달됩니다.",
     "readOnly": "이 그룹은 읽을 수 있지만 글을 올릴 수는 없습니다."
+  },
+  "settings": {
+    "title": "그룹 설정",
+    "overview": "개요"
+  },
+  "card": {
+    "members": "멤버"
   }
 }

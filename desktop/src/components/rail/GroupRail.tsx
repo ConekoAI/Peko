@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import SignInOffer from "../SignInOffer";
 import { usePekohubBundle } from "../../hooks/useRuntimes";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { Hash, Link2, Loader2, Mail, Plus } from "lucide-react";
+import { Hash, Link2, Loader2, LogOut, Mail, Plus, Settings, UserPlus, Users } from "lucide-react";
+import ContextMenu, { MenuDivider } from "../ContextMenu";
+import { requestGroupAction, type GroupAction } from "../../lib/groupActions";
 import { useTranslation } from "react-i18next";
 import {
   channelInfoQuery,
@@ -123,11 +125,53 @@ function GroupTile({
   active: boolean;
   onSelect: () => void;
 }) {
+  const { t } = useTranslation();
   const { data: info } = useChannelInfo(channelId);
   // Something here you have not read (the engine's read mark).
   const unread = (useGroupUnread()[channelId] ?? 0) > 0;
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // Open the group, then ask its page for what was chosen.
+  function ask(action: GroupAction) {
+    setMenu(null);
+    onSelect();
+    requestGroupAction(channelId, action);
+  }
+  const items: { action: GroupAction; label: string; icon: typeof Hash; danger?: boolean }[] = [
+    { action: "profile", label: t("sidebar.profile"), icon: Users },
+    { action: "invite", label: t("channel.header.invite"), icon: UserPlus },
+    { action: "settings", label: t("channel.settings.title"), icon: Settings },
+    { action: "leave", label: t("channel.header.leaveTitle"), icon: LogOut, danger: true },
+  ];
   return (
+    <>
+    {menu && (
+      <ContextMenu
+        at={menu}
+        label={info?.name ?? channelId}
+        onClose={() => setMenu(null)}
+        testId={`group-menu-${channelId}`}
+      >
+        {items.map(({ action, label, icon: Icon, danger }) => (
+          <Fragment key={action}>
+            {danger && <MenuDivider />}
+            <button
+              type="button"
+              role="menuitem"
+              className={danger ? "menu-item-danger" : "menu-item"}
+              onClick={() => ask(action)}
+            >
+              <Icon className={["h-4 w-4", danger ? "" : "text-fg-subtle"].join(" ")} />
+              {label}
+            </button>
+          </Fragment>
+        ))}
+      </ContextMenu>
+    )}
     <RailItem
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
       label={info?.name ?? channelId}
       active={active}
       unread={unread && !active}
@@ -141,6 +185,7 @@ function GroupTile({
         <Hash className="h-4 w-4" />
       )}
     </RailItem>
+    </>
   );
 }
 

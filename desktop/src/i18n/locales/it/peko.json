@@ -144,7 +144,6 @@
     "hub": "PekoHub",
     "preferredModel": "Modello preferito",
     "owner": "Proprietario",
-    "manage": "Utilizzo, condivisione e altro",
     "shareLink": "Link di condivisione",
     "copyLink": "Copia link",
     "inviteLink": "Link di invito",
@@ -272,8 +271,11 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} ({{period}})",
     "tokens": "{{n}} token ({{period}})",
-    "hint": "Fai clic per vedere l’uso e impostare un budget.",
-    "overHint": "Budget esaurito: nessuna chiamata al modello finché non si rinnova o lo aumenti. Fai clic per cambiarlo.",
     "seeAll": "Tutto l’utilizzo"
+  },
+  "settings": {
+    "title": "Impostazioni del peko",
+    "profile": "Profilo",
+    "model": "Modello e utilizzo"
   }
 }

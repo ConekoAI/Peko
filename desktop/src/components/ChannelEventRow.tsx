@@ -1,7 +1,7 @@
 import { ClipboardList, Clock, Minus, Plus } from "lucide-react";
 import type { ChannelEvent } from "../lib/api";
 import RuntimeBadge from "./RuntimeBadge";
-import PekoAvatar from "./peko/PekoAvatar";
+import PekoFaceButton from "./peko/PekoFaceButton";
 import { PersonFaceButton } from "./PersonFace";
 import Markdown from "./chat/Markdown";
 import type { ActorDisplay } from "../hooks/usePekoDirectory";
@@ -299,7 +299,8 @@ function boardLine(text: string, label: string): string {
 }
 
 function ActorFace({ who, address }: { who: ActorDisplay; address: string }) {
-  if (who.peko) return <PekoAvatar peko={who.peko} size="md" />;
+  // Only pekos on this computer are named in the directory with a face.
+  if (who.peko) return <PekoFaceButton peko={who.peko} principalName={who.peko.name} />;
   return (
     <PersonFaceButton address={address} name={who.label} handle={who.handle} isYou={who.isYou} />
   );

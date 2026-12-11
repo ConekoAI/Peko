@@ -49,9 +49,15 @@ import { useNetworkStatus } from "../hooks/useNetwork";
 import { useAnsweringLine } from "../hooks/useAnswering";
 import { workStatusLine, type WorkPhase } from "../lib/answering";
 import PekoAvatar from "../components/peko/PekoAvatar";
+import PekoFaceButton from "../components/peko/PekoFaceButton";
 import { PersonFaceButton } from "../components/PersonFace";
 import SetupPanel from "../components/peko/SetupPanel";
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
+import PekoProfileModal from "../components/modals/PekoProfileModal";
+import ChatSearch from "../components/chat/ChatSearch";
+import { useMessageJump } from "../lib/messageJump";
+import { channelOf } from "../lib/unread";
+import { openSettings } from "../lib/settingsModal";
 import UsageMeter from "../components/peko/UsageMeter";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
 import { messageTime, shownAddress, timeAgo } from "../lib/format";
@@ -201,6 +207,7 @@ const HANDOFF_LOOKS_MS = [0, 1000, 3000];
 function ChatMessage({
   item,
   peko,
+  pekoProfile,
   onRetry,
   onPick,
   onPageSend,
@@ -253,6 +260,8 @@ function ChatMessage({
   waitsForNetwork?: boolean;
   /** The reply's author. */
   peko: PekoIdentity;
+  /** Where the reply's author runs; its face opens its profile. */
+  pekoProfile?: { name: string; runtimeId: string };
   /** Present on the latest reply: send the message before it again. */
   onRetry?: () => void;
   /**
@@ -322,6 +331,8 @@ function ChatMessage({
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-danger-soft">
             <X className="h-4 w-4 text-danger" />
           </div>
+        ) : pekoProfile ? (
+          <PekoFaceButton peko={peko} principalName={pekoProfile.name} runtimeId={pekoProfile.runtimeId} />
         ) : (
           <PekoAvatar peko={peko} size="md" />
         )}
@@ -809,6 +820,7 @@ function PrincipalToolbar({
   status,
   computer,
   actions,
+  search,
 }: {
   peko: PekoIdentity;
   /** What it is called on screen, when not its handle (runtime ADR-142 D7). */
@@ -821,17 +833,22 @@ function PrincipalToolbar({
   computer?: string | null;
   /** Buttons at the header's end. */
   actions?: ReactNode;
+  /** The field that searches this chat's messages. */
+  search?: ReactNode;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [profileOpen, setProfileOpen] = useState<false | "profile" | "usage">(false);
+  // Its name opens its profile card; the meter opens its settings on usage.
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const local = !runtimeId || runtimeId === "local";
   return (
     <div className="flex h-14 shrink-0 select-none items-center justify-between border-b border-line bg-surface px-4">
       <button
         type="button"
-        onClick={() => setProfileOpen("profile")}
+        onClick={() => setProfileOpen(true)}
         title={t("peko.remote.profileLabel", { name: peko.name })}
+        data-testid="peko-chat-header"
         className="-mx-1.5 flex min-w-0 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-surface-sunken"
       >
         <PekoAvatar peko={peko} size="md" />
@@ -858,18 +875,26 @@ function PrincipalToolbar({
         {local && (
           <UsageMeter
             name={peko.name}
-            onOpen={() => setProfileOpen("usage")}
-            onSeeAll={() => void navigate({ to: "/settings", hash: "usage" })}
+            onOpen={() => setUsageOpen(true)}
+            onSeeAll={() => openSettings("usage")}
           />
         )}
         {actions && <div className="flex items-center gap-1">{actions}</div>}
+        {search}
       </div>
-      <PrincipalProfileModal
-        open={profileOpen !== false}
-        focus={profileOpen === "usage" ? "usage" : undefined}
+      <PekoProfileModal
+        open={profileOpen}
         principalName={peko.name}
         runtimeId={runtimeId}
         onClose={() => setProfileOpen(false)}
+        onRemoved={() => navigate({ to: "/chat", replace: true })}
+      />
+      <PrincipalProfileModal
+        open={usageOpen}
+        focus="usage"
+        principalName={peko.name}
+        runtimeId={runtimeId}
+        onClose={() => setUsageOpen(false)}
         onRemoved={() => navigate({ to: "/chat", replace: true })}
       />
     </div>
@@ -1593,11 +1618,23 @@ export default function Chat() {
     if (!quoted) return null;
     return { author: quoted.isUser ? yourName : pekoFace.name, text: quoted.event.content ?? "" };
   }
+  // A quoted message or a search result: go to it, loading back to it if needed.
+  const jump = useMessageJump(!!nextOlderCursor, loadOlder);
   function jumpTo(msgId: string) {
-    document
-      .querySelector(`[data-msg-id="${CSS.escape(msgId)}"]`)
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    void jump(msgId);
   }
+  // The chat with a peko of this computer is searched whole by the engine;
+  // one on another computer, in what is loaded.
+  const searchChannel = remotePeko ? undefined : channelOf(selectedPrincipal);
+  const searchLoaded = useMemo(
+    () =>
+      displayItems.flatMap((i) =>
+        i.event.content
+          ? [{ msgId: i.msgId, author: i.sender ?? "", text: i.event.content, at: i.event.timestamp }]
+          : [],
+      ),
+    [displayItems],
+  );
 
   if (isLoading || firstPerson) {
     return (
@@ -1737,6 +1774,15 @@ export default function Chat() {
         }
         status={isStreaming ? workStatusLine(phase, workingSecs) : answeringLine}
         computer={remotePeko?.runtimeName}
+        search={
+          <ChatSearch
+            name={pekoShownAs ?? pekoFace.name}
+            channelId={searchChannel}
+            loaded={searchLoaded}
+            nameOf={(author) => (author.startsWith("user:") ? yourName : (pekoShownAs ?? pekoFace.name))}
+            onJump={jumpTo}
+          />
+        }
         actions={
           ownsSecrets && (hasRecentChanges || changesOpen) ? (
             <button
@@ -1818,6 +1864,7 @@ export default function Chat() {
                 <ChatMessage
                   item={item}
                   peko={pekoFace}
+                  pekoProfile={selectedPrincipal ? { name: selectedPrincipal, runtimeId } : undefined}
                   quote={quoteOf(idx)}
                   onJumpToQuote={item.replyTo ? () => jumpTo(item.replyTo!) : undefined}
                   onReply={

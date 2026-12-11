@@ -220,6 +220,50 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Peko Desktop: a group has a card, settings and a menu; members are a
+  face and a name.** A group's header shows its name and who is answering,
+  and no longer renames, shares, invites or leaves: clicking it opens the
+  group's profile card (name, members, who made it), which goes on to
+  *Group settings*, a window with Overview (the name), Share (Invite, and
+  the PekoHub ID and links at the group's home) and a danger zone (Leave).
+  A right-click on a group's tile in the rail offers Profile, Invite,
+  Group settings and Leave group. In the member list a person and a peko
+  look the same: a face, a name, and Owner or Admin. What used to sit on
+  the row is in the menu a right-click on the member opens: when your
+  peko replies there, making and removing admins, handing the group
+  over, and removing the member (now confirmed in a dialog). A click on
+  a member, or on a face in a chat (a peko's too), opens their profile
+  card beside it rather than in the middle of the window. A peko's card
+  shows its owner its spend meter in the header, whose card also holds,
+  in a group, how often other pekos woke it there and its wake limit.
+  Members' rows and people's faces have no tooltips.
+- **Peko Desktop: search a chat's messages, and a group's members beside
+  it.** Every chat's header has a search field for that chat. A
+  conversation kept on this computer (a group, a chat with a person, a
+  chat with one of this computer's pekos) is searched whole by the engine
+  (`channel_peek` with `query`, the newest 50 matches); a chat with a peko
+  on another computer is searched in the messages loaded. Results show
+  who wrote each and when, with the match marked, and choosing one goes
+  to the message, loading earlier messages back to it when needed. A
+  quoted message that is not loaded yet is reached the same way. A
+  group's member list is a column on the right of the conversation, one
+  member a row, shown and hidden from the member count in the header and
+  kept as you left it; it used to open as a band under the header.
+- **Peko Desktop: a new layout.** Settings is a window over the page you
+  are on, not a page: its sections are listed down the left in groups
+  (You, App, This computer) and each kind of setting has a page of its own
+  (Account, Devices, Privacy, Appearance, Models, Usage, Computer use,
+  Network, Advanced, About). You are at the foot of the left panel, in a
+  bar across the rail and the chat list: your face, name and handle open
+  the account menu, with notifications and Settings beside them. A peko
+  has a profile card as a person does (face, name, handle, status, bio,
+  PekoHub registration, model, owner and identity code), opened from its
+  chat's header or the chat list. A peko's settings open from that card
+  in the same large window as Settings, a page each for
+  its profile, model and usage, sharing, export and the danger zone. Its
+  PekoHub registration is now saved on the Sharing page by itself, and
+  the profile page saves only what changed. *New chat* is the + beside
+  the Chats heading. The `/settings` route is gone.
 - **Suggested replies stack on the right, one per line.** In Peko Desktop a
   peko's suggested replies are larger pills on your side of the chat, and
   the one you point at or reach with the keyboard is filled and marked; only

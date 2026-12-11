@@ -247,5 +247,9 @@
       "food": "食物与饮料",
       "things": "物品"
     }
+  },
+  "search": {
+    "placeholder": "搜索 {{name}}",
+    "empty": "未找到消息"
   }
 }

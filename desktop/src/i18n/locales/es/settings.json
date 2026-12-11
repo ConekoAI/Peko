@@ -1,8 +1,14 @@
 {
   "title": "Ajustes",
   "sectionsLabel": "Secciones de ajustes",
+  "groups": {
+    "you": "Tú",
+    "app": "Aplicación",
+    "computer": "Este ordenador"
+  },
   "sections": {
-    "general": "General",
+    "account": "Cuenta",
+    "computer": "Uso del ordenador",
     "models": "Modelos",
     "usage": "Uso",
     "advanced": "Avanzado",

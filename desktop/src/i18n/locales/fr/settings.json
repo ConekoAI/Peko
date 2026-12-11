@@ -1,8 +1,14 @@
 {
   "title": "Réglages",
   "sectionsLabel": "Sections des réglages",
+  "groups": {
+    "you": "Vous",
+    "app": "Application",
+    "computer": "Cet ordinateur"
+  },
   "sections": {
-    "general": "Général",
+    "account": "Compte",
+    "computer": "Utilisation de l'ordinateur",
     "models": "Modèles",
     "usage": "Utilisation",
     "advanced": "Avancé",

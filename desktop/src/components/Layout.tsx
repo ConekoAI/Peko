@@ -1,6 +1,9 @@
 import { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import AppRail from "./AppRail";
+import ProfileBar from "./ProfileBar";
+import Settings from "../pages/Settings";
+import { closeSettings, useSettingsOpen } from "../lib/settingsModal";
 import PrincipalSidebar from "./PrincipalSidebar";
 import StatusBar from "./StatusBar";
 import TitleBar from "./TitleBar";
@@ -140,6 +143,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   }, [qc, navigate]);
 
   const engineFailed = engine?.kind === "failed";
+  const settings = useSettingsOpen();
 
   const isChatRoute =
     location.pathname === "/" ||
@@ -155,11 +159,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     location.pathname.startsWith("/channels/");
 
   // The app is UI, not a document: text stays unselectable (no accidental
-  // highlights on labels, lists, or buttons). Conversations and settings
-  // are the exception, so their text can be copied. Inputs and textareas
-  // are re-enabled globally in styles/index.css.
-  const isTextRoute =
-    isChatRoute || isChannelsRoute || location.pathname.startsWith("/settings");
+  // highlights on labels, lists, or buttons). Conversations are the
+  // exception, so their text can be copied (Settings does the same for
+  // its own pages). Inputs and textareas are re-enabled globally in
+  // styles/index.css.
+  const isTextRoute = isChatRoute || isChannelsRoute;
 
   return (
     <div className="flex h-screen w-screen select-none flex-col overflow-hidden bg-surface">
@@ -176,9 +180,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      <div className="flex flex-1 overflow-hidden bg-surface-rail">
+      <div className="relative flex flex-1 overflow-hidden bg-surface-rail">
         {/* Far left: app rail (always visible) */}
-        <AppRail onCreateGroup={() => setChannelCreateOpen(true)} />
+        <AppRail onCreateGroup={() => setChannelCreateOpen(true)} foot={!isPekoRoute} />
+        {/* You, floating over the foot of the rail and the chat list. */}
+        <ProfileBar wide={isPekoRoute} />
 
         {/* Context sidebar: the peko list beside chats. Groups live in
             the rail itself, so a group opens straight to its conversation. */}
@@ -281,6 +287,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           About → Replay onboarding). First-run setup shows them, and the
           privacy choice, once; nothing here appears by itself. */}
       <FirstRunWalkthrough />
+
+      {/* Settings is a window over whatever page is open. */}
+      {settings && <Settings key={settings.nonce} initial={settings.tab} onClose={closeSettings} />}
     </div>
   );
 }

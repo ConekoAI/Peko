@@ -1,7 +1,7 @@
 import { useNavigate, useLocation } from "@tanstack/react-router";
+import { openSettings } from "../lib/settingsModal";
 import { useTranslation } from "react-i18next";
 import { MessageCircle, Settings } from "lucide-react";
-import ProfileMenu from "./ProfileMenu";
 import HubNotificationBell from "./HubNotificationBell";
 import GroupRail from "./rail/GroupRail";
 import { RailDivider, RailItem } from "./rail/RailItem";
@@ -10,9 +10,14 @@ import { useAccountDevices } from "../hooks/useAccountDevices";
 
 /**
  * The far-left rail: Chats on top, then every group you are in as its own
- * tile, then account and settings at the foot.
+ * tile. The profile bar floats over its foot (`ProfileBar`); where no chat
+ * list stands beside the rail the bar is only your face, so notifications
+ * and Settings sit here instead (`foot`).
  */
-export default function AppRail({ onCreateGroup }: { onCreateGroup?: () => void } = {}) {
+export default function AppRail({
+  onCreateGroup,
+  foot = false,
+}: { onCreateGroup?: () => void; foot?: boolean } = {}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -26,12 +31,11 @@ export default function AppRail({ onCreateGroup }: { onCreateGroup?: () => void 
     // Runtime ADR-095 D6: DMs with people sit with the chats.
     location.pathname.startsWith("/people/");
 
-  const isSettings = location.pathname === "/settings";
   // Runtime ADR-111 D6: what waits about your account shows on Settings.
   const waiting = useAccountDevices().data?.security.length ?? 0;
 
   return (
-    <aside className="flex h-full w-[72px] shrink-0 flex-col items-center bg-surface-rail pb-3 pt-3">
+    <aside className="flex h-full w-[72px] shrink-0 flex-col items-center bg-surface-rail pb-[68px] pt-3">
       <RailItem
         label={t("layout.rail.chats")}
         active={isHome}
@@ -54,22 +58,20 @@ export default function AppRail({ onCreateGroup }: { onCreateGroup?: () => void 
         <GroupRail onCreateClick={onCreateGroup} />
       </nav>
 
-      <div className="mt-2 flex w-full flex-col items-center gap-2 pt-2">
-        <HubNotificationBell />
-        <RailItem
-          label={t("layout.rail.settings")}
-          active={isSettings}
-          ariaCurrent={isSettings}
-          unread={waiting > 0}
-          badge={waiting}
-          onClick={() => navigate({ to: "/settings", hash: waiting > 0 ? "devices" : undefined })}
-          testId="app-rail-settings"
-        >
-          <Settings className="h-5 w-5" />
-        </RailItem>
-        {/* PekoHub account — sign in / out from any route. */}
-        <ProfileMenu />
-      </div>
+      {foot && (
+        <div className="mt-2 flex w-full flex-col items-center gap-2 pt-2">
+          <HubNotificationBell />
+          <RailItem
+            label={t("layout.rail.settings")}
+            unread={waiting > 0}
+            badge={waiting}
+            onClick={() => openSettings(waiting > 0 ? "devices" : "account")}
+            testId="app-rail-settings"
+          >
+            <Settings className="h-5 w-5" />
+          </RailItem>
+        </div>
+      )}
     </aside>
   );
 }

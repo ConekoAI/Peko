@@ -1,8 +1,14 @@
 {
   "title": "Impostazioni",
   "sectionsLabel": "Sezioni delle impostazioni",
+  "groups": {
+    "you": "Tu",
+    "app": "App",
+    "computer": "Questo computer"
+  },
   "sections": {
-    "general": "Generali",
+    "account": "Account",
+    "computer": "Uso del computer",
     "models": "Modelli",
     "usage": "Utilizzo",
     "advanced": "Avanzate",
