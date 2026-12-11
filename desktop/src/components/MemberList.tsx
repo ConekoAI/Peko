@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   useChangeChannelWakes,
   useChannelInfo,
@@ -12,14 +12,18 @@ import {
 import type { ChannelInfo, ChannelPerson, WakePolicy } from "../lib/api";
 import { isGroupAdmin, isGroupOwner, memberPowers, type MemberPowers } from "../lib/channelPeople";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
-import { useDismiss } from "../hooks/useDismiss";
 import { shownAddress } from "../lib/format";
-import { Globe, Loader2, MoreHorizontal } from "lucide-react";
+import { Check, Crown, Gauge, Loader2, ShieldMinus, ShieldPlus, UserMinus, UserRound } from "lucide-react";
 import ConfirmModal from "./modals/ConfirmModal";
 import { useTranslation } from "react-i18next";
 import { usePekoDirectory } from "../hooks/usePekoDirectory";
 import PekoAvatar from "./peko/PekoAvatar";
-import { PersonFaceButton } from "./PersonFace";
+import { PersonFace, PersonProfileModal } from "./PersonFace";
+import ContextMenu, { MenuDivider } from "./ContextMenu";
+import UsageMeter from "./peko/UsageMeter";
+import PekoProfileModal from "./modals/PekoProfileModal";
+import PrincipalProfileModal from "./modals/PrincipalProfileModal";
+import { openSettings } from "../lib/settingsModal";
 import RuntimeBadge from "./RuntimeBadge";
 import type { MemberProvenance } from "../types";
 
@@ -107,40 +111,19 @@ export default function MemberList({
     <div className="p-3">
       <section data-testid="channel-members-local">
         <div className="eyebrow mb-1.5 px-2">
-          {t("channel.members.local")}
+          {t("channel.members.local")} — {local.length}
         </div>
         <ul className="flex flex-col gap-0.5">
           {local.map((did) => {
             const who = directory.resolve(did);
-            const wakePeko = wakeOf.get(did.replace(/^principal:(local:)?/, ""));
             return (
-              <li
+              <MemberRow
                 key={did}
-                title={did}
-                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-2 py-1.5 text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
-                data-testid={`channel-member-${did}`}
-              >
-                {who.peko ? (
-                  <PekoAvatar peko={who.peko} size="md" />
-                ) : (
-                  <PersonFaceButton
-                    address={did}
-                    name={who.label}
-                    handle={who.handle}
-                    isYou={who.isYou}
-                    size="md"
-                  />
-                )}
-                <MemberName label={who.label} handle={who.handle} />
-                {wakePeko ? (
-                  <MemberControls>
-                    <WakeLimit channelId={channelId} pekoName={wakePeko.name} />
-                    <WakePicker channelId={channelId} pekoName={wakePeko.name} wake={wakePeko.wake} />
-                  </MemberControls>
-                ) : (
-                  <RuntimeBadge runtimeId="local" />
-                )}
-              </li>
+                channelId={channelId}
+                address={did}
+                who={who}
+                wakePeko={wakeOf.get(did.replace(/^principal:(local:)?/, ""))}
+              />
             );
           })}
         </ul>
@@ -149,24 +132,19 @@ export default function MemberList({
       {remote.length > 0 && (
         <section className="mt-3" data-testid="channel-members-remote">
           <div className="eyebrow mb-1.5 px-2">
-            {t("channel.members.remote")}
+            {t("channel.members.remote")} — {remote.length}
           </div>
           <ul className="flex flex-col gap-0.5">
             {remote.map((row) => (
-              <li
+              <MemberRow
                 key={row.principal}
-                className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
-                data-testid={`channel-member-${row.principal}`}
-              >
-                <Globe className="h-4 w-4 shrink-0 text-fg-subtle" />
-                <span className="min-w-0 flex-1 truncate font-medium" title={row.principal}>
-                  {directory.resolve(row.principal).label}
-                </span>
-                <RuntimeBadge
-                  runtimeId={row.runtimeId ?? "local"}
-                  showLabel={hasAttribution}
-                />
-              </li>
+                channelId={channelId}
+                address={row.principal}
+                who={directory.resolve(row.principal)}
+                badge={
+                  <RuntimeBadge runtimeId={row.runtimeId ?? "local"} showLabel={hasAttribution} />
+                }
+              />
             ))}
           </ul>
         </section>
@@ -174,36 +152,9 @@ export default function MemberList({
     </div>
   );
 }
-/** A member's name, with their handle (else what they are) under it. */
-function MemberName({
-  label,
-  handle,
-  kind,
-  title,
-}: {
-  label: string;
-  handle?: string | null;
-  kind?: string;
-  title?: string;
-}) {
-  return (
-    <span className="min-w-0 flex-1" title={title}>
-      <span className="block truncate font-medium leading-tight">{label}</span>
-      {handle ? (
-        <span className="block truncate text-xs leading-tight text-fg-muted" data-testid="member-handle">
-          @{handle}
-        </span>
-      ) : kind ? (
-        <span className="block truncate text-xs leading-tight text-fg-muted">{kind}</span>
-      ) : null}
-    </span>
-  );
-}
 
-/** What you may set about a member, on a line of its own under their name. */
-function MemberControls({ children }: { children: React.ReactNode }) {
-  return <span className="flex w-full flex-wrap items-center gap-1.5 pl-[42px]">{children}</span>;
-}
+type Who = ReturnType<ReturnType<typeof useChannelDirectory>["resolve"]>;
+type WakePeko = { name: string; localId: string; wake: WakePolicy };
 
 /** Everyone in the group once: on this computer, then elsewhere. */
 function PeopleList({
@@ -214,7 +165,7 @@ function PeopleList({
 }: {
   channelId: string;
   people: ChannelPerson[];
-  wakeOf: Map<string, { name: string; localId: string; wake: WakePolicy }>;
+  wakeOf: Map<string, WakePeko>;
   /** The group: who owns it, who its admins are, and how you stand in it. */
   info: ChannelInfo;
 }) {
@@ -223,58 +174,17 @@ function PeopleList({
   const here = people.filter((p) => p.here || p.you);
   const elsewhere = people.filter((p) => !p.here && !p.you);
   const row = (p: ChannelPerson) => {
-    const who = directory.resolve(p.address);
     const localId = p.address.match(/^principal:local:(.+)$/)?.[1];
-    const wakePeko = localId ? wakeOf.get(localId) : undefined;
-    const powers = memberPowers(info, p);
-    const rank = isGroupOwner(info, p) ? "owner" : isGroupAdmin(info, p) ? "admin" : null;
     return (
-      <li
+      <MemberRow
         key={p.address}
-        className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-2 py-1.5 text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
-        data-testid={`channel-member-${p.address}`}
-      >
-        {who.peko ? (
-          <PekoAvatar peko={who.peko} size="md" />
-        ) : (
-          <PersonFaceButton
-            address={p.address}
-            name={who.label}
-            handle={who.handle}
-            isYou={who.isYou}
-            size="md"
-          />
-        )}
-        {/* The address shows over the name only: on the whole row it covered the row's menu. */}
-        <MemberName
-          label={who.label}
-          handle={who.handle}
-          title={shownAddress(p.address)}
-          // With no handle to show, say whether this is a peko or a person.
-          kind={p.kind === "principal" ? t("channel.members.peko") : t("channel.members.person")}
-        />
-        {rank && (
-          <span className="badge-neutral shrink-0" data-testid={`member-rank-${p.address}`}>
-            {t(`channel.members.${rank}`)}
-          </span>
-        )}
-        {(powers.makeAdmin || powers.removeAdmin || powers.handOver) && (
-          <ManageMember channelId={channelId} address={p.address} name={who.label} powers={powers} />
-        )}
-        {(wakePeko || powers.remove) && (
-          <MemberControls>
-            {wakePeko && (
-              <>
-                <WakeLimit channelId={channelId} pekoName={wakePeko.name} />
-                <WakePicker channelId={channelId} pekoName={wakePeko.name} wake={wakePeko.wake} />
-              </>
-            )}
-            {powers.remove && (
-              <RemoveMember channelId={channelId} address={p.address} name={who.label} />
-            )}
-          </MemberControls>
-        )}
-      </li>
+        channelId={channelId}
+        address={p.address}
+        who={directory.resolve(p.address)}
+        wakePeko={localId ? wakeOf.get(localId) : undefined}
+        rank={isGroupOwner(info, p) ? "owner" : isGroupAdmin(info, p) ? "admin" : null}
+        powers={memberPowers(info, p)}
+      />
     );
   };
   return (
@@ -297,144 +207,249 @@ function PeopleList({
   );
 }
 
-/**
- * Take a member out of the group (runtime ADR-133 D11), after a second
- * click: their copy keeps what it had, and nothing new reaches them.
- */
-function RemoveMember({ channelId, address, name }: { channelId: string; address: string; name: string }) {
-  const { t } = useTranslation();
-  const remove = useRemoveGroupMember(channelId);
-  const [asking, setAsking] = useState(false);
-  if (!asking) {
-    return (
-      <button
-        type="button"
-        className="btn-ghost btn-sm shrink-0 text-2xs text-fg-muted hover:text-danger"
-        title={t("channel.members.remove.title", { name })}
-        data-testid={`remove-member-${address}`}
-        onClick={() => setAsking(true)}
-      >
-        {t("channel.members.remove.button")}
-      </button>
-    );
-  }
-  return (
-    <span className="flex shrink-0 flex-col items-end gap-1" data-testid={`remove-member-confirm-${address}`}>
-      <span className="max-w-[14rem] text-right text-2xs text-fg-soft">
-        {t("channel.members.remove.confirm", { name })}
-      </span>
-      <span className="flex gap-1">
-        <button type="button" className="btn-secondary btn-sm" onClick={() => setAsking(false)}>
-          {t("channel.members.remove.cancel")}
-        </button>
-        <button
-          type="button"
-          className="btn-danger btn-sm"
-          disabled={remove.isPending}
-          onClick={() => remove.mutate({ member: address }, { onSuccess: () => setAsking(false) })}
-        >
-          {t("channel.members.remove.yes")}
-        </button>
-      </span>
-      {remove.error && (
-        <span role="alert" className="max-w-[14rem] text-right text-2xs text-danger">
-          {remove.error.message}
-        </span>
-      )}
-    </span>
-  );
-}
+const NO_POWERS: MemberPowers = { makeAdmin: false, removeAdmin: false, handOver: false, remove: false };
 
 /**
- * What the group's owner or an admin may change about a member (runtime
- * ADR-150): make them an admin or stop them being one, and, for the
- * owner, hand the group to them. Only what the engine would allow is
- * listed; a refusal shows in its own words.
+ * One member: their face and name, a person and a peko alike. A click
+ * opens their profile. What you may set about them is in the menu a
+ * right-click opens: when one of your pekos replies here and how often
+ * others may wake it, who is an admin, handing the group over, and
+ * taking them out of it. One of your pekos also carries its spend meter.
  */
-function ManageMember({
+function MemberRow({
   channelId,
   address,
-  name,
-  powers,
+  who,
+  wakePeko,
+  rank = null,
+  powers = NO_POWERS,
+  badge,
 }: {
   channelId: string;
   address: string;
-  name: string;
-  powers: MemberPowers;
+  who: Who;
+  /** Set for a peko of yours on this computer, in a group. */
+  wakePeko?: WakePeko;
+  rank?: "owner" | "admin" | null;
+  powers?: MemberPowers;
+  badge?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const setAdmin = useSetGroupAdmin(channelId);
   const transfer = useTransferGroup(channelId);
-  const [open, setOpen] = useState(false);
+  const remove = useRemoveGroupMember(channelId);
+  const setWake = useSetChannelWake(channelId);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [profile, setProfile] = useState(false);
+  const [usage, setUsage] = useState(false);
+  const [limit, setLimit] = useState(false);
   const [handing, setHanding] = useState(false);
-  const ref = useRef<HTMLSpanElement | null>(null);
-  useDismiss(ref, open, () => setOpen(false));
-  const busy = setAdmin.isPending || transfer.isPending;
-  const error = setAdmin.error ?? transfer.error;
-  function changeAdmin(remove: boolean) {
-    setOpen(false);
-    transfer.reset();
-    setAdmin.mutate({ member: address, remove });
+  const [removing, setRemoving] = useState(false);
+
+  const name = who.label;
+  const isPerson = !who.peko;
+  // A person's card comes from PekoHub; a peko's, from this computer when it is yours.
+  const hasProfile = isPerson || !!wakePeko;
+  const manages = powers.makeAdmin || powers.removeAdmin || powers.handOver;
+  const hasMenu = hasProfile || !!wakePeko || manages || powers.remove;
+  const error = setAdmin.error ?? transfer.error ?? remove.error ?? setWake.error;
+  const wake = wakePeko ? (setWake.isPending ? (setWake.variables?.wake ?? wakePeko.wake) : wakePeko.wake) : null;
+
+  function pick(run: () => void) {
+    setMenu(null);
+    run();
   }
+
   return (
-    <span ref={ref} className="relative flex shrink-0 flex-col items-end">
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={t("channel.members.manage.title", { name })}
-        title={t("channel.members.manage.title", { name })}
-        disabled={busy}
-        data-testid={`manage-member-${address}`}
-        onClick={() => setOpen((o) => !o)}
-        className="btn-icon h-6 w-6"
-      >
-        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MoreHorizontal className="h-3.5 w-3.5" />}
-      </button>
-      {open && (
-        <span role="menu" className="popover absolute right-0 top-full z-10 mt-1 flex w-max min-w-40 flex-col p-1">
-          {powers.makeAdmin && (
-            <button
-              type="button"
-              role="menuitem"
-              className="menu-item"
-              data-testid={`make-admin-${address}`}
-              onClick={() => changeAdmin(false)}
-            >
-              {t("channel.members.manage.makeAdmin")}
-            </button>
+    <li
+      className="rounded-lg text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
+      data-testid={`channel-member-${address}`}
+      onContextMenu={(e) => {
+        if (!hasMenu) return;
+        e.preventDefault();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      <div className="flex items-center gap-1 pr-1">
+        <button
+          type="button"
+          onClick={() => hasProfile && setProfile(true)}
+          // The address shows over the name only.
+          title={shownAddress(address)}
+          aria-haspopup={hasMenu ? "menu" : undefined}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
+        >
+          {who.peko ? (
+            <PekoAvatar peko={who.peko} size="md" />
+          ) : (
+            <PersonFace address={address} name={name} isYou={who.isYou} size="md" />
           )}
-          {powers.removeAdmin && (
-            <button
-              type="button"
-              role="menuitem"
-              className="menu-item"
-              data-testid={`remove-admin-${address}`}
-              onClick={() => changeAdmin(true)}
-            >
-              {t("channel.members.manage.removeAdmin")}
-            </button>
-          )}
-          {powers.handOver && (
-            <button
-              type="button"
-              role="menuitem"
-              className="menu-item"
-              data-testid={`hand-over-${address}`}
-              onClick={() => {
-                setOpen(false);
-                setHanding(true);
-              }}
-            >
-              {t("channel.members.manage.handOver")}
-            </button>
-          )}
-        </span>
-      )}
+          <span className="min-w-0 flex-1 truncate font-medium">
+            {name}
+            {who.handle && (
+              <span className="ml-1.5 text-xs font-normal text-fg-muted" data-testid="member-handle">
+                @{who.handle}
+              </span>
+            )}
+          </span>
+        </button>
+        {rank && (
+          <span className="badge-neutral shrink-0" data-testid={`member-rank-${address}`}>
+            {t(`channel.members.${rank}`)}
+          </span>
+        )}
+        {badge}
+        {wakePeko && (
+          <UsageMeter
+            name={wakePeko.name}
+            onOpen={() => setUsage(true)}
+            onSeeAll={() => openSettings("usage")}
+          />
+        )}
+      </div>
       {error && (
-        <span role="alert" className="max-w-[14rem] text-right text-2xs text-danger">
+        <p role="alert" className="px-2 pb-1.5 text-2xs text-danger">
           {error.message}
-        </span>
+        </p>
+      )}
+
+      {menu && (
+        <ContextMenu
+          at={menu}
+          label={t("channel.members.manage.title", { name })}
+          onClose={() => setMenu(null)}
+          testId={`member-menu-${address}`}
+        >
+          {hasProfile && (
+            <button type="button" role="menuitem" className="menu-item" onClick={() => pick(() => setProfile(true))}>
+              <UserRound className="h-4 w-4 text-fg-subtle" />
+              {t("sidebar.profile")}
+            </button>
+          )}
+          {wakePeko && (
+            <>
+              {hasProfile && <MenuDivider />}
+              <div className="px-2.5 pb-1 pt-1.5 text-xs font-medium text-fg-muted">
+                {t("channel.members.wakeLabel", { name: wakePeko.name })}
+              </div>
+              {WAKE_OPTIONS.map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={wake === o}
+                  title={t(`channel.members.wake.${o}.hint`)}
+                  data-testid={`wake-${o}-${wakePeko.name}`}
+                  className="menu-item"
+                  onClick={() =>
+                    pick(() => {
+                      if (wake !== o) setWake.mutate({ pekoName: wakePeko.name, wake: o });
+                    })
+                  }
+                >
+                  <Check className={["h-4 w-4", wake === o ? "text-brand-text" : "invisible"].join(" ")} />
+                  {t(`channel.members.wake.${o}.label`)}
+                </button>
+              ))}
+              <WakeLimitItem
+                channelId={channelId}
+                pekoName={wakePeko.name}
+                onOpen={() => pick(() => setLimit(true))}
+              />
+            </>
+          )}
+          {manages && (
+            <>
+              <MenuDivider />
+              {powers.makeAdmin && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  data-testid={`make-admin-${address}`}
+                  onClick={() =>
+                    pick(() => {
+                      transfer.reset();
+                      setAdmin.mutate({ member: address, remove: false });
+                    })
+                  }
+                >
+                  <ShieldPlus className="h-4 w-4 text-fg-subtle" />
+                  {t("channel.members.manage.makeAdmin")}
+                </button>
+              )}
+              {powers.removeAdmin && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  data-testid={`remove-admin-${address}`}
+                  onClick={() =>
+                    pick(() => {
+                      transfer.reset();
+                      setAdmin.mutate({ member: address, remove: true });
+                    })
+                  }
+                >
+                  <ShieldMinus className="h-4 w-4 text-fg-subtle" />
+                  {t("channel.members.manage.removeAdmin")}
+                </button>
+              )}
+              {powers.handOver && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  data-testid={`hand-over-${address}`}
+                  onClick={() => pick(() => setHanding(true))}
+                >
+                  <Crown className="h-4 w-4 text-fg-subtle" />
+                  {t("channel.members.manage.handOver")}
+                </button>
+              )}
+            </>
+          )}
+          {powers.remove && (
+            <>
+              <MenuDivider />
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item-danger"
+                data-testid={`remove-member-${address}`}
+                title={t("channel.members.remove.title", { name })}
+                onClick={() => pick(() => setRemoving(true))}
+              >
+                <UserMinus className="h-4 w-4" />
+                {t("channel.members.remove.button")}
+              </button>
+            </>
+          )}
+        </ContextMenu>
+      )}
+
+      {profile && isPerson && (
+        <PersonProfileModal
+          address={address}
+          name={name}
+          handle={who.handle}
+          isYou={who.isYou}
+          onClose={() => setProfile(false)}
+        />
+      )}
+      {wakePeko && (
+        <>
+          <PekoProfileModal open={profile} principalName={wakePeko.name} onClose={() => setProfile(false)} />
+          <PrincipalProfileModal
+            open={usage}
+            focus="usage"
+            principalName={wakePeko.name}
+            onClose={() => setUsage(false)}
+          />
+          {limit && (
+            <WakeLimitDialog channelId={channelId} pekoName={wakePeko.name} onClose={() => setLimit(false)} />
+          )}
+        </>
       )}
       <ConfirmModal
         open={handing}
@@ -449,7 +464,20 @@ function ManageMember({
           transfer.mutate({ to: address });
         }}
       />
-    </span>
+      {/* Runtime ADR-133 D11: their copy keeps what it had, and nothing new reaches them. */}
+      <ConfirmModal
+        open={removing}
+        variant="danger"
+        title={t("channel.members.remove.title", { name })}
+        message={t("channel.members.remove.confirm", { name })}
+        confirmText={t("channel.members.remove.yes")}
+        onCancel={() => setRemoving(false)}
+        onConfirm={() => {
+          setRemoving(false);
+          remove.mutate({ member: address });
+        }}
+      />
+    </li>
   );
 }
 
@@ -468,140 +496,120 @@ function limitValue(field: string): string | null {
 }
 
 /**
- * How often other pekos may wake one of your pekos in this group
- * (runtime ADR-128): a small button that shows what is spent of the
- * hourly limit and opens the two numbers. An empty field is no limit.
- * Shows nothing on an engine that does not know the request.
+ * In a peko's menu: how often other pekos may wake it in this group
+ * (runtime ADR-128), with what is spent of the hourly limit. Shows nothing
+ * on an engine that does not know the request.
  */
-function WakeLimit({ channelId, pekoName }: { channelId: string; pekoName: string }) {
+function WakeLimitItem({
+  channelId,
+  pekoName,
+  onOpen,
+}: {
+  channelId: string;
+  pekoName: string;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation();
+  const { data: wakes } = useChannelWakes(channelId, pekoName);
+  if (!wakes) return null;
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="menu-item"
+      title={t("channel.members.wakeLimit.title", { name: pekoName })}
+      data-testid={`wake-limit-${pekoName}`}
+      onClick={onOpen}
+    >
+      <Gauge className={["h-4 w-4", wakes.held > 0 ? "text-warn" : "text-fg-subtle"].join(" ")} />
+      <span className="min-w-0 flex-1">{t("channel.members.wakeLimit.menu")}</span>
+      <span className="shrink-0 text-xs tabular-nums text-fg-muted">
+        {wakes.perHour === "none"
+          ? t("channel.members.wakeLimit.noLimit")
+          : t("channel.members.wakeLimit.spent", { spent: wakes.spentHour, limit: wakes.perHour })}
+      </span>
+    </button>
+  );
+}
+
+/** The two numbers of a peko's wake limit. An empty field is no limit. */
+function WakeLimitDialog({
+  channelId,
+  pekoName,
+  onClose,
+}: {
+  channelId: string;
+  pekoName: string;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const { data: wakes } = useChannelWakes(channelId, pekoName);
   const change = useChangeChannelWakes(channelId);
-  const [open, setOpen] = useState(false);
-  const [hour, setHour] = useState("");
-  const [day, setDay] = useState("");
-  if (!wakes) return null;
+  const [hour, setHour] = useState(() => limitField(wakes?.perHour ?? "none"));
+  const [day, setDay] = useState(() => limitField(wakes?.perDay ?? "none"));
   const perHour = limitValue(hour);
   const perDay = limitValue(day);
   const valid = perHour !== null && perDay !== null;
   return (
-    <span className="relative shrink-0">
-      <button
-        type="button"
-        aria-expanded={open}
-        title={t("channel.members.wakeLimit.title", { name: pekoName })}
-        data-testid={`wake-limit-${pekoName}`}
-        onClick={() => {
-          setHour(limitField(wakes.perHour));
-          setDay(limitField(wakes.perDay));
-          setOpen((o) => !o);
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <form
+        role="dialog"
+        aria-label={t("channel.members.wakeLimit.title", { name: pekoName })}
+        className="modal-panel w-full max-w-sm space-y-3 p-5 text-sm"
+        data-testid={`wake-limit-form-${pekoName}`}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!valid) return;
+          change.mutate({ pekoName, perHour: perHour!, perDay: perDay! }, { onSuccess: onClose });
         }}
-        className={[
-          "rounded-md border px-1.5 py-1 text-2xs tabular-nums",
-          wakes.held > 0 ? "border-warn/40 bg-warn-soft text-fg" : "border-line text-fg-muted hover:bg-surface-sunken",
-        ].join(" ")}
       >
-        {wakes.perHour === "none"
-          ? t("channel.members.wakeLimit.noLimit")
-          : t("channel.members.wakeLimit.spent", { spent: wakes.spentHour, limit: wakes.perHour })}
-      </button>
-      {open && (
-        <form
-          className="popover absolute right-0 top-full z-10 mt-1 w-64 space-y-2 p-3 text-xs"
-          data-testid={`wake-limit-form-${pekoName}`}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!valid) return;
-            change.mutate(
-              { pekoName, perHour: perHour!, perDay: perDay! },
-              { onSuccess: () => setOpen(false) },
-            );
-          }}
-        >
-          <p className="text-fg-soft">{t("channel.members.wakeLimit.intro", { name: pekoName })}</p>
-          <label className="flex items-center justify-between gap-2">
-            <span>{t("channel.members.wakeLimit.perHour")}</span>
-            <input
-              inputMode="numeric"
-              value={hour}
-              onChange={(e) => setHour(e.target.value)}
-              placeholder={t("channel.members.wakeLimit.none")}
-              aria-label={t("channel.members.wakeLimit.perHour")}
-              className="input input-sm w-20 text-right"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-2">
-            <span>{t("channel.members.wakeLimit.perDay")}</span>
-            <input
-              inputMode="numeric"
-              value={day}
-              onChange={(e) => setDay(e.target.value)}
-              placeholder={t("channel.members.wakeLimit.none")}
-              aria-label={t("channel.members.wakeLimit.perDay")}
-              className="input input-sm w-20 text-right"
-            />
-          </label>
-          <p className="text-fg-muted">
+        <p className="text-fg-soft">{t("channel.members.wakeLimit.intro", { name: pekoName })}</p>
+        <label className="flex items-center justify-between gap-2">
+          <span>{t("channel.members.wakeLimit.perHour")}</span>
+          <input
+            inputMode="numeric"
+            value={hour}
+            onChange={(e) => setHour(e.target.value)}
+            placeholder={t("channel.members.wakeLimit.none")}
+            aria-label={t("channel.members.wakeLimit.perHour")}
+            className="input input-sm w-24 text-right"
+          />
+        </label>
+        <label className="flex items-center justify-between gap-2">
+          <span>{t("channel.members.wakeLimit.perDay")}</span>
+          <input
+            inputMode="numeric"
+            value={day}
+            onChange={(e) => setDay(e.target.value)}
+            placeholder={t("channel.members.wakeLimit.none")}
+            aria-label={t("channel.members.wakeLimit.perDay")}
+            className="input input-sm w-24 text-right"
+          />
+        </label>
+        {wakes && (
+          <p className="text-xs text-fg-muted">
             {t("channel.members.wakeLimit.used", { hour: wakes.spentHour, day: wakes.spentDay })}
           </p>
-          {change.error && (
-            <p role="alert" className="text-danger">
-              {change.error.message}
-            </p>
-          )}
-          <div className="flex justify-end gap-2">
-            <button type="button" className="btn-secondary btn-sm" onClick={() => setOpen(false)}>
-              {t("channel.members.wakeLimit.cancel")}
-            </button>
-            <button type="submit" className="btn-primary btn-sm" disabled={!valid || change.isPending}>
-              {t("channel.members.wakeLimit.save")}
-            </button>
-          </div>
-        </form>
-      )}
-    </span>
-  );
-}
-
-/**
- * What starts a turn for one of your pekos in this group (ADR-082,
- * ADR-128): posts that address it (the default), also people's posts
- * that address no one, or nothing. Saved as soon as it changes; a
- * refusal (not your peko) shows inline.
- */
-function WakePicker({
-  channelId,
-  pekoName,
-  wake,
-}: {
-  channelId: string;
-  pekoName: string;
-  wake: WakePolicy;
-}) {
-  const { t } = useTranslation();
-  const setWake = useSetChannelWake(channelId);
-  const current = setWake.isPending ? setWake.variables?.wake ?? wake : wake;
-  return (
-    <span className="flex shrink-0 flex-col items-end">
-      <select
-        aria-label={t("channel.members.wakeLabel", { name: pekoName })}
-        value={current}
-        disabled={setWake.isPending}
-        title={t(`channel.members.wake.${current}.hint`)}
-        onChange={(e) => setWake.mutate({ pekoName, wake: e.target.value as WakePolicy })}
-        className="select input-sm w-auto py-1 pr-7 text-2xs text-fg-soft disabled:opacity-60"
-      >
-        {WAKE_OPTIONS.map((o) => (
-          <option key={o} value={o}>
-            {t(`channel.members.wake.${o}.label`)}
-          </option>
-        ))}
-      </select>
-      {setWake.error && (
-        <span role="alert" className="mt-0.5 max-w-[12rem] truncate text-2xs text-danger" title={setWake.error.message}>
-          {setWake.error.message}
-        </span>
-      )}
-    </span>
+        )}
+        {change.error && (
+          <p role="alert" className="text-xs text-danger">
+            {change.error.message}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" className="btn-secondary btn-sm" onClick={onClose}>
+            {t("channel.members.wakeLimit.cancel")}
+          </button>
+          <button type="submit" className="btn-primary btn-sm" disabled={!valid || change.isPending}>
+            {t("channel.members.wakeLimit.save")}
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }

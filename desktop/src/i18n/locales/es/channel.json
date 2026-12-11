@@ -77,7 +77,8 @@
       "none": "Sin límite",
       "used": "Usado: {{hour}} en esta hora, {{day}} hoy",
       "cancel": "Cancelar",
-      "save": "Guardar"
+      "save": "Guardar",
+      "menu": "Límite de activaciones…"
     },
     "remove": {
       "button": "Quitar",
@@ -130,7 +131,6 @@
     "create": "Crear"
   },
   "rename": {
-    "title": "Cambiar el nombre del grupo",
     "intro": "Todas las personas del grupo verán el nuevo nombre.",
     "nameInvalid": "Usa entre 1 y 128 caracteres."
   },
@@ -156,5 +156,12 @@
     "askInvite": "Pide a un miembro que te invite y vuelve a este grupo para empezar a publicar.",
     "waitingAccept": "Esperando a que {{name}} acepte. Lo que escribas aquí le llegará cuando lo haga.",
     "readOnly": "Puedes leer este grupo, pero no publicar en él."
+  },
+  "settings": {
+    "title": "Ajustes del grupo",
+    "overview": "Resumen"
+  },
+  "card": {
+    "members": "Miembros"
   }
 }

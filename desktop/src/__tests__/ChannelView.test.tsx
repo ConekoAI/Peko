@@ -270,12 +270,15 @@ describe("ChannelView", () => {
     });
   });
 
-  it("renders Invite + Leave action buttons in the header for current members", async () => {
+  it("keeps Invite and Leave out of the header: a member finds them in the group's settings", async () => {
     channelEventsMock.mockResolvedValue(sampleEvents);
     renderView();
-    await waitFor(() => {
-      expect(screen.getByTestId("channel-invite-button")).toBeInTheDocument();
-    });
+    fireEvent.click(await screen.findByTestId("channel-header-identity"));
+    expect(screen.queryByTestId("channel-invite-button")).toBeNull();
+    fireEvent.click(await screen.findByTestId("open-group-settings"));
+    fireEvent.click(screen.getByTestId("settings-tab-sharing"));
+    expect(screen.getByTestId("channel-invite-button")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("settings-tab-danger"));
     expect(screen.getByTestId("channel-leave-button")).toBeInTheDocument();
   });
 

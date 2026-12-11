@@ -220,6 +220,20 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Peko Desktop: a group has a card, settings and a menu; members are a
+  face and a name.** A group's header shows its name and who is answering,
+  and no longer renames, shares, invites or leaves: clicking it opens the
+  group's profile card (name, members, who made it), which goes on to
+  *Group settings*, a window with Overview (the name), Share (Invite, and
+  the PekoHub ID and links at the group's home) and a danger zone (Leave).
+  A right-click on a group's tile in the rail offers Profile, Invite,
+  Group settings and Leave group. In the member list a person and a peko
+  look the same: a face, a name, and Owner or Admin; one of your pekos
+  also shows its spend meter. What used to sit on the row is in the menu
+  a right-click on the member opens: when your peko replies there, its
+  wake limit, making and removing admins, handing the group over, and
+  removing the member (now confirmed in a dialog). A click on a member
+  opens their profile.
 - **Peko Desktop: search a chat's messages, and a group's members beside
   it.** Every chat's header has a search field for that chat. A
   conversation kept on this computer (a group, a chat with a person, a

@@ -67,6 +67,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 import GroupRail from "../components/rail/GroupRail";
 import { groupMonogram } from "../lib/format";
+import { useGroupActions } from "../lib/groupActions";
 
 function renderSidebar() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -142,6 +143,31 @@ describe("GroupRail", () => {
     renderSidebar();
     expect(screen.getByTestId("channel-row-chan_alpha")).toBeInTheDocument();
     expect(screen.getByTestId("channel-row-chan_bravo")).toBeInTheDocument();
+  });
+
+  it("opens a group's menu on a right-click, and its page opens what was chosen", () => {
+    useChannelsMock.mockReturnValue({ data: sampleRows, isLoading: false });
+    renderSidebar();
+    fireEvent.contextMenu(screen.getByTestId("channel-row-chan_bravo"));
+    const menu = screen.getByTestId("group-menu-chan_bravo");
+    expect(menu).toHaveTextContent("Profile");
+    expect(menu).toHaveTextContent("Invite");
+    expect(menu).toHaveTextContent("Leave group");
+    const asked: string[] = [];
+    function Page() {
+      useGroupActions("chan_bravo", (action) => asked.push(action));
+      return null;
+    }
+    fireEvent.click(screen.getByRole("menuitem", { name: "Group settings" }));
+    // It goes to the group, and the menu is gone.
+    expect(navigateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "/channels/$channelId", params: { channelId: "chan_bravo" } }),
+    );
+    expect(screen.queryByTestId("group-menu-chan_bravo")).toBeNull();
+    // The group's page takes the request when it is on screen, once.
+    const { rerender } = render(<Page />);
+    rerender(<Page />);
+    expect(asked).toEqual(["settings"]);
   });
 
   it("shows the loading spinner while useChannels is fetching", () => {

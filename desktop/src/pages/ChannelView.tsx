@@ -4,6 +4,9 @@ import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { AlertCircle, Loader2, MessageCircle, RefreshCw } from "lucide-react";
 import PersonChatHeader from "../components/PersonChatHeader";
 import MemberList from "../components/MemberList";
+import GroupProfileModal from "../components/modals/GroupProfileModal";
+import GroupSettingsModal from "../components/modals/GroupSettingsModal";
+import { useGroupActions, type GroupAction } from "../lib/groupActions";
 import ChatSearch from "../components/chat/ChatSearch";
 import { useMessageJump } from "../lib/messageJump";
 import { markSeen } from "../lib/unread";
@@ -147,9 +150,6 @@ export default function ChannelView() {
   // peko name: compared with names, you never counted as a member.
   const memberSet = new Set(membersData?.members ?? []);
   const isMember = memberSet.has(LOCAL_USER);
-  const isCreator = !!detail && localPrincipals.some(
-    (p) => p.name === detail.creator,
-  );
 
   const leaveMut = useChannelLeave(channelId, runtimeId);
 
@@ -357,6 +357,23 @@ export default function ChannelView() {
       return !open;
     });
   }
+  // The group's card and its settings; its menu in the rail opens them too.
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // What the rail's menu asked for waits until the page knows whether you
+  // are a member: someone only reading along gets the card.
+  const [asked, setAsked] = useState<GroupAction | null>(null);
+  useGroupActions(channelId, setAsked);
+  const membersKnown = membersData !== undefined;
+  useEffect(() => {
+    if (!asked || !membersKnown) return;
+    setAsked(null);
+    if (person) return;
+    if (asked === "profile" || !isMember) setProfileOpen(true);
+    else if (asked === "settings") setSettingsOpen(true);
+    else if (asked === "invite") setInviteOpen(true);
+    else setLeaveOpen(true);
+  }, [asked, membersKnown, isMember, person]);
   const searchField = (
     <ChatSearch
       name={person ? personLabel(person) : (groupName ?? channelId)}
@@ -423,9 +440,7 @@ export default function ChannelView() {
           channelId={channelId}
           runtimeId={runtimeId}
           isMember={isMember}
-          isCreator={isCreator}
-          onInviteClick={() => setInviteOpen(true)}
-          onLeaveClick={() => setLeaveOpen(true)}
+          onOpenProfile={() => setProfileOpen(true)}
           membersOpen={membersOpen}
           onToggleMembers={toggleMembers}
           search={searchField}
@@ -694,6 +709,30 @@ export default function ChannelView() {
         detail={detail ?? null}
         members={membersData ?? null}
         onClose={() => setInviteOpen(false)}
+      />
+
+      <GroupProfileModal
+        open={profileOpen}
+        channelId={channelId}
+        runtimeId={runtimeId}
+        isMember={isMember}
+        onClose={() => setProfileOpen(false)}
+        onSettings={
+          isMember
+            ? () => {
+                setProfileOpen(false);
+                setSettingsOpen(true);
+              }
+            : undefined
+        }
+      />
+      <GroupSettingsModal
+        open={settingsOpen}
+        channelId={channelId}
+        runtimeId={runtimeId}
+        onClose={() => setSettingsOpen(false)}
+        onInvite={() => setInviteOpen(true)}
+        onLeave={() => setLeaveOpen(true)}
       />
 
       <ChannelLeaveConfirmModal

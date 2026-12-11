@@ -76,7 +76,8 @@
       "none": "No limit",
       "used": "Used: {{hour}} this hour, {{day}} today",
       "cancel": "Cancel",
-      "save": "Save"
+      "save": "Save",
+      "menu": "Wake limit…"
     },
     "remove": {
       "button": "Remove",
@@ -129,7 +130,6 @@
     "create": "Create"
   },
   "rename": {
-    "title": "Rename group",
     "intro": "Everyone in the group will see the new name.",
     "nameInvalid": "Use 1–128 characters."
   },
@@ -155,5 +155,12 @@
     "askInvite": "Ask a current member to invite you, then return to this group to start posting.",
     "waitingAccept": "Waiting for {{name}} to accept. What you write here reaches them when they do.",
     "readOnly": "You can read this group but not post in it."
+  },
+  "settings": {
+    "title": "Group settings",
+    "overview": "Overview"
+  },
+  "card": {
+    "members": "Members"
   }
 }

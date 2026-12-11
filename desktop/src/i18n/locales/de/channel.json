@@ -76,7 +76,8 @@
       "none": "Kein Limit",
       "used": "Verbraucht: {{hour}} in dieser Stunde, {{day}} heute",
       "cancel": "Abbrechen",
-      "save": "Speichern"
+      "save": "Speichern",
+      "menu": "Wecklimit…"
     },
     "remove": {
       "button": "Entfernen",
@@ -129,7 +130,6 @@
     "create": "Erstellen"
   },
   "rename": {
-    "title": "Gruppe umbenennen",
     "intro": "Alle in der Gruppe sehen den neuen Namen.",
     "nameInvalid": "Verwende 1–128 Zeichen."
   },
@@ -155,5 +155,12 @@
     "askInvite": "Bitte ein Mitglied, dich einzuladen, und komm dann in diese Gruppe zurück, um zu schreiben.",
     "waitingAccept": "Warten, bis {{name}} annimmt. Was du hier schreibst, kommt dann an.",
     "readOnly": "Du kannst diese Gruppe lesen, aber nicht darin schreiben."
+  },
+  "settings": {
+    "title": "Gruppeneinstellungen",
+    "overview": "Übersicht"
+  },
+  "card": {
+    "members": "Mitglieder"
   }
 }

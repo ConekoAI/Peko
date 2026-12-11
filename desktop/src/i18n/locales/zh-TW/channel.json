@@ -75,7 +75,8 @@
       "none": "無限制",
       "used": "已用：本小時 {{hour}} 次，今天 {{day}} 次",
       "cancel": "取消",
-      "save": "儲存"
+      "save": "儲存",
+      "menu": "喚醒上限…"
     },
     "remove": {
       "button": "移出",
@@ -128,7 +129,6 @@
     "create": "建立"
   },
   "rename": {
-    "title": "重新命名群組",
     "intro": "群組裡的所有人都會看到新名稱。",
     "nameInvalid": "請使用 1–128 個字元。"
   },
@@ -154,5 +154,12 @@
     "askInvite": "請現有成員邀請你，然後回到這個群組開始發言。",
     "waitingAccept": "正在等待 {{name}} 接受。你在這裡寫的內容會在對方接受後送達。",
     "readOnly": "你可以閱讀這個群組，但不能在其中發言。"
+  },
+  "settings": {
+    "title": "群組設定",
+    "overview": "概覽"
+  },
+  "card": {
+    "members": "成員"
   }
 }

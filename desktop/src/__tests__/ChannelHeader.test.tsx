@@ -41,7 +41,7 @@ function renderHeader(
   qc.setQueryData(["answering"], answering);
   return render(
     <QueryClientProvider client={qc}>
-      <ChannelHeader channelId="chan_alpha" onInviteClick={() => {}} onLeaveClick={() => {}} {...props} />
+      <ChannelHeader channelId="chan_alpha" {...props} />
     </QueryClientProvider>,
   );
 }
@@ -84,20 +84,24 @@ describe("ChannelHeader", () => {
     expect(screen.queryByText(/Created by/)).toBeNull();
   });
 
-  it("names the creator", () => {
-    useChannelMock.mockReturnValue({
-      data: { ...detail, creator: "principal:local:prin_alice" },
-    });
-    renderHeader();
-    expect(screen.getByText("alice")).toHaveAttribute("title", "principal:local:prin_alice");
+  it("shows the name and nothing to change the group with", () => {
+    useChannelMock.mockReturnValue({ data: detail });
+    renderHeader({ isMember: true });
+    expect(screen.getByRole("heading", { name: /design/ })).toBeInTheDocument();
+    // Who made it and when are on its card; renaming, sharing, inviting
+    // and leaving are in its settings.
+    expect(screen.queryByText(/Created by/)).toBeNull();
+    for (const id of ["channel-rename-button", "channel-share-button", "channel-invite-button", "channel-leave-button"]) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
   });
 
-  it("renders the channel name + creator line when detail is loaded", () => {
+  it("opens the group's card from its name", () => {
     useChannelMock.mockReturnValue({ data: detail });
-    renderHeader();
-    expect(screen.getByRole("heading", { name: /design/ })).toBeInTheDocument();
-    // A local peko's id resolves to its name.
-    expect(screen.getByText("alice")).toBeInTheDocument();
+    const onOpenProfile = vi.fn();
+    renderHeader({ onOpenProfile });
+    fireEvent.click(screen.getByTestId("channel-header-identity"));
+    expect(onOpenProfile).toHaveBeenCalled();
   });
 
   it("shows the View only chip when isMember === false (P1.10)", () => {
@@ -113,89 +117,11 @@ describe("ChannelHeader", () => {
     expect(screen.queryByTestId("channel-guest-chip")).toBeNull();
   });
 
-  it("hides Invite / Leave buttons when isMember === false", () => {
+  it("shows the name the group has now, not the one it was made with", () => {
     useChannelMock.mockReturnValue({ data: detail });
-    renderHeader({ isMember: false });
-    expect(screen.queryByTestId("channel-invite-button")).toBeNull();
-    expect(screen.queryByTestId("channel-leave-button")).toBeNull();
-  });
-
-  it("shows Invite / Leave buttons when isMember === true", () => {
-    useChannelMock.mockReturnValue({ data: detail });
-    renderHeader({ isMember: true });
-    expect(screen.getByTestId("channel-invite-button")).toBeInTheDocument();
-    expect(screen.getByTestId("channel-leave-button")).toBeInTheDocument();
-  });
-
-  // Runtime ADR-150 D2: the owner or an admin renames a group that has a
-  // signed member list; everyone sees the name it has now.
-  describe("renaming the group", () => {
-    const you = { address: "user:hub:6666", aliases: [], kind: "user", name: "maya", you: true, here: true };
-    const gina = { address: "user:hub:7777", aliases: [], kind: "user", name: "Gina", you: false, here: false };
-    const info = (group: Record<string, unknown>, name = "design") => ({
-      kind: "group",
-      name,
-      pekos: [],
-      people: [you, gina],
-      group: { homeHere: true, owner: you.address, hubId: null, page: null, visibility: null, admins: [], signed: true, ...group },
-    });
-
-    beforeEach(() => {
-      renameState.mutate.mockReset();
-      renameState.error = null;
-      useChannelMock.mockReturnValue({ data: detail });
-    });
-
-    it("shows the name the group has now, not the one it was made with", () => {
-      infoState.data = info({}, "design team");
-      renderHeader();
-      expect(screen.getByRole("heading", { name: "design team" })).toBeInTheDocument();
-    });
-
-    it("lets the owner rename it", () => {
-      infoState.data = info({});
-      renderHeader();
-      fireEvent.click(screen.getByTestId("channel-rename-button"));
-      const field = screen.getByTestId("group-rename-name");
-      expect(field).toHaveValue("design");
-      // The same name is nothing to save.
-      expect(screen.getByTestId("group-rename-save")).toBeDisabled();
-      fireEvent.change(field, { target: { value: "  design team " } });
-      fireEvent.click(screen.getByTestId("group-rename-save"));
-      expect(renameState.mutate).toHaveBeenCalledWith({ name: "design team" }, expect.anything());
-    });
-
-    it("lets an admin rename it", () => {
-      infoState.data = info({ owner: gina.address, admins: [you.address] });
-      renderHeader();
-      expect(screen.getByTestId("channel-rename-button")).toBeInTheDocument();
-    });
-
-    it("offers no rename to a plain member, a viewer, or in an older group", () => {
-      infoState.data = info({ homeHere: false, owner: gina.address });
-      const { unmount } = renderHeader();
-      expect(screen.queryByTestId("channel-rename-button")).toBeNull();
-      unmount();
-      infoState.data = info({});
-      const viewer = renderHeader({ isMember: false });
-      expect(screen.queryByTestId("channel-rename-button")).toBeNull();
-      viewer.unmount();
-      // No signed member list: the engine would refuse.
-      infoState.data = info({ signed: false });
-      renderHeader();
-      expect(screen.queryByTestId("channel-rename-button")).toBeNull();
-    });
-
-    it("keeps the dialog open and shows why a rename was refused", () => {
-      renameState.error = new Error("only the group's owner or an admin renames the group");
-      infoState.data = info({});
-      renderHeader();
-      fireEvent.click(screen.getByTestId("channel-rename-button"));
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "only the group's owner or an admin renames the group",
-      );
-      expect(screen.getByTestId("group-rename-name")).toBeInTheDocument();
-    });
+    infoState.data = { kind: "group", name: "design team", pekos: [] };
+    renderHeader();
+    expect(screen.getByRole("heading", { name: "design team" })).toBeInTheDocument();
   });
 
   it("falls back to the bare channelId row when detail is still loading", () => {

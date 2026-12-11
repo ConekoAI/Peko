@@ -60,6 +60,12 @@ vi.mock("../hooks/useChannels", () => ({
 
 import MemberList from "../components/MemberList";
 
+/** A member's menu: a right-click on their row. Any menu open closes first. */
+function openMenu(address: string) {
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.contextMenu(screen.getByTestId(`channel-member-${address}`));
+}
+
 function renderList() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -81,6 +87,8 @@ describe("MemberList", () => {
     changeWakesState.error = null;
     removeState.mutate.mockReset();
     removeState.error = null;
+    adminState.error = null;
+    transferState.error = null;
   });
 
   // Runtime ADR-128: how often other pekos may wake one of yours here.
@@ -95,6 +103,9 @@ describe("MemberList", () => {
     };
     wakesState.data = { perHour: "60", perDay: "none", spentHour: 12, spentDay: 40, held: 0, freeAt: null };
     renderList();
+    // Nothing about it shows on the row: it is in the peko's menu.
+    expect(screen.queryByTestId("wake-limit-alice")).toBeNull();
+    openMenu("principal:prin_a");
     const button = screen.getByTestId("wake-limit-alice");
     expect(button).toHaveTextContent("12/60 an hour");
     fireEvent.click(button);
@@ -127,8 +138,9 @@ describe("MemberList", () => {
       pekos: [{ name: "alice", localId: "prin_a", wake: "mention" }],
     };
     renderList();
+    openMenu("principal:prin_a");
     expect(screen.queryByTestId("wake-limit-alice")).toBeNull();
-    expect(screen.getByRole("combobox", { name: "When alice replies" })).toBeInTheDocument();
+    expect(screen.getByText("When alice replies")).toBeInTheDocument();
   });
 
   // Found live: members on other computers showed as raw ids.
@@ -172,13 +184,16 @@ describe("MemberList", () => {
     // Not you, and not the group's owner.
     expect(screen.queryByTestId("remove-member-user:local:local")).toBeNull();
     expect(screen.queryByTestId("remove-member-principal:local:prin_a")).toBeNull();
+    openMenu("user:local:local");
+    expect(screen.queryByTestId("remove-member-user:local:local")).toBeNull();
+    openMenu("principal:local:prin_a");
+    expect(screen.queryByTestId("remove-member-principal:local:prin_a")).toBeNull();
+    openMenu("user:hub:7777");
     fireEvent.click(screen.getByTestId("remove-member-user:hub:7777"));
     expect(removeState.mutate).not.toHaveBeenCalled();
-    expect(screen.getByTestId("remove-member-confirm-user:hub:7777")).toHaveTextContent(
-      "Remove Gina from this group?",
-    );
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Remove Gina from this group?");
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(removeState.mutate).toHaveBeenCalledWith({ member: "user:hub:7777" }, expect.anything());
+    expect(removeState.mutate).toHaveBeenCalledWith({ member: "user:hub:7777" });
   });
 
   it("offers no removal where the group's home is another computer", () => {
@@ -192,6 +207,7 @@ describe("MemberList", () => {
       ],
     };
     renderList();
+    openMenu("user:hub:7777");
     expect(screen.queryByTestId("remove-member-user:hub:7777")).toBeNull();
   });
 
@@ -212,10 +228,16 @@ describe("MemberList", () => {
       };
       renderList();
     }
-    const menu = (address: string) => screen.queryByTestId(`manage-member-${address}`);
-    function open(address: string) {
-      fireEvent.click(screen.getByTestId(`manage-member-${address}`));
-    }
+    /** Open a member's menu; what it offers about who runs the group, if anything. */
+    const menu = (address: string) => {
+      openMenu(address);
+      return (
+        screen.queryByTestId(`make-admin-${address}`) ??
+        screen.queryByTestId(`remove-admin-${address}`) ??
+        screen.queryByTestId(`hand-over-${address}`)
+      );
+    };
+    const open = openMenu;
 
     beforeEach(() => {
       adminState.mutate.mockReset();
@@ -235,6 +257,8 @@ describe("MemberList", () => {
         expect(menu(p.address)).toBeNull();
         expect(screen.queryByTestId(`remove-member-${p.address}`)).toBeNull();
       }
+      // The rows show nothing to press but the member.
+      expect(screen.queryByRole("combobox")).toBeNull();
     });
 
     it("names an admin by any form the engine knows them as", () => {
@@ -257,6 +281,7 @@ describe("MemberList", () => {
       fireEvent.click(screen.getByTestId(`remove-admin-${gina.address}`));
       expect(adminState.mutate).toHaveBeenCalledWith({ member: gina.address, remove: true });
       // The owner removes anyone else, an admin too.
+      open(gina.address);
       expect(screen.getByTestId(`remove-member-${gina.address}`)).toBeInTheDocument();
     });
 
@@ -349,12 +374,15 @@ describe("MemberList", () => {
       pekos: [{ name: "alice", localId: "prin_a", wake: "mention" }],
     };
     renderList();
-    const picker = screen.getByRole("combobox", { name: "When alice replies" });
-    expect(picker).toHaveValue("mention");
-    // Only pekos get a picker; the person does not.
-    expect(screen.getAllByRole("combobox")).toHaveLength(1);
-    fireEvent.change(picker, { target: { value: "off" } });
+    openMenu("principal:prin_a");
+    expect(screen.getByText("When alice replies")).toBeInTheDocument();
+    expect(screen.getByTestId("wake-mention-alice")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("wake-off-alice")).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByTestId("wake-off-alice"));
     expect(setWakeState.mutate).toHaveBeenCalledWith({ pekoName: "alice", wake: "off" });
+    // Only your pekos have it; a person does not.
+    openMenu("user:local");
+    expect(screen.queryByRole("menuitemradio")).toBeNull();
   });
 
   it("offers no picker in a DM, which always wakes", () => {
@@ -367,7 +395,8 @@ describe("MemberList", () => {
       pekos: [{ name: "alice", localId: "prin_a", wake: "human" }],
     };
     renderList();
-    expect(screen.queryByRole("combobox")).toBeNull();
+    openMenu("principal:prin_a");
+    expect(screen.queryByRole("menuitemradio")).toBeNull();
   });
 
   it("shows why a change was refused", () => {
@@ -411,8 +440,8 @@ describe("MemberList", () => {
       expect(screen.getByTestId("channel-member-alice")).toBeInTheDocument();
       expect(screen.getByTestId("channel-member-bob")).toBeInTheDocument();
     });
-    // Each row carries the local runtime badge.
-    expect(screen.getAllByTestId("runtime-badge-local")).toHaveLength(2);
+    // A member here is a face and a name, nothing more.
+    expect(screen.queryByTestId("runtime-badge-local")).toBeNull();
   });
 
   // PR-3b / P1.2 attribution: when the IPC surfaces `memberProvenance`,
@@ -458,7 +487,7 @@ describe("MemberList", () => {
     expect(
       screen.getByTestId("runtime-badge-did:key:zRuntimeC"),
     ).toBeInTheDocument();
-    expect(screen.getAllByTestId("runtime-badge-local")).toHaveLength(1);
+    expect(screen.queryByTestId("runtime-badge-local")).toBeNull();
   });
 
   // Back-compat: pre-PR-3b runtimes don't surface `memberProvenance`,
@@ -473,6 +502,5 @@ describe("MemberList", () => {
       expect(screen.getByTestId("channel-members-local")).toBeInTheDocument();
     });
     expect(screen.queryByTestId("channel-members-remote")).not.toBeInTheDocument();
-    expect(screen.getAllByTestId("runtime-badge-local")).toHaveLength(2);
   });
 });
