@@ -15,8 +15,16 @@
   "noMatch": "일치하는 채팅이 없습니다",
   "unread": "읽지 않음 {{n}}개",
   "newChat": "새 채팅",
-  "openChat": "채팅 열기",
   "profile": "프로필",
+  "context": {
+    "markRead": "읽음으로 표시",
+    "copyAccountId": "계정 ID 복사",
+    "blockTitle": "{{name}}님을 차단할까요?",
+    "blockBody": "{{name}}님은 더 이상 메시지를 보낼 수 없습니다. 차단은 설정에서 해제할 수 있습니다.",
+    "invite": "사람 초대",
+    "groupProfile": "그룹 프로필",
+    "copyGroupId": "그룹 ID 복사"
+  },
   "menu": {
     "create": "peko 만들기",
     "import": ".peko 파일 가져오기",

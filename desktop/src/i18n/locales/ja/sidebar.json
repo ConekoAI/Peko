@@ -15,8 +15,16 @@
   "noMatch": "一致するチャットはありません",
   "unread": "未読 {{n}} 件",
   "newChat": "新しいチャット",
-  "openChat": "チャットを開く",
   "profile": "プロフィール",
+  "context": {
+    "markRead": "既読にする",
+    "copyAccountId": "アカウントIDをコピー",
+    "blockTitle": "{{name}}をブロックしますか？",
+    "blockBody": "{{name}}はあなたにメッセージを送れなくなります。ブロックは設定から解除できます。",
+    "invite": "メンバーを招待",
+    "groupProfile": "グループのプロフィール",
+    "copyGroupId": "グループIDをコピー"
+  },
   "menu": {
     "create": "peko を作成",
     "import": ".peko ファイルを読み込む",

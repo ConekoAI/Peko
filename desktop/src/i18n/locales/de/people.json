@@ -1,7 +1,7 @@
 {
   "blocked": {
     "title": "Blockierte Personen",
-    "hint": "Sie können dir weder schreiben noch darum bitten. Blockiert wird über eine Nachrichtenanfrage.",
+    "hint": "Sie können dir weder schreiben noch darum bitten. Blockiert wird über eine Nachrichtenanfrage oder das Menü eines Chats.",
     "empty": "Du hast niemanden blockiert.",
     "unblock": "Blockierung aufheben"
   },

@@ -15,8 +15,16 @@
   "noMatch": "No chats match",
   "unread": "{{n}} unread",
   "newChat": "New chat",
-  "openChat": "Open Chat",
   "profile": "Profile",
+  "context": {
+    "markRead": "Mark as read",
+    "copyAccountId": "Copy account ID",
+    "blockTitle": "Block {{name}}?",
+    "blockBody": "{{name}} won't be able to message you. You can unblock them in Settings.",
+    "invite": "Invite people",
+    "groupProfile": "Group profile",
+    "copyGroupId": "Copy group ID"
+  },
   "menu": {
     "create": "Create a peko",
     "import": "Import a .peko file",

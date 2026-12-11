@@ -1,7 +1,7 @@
 {
   "blocked": {
     "title": "Pessoas bloqueadas",
-    "hint": "Elas não podem enviar mensagens a você nem pedir para enviar. O bloqueio é feito a partir de um pedido de mensagem.",
+    "hint": "Elas não podem enviar mensagens a você nem pedir para enviar. O bloqueio é feito a partir de um pedido de mensagem ou do menu de uma conversa.",
     "empty": "Você não bloqueou ninguém.",
     "unblock": "Desbloquear"
   },

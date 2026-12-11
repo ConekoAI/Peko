@@ -15,8 +15,16 @@
   "noMatch": "没有匹配的聊天",
   "unread": "{{n}} 条未读",
   "newChat": "新建聊天",
-  "openChat": "打开聊天",
   "profile": "资料",
+  "context": {
+    "markRead": "标记为已读",
+    "copyAccountId": "复制账号 ID",
+    "blockTitle": "屏蔽 {{name}}？",
+    "blockBody": "{{name}} 将无法再给你发消息。你可以在设置中解除屏蔽。",
+    "invite": "邀请成员",
+    "groupProfile": "群组资料",
+    "copyGroupId": "复制群组 ID"
+  },
   "menu": {
     "create": "创建 peko",
     "import": "导入 .peko 文件",

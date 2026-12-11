@@ -15,8 +15,16 @@
   "noMatch": "Aucune discussion ne correspond",
   "unread": "{{n}} non lus",
   "newChat": "Nouvelle discussion",
-  "openChat": "Ouvrir la discussion",
   "profile": "Profil",
+  "context": {
+    "markRead": "Marquer comme lu",
+    "copyAccountId": "Copier l'identifiant du compte",
+    "blockTitle": "Bloquer {{name}} ?",
+    "blockBody": "{{name}} ne pourra plus vous écrire. Vous pourrez le débloquer dans les Réglages.",
+    "invite": "Inviter des personnes",
+    "groupProfile": "Profil du groupe",
+    "copyGroupId": "Copier l'identifiant du groupe"
+  },
   "menu": {
     "create": "Créer un peko",
     "import": "Importer un fichier .peko",
