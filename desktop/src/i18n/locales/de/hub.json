@@ -18,7 +18,13 @@
     "signInFailed": "Anmeldung fehlgeschlagen. Prüfe deinen Browser und versuch es erneut.",
     "disconnectFailed": "Dieser Computer konnte nicht getrennt werden: {{error}}",
     "useSignInPicture": "Mein Anmeldebild verwenden",
-    "editProfile": "Profil bearbeiten"
+    "editProfile": "Profil bearbeiten",
+    "people": "Personen auf diesem Computer",
+    "addPerson": "Eine Person auf diesem Computer hinzufügen",
+    "personLocal": "Nur auf diesem Computer",
+    "personSignedOut": "abgemeldet",
+    "personUnnamed": "Jemand",
+    "switchFailed": "Wechsel nicht möglich: {{error}}"
   },
   "profile": {
     "title": "Dein Profil",

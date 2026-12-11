@@ -18,7 +18,13 @@
     "signInFailed": "No se pudo iniciar sesión. Revisa el navegador e inténtalo de nuevo.",
     "disconnectFailed": "Este ordenador no pudo desconectarse: {{error}}",
     "useSignInPicture": "Usar mi imagen de inicio de sesión",
-    "editProfile": "Editar perfil"
+    "editProfile": "Editar perfil",
+    "people": "Personas en este ordenador",
+    "addPerson": "Añadir una persona en este ordenador",
+    "personLocal": "Solo en este ordenador",
+    "personSignedOut": "sesión cerrada",
+    "personUnnamed": "Alguien",
+    "switchFailed": "No se pudo cambiar: {{error}}"
   },
   "profile": {
     "title": "Tu perfil",

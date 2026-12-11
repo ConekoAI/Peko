@@ -918,7 +918,7 @@ function AccountStep({
           </p>
         )}
       </div>
-      <SignInSteps signIn={signInFlow} />
+      <SignInSteps signIn={signInFlow} onKeepHere={() => void signInFlow.keepHere()} />
     </StepFrame>
   );
 }

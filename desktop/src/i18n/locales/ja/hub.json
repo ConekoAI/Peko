@@ -18,7 +18,13 @@
     "signInFailed": "サインインに失敗しました。ブラウザーを確認して、もう一度お試しください。",
     "disconnectFailed": "このコンピューターの接続を解除できませんでした: {{error}}",
     "useSignInPicture": "サインイン時の画像を使う",
-    "editProfile": "プロフィールを編集"
+    "editProfile": "プロフィールを編集",
+    "people": "このコンピューターの利用者",
+    "addPerson": "このコンピューターに人を追加",
+    "personLocal": "このコンピューターのみ",
+    "personSignedOut": "サインアウト中",
+    "personUnnamed": "だれか",
+    "switchFailed": "切り替えられませんでした: {{error}}"
   },
   "profile": {
     "title": "あなたのプロフィール",

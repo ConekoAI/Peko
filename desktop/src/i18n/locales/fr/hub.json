@@ -18,7 +18,13 @@
     "signInFailed": "Échec de la connexion. Vérifiez votre navigateur et réessayez.",
     "disconnectFailed": "Impossible de dissocier cet ordinateur : {{error}}",
     "useSignInPicture": "Utiliser mon image de connexion",
-    "editProfile": "Modifier le profil"
+    "editProfile": "Modifier le profil",
+    "people": "Personnes sur cet ordinateur",
+    "addPerson": "Ajouter une personne sur cet ordinateur",
+    "personLocal": "Sur cet ordinateur seulement",
+    "personSignedOut": "déconnecté",
+    "personUnnamed": "Quelqu’un",
+    "switchFailed": "Impossible de changer : {{error}}"
   },
   "profile": {
     "title": "Ton profil",

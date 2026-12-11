@@ -11,6 +11,9 @@ import {
   configuredHubUrl,
   hubAccount,
   localPerson,
+  peopleList,
+  personAdd,
+  personSwitch,
   type SignInState,
 } from "../lib/api";
 import { carryProfileToHub } from "./useYourProfile";
@@ -118,6 +121,33 @@ export function usePekohubSignIn() {
     }
   }
 
+  /**
+   * D5's other answer: this folder's pekos stay here, and the account
+   * signs in on a folder of its own: the one it has on this computer
+   * already, else a new one (D6).
+   */
+  async function keepHere() {
+    const signIn = pending.current;
+    if (!signIn) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const handle = signIn.state.handle ?? "";
+      const theirs = (await peopleList()).find(
+        (p) => !p.open && !!handle && p.handle === handle,
+      );
+      if (theirs) await personSwitch(theirs.home);
+      else await personAdd(handle || "person");
+      // Everything read so far was the other folder's.
+      await queryClient.resetQueries();
+      await follow(await accountSignIn(signIn.hub, signIn.token, signIn.bundle, false));
+    } catch (err) {
+      failed(err, t("hub.menu.signInFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /** D2: finish with a code from a device already on the list. */
   async function submitCode(code: string) {
     setError(null);
@@ -146,6 +176,7 @@ export function usePekohubSignIn() {
   return {
     signIn,
     bring,
+    keepHere,
     submitCode,
     cancel,
     step,

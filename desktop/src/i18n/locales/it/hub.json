@@ -18,7 +18,13 @@
     "signInFailed": "Accesso non riuscito. Controlla il browser e riprova.",
     "disconnectFailed": "Impossibile scollegare questo computer: {{error}}",
     "useSignInPicture": "Usa la mia immagine di accesso",
-    "editProfile": "Modifica profilo"
+    "editProfile": "Modifica profilo",
+    "people": "Persone su questo computer",
+    "addPerson": "Aggiungi una persona su questo computer",
+    "personLocal": "Solo su questo computer",
+    "personSignedOut": "disconnesso",
+    "personUnnamed": "Qualcuno",
+    "switchFailed": "Impossibile cambiare: {{error}}"
   },
   "profile": {
     "title": "Il tuo profilo",

@@ -44,6 +44,19 @@ passes the folder to the engine it starts as `PEKO_HOME`. While there is no
 folder yet, or the named one is gone (a drive not connected), the app holds
 its engine and shows setup instead.
 
+A Peko folder belongs to one person (ADR-151 D1), local or one PekoHub
+account. Peko Desktop keeps every person's folder on the computer in the
+same file, and `home` names the open one (D6); the runtime reads only
+`home`:
+
+```toml
+home = "/Users/ada/.peko-miz"
+folders = ["/Users/ada/.peko", "/Users/ada/.peko-miz"]
+```
+
+A person added from the app gets `~/.peko-<name>`. Switching person stops
+the engine, rewrites `home`, and starts the engine in the other folder.
+
 ## Sealed envelopes (ADR-110)
 
 **On the wire.** Every `tunnel_*` envelope one computer sends another
@@ -5421,6 +5434,14 @@ runtime is known to Hub by its identity DID (`runtime/identity.toml`). There is 
 terminal login file: the terminal is the local user, whose registry record carries
 the fixed key `local@<runtime DID>` and, once the runtime is registered, the account
 as its Hub alias.
+
+`runtime/signed_out.json` (ADR-151 D7) marks a folder whose person signed out:
+`{"account": "user:hub:<id>", "at": "<RFC 3339>"}`. The folder stays theirs and
+the computer stays on their device list; while the file is there the engine boots
+with its pekos paused (no turn, schedule, tunnel or door) and `tunnel_status`
+reports `signed_out`. Signing in again removes it. The PekoHub sign-in itself
+(`provider:pekohub/default` in the vault) is written by the engine only once a
+sign-in ends on the account's device list (`account_sign_in`).
 
 Conversation `SessionEntry.channel_id` is the sole binding. Binding clears
 `peer_type`/`peer_id`, and index backfill does not restore actor stamps onto a

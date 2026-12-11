@@ -479,24 +479,75 @@ fn check_folder_with(path: &Path, default: Option<&Path>, app_dir: Option<&Path>
 // ─── Using a folder ──────────────────────────────────────────────────
 
 fn write_pointer(home: &Path) -> std::io::Result<()> {
+    let folders = pointer_path()
+        .map(|p| read_pointer_folders(&p))
+        .unwrap_or_default();
+    write_pointer_with(home, &folders)
+}
+
+/// Write the pointer: the open folder as `home`, and (runtime ADR-151 D6)
+/// every person's folder on this computer as `folders`, the open one
+/// among them. Only `home` is the runtime's; it ignores `folders`.
+fn write_pointer_with(home: &Path, folders: &[PathBuf]) -> std::io::Result<()> {
     let path = pointer_path().ok_or_else(|| std::io::Error::other("no config folder"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    let mut all: Vec<PathBuf> = folders.to_vec();
+    if !all.iter().any(|f| f == home) {
+        all.push(home.to_path_buf());
+    }
     let quoted = toml::Value::String(home.display().to_string());
+    let list = toml::Value::Array(
+        all.iter()
+            .map(|f| toml::Value::String(f.display().to_string()))
+            .collect(),
+    );
     let text = format!(
         "# Where Peko keeps its pekos, models and keys. Written by Peko Desktop's\n\
          # setup; `peko` and the engine read it when PEKO_HOME is not set.\n\
-         home = {quoted}\n"
+         home = {quoted}\n\
+         # Every person's Peko folder on this computer (Peko Desktop's).\n\
+         folders = {list}\n"
     );
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, &path)
 }
 
+/// The `folders` a pointer file lists: absolute paths only.
+fn read_pointer_folders(path: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    table
+        .get("folders")
+        .and_then(toml::Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(toml::Value::as_str)
+                .map(|f| PathBuf::from(f.trim()))
+                .filter(|f| f.is_absolute())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn remove_pointer() -> std::io::Result<()> {
     match pointer_path() {
-        Some(p) if p.exists() => std::fs::remove_file(p),
+        Some(p) if p.exists() => {
+            // Other people's folders keep the pointer, naming `~/.peko`.
+            let folders = read_pointer_folders(&p);
+            match default_home() {
+                Some(default) if folders.iter().any(|f| f != &default) => {
+                    write_pointer_with(&default, &folders)
+                }
+                _ => std::fs::remove_file(p),
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -535,6 +586,161 @@ pub fn use_folder(path: Option<&Path>) -> Result<String, String> {
     };
     written.map_err(|e| format!("could not save where Peko lives: {e}"))?;
     *POINTER.write().unwrap() = Some((home != default).then_some(home.clone()));
+    Ok(home.display().to_string())
+}
+
+// ─── People on this computer (runtime ADR-151 D6) ────────────────────
+
+/// A person's Peko folder on this computer, as its files say.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderPerson {
+    /// The folder.
+    pub home: String,
+    /// It is the one open now.
+    pub open: bool,
+    /// What they are called (their PekoHub name, else the one chosen here).
+    pub name: Option<String>,
+    /// Their PekoHub handle, when the folder is an account's.
+    pub handle: Option<String>,
+    /// The folder belongs to a PekoHub account.
+    pub account: bool,
+    /// Its person signed out (D7).
+    pub signed_out: bool,
+}
+
+fn text_in(folder: &Path, name: &str) -> Option<String> {
+    std::fs::read_to_string(folder.join("runtime").join(name))
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+fn person_in(folder: &Path, open: bool) -> FolderPerson {
+    let account = folder.join("runtime").join("pekohub.toml").exists();
+    FolderPerson {
+        home: folder.display().to_string(),
+        open,
+        name: text_in(folder, "person_display_name")
+            .or_else(|| text_in(folder, "person_chosen_name")),
+        handle: account.then(|| text_in(folder, "person_handle")).flatten(),
+        account,
+        signed_out: folder.join("runtime").join("signed_out.json").exists(),
+    }
+}
+
+/// Every person's folder on this computer: the open one first, then the
+/// others the pointer lists that are still there.
+pub fn people() -> Vec<FolderPerson> {
+    let open = peko_home();
+    let mut out: Vec<FolderPerson> = open.iter().map(|h| person_in(h, true)).collect();
+    let listed = pointer_path()
+        .map(|p| read_pointer_folders(&p))
+        .unwrap_or_default();
+    for folder in listed {
+        if Some(&folder) != open.as_ref() && folder.is_dir() {
+            out.push(person_in(&folder, false));
+        }
+    }
+    out
+}
+
+/// Open `path`, a person's folder the pointer lists, as the folder the
+/// engine and `peko` use from now on.
+fn open_folder(path: &Path) -> Result<PathBuf, String> {
+    if env_nonempty("PEKO_HOME").is_some() || env_nonempty("PEKO_CONFIG_DIR").is_some() {
+        return Err("PEKO_HOME names the folder this app uses; it can't switch person.".into());
+    }
+    let pointer = pointer_path().ok_or("could not find the config folder")?;
+    let mut folders = read_pointer_folders(&pointer);
+    if let Some(open) = peko_home() {
+        if !folders.contains(&open) {
+            folders.push(open);
+        }
+    }
+    if !folders.iter().any(|f| f == path) {
+        return Err(format!(
+            "{} is not a Peko folder of this computer",
+            path.display()
+        ));
+    }
+    if !path.is_dir() {
+        return Err(format!("{} is not there", path.display()));
+    }
+    write_pointer_with(path, &folders).map_err(|e| format!("could not save the folder: {e}"))?;
+    *POINTER.write().unwrap() = Some(Some(path.to_path_buf()));
+    Ok(path.to_path_buf())
+}
+
+/// A folder for a new person beside `~/.peko`: `~/.peko-<name>`, made
+/// unique, and added to the pointer's list.
+fn new_folder(name: &str) -> Result<PathBuf, String> {
+    let base = dirs::home_dir().ok_or("could not find your home folder")?;
+    let slug: String = name
+        .trim()
+        .trim_start_matches('@')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect::<String>()
+        .to_lowercase();
+    let slug = if slug.is_empty() {
+        "person".to_string()
+    } else {
+        slug
+    };
+    let mut home = base.join(format!(".peko-{slug}"));
+    let mut n = 2;
+    while home.exists() {
+        home = base.join(format!(".peko-{slug}-{n}"));
+        n += 1;
+    }
+    let check = check_folder(&home);
+    if let Some(problem) = check.problem {
+        return Err(problem.to_string());
+    }
+    create_home(&home).map_err(|e| format!("could not make {}: {e}", home.display()))?;
+    let pointer = pointer_path().ok_or("could not find the config folder")?;
+    let mut folders = read_pointer_folders(&pointer);
+    if let Some(open) = peko_home() {
+        if !folders.contains(&open) {
+            folders.push(open.clone());
+        }
+        folders.push(home.clone());
+        write_pointer_with(&open, &folders)
+            .map_err(|e| format!("could not save the folder: {e}"))?;
+    }
+    Ok(home)
+}
+
+/// Stop the engine, open `home`, and start the engine there.
+fn switch_to(app: &tauri::AppHandle, home: &Path) -> Result<(), String> {
+    let sup = crate::sidecar::get(app);
+    let _ = sup.stop();
+    open_folder(home)?;
+    crate::allow_attachment_dirs(app);
+    sup.start().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// The people with a Peko folder on this computer.
+#[tauri::command]
+pub fn people_list() -> Vec<FolderPerson> {
+    people()
+}
+
+/// Switch to another person's folder: the engine stops and starts there
+/// (D7: the pekos of the folder left pause).
+#[tauri::command]
+pub fn person_switch(app: tauri::AppHandle, home: String) -> Result<(), String> {
+    switch_to(&app, Path::new(home.trim()))
+}
+
+/// Add a person: a new, empty Peko folder, opened at once. `name` names
+/// the folder (`@miz` makes `~/.peko-miz`).
+#[tauri::command]
+pub fn person_add(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    let home = new_folder(&name)?;
+    switch_to(&app, &home)?;
     Ok(home.display().to_string())
 }
 
@@ -612,6 +818,43 @@ mod tests {
             "upgrade"
         );
         assert_eq!(evaluate(false, None, Some(&gone)), (true, Some("fresh")));
+    }
+
+    /// Runtime ADR-151 D6: one folder per person, listed beside `home`,
+    /// which stays the one the runtime reads.
+    #[test]
+    fn a_person_is_a_folder_the_pointer_lists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mine = tmp.path().join("peko");
+        let theirs = tmp.path().join("peko-miz");
+        for folder in [&mine, &theirs] {
+            std::fs::create_dir_all(folder.join("runtime")).unwrap();
+        }
+        std::fs::write(theirs.join("runtime/person_display_name"), "Miz\n").unwrap();
+        std::fs::write(theirs.join("runtime/person_handle"), "miz").unwrap();
+        std::fs::write(theirs.join("runtime/pekohub.toml"), "url = \"wss://x\"").unwrap();
+        std::fs::write(theirs.join("runtime/signed_out.json"), "{}").unwrap();
+
+        let person = person_in(&theirs, false);
+        assert_eq!(person.name.as_deref(), Some("Miz"));
+        assert_eq!(person.handle.as_deref(), Some("miz"));
+        assert!(person.account && person.signed_out && !person.open);
+        let local = person_in(&mine, true);
+        assert!(!local.account && local.handle.is_none() && local.open);
+
+        let file = tmp.path().join("home.toml");
+        std::fs::write(
+            &file,
+            format!(
+                "home = {:?}\nfolders = [{:?}, {:?}, \"relative\"]\n",
+                mine.display().to_string(),
+                mine.display().to_string(),
+                theirs.display().to_string()
+            ),
+        )
+        .unwrap();
+        assert_eq!(read_pointer_file(&file), Some(mine.clone()));
+        assert_eq!(read_pointer_folders(&file), vec![mine, theirs]);
     }
 
     #[test]

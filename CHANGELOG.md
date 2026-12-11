@@ -4,6 +4,40 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **Signing in adds this computer to your devices, in one step (ADR-151).**
+  Signing in used to register the computer first and leave joining your
+  device list for later, so a computer could be signed in, show your pekos,
+  and reach none of them. Now the engine signs a Peko folder in as one flow
+  (`account_sign_in`, `account_sign_in_code`, `account_sign_in_cancel`):
+  the account is checked against the folder, the computer joins your device
+  list on the spot (as your first device, or with a code from one already
+  on it), and only then is it signed in. A sign-in that stops at the code is
+  undone. The engine keeps the PekoHub sign-in itself, and only once it is
+  done; Peko Desktop no longer stores one of its own. No peko goes online
+  from a computer that is not on your list.
+- **A Peko folder belongs to one person.** A folder signed in as one
+  account refuses another (`[other_account]`), naming whose it is. Signing
+  in on a folder that has pekos asks first whether they come along; *Keep
+  them here* signs the account in on a folder of its own.
+- **Signing out pauses your pekos.** `account_sign_out` keeps the folder
+  yours and this computer on your list, and pauses its pekos until you sign
+  in again: no turn starts, no schedule fires, and no tunnel or door opens.
+  `tunnel_status` reports `signed_out`; Peko Desktop shows a banner with a
+  way to sign in. *Disconnect this computer* still removes it.
+
+### Added
+
+- **People on this computer (Peko Desktop).** Each person has a Peko folder
+  of their own, listed in the pointer file (`folders`). The profile menu
+  switches between them and adds a person (`~/.peko-<name>`); switching
+  starts the engine in the other folder, and the pekos of the one left
+  pause.
+- **PekoHub lists only pekos on computers on your device list**
+  (`/v1/me/accessible-pekos`), so a computer that signed in but never joined
+  the list shows none of its pekos as yours.
+
 ### Fixed
 
 - **Signing in as an account this computer isn't linked to.** PekoHub

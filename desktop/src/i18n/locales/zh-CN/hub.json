@@ -18,7 +18,13 @@
     "signInFailed": "登录失败。请检查浏览器后重试。",
     "disconnectFailed": "这台电脑无法断开连接：{{error}}",
     "useSignInPicture": "使用登录时的图片",
-    "editProfile": "编辑个人资料"
+    "editProfile": "编辑个人资料",
+    "people": "这台电脑上的人",
+    "addPerson": "在这台电脑上添加一个人",
+    "personLocal": "仅在这台电脑上",
+    "personSignedOut": "已退出登录",
+    "personUnnamed": "某人",
+    "switchFailed": "无法切换：{{error}}"
   },
   "profile": {
     "title": "你的个人资料",

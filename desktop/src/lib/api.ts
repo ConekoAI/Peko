@@ -1850,6 +1850,35 @@ export function accountSignInCancel(): Promise<void> {
   return invoke<void>("account_sign_in_cancel");
 }
 
+/** A person's Peko folder on this computer (runtime ADR-151 D6). */
+export interface FolderPerson {
+  home: string;
+  /** The folder open now. */
+  open: boolean;
+  name: string | null;
+  /** Their PekoHub handle, when the folder is an account's. */
+  handle: string | null;
+  /** The folder belongs to a PekoHub account. */
+  account: boolean;
+  /** Its person signed out; their pekos are paused. */
+  signedOut: boolean;
+}
+
+/** The people with a Peko folder on this computer, the open one first. */
+export function peopleList(): Promise<FolderPerson[]> {
+  return invoke<FolderPerson[]>("people_list");
+}
+
+/** Switch to another person's folder; the engine starts again there. */
+export function personSwitch(home: string): Promise<void> {
+  return invoke<void>("person_switch", { home });
+}
+
+/** Add a person: a new, empty folder, opened at once (`@miz` names it). */
+export function personAdd(name: string): Promise<string> {
+  return invoke<string>("person_add", { name });
+}
+
 /** Sign out here: your pekos pause until you sign in again (ADR-151 D7). */
 export function accountSignOut(): Promise<void> {
   return invoke<void>("account_sign_out");

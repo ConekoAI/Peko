@@ -9,6 +9,7 @@ import { configuredHubUrl, runtimeHubDisconnect } from "../lib/api";
 import { useYourProfile } from "../hooks/useYourProfile";
 import ConfirmModal from "./modals/ConfirmModal";
 import SignInSteps from "./SignInSteps";
+import PeopleOnThisComputer from "./PeopleOnThisComputer";
 import { YourFace, YourProfileCard, YourProfileModal } from "./YourProfile";
 import { PEKOHUB_SIGN_IN_EVENT } from "../lib/pekohubSignIn";
 
@@ -219,6 +220,10 @@ export default function ProfileMenu({
               <div className="my-1 h-px bg-line" />
             </>
           )}
+          <PeopleOnThisComputer
+            onSwitched={() => setOpen(false)}
+            onAdded={() => void handleSignIn()}
+          />
           <div className="px-2.5 pb-1.5 pt-1 text-xs font-medium text-fg-muted">
             {signedIn
               ? handle
@@ -325,7 +330,7 @@ export default function ProfileMenu({
         </div>
       )}
 
-      <SignInSteps signIn={signInFlow} />
+      <SignInSteps signIn={signInFlow} onKeepHere={() => void signInFlow.keepHere()} />
 
       <ConfirmModal
         open={disconnect?.kind === "confirm"}

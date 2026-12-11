@@ -18,7 +18,13 @@
     "signInFailed": "Sign-in failed. Check your browser and try again.",
     "disconnectFailed": "This computer couldn't disconnect: {{error}}",
     "useSignInPicture": "Use my sign-in picture",
-    "editProfile": "Edit profile"
+    "editProfile": "Edit profile",
+    "people": "People on this computer",
+    "addPerson": "Add a person on this computer",
+    "personLocal": "On this computer only",
+    "personSignedOut": "signed out",
+    "personUnnamed": "Someone",
+    "switchFailed": "Couldn't switch: {{error}}"
   },
   "profile": {
     "title": "Your profile",

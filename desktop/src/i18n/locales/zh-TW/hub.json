@@ -18,7 +18,13 @@
     "signInFailed": "登入失敗。請檢查瀏覽器後再試一次。",
     "disconnectFailed": "這台電腦無法中斷連線：{{error}}",
     "useSignInPicture": "使用登入時的圖片",
-    "editProfile": "編輯個人檔案"
+    "editProfile": "編輯個人檔案",
+    "people": "這台電腦上的人",
+    "addPerson": "在這台電腦上新增一個人",
+    "personLocal": "僅在這台電腦上",
+    "personSignedOut": "已登出",
+    "personUnnamed": "某人",
+    "switchFailed": "無法切換：{{error}}"
   },
   "profile": {
     "title": "你的個人檔案",

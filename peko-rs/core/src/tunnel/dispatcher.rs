@@ -6367,13 +6367,33 @@ mod tests {
         dispatcher.register_pending_principals().await;
         assert!(rx.try_recv().is_err());
 
-        // Signed in: the one peko is announced; PekoHub answers.
+        // Signed in, and (ADR-151 D2) on the account's device list: the one
+        // peko is announced; PekoHub answers.
+        let account = uuid::Uuid::new_v4().to_string();
         app_state
             .tunnel_channel_port()
             .local()
-            .link_local_user(&app_state.runtime_did(), &uuid::Uuid::new_v4().to_string())
+            .link_local_user(&app_state.runtime_did(), &account)
             .await
             .unwrap();
+        {
+            use crate::security::device_list::{test_chain, test_computer};
+            let key = Arc::clone(&app_state.runtime_signing_key);
+            let links = test_chain(
+                &format!("user:hub:{account}"),
+                &[(key.as_ref(), test_computer(&key))],
+            );
+            app_state
+                .principal_manager()
+                .device_lists()
+                .accept_own(
+                    &format!("user:hub:{account}"),
+                    links,
+                    &app_state.runtime_did(),
+                    &std::collections::HashSet::new(),
+                )
+                .unwrap();
+        }
         let pending = dispatcher.clone();
         let registering = tokio::spawn(async move { pending.register_pending_principals().await });
         let announced = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())

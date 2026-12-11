@@ -18,7 +18,13 @@
     "signInFailed": "로그인에 실패했습니다. 브라우저를 확인하고 다시 시도하세요.",
     "disconnectFailed": "이 컴퓨터의 연결을 해제하지 못했습니다: {{error}}",
     "useSignInPicture": "로그인 사진 사용",
-    "editProfile": "프로필 편집"
+    "editProfile": "프로필 편집",
+    "people": "이 컴퓨터의 사람들",
+    "addPerson": "이 컴퓨터에 사람 추가",
+    "personLocal": "이 컴퓨터에서만",
+    "personSignedOut": "로그아웃됨",
+    "personUnnamed": "누군가",
+    "switchFailed": "전환하지 못했습니다: {{error}}"
   },
   "profile": {
     "title": "내 프로필",
