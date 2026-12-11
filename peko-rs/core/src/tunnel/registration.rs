@@ -287,6 +287,24 @@ pub async fn register_runtime(
         })
         .map(str::to_owned);
     uuid::Uuid::parse_str(&account).context("PekoHub account IDs are UUIDs")?;
+    // ADR-151 D1: a folder that is one account's never becomes another's.
+    let linked = local_user(resolver).await.hub_id;
+    let signing_in = crate::tunnel::sign_in::HubAccount {
+        id: account.clone(),
+        handle: me
+            .get("namespace")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+    };
+    if let crate::tunnel::sign_in::Admission::Refuse(said) = crate::tunnel::sign_in::admit(
+        linked.as_deref(),
+        actor_store(resolver).person_handle().await.as_deref(),
+        &signing_in,
+        0,
+        true,
+    ) {
+        anyhow::bail!(said);
+    }
 
     let challenge = client
         .post(format!("{origin}/v1/runtimes/register-challenge"))

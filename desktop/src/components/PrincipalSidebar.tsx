@@ -13,7 +13,6 @@ import {
   ownPekosToAdopt,
   ownPekosToForget,
   useThisRuntimeDid,
-  pekosOfAnotherAccount,
   pekosOnUnlistedComputers,
   signedInHere,
   useAccessiblePrincipals,
@@ -450,21 +449,6 @@ export default function PrincipalSidebar({
       );
     }
   }, [ownListed, accessiblePekos, pekohubBaseUrl, remotePrincipals, thisRuntime, removeMut]);
-
-  // Signed in as an account this computer isn't linked to: the pekos
-  // saved as that account's leave the list too.
-  useEffect(() => {
-    if (!signedIn || !remotePrincipals) return;
-    for (const gone of pekosOfAnotherAccount(remotePrincipals, hubAccount, linkedAccount)) {
-      const key = gone.hubId ?? gone.principalName;
-      if (forgetting.current.has(key)) continue;
-      forgetting.current.add(key);
-      removeMut.mutate(
-        { hubUrl: gone.hubUrl, owner: gone.owner, principalName: gone.principalName },
-        { onSettled: () => forgetting.current.delete(key) },
-      );
-    }
-  }, [signedIn, remotePrincipals, hubAccount, linkedAccount, removeMut]);
 
   const filtered = useMemo(() => {
     if (!principals) return [];

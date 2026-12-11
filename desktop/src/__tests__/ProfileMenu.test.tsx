@@ -21,8 +21,14 @@ vi.mock("../hooks/useRuntimes", () => ({
 const runtimeHubDisconnectMock = vi.fn();
 const hubAccountMock = vi.fn();
 const localPersonMock = vi.fn();
+const accountSignInMock = vi.fn();
+const accountSignInCodeMock = vi.fn();
+const accountSignInCancelMock = vi.fn();
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
+  accountSignIn: (...args: unknown[]) => accountSignInMock(...args),
+  accountSignInCode: (code: string) => accountSignInCodeMock(code),
+  accountSignInCancel: () => accountSignInCancelMock(),
   hubAccount: (hub: string) => hubAccountMock(hub),
   localPerson: () => localPersonMock(),
   // The spy resolves; a `{ reject }` answer is thrown here, the way Tauri's
@@ -60,6 +66,16 @@ function defaultSettings() {
       { key: "pekohub.base_url", value: "https://pekohub.org" },
       { key: "pekohub.oauth_scope", value: "runtimes:read" },
     ],
+  };
+}
+
+/** What the browser step hands on, with the engine's answer. */
+function signedInWith(state: string, extra: Record<string, unknown> = {}) {
+  return {
+    hub: "https://api.pekohub.ai",
+    token: "tok",
+    bundle: '{"access_token":"tok"}',
+    state: { state, account: "acct", handle: "miz", ...extra },
   };
 }
 
@@ -118,7 +134,7 @@ describe("ProfileMenu", () => {
   });
 
   it("clicking Sign in calls runOAuthFlow with the configured baseUrl/scope", async () => {
-    runOAuthFlowMock.mockResolvedValue({ registered: true, account: "acct" });
+    runOAuthFlowMock.mockResolvedValue(signedInWith("signedIn"));
     const wrapper = makeWrapper();
     render(<ProfileMenu />, { wrapper });
 
@@ -140,8 +156,11 @@ describe("ProfileMenu", () => {
     expect(afterSignInMock).toHaveBeenCalledTimes(1);
   });
 
-  it("says so when signing in worked but this computer couldn't register", async () => {
-    runOAuthFlowMock.mockResolvedValue({ registered: false, error: "PekoHub refused a registration challenge: HTTP 503" });
+  // Runtime ADR-151 D1: a folder that is another account's says whose.
+  it("says whose folder this is when another account signs in", async () => {
+    runOAuthFlowMock.mockRejectedValue(
+      new Error("[other_account] This Peko folder belongs to @rlsn. Sign in as @rlsn here."),
+    );
     const wrapper = makeWrapper();
     render(<ProfileMenu />, { wrapper });
     fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
@@ -150,9 +169,73 @@ describe("ProfileMenu", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(
-      await screen.findByText(/couldn't connect to PekoHub: PekoHub refused a registration challenge/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/This Peko folder belongs to @rlsn/)).toBeInTheDocument();
+    expect(afterSignInMock).not.toHaveBeenCalled();
+  });
+
+  // Runtime ADR-151 D2: this computer joins the account's list on the spot.
+  it("asks for a code from one of your devices, and is signed in once added", async () => {
+    runOAuthFlowMock.mockResolvedValue(signedInWith("needsCode"));
+    accountSignInCodeMock.mockRejectedValueOnce("No device answered. Check the code.");
+    accountSignInCodeMock.mockResolvedValueOnce({ state: "signedIn", account: "acct", handle: "miz" });
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pekohub-signin"));
+    });
+    expect(await screen.findByText("Add this computer to @miz")).toBeInTheDocument();
+    expect(afterSignInMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId("sign-in-code"), { target: { value: "abcd-efgh-jkmn" } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("sign-in-code-go"));
+    });
+    // A wrong code leaves the sign-in waiting, and says why.
+    expect(await screen.findByText(/No device answered/)).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("sign-in-code-go"));
+    });
+    expect(accountSignInCodeMock).toHaveBeenLastCalledWith("abcd-efgh-jkmn");
+    await waitFor(() => expect(screen.queryByTestId("sign-in-code")).toBeNull());
+    expect(afterSignInMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("stopping at the code undoes the sign-in", async () => {
+    runOAuthFlowMock.mockResolvedValue(signedInWith("needsCode"));
+    accountSignInCancelMock.mockResolvedValue(undefined);
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pekohub-signin"));
+    });
+    await screen.findByTestId("sign-in-code");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    expect(accountSignInCancelMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("sign-in-code")).toBeNull();
+    expect(afterSignInMock).not.toHaveBeenCalled();
+  });
+
+  // Runtime ADR-151 D5: a local folder's pekos come along only if you say so.
+  it("asks before a local folder's pekos come along", async () => {
+    runOAuthFlowMock.mockResolvedValue(signedInWith("needsDecision", { pekos: 2 }));
+    accountSignInMock.mockResolvedValue({ state: "signedIn", account: "acct", handle: "miz" });
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pekohub-signin"));
+    });
+    expect(await screen.findByText("Bring your pekos to @miz?")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("sign-in-bring"));
+    });
+    expect(accountSignInMock).toHaveBeenCalledWith(
+      "https://api.pekohub.ai",
+      "tok",
+      '{"access_token":"tok"}',
+      true,
+    );
+    await waitFor(() => expect(afterSignInMock).toHaveBeenCalledTimes(1));
   });
 
   it("shows signing-in indicator while runOAuthFlow is pending", () => {
@@ -173,7 +256,7 @@ describe("ProfileMenu", () => {
     let rejectFirst: (e: unknown) => void = () => {};
     runOAuthFlowMock
       .mockReturnValueOnce(new Promise((_, reject) => { rejectFirst = reject; }))
-      .mockResolvedValueOnce({ registered: true, account: "acct" });
+      .mockResolvedValueOnce(signedInWith("signedIn"));
     const wrapper = makeWrapper();
     render(<ProfileMenu />, { wrapper });
 

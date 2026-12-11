@@ -48,5 +48,16 @@
     "justNow": "just now",
     "minutesAgo": "{{count}} min ago",
     "hoursAgo": "{{count}} h ago"
+  },
+  "signIn": {
+    "yourAccount": "your account",
+    "decideTitle": "Bring your pekos to {{who}}?",
+    "decideBody": "This Peko folder has pekos and conversations of its own. Signing in as {{who}} makes them yours on your account.",
+    "bring": "Bring them",
+    "keepHere": "Keep them here",
+    "codeTitle": "Add this computer to {{who}}",
+    "codeBody": "On a computer or phone you already use as {{who}}, choose Add a device and type the code it shows here. This computer is signed in once it is added.",
+    "add": "Add this computer",
+    "adding": "Adding…"
   }
 }

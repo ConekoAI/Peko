@@ -1802,6 +1802,57 @@ export interface LocalUserAccount {
   id: string;
   /** The account's name as PekoHub gave it at registration. */
   name: string | null;
+  /**
+   * Its person signed out here: their pekos are paused until they sign in
+   * again (runtime ADR-151 D7). Absent from older backends.
+   */
+  signedOut?: boolean;
+}
+
+/** Where a sign-in stands (runtime ADR-151 D2). */
+export interface SignInState {
+  /**
+   * `signedIn`: done. `needsCode`: this computer waits for a code from a
+   * device already on the account's list. `needsDecision`: this folder has
+   * pekos, and you decide first whether they come along.
+   */
+  state: "signedIn" | "needsCode" | "needsDecision";
+  /** The account signing in, its UUID. */
+  account?: string | null;
+  /** Its handle. */
+  handle?: string | null;
+  /** `needsDecision`: how many pekos this folder has. */
+  pekos?: number | null;
+}
+
+/**
+ * Sign this Peko folder in as the account `token` belongs to, adding this
+ * computer to the account's devices (runtime ADR-151 D2). `bundle` is the
+ * sign-in as JSON; the engine keeps it once signed in. `bring` answers
+ * whether this folder's pekos come along.
+ */
+export function accountSignIn(
+  hub: string,
+  token: string,
+  bundle: string,
+  bring: boolean,
+): Promise<SignInState> {
+  return invoke<SignInState>("account_sign_in", { hub, token, bundle, bring });
+}
+
+/** Finish a sign-in that waits, with a code from one of your devices. */
+export function accountSignInCode(code: string): Promise<SignInState> {
+  return invoke<SignInState>("account_sign_in_code", { code });
+}
+
+/** Stop a sign-in that waits for a code; a local folder stays local. */
+export function accountSignInCancel(): Promise<void> {
+  return invoke<void>("account_sign_in_cancel");
+}
+
+/** Sign out here: your pekos pause until you sign in again (ADR-151 D7). */
+export function accountSignOut(): Promise<void> {
+  return invoke<void>("account_sign_out");
 }
 
 export async function localUserAccount(): Promise<LocalUserAccount | null> {

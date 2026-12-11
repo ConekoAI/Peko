@@ -382,21 +382,6 @@ export function signedInHere(
 }
 
 /**
- * Saved pekos of the signed-in account (`fromAccount`, by its handle)
- * while this computer is linked to another one: they aren't yours here,
- * so they leave the list. Nothing when not linked at all, or linked to
- * this account.
- */
-export function pekosOfAnotherAccount(
-  saved: RemotePrincipalSummary[],
-  account: { id?: string | null; handle: string } | null | undefined,
-  linked: { id: string } | null | undefined,
-): RemotePrincipalSummary[] {
-  if (!account?.id || !linked || account.id === linked.id) return [];
-  return saved.filter((r) => r.fromAccount && r.owner === account.handle);
-}
-
-/**
  * Saved pekos of yours (`fromAccount`) that your account no longer
  * lists — deleted, made local-only, or given to someone else on their
  * computer — so they leave this computer's list too. So does one your

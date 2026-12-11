@@ -170,6 +170,8 @@ async fn run_root_agent_prompt_with_callback<F>(
 where
     F: Fn(AgenticEvent) + Send + Sync + 'static,
 {
+    // ADR-151 D7: nothing runs while the folder's person is signed out.
+    crate::principal::paused::check()?;
     let _run_permit = ctx
         .tooling
         .agent_runs()

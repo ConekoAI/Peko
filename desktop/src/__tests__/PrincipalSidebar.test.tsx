@@ -108,8 +108,6 @@ vi.mock("../hooks/useRemotePrincipals", async (importOriginal) => ({
     .ownPekosToForget,
   signedInHere: (await importOriginal<typeof import("../hooks/useRemotePrincipals")>())
     .signedInHere,
-  pekosOfAnotherAccount: (await importOriginal<typeof import("../hooks/useRemotePrincipals")>())
-    .pekosOfAnotherAccount,
   pekosOnUnlistedComputers: (await importOriginal<typeof import("../hooks/useRemotePrincipals")>())
     .pekosOnUnlistedComputers,
   useAdoptPekoDms: () => ({ data: 0 }),
@@ -231,9 +229,6 @@ describe("PrincipalSidebar", () => {
     accessibleMock.mockReturnValue({ isSuccess: true, data: [own("kit", "hub-kit", "prin_kit")] });
     render(<PrincipalSidebar />);
     expect(adoptMock).not.toHaveBeenCalled();
-    // nova was saved as the signed-in account's: it leaves; remy stays.
-    expect(removeMock).toHaveBeenCalledTimes(1);
-    expect(removeMock.mock.calls[0][0]).toMatchObject({ owner: "miz", principalName: "nova" });
   });
 
   it("hides your pekos on a computer not yet on your device list", () => {

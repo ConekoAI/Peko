@@ -48,5 +48,16 @@
     "justNow": "proprio ora",
     "minutesAgo": "{{count}} min fa",
     "hoursAgo": "{{count}} h fa"
+  },
+  "signIn": {
+    "yourAccount": "il tuo account",
+    "decideTitle": "Portare i tuoi peko su {{who}}?",
+    "decideBody": "Questa cartella Peko ha peko e conversazioni propri. Accedendo come {{who}}, diventano tuoi sul tuo account.",
+    "bring": "Portali",
+    "keepHere": "Lasciali qui",
+    "codeTitle": "Aggiungi questo computer a {{who}}",
+    "codeBody": "Su un computer o telefono che usi già come {{who}}, scegli Aggiungi un dispositivo e scrivi qui il codice che mostra. Questo computer risulta connesso una volta aggiunto.",
+    "add": "Aggiungi questo computer",
+    "adding": "Aggiunta in corso…"
   }
 }

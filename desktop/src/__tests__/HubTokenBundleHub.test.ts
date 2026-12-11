@@ -28,8 +28,10 @@ describe("the stored sign-in belongs to its hub", () => {
           return undefined;
         case "credential_get_raw":
           return stored;
-        case "runtime_hub_register":
-          return { account: "acct" };
+        // Runtime ADR-151 D2: the engine keeps the sign-in once signed in.
+        case "account_sign_in":
+          stored = args.bundle as string;
+          return { state: "signedIn", account: "acct", handle: "maya" };
         default:
           throw new Error(`unexpected ${cmd}`);
       }
@@ -43,8 +45,11 @@ describe("the stored sign-in belongs to its hub", () => {
       redirectUri: "http://localhost:0/callback",
       baseUrl: "https://pekohub.ai/",
     });
-    await exchangeOAuthCode("code", "s");
+    const result = await exchangeOAuthCode("code", "s");
     expect(JSON.parse(stored!).hub).toBe("https://api.pekohub.ai");
+    expect(result.state.state).toBe("signedIn");
+    // Nothing was stored by the app itself.
+    expect(invokeMock.mock.calls.some(([cmd]) => cmd === "credential_set_raw")).toBe(false);
   });
 
   it("refreshes at the hub that issued the refresh token, whatever is asked", async () => {

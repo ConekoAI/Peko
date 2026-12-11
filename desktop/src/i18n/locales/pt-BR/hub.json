@@ -48,5 +48,16 @@
     "justNow": "agora mesmo",
     "minutesAgo": "há {{count}} min",
     "hoursAgo": "há {{count}} h"
+  },
+  "signIn": {
+    "yourAccount": "sua conta",
+    "decideTitle": "Levar seus pekos para {{who}}?",
+    "decideBody": "Esta pasta do Peko tem pekos e conversas próprios. Ao entrar como {{who}}, eles passam a ser seus na sua conta.",
+    "bring": "Levar",
+    "keepHere": "Deixar aqui",
+    "codeTitle": "Adicione este computador a {{who}}",
+    "codeBody": "Em um computador ou celular que você já usa como {{who}}, escolha Adicionar um dispositivo e digite aqui o código que ele mostra. Este computador fica conectado quando for adicionado.",
+    "add": "Adicionar este computador",
+    "adding": "Adicionando…"
   }
 }

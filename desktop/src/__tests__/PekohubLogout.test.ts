@@ -6,10 +6,12 @@ import React from "react";
 // Mutable signals for the IPC + flow helpers.
 const pekohubLogoutMock = vi.fn();
 const credentialGetRawMock = vi.fn();
+const accountSignOutMock = vi.fn();
 
 vi.mock("../lib/api", () => ({
   pekohubLogout: () => pekohubLogoutMock(),
   credentialGetRaw: () => credentialGetRawMock(),
+  accountSignOut: () => accountSignOutMock(),
 }));
 
 import {
@@ -61,10 +63,12 @@ describe("usePekohubLogout (D4)", () => {
     sessionStorage.clear();
     pekohubLogoutMock.mockReset();
     credentialGetRawMock.mockReset();
+    accountSignOutMock.mockReset();
   });
 
-  it("calls the Tauri command and clears the persisted flow", async () => {
-    pekohubLogoutMock.mockResolvedValue(undefined);
+  // Runtime ADR-151 D7: the engine signs the folder's person out.
+  it("signs the folder's person out and clears the persisted flow", async () => {
+    accountSignOutMock.mockResolvedValue(undefined);
     writeActiveFlow({
       verifier: "v",
       state: "s",
@@ -81,7 +85,8 @@ describe("usePekohubLogout (D4)", () => {
       await Promise.resolve();
     });
 
-    expect(pekohubLogoutMock).toHaveBeenCalledTimes(1);
+    expect(accountSignOutMock).toHaveBeenCalledTimes(1);
+    expect(pekohubLogoutMock).not.toHaveBeenCalled();
     // The onSuccess hook clears sessionStorage; the mutation
     // resolves through React Query's microtask path.
     await act(async () => {
@@ -90,7 +95,22 @@ describe("usePekohubLogout (D4)", () => {
     expect(readActiveFlow()).toBeNull();
   });
 
+  it("drops a sign-in the app kept where the folder never signed in", async () => {
+    accountSignOutMock.mockRejectedValue(new Error("[not_signed_in]"));
+    pekohubLogoutMock.mockResolvedValue(undefined);
+    const wrapper = makeWrapper();
+    const { result } = renderHook(() => usePekohubLogout(), { wrapper });
+    await act(async () => {
+      result.current.mutate();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(pekohubLogoutMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does not clear the flow if the Tauri command rejects", async () => {
+    accountSignOutMock.mockRejectedValue(new Error("ipc disconnected"));
     pekohubLogoutMock.mockRejectedValue(new Error("ipc disconnected"));
     writeActiveFlow({
       verifier: "v",

@@ -122,5 +122,9 @@
     "lentToMine": "Одолжено здешним peko",
     "toMineLine": "{{computer}} одалживает {{peko}}: {{tools}}",
     "offline": "(не в сети)"
+  },
+  "signedOut": {
+    "body": "Вы вышли здесь. Ваши peko приостановлены, пока вы снова не войдёте.",
+    "signIn": "Войти"
   }
 }

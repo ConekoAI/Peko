@@ -1367,6 +1367,72 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// Sign this Peko folder in as the account `token` belongs to, adding
+    /// this computer to the account's devices on the way (runtime ADR-151
+    /// D2). `bundle` is the sign-in as the app got it, which the engine
+    /// keeps once signed in; `bring` answers whether the folder's pekos
+    /// come along (D5). Answered with `account_sign_in_state`.
+    pub async fn account_sign_in(
+        &self,
+        hub: &str,
+        token: &str,
+        bundle: Option<&str>,
+        bring: bool,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "account_sign_in",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "hub": hub,
+            "token": token,
+            "bundle": bundle,
+            "bring": bring,
+        });
+        // Registering, then waiting for the account's device list.
+        self.request_response_with_timeout(req, Duration::from_secs(90))
+            .await
+    }
+
+    /// Finish a sign-in that waits, with a code from a device already on
+    /// the account's list (runtime ADR-151 D2). Answered with
+    /// `account_sign_in_state`, or `error` with the sign-in still waiting.
+    pub async fn account_sign_in_code(&self, code: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "account_sign_in_code",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "code": code,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(140))
+            .await
+    }
+
+    /// Stop a sign-in that waits for a code (runtime ADR-151 D2).
+    pub async fn account_sign_in_cancel(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "account_sign_in_cancel",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(30))
+            .await
+    }
+
+    /// Sign this folder's person out: their pekos pause until they sign in
+    /// again (runtime ADR-151 D7).
+    pub async fn account_sign_out(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "account_sign_out",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response(req).await
+    }
+
     /// Remove this runtime's PekoHub registration (runtime ADR-091 D5).
     /// The runtime deletes its copies of the person's conversations with
     /// pekos on other computers; with messages in them undelivered it

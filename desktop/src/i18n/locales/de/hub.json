@@ -48,5 +48,16 @@
     "justNow": "gerade eben",
     "minutesAgo": "vor {{count}} Min.",
     "hoursAgo": "vor {{count}} Std."
+  },
+  "signIn": {
+    "yourAccount": "dein Konto",
+    "decideTitle": "Deine Pekos zu {{who}} mitnehmen?",
+    "decideBody": "Dieser Peko-Ordner hat eigene Pekos und Unterhaltungen. Meldest du dich als {{who}} an, gehören sie dir in deinem Konto.",
+    "bring": "Mitnehmen",
+    "keepHere": "Hier lassen",
+    "codeTitle": "Diesen Computer zu {{who}} hinzufügen",
+    "codeBody": "Wähle auf einem Computer oder Telefon, das du schon als {{who}} nutzt, „Gerät hinzufügen“ und gib den angezeigten Code hier ein. Dieser Computer ist angemeldet, sobald er hinzugefügt ist.",
+    "add": "Diesen Computer hinzufügen",
+    "adding": "Wird hinzugefügt…"
   }
 }

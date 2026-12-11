@@ -25,7 +25,6 @@ import {
   longAway,
   ownPekosToAdopt,
   ownPekosToForget,
-  pekosOfAnotherAccount,
   pekosOnUnlistedComputers,
   signedInHere,
 } from "../hooks/useRemotePrincipals";
@@ -146,19 +145,6 @@ describe("signed in as an account this computer isn't linked to", () => {
     expect(signedInHere(undefined, { id: "acct-a" })).toBeUndefined();
     expect(signedInHere(mine, undefined)).toBeUndefined();
     expect(signedInHere({ id: null }, { id: "acct-a" })).toBeUndefined();
-  });
-
-  it("takes the signed-in account's saved pekos out of the list", () => {
-    const list = [
-      { ...saved("nova", "h1"), owner: "miz" },
-      saved("kit", "h2"),
-      { ...saved("zed", "h3", false), owner: "miz" },
-    ];
-    expect(pekosOfAnotherAccount(list, other, { id: "acct-a" }).map((r) => r.principalName)).toEqual(["nova"]);
-    expect(pekosOfAnotherAccount(list, mine, { id: "acct-a" })).toEqual([]);
-    // A computer linked to no account, or an unknown one, keeps them.
-    expect(pekosOfAnotherAccount(list, other, null)).toEqual([]);
-    expect(pekosOfAnotherAccount(list, other, undefined)).toEqual([]);
   });
 });
 

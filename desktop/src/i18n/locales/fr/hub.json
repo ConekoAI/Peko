@@ -48,5 +48,16 @@
     "justNow": "à l'instant",
     "minutesAgo": "il y a {{count}} min",
     "hoursAgo": "il y a {{count}} h"
+  },
+  "signIn": {
+    "yourAccount": "votre compte",
+    "decideTitle": "Emmener vos pekos vers {{who}} ?",
+    "decideBody": "Ce dossier Peko a ses propres pekos et conversations. En vous connectant en tant que {{who}}, ils deviennent les vôtres sur votre compte.",
+    "bring": "Les emmener",
+    "keepHere": "Les laisser ici",
+    "codeTitle": "Ajouter cet ordinateur à {{who}}",
+    "codeBody": "Sur un ordinateur ou un téléphone que vous utilisez déjà en tant que {{who}}, choisissez Ajouter un appareil et saisissez ici le code affiché. Cet ordinateur est connecté une fois ajouté.",
+    "add": "Ajouter cet ordinateur",
+    "adding": "Ajout…"
   }
 }

@@ -87,6 +87,66 @@ pub(crate) trait TunnelHost: Send + Sync {
 
     /// How this computer connects (ADR-125 D2).
     async fn connection(&self) -> crate::common::types::config::Connection;
+
+    /// ADR-151 D7: whether this folder's person signed out.
+    fn signed_out(&self) -> bool {
+        false
+    }
+
+    /// ADR-151 D2: sign this folder in as the account `token` belongs to.
+    async fn account_sign_in(
+        &self,
+        _hub: &str,
+        _token: &str,
+        _bundle: Option<String>,
+        _bring: bool,
+    ) -> anyhow::Result<crate::tunnel::sign_in::SignInAnswer> {
+        anyhow::bail!("this engine does not sign in")
+    }
+
+    /// ADR-151 D2: finish a sign-in that waits for a code.
+    async fn account_sign_in_code(
+        &self,
+        _code: &str,
+    ) -> anyhow::Result<crate::tunnel::sign_in::SignInAnswer> {
+        anyhow::bail!("this engine does not sign in")
+    }
+
+    /// ADR-151 D2: stop a sign-in that waits for a code.
+    async fn account_sign_in_cancel(&self) -> anyhow::Result<()> {
+        anyhow::bail!("this engine does not sign in")
+    }
+
+    /// ADR-151 D7: sign this folder's person out.
+    async fn account_sign_out(&self) -> anyhow::Result<()> {
+        anyhow::bail!("this engine does not sign in")
+    }
+}
+
+/// The wire form of a sign-in's answer.
+fn sign_in_state(request_id: u64, answer: crate::tunnel::sign_in::SignInAnswer) -> ResponsePacket {
+    use crate::tunnel::sign_in::SignInState;
+    let (state, pekos) = match answer.state {
+        SignInState::SignedIn => ("signed_in", None),
+        SignInState::NeedsCode => ("needs_code", None),
+        SignInState::NeedsDecision { pekos } => ("needs_decision", Some(pekos)),
+    };
+    ResponsePacket::AccountSignInState {
+        request_id,
+        state: state.to_string(),
+        account: Some(answer.account.id),
+        handle: answer.account.handle,
+        pekos,
+        restart: answer.restart,
+    }
+}
+
+/// The wire form of a failure.
+fn refused(request_id: u64, e: &anyhow::Error) -> ResponsePacket {
+    ResponsePacket::Error {
+        request_id,
+        message: format!("{e:#}"),
+    }
 }
 
 /// `tunnel` domain request handler. Constructed with an `Arc<dyn TunnelHost>`
@@ -114,6 +174,10 @@ impl RequestHandler for TunnelHandler {
                 | RequestPacket::TunnelStatus { .. }
                 | RequestPacket::RuntimeRegister { .. }
                 | RequestPacket::RuntimeUnregister { .. }
+                | RequestPacket::AccountSignIn { .. }
+                | RequestPacket::AccountSignInCode { .. }
+                | RequestPacket::AccountSignInCancel { .. }
+                | RequestPacket::AccountSignOut { .. }
                 | RequestPacket::PersonNameSet { .. }
                 | RequestPacket::PersonProfileSet { .. }
                 | RequestPacket::PersonAvatarSet { .. }
@@ -158,6 +222,7 @@ impl RequestHandler for TunnelHandler {
                     person_avatar_chosen: person.avatar_chosen,
                     person_bio: person.bio,
                     connection: Some(self.host.connection().await),
+                    signed_out: self.host.signed_out(),
                 };
                 send_response(sink, response).await?;
             }
@@ -166,6 +231,10 @@ impl RequestHandler for TunnelHandler {
             // account: the local user's decision only (ADR-081 D3).
             RequestPacket::RuntimeRegister { request_id, .. }
             | RequestPacket::RuntimeUnregister { request_id, .. }
+            | RequestPacket::AccountSignIn { request_id, .. }
+            | RequestPacket::AccountSignInCode { request_id, .. }
+            | RequestPacket::AccountSignInCancel { request_id }
+            | RequestPacket::AccountSignOut { request_id }
                 if !caller.is_local() =>
             {
                 let response = ResponsePacket::Error {
@@ -287,6 +356,51 @@ impl RequestHandler for TunnelHandler {
                         request_id,
                         message: format!("{e:#}"),
                     },
+                };
+                send_response(sink, response).await?;
+            }
+
+            // ADR-151 D2: signing in adds this computer to the account.
+            RequestPacket::AccountSignIn {
+                request_id,
+                hub,
+                token,
+                bundle,
+                bring,
+            } => {
+                let response = match self.host.account_sign_in(&hub, &token, bundle, bring).await {
+                    Ok(answer) => sign_in_state(request_id, answer),
+                    Err(e) => refused(request_id, &e),
+                };
+                send_response(sink, response).await?;
+            }
+            RequestPacket::AccountSignInCode { request_id, code } => {
+                let response = match self.host.account_sign_in_code(&code).await {
+                    Ok(answer) => sign_in_state(request_id, answer),
+                    Err(e) => refused(request_id, &e),
+                };
+                send_response(sink, response).await?;
+            }
+            RequestPacket::AccountSignInCancel { request_id } => {
+                let response = match self.host.account_sign_in_cancel().await {
+                    Ok(()) => ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
+                    },
+                    Err(e) => refused(request_id, &e),
+                };
+                send_response(sink, response).await?;
+            }
+            // ADR-151 D7: signing out pauses this folder's pekos.
+            RequestPacket::AccountSignOut { request_id } => {
+                let response = match self.host.account_sign_out().await {
+                    Ok(()) => ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
+                    },
+                    Err(e) => refused(request_id, &e),
                 };
                 send_response(sink, response).await?;
             }

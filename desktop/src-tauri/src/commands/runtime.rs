@@ -124,6 +124,148 @@ fn hub_registration_from(value: &serde_json::Value) -> Result<HubRegistration, S
     }
 }
 
+/// Where a sign-in stands (runtime ADR-151 D2).
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInState {
+    /// `signedIn`, `needsCode` or `needsDecision`.
+    pub state: String,
+    /// The account signing in, its UUID.
+    pub account: Option<String>,
+    /// Its handle.
+    pub handle: Option<String>,
+    /// `needsDecision`: how many pekos this folder has.
+    pub pekos: Option<u32>,
+}
+
+fn sign_in_state_from(value: &serde_json::Value) -> Result<(SignInState, bool), String> {
+    match value.get("type").and_then(|t| t.as_str()) {
+        Some("account_sign_in_state") => {
+            let text = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_string);
+            let state = match text("state").as_deref() {
+                Some("signed_in") => "signedIn",
+                Some("needs_code") => "needsCode",
+                Some("needs_decision") => "needsDecision",
+                other => {
+                    return Err(format!(
+                        "the engine answered an unknown sign-in state {other:?}"
+                    ))
+                }
+            };
+            Ok((
+                SignInState {
+                    state: state.to_string(),
+                    account: text("account"),
+                    handle: text("handle"),
+                    pekos: value
+                        .get("pekos")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok()),
+                },
+                value.get("restart").and_then(serde_json::Value::as_bool) == Some(true),
+            ))
+        }
+        Some("error") => Err(value
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("the engine refused the sign-in")
+            .to_string()),
+        _ => Err("This engine is too old to sign in from the app. Update Peko.".to_string()),
+    }
+}
+
+/// The engine paused this folder's pekos and asks to start again once
+/// they may run (runtime ADR-151 D7).
+fn restart_engine() {
+    if let Some(app) = crate::sidecar::current_app_handle() {
+        if let Err(e) = crate::sidecar::get(&app).restart() {
+            tracing::warn!("could not start the engine again after signing in: {e}");
+        }
+    }
+}
+
+/// Sign this Peko folder in to PekoHub as the account `token` belongs to,
+/// adding this computer to the account's devices (runtime ADR-151 D2).
+/// `bundle` is the sign-in as the app got it; the engine keeps it once
+/// signed in. `bring` answers whether this folder's pekos come along.
+#[tauri::command]
+pub async fn account_sign_in(
+    hub: String,
+    token: String,
+    bundle: Option<String>,
+    bring: bool,
+) -> Result<SignInState, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .account_sign_in(&hub, &token, bundle.as_deref(), bring)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (state, restart) = sign_in_state_from(&value)?;
+    if restart {
+        restart_engine();
+    }
+    Ok(state)
+}
+
+/// Finish a sign-in that waits, with a code from a device already on the
+/// account's list (runtime ADR-151 D2).
+#[tauri::command]
+pub async fn account_sign_in_code(code: String) -> Result<SignInState, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .account_sign_in_code(&code)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (state, restart) = sign_in_state_from(&value)?;
+    if restart {
+        restart_engine();
+    }
+    Ok(state)
+}
+
+/// Stop a sign-in that waits for a code (runtime ADR-151 D2).
+#[tauri::command]
+pub async fn account_sign_in_cancel() -> Result<(), String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .account_sign_in_cancel()
+        .await
+        .map_err(|e| e.to_string())?;
+    check_done(&value)
+}
+
+/// Sign this folder's person out: their pekos pause until they sign in
+/// again (runtime ADR-151 D7). The engine starts again so nothing it
+/// started for them keeps running.
+#[tauri::command]
+pub async fn account_sign_out() -> Result<(), String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client.account_sign_out().await.map_err(|e| e.to_string())?;
+    check_done(&value)?;
+    restart_engine();
+    Ok(())
+}
+
+fn check_done(value: &serde_json::Value) -> Result<(), String> {
+    match value.get("type").and_then(|t| t.as_str()) {
+        Some("done") => Ok(()),
+        Some("error") => Err(value
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("the engine refused")
+            .to_string()),
+        other => Err(format!("unexpected answer from the engine: {other:?}")),
+    }
+}
+
 /// The PekoHub account this computer's person (the runtime's local
 /// user) is linked to (runtime ADR-081 D3). A peko owned by
 /// `user:hub:<id>` is theirs as much as one owned by `user:local`.
@@ -134,6 +276,9 @@ pub struct LocalUserAccount {
     pub id: String,
     /// Its name as PekoHub gave it at registration.
     pub name: Option<String>,
+    /// Its person signed out here: their pekos are paused until they sign
+    /// in again (runtime ADR-151 D7).
+    pub signed_out: bool,
 }
 
 /// The local user's linked PekoHub account, or `None` when the runtime
@@ -162,6 +307,10 @@ fn local_user_account_from(status: &serde_json::Value) -> Option<LocalUserAccoun
     Some(LocalUserAccount {
         id: text("account")?,
         name: text("account_name"),
+        signed_out: status
+            .get("signed_out")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true),
     })
 }
 
@@ -728,6 +877,24 @@ mod hub_registration_tests {
     }
 
     #[test]
+    fn sign_in_answers_map_to_states() {
+        let waiting = serde_json::json!({
+            "type": "account_sign_in_state", "state": "needs_code",
+            "account": "acct", "handle": "miz",
+        });
+        let (state, restart) = sign_in_state_from(&waiting).unwrap();
+        assert_eq!(state.state, "needsCode");
+        assert_eq!(state.handle.as_deref(), Some("miz"));
+        assert!(!restart);
+        let ask = serde_json::json!({"type": "account_sign_in_state", "state": "needs_decision", "pekos": 3});
+        assert_eq!(sign_in_state_from(&ask).unwrap().0.pekos, Some(3));
+        let done = serde_json::json!({"type": "account_sign_in_state", "state": "signed_in", "restart": true});
+        assert!(sign_in_state_from(&done).unwrap().1);
+        let refused = serde_json::json!({"type": "error", "message": "[other_account] This Peko folder belongs to @rlsn."});
+        assert!(sign_in_state_from(&refused).unwrap_err().contains("@rlsn"));
+    }
+
+    #[test]
     fn tunnel_status_maps_to_the_linked_account() {
         let linked = serde_json::json!({
             "type": "tunnel_status",
@@ -740,8 +907,13 @@ mod hub_registration_tests {
             Some(LocalUserAccount {
                 id: "0b6c7a4e-0000-4000-8000-000000000000".into(),
                 name: Some("Alice".into()),
+                signed_out: false,
             })
         );
+        // ADR-151 D7: her pekos are paused while she is signed out.
+        let paused =
+            serde_json::json!({"type": "tunnel_status", "account": "acct", "signed_out": true});
+        assert!(local_user_account_from(&paused).unwrap().signed_out);
         let unnamed = serde_json::json!({"type": "tunnel_status", "account": "acct"});
         assert_eq!(local_user_account_from(&unnamed).unwrap().name, None);
         // Unregistered, or a daemon that predates the field.

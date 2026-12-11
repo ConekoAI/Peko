@@ -50,6 +50,10 @@ pub const REQUESTS: &[(&str, Stability)] = &[
     ("access_set", Stable),
     ("access_show", Stable),
     ("access_undo", Stable),
+    ("account_sign_in", Internal),
+    ("account_sign_in_cancel", Internal),
+    ("account_sign_in_code", Internal),
+    ("account_sign_out", Internal),
     ("approval_decide", Stable),
     ("approval_list", Stable),
     ("audit_query", Stable),
@@ -210,6 +214,7 @@ pub const REQUESTS: &[(&str, Stability)] = &[
 pub const RESPONSES: &[(&str, Stability)] = &[
     ("access_set_result", Stable),
     ("access_shown", Stable),
+    ("account_sign_in_state", Internal),
     ("approval_decided", Stable),
     ("approval_list", Stable),
     ("audit_events", Stable),

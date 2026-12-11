@@ -894,6 +894,18 @@ impl TunnelDispatcher {
         if port.actor_info(&local_user).await.hub_id.is_none() {
             return;
         }
+        // ADR-151 D2: a computer not on its person's device list puts no
+        // peko online; the list arrives just after the tunnel is ready.
+        if let Some(sync) = self.host.device_sync() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !sync.status().await.on_list {
+                if std::time::Instant::now() >= deadline {
+                    debug!("not on the account's device list yet; no peko goes online");
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
         for principal in self.host.principal_manager().list_all().await {
             let (name, exposure, owner) = {
                 let config = principal.config.read().await;

@@ -119,5 +119,9 @@
     "lentToMine": "여기 peko에게 빌려준 것",
     "toMineLine": "{{computer}}이(가) {{peko}}에게 {{tools}}을(를) 빌려줌",
     "offline": "(오프라인)"
+  },
+  "signedOut": {
+    "body": "여기에서 로그아웃했습니다. 다시 로그인할 때까지 peko가 일시 중지됩니다.",
+    "signIn": "로그인"
   }
 }

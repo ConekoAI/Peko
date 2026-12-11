@@ -119,5 +119,9 @@
     "lentToMine": "ここの peko に貸されているもの",
     "toMineLine": "{{computer}} が {{peko}} に {{tools}} を貸しています",
     "offline": "（オフライン）"
+  },
+  "signedOut": {
+    "body": "ここではサインアウトしています。もう一度サインインするまで、peko は一時停止しています。",
+    "signIn": "サインイン"
   }
 }

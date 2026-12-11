@@ -8,6 +8,7 @@ import { usePekohubSignIn } from "../hooks/usePekohubSignIn";
 import { configuredHubUrl, runtimeHubDisconnect } from "../lib/api";
 import { useYourProfile } from "../hooks/useYourProfile";
 import ConfirmModal from "./modals/ConfirmModal";
+import SignInSteps from "./SignInSteps";
 import { YourFace, YourProfileCard, YourProfileModal } from "./YourProfile";
 import { PEKOHUB_SIGN_IN_EVENT } from "../lib/pekohubSignIn";
 
@@ -50,7 +51,10 @@ export default function ProfileMenu({
   const queryClient = useQueryClient();
 
   const [open, setOpen] = useState(false);
-  const { signIn: handleSignIn, signingIn, error: oauthError } = usePekohubSignIn();
+  const signInFlow = usePekohubSignIn();
+  const { signIn: handleSignIn, signingIn } = signInFlow;
+  // The steps after the browser show their own error.
+  const oauthError = signInFlow.step === "idle" ? signInFlow.error : null;
   const [disconnect, setDisconnect] = useState<DisconnectStep | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
@@ -320,6 +324,8 @@ export default function ProfileMenu({
           )}
         </div>
       )}
+
+      <SignInSteps signIn={signInFlow} />
 
       <ConfirmModal
         open={disconnect?.kind === "confirm"}

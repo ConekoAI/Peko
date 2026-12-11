@@ -45,6 +45,7 @@ pub mod memory;
 pub mod memory_tidy;
 pub mod messenger;
 pub mod parking;
+pub mod paused;
 pub mod peer;
 pub mod peer_children;
 pub(crate) mod peer_dm;

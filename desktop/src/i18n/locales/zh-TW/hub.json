@@ -48,5 +48,16 @@
     "justNow": "剛剛",
     "minutesAgo": "{{count}} 分鐘前",
     "hoursAgo": "{{count}} 小時前"
+  },
+  "signIn": {
+    "yourAccount": "你的帳戶",
+    "decideTitle": "把你的 peko 帶到 {{who}}？",
+    "decideBody": "這個 Peko 資料夾裡有自己的 peko 和對話。以 {{who}} 登入後，它們會歸入你的帳戶。",
+    "bring": "帶過去",
+    "keepHere": "留在這裡",
+    "codeTitle": "把這台電腦加到 {{who}}",
+    "codeBody": "在你已用 {{who}} 登入的電腦或手機上，選擇「新增裝置」，然後在這裡輸入它顯示的代碼。加入後，這台電腦才算登入。",
+    "add": "新增這台電腦",
+    "adding": "正在新增…"
   }
 }

@@ -48,5 +48,16 @@
     "justNow": "방금",
     "minutesAgo": "{{count}}분 전",
     "hoursAgo": "{{count}}시간 전"
+  },
+  "signIn": {
+    "yourAccount": "내 계정",
+    "decideTitle": "peko를 {{who}}(으)로 가져갈까요?",
+    "decideBody": "이 Peko 폴더에는 자체 peko와 대화가 있습니다. {{who}}(으)로 로그인하면 이들이 내 계정의 것이 됩니다.",
+    "bring": "가져가기",
+    "keepHere": "여기에 두기",
+    "codeTitle": "이 컴퓨터를 {{who}}에 추가",
+    "codeBody": "{{who}}(으)로 이미 쓰는 컴퓨터나 휴대폰에서 기기 추가를 누르고, 표시된 코드를 여기에 입력하세요. 추가되면 이 컴퓨터가 로그인됩니다.",
+    "add": "이 컴퓨터 추가",
+    "adding": "추가하는 중…"
   }
 }

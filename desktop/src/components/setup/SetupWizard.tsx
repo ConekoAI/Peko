@@ -45,6 +45,7 @@ import {
   systemLanguage,
   type LanguageChoice,
 } from "../../i18n";
+import SignInSteps from "../SignInSteps";
 
 const STEPS = ["welcome", "folder", "privacy", "ready", "account", "model", "peko", "hello"] as const;
 type Step = (typeof STEPS)[number];
@@ -834,7 +835,10 @@ function AccountStep({
 }) {
   const { t } = useTranslation();
   const { data: bundle } = usePekohubBundle();
-  const { signIn, signingIn, error } = usePekohubSignIn();
+  const signInFlow = usePekohubSignIn();
+  const { signIn, signingIn } = signInFlow;
+  // The steps after the browser show their own error.
+  const error = signInFlow.step === "idle" ? signInFlow.error : null;
   const { profile } = useYourProfile();
   const signedIn = !!bundle;
   const handle = profile?.onHub ? profile.handle : null;
@@ -914,6 +918,7 @@ function AccountStep({
           </p>
         )}
       </div>
+      <SignInSteps signIn={signInFlow} />
     </StepFrame>
   );
 }
