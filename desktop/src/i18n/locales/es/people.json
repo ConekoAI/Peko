@@ -1,7 +1,7 @@
 {
   "blocked": {
     "title": "Personas bloqueadas",
-    "hint": "No pueden escribirte ni pedirlo. Se bloquea desde una solicitud de mensaje.",
+    "hint": "No pueden escribirte ni pedirlo. Se bloquea desde una solicitud de mensaje o desde el menú de un chat.",
     "empty": "No has bloqueado a nadie.",
     "unblock": "Desbloquear"
   },

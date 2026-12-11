@@ -16,8 +16,12 @@ const dmRequestsMock = vi.fn();
 const dmRequestAnswerMock = vi.fn();
 const personDmOpenMock = vi.fn();
 const hubPersonMock = vi.fn();
+const blockedPeopleMock = vi.fn();
+const setPersonBlockedMock = vi.fn();
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
+  blockedPeople: () => blockedPeopleMock(),
+  setPersonBlocked: (account: string, blocked: boolean) => setPersonBlockedMock(account, blocked),
   personDms: () => personDmsMock(),
   dmRequests: () => dmRequestsMock(),
   dmRequestAnswer: (id: string, answer: string) => dmRequestAnswerMock(id, answer),
@@ -145,9 +149,13 @@ vi.mock("../hooks/useAnswering", () => {
 
 // When each chat last had a message; a test sets it.
 const lastActivity = vi.hoisted(() => ({ times: {} as Record<string, string> }));
+const markSeenMock = vi.hoisted(() => vi.fn());
+const copyTextMock = vi.hoisted(() => vi.fn());
+vi.mock("../components/chat/copy", () => ({ copyText: (text: string) => copyTextMock(text) }));
 vi.mock("../lib/unread", async (importOriginal) => ({
   byRecency: (await importOriginal<typeof import("../lib/unread")>()).byRecency,
   useLastActivity: () => lastActivity.times,
+  markSeen: (key: string) => markSeenMock(key),
   // Each chat's conversation is known by its key.
   channelOf: (key: string) => `dm:${key}`,
   // A reply from the remote peko landed while you were elsewhere.
@@ -173,6 +181,10 @@ describe("PrincipalSidebar", () => {
     dmRequestsMock.mockReset().mockResolvedValue([]);
     dmRequestAnswerMock.mockReset();
     personDmOpenMock.mockReset();
+    blockedPeopleMock.mockReset().mockResolvedValue([]);
+    setPersonBlockedMock.mockReset().mockResolvedValue([]);
+    markSeenMock.mockReset();
+    copyTextMock.mockReset().mockResolvedValue(true);
     bundleMock.mockReset().mockReturnValue({ data: null });
     accessibleMock.mockReset().mockReturnValue({ data: undefined, isSuccess: false });
     hubAccountMock.mockReset().mockReturnValue({ data: { id: "acct-a", handle: "tester" } });
@@ -339,8 +351,66 @@ describe("PrincipalSidebar", () => {
       search: { runtimeId: HUB },
     });
     fireEvent.contextMenu(remy);
-    fireEvent.click(screen.getByRole("button", { name: /profile/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Profile" }));
     expect(screen.getByTestId("profile").textContent).toBe(`remy @ ${HUB}`);
+  });
+
+  it("gives a peko's chat a words-only menu: no Open Chat, Mark as read when something is unread", () => {
+    render(<PrincipalSidebar />);
+    const remy = screen.getByRole("button", { name: /remy/ });
+    fireEvent.contextMenu(remy);
+    const menu = screen.getByTestId("chat-menu");
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Mark as read",
+      "Profile",
+    ]);
+    // A left-click opens the chat; the menu doesn't offer it again.
+    expect(menu).not.toHaveTextContent(/open chat/i);
+    expect(menu.querySelector("svg")).toBeNull();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Mark as read" }));
+    expect(markSeenMock).toHaveBeenCalledWith(`${HUB}#remy`);
+    expect(screen.queryByTestId("chat-menu")).toBeNull();
+    // Nothing unread in omni's chat: the choice is there, greyed out.
+    fireEvent.contextMenu(screen.getByRole("button", { name: /omni/ }));
+    expect(screen.getByRole("menuitem", { name: "Mark as read" })).toBeDisabled();
+  });
+
+  it("blocks a person from their chat's menu once you confirm, and copies their account ID", async () => {
+    personDmsMock.mockResolvedValue([
+      { channelId: "dm_bob", peer: "user:hub:bob-id", account: "bob-id", name: "Bob", waiting: false },
+    ]);
+    render(<PrincipalSidebar />);
+    const bob = await screen.findByTestId("person-dm-row-dm_bob");
+    fireEvent.contextMenu(bob);
+    expect(within(screen.getByTestId("chat-menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Mark as read",
+      "Profile",
+      "Block",
+      "Copy account ID",
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy account ID" }));
+    expect(copyTextMock).toHaveBeenCalledWith("bob-id");
+
+    fireEvent.contextMenu(bob);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Block" }));
+    // Nothing happens before you say so.
+    expect(setPersonBlockedMock).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Block Bob?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Block" }));
+    await waitFor(() => expect(setPersonBlockedMock).toHaveBeenCalledWith("bob-id", true));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("offers Unblock for a person you already blocked", async () => {
+    personDmsMock.mockResolvedValue([
+      { channelId: "dm_bob", peer: "user:hub:bob-id", account: "bob-id", name: "Bob", waiting: false },
+    ]);
+    blockedPeopleMock.mockResolvedValue([{ account: "bob-id", name: "Bob" }]);
+    render(<PrincipalSidebar />);
+    fireEvent.contextMenu(await screen.findByTestId("person-dm-row-dm_bob"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Unblock" }));
+    await waitFor(() => expect(setPersonBlockedMock).toHaveBeenCalledWith("bob-id", false));
   });
 
   it("lists people and pekos in one list, newest message first, marking chats not yet accepted", async () => {

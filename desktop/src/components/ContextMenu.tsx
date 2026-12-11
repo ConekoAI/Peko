@@ -52,3 +52,34 @@ export default function ContextMenu({
 export function MenuDivider() {
   return <div className="my-1 h-px bg-line" />;
 }
+
+/**
+ * One choice in a menu, its words alone. A `danger` choice is red; one
+ * with nothing to do (`disabled`) stays in its place, greyed out.
+ */
+export function MenuItem({
+  onClick,
+  danger,
+  disabled,
+  testId,
+  children,
+}: {
+  onClick: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  testId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      data-testid={testId}
+      className={danger ? "menu-item-danger" : "menu-item"}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}

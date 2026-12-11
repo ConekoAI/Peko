@@ -15,8 +15,16 @@
   "noMatch": "Keine passenden Chats",
   "unread": "{{n}} ungelesen",
   "newChat": "Neuer Chat",
-  "openChat": "Chat öffnen",
   "profile": "Profil",
+  "context": {
+    "markRead": "Als gelesen markieren",
+    "copyAccountId": "Konto-ID kopieren",
+    "blockTitle": "{{name}} blockieren?",
+    "blockBody": "{{name}} kann dir dann nicht mehr schreiben. Die Blockierung lässt sich in den Einstellungen aufheben.",
+    "invite": "Leute einladen",
+    "groupProfile": "Gruppenprofil",
+    "copyGroupId": "Gruppen-ID kopieren"
+  },
   "menu": {
     "create": "Peko erstellen",
     "import": "Eine .peko-Datei importieren",
