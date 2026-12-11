@@ -4,6 +4,17 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **Peko Desktop: chat and group menus are words only, in a messenger's
+  order.** Right-clicking a chat no longer offers *Open Chat* (a click
+  opens it). A chat with a person offers *Mark as read*, *Profile*,
+  *Block* (after a confirmation; *Unblock* if already blocked) and *Copy
+  account ID*; a chat with a peko, *Mark as read* and *Profile*. A group
+  offers *Mark as read*, *Invite people*, *Group profile*, *Group
+  settings*, *Leave group* and *Copy group ID*. *Mark as read* is greyed
+  out when nothing is unread.
+
 ## [0.14.0] - 2026-12-11
 
 ### Added
