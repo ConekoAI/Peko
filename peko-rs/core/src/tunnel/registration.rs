@@ -324,6 +324,16 @@ pub async fn register_runtime(
         .send()
         .await?;
     let status = registered.status();
+    if status == reqwest::StatusCode::FORBIDDEN {
+        // PekoHub gives a registered computer to no other account: say
+        // which one has it, when this computer knows.
+        let linked = local_user(resolver).await.hub_id;
+        let handle = actor_store(resolver).person_handle().await;
+        anyhow::bail!(
+            "{}",
+            taken_by_another_account(linked.as_deref(), handle, &account)
+        );
+    }
     if !status.is_success() {
         let body = registered.text().await.unwrap_or_default();
         anyhow::bail!("PekoHub rejected runtime registration: HTTP {status}. {body}");
@@ -391,6 +401,23 @@ pub async fn register_runtime(
         runtime_did,
         account,
     })
+}
+
+/// What to say when PekoHub refuses to register this computer under
+/// `account` because another account has it. `linked` is the account the
+/// local user is linked to here and `handle` that account's handle, as
+/// this computer last knew them.
+fn taken_by_another_account(linked: Option<&str>, handle: Option<String>, account: &str) -> String {
+    match (linked, handle) {
+        (Some(linked), Some(handle)) if linked != account && !handle.trim().is_empty() => format!(
+            "This computer is connected to another PekoHub account, @{handle}. Disconnect it \
+             from @{handle} first (sign in as @{handle}, or remove it from that account on \
+             PekoHub), then sign in again."
+        ),
+        _ => "This computer is connected to another PekoHub account. Remove it from that \
+              account on PekoHub, then sign in again."
+            .to_string(),
+    }
 }
 
 /// The outbox directory of this runtime's cross-runtime channels.
@@ -523,6 +550,25 @@ pub async fn linked_account(resolver: &PathResolver) -> Option<LinkedAccount> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-11: signed in as one account on a computer another had,
+    /// the app said only "HTTP 403 Forbidden".
+    #[test]
+    fn a_computer_taken_by_another_account_names_it() {
+        let said = taken_by_another_account(Some("acct-a"), Some("rlsn".into()), "acct-b");
+        assert!(said.contains("another PekoHub account, @rlsn"), "{said}");
+        assert!(said.contains("sign in as @rlsn"), "{said}");
+        // Not linked here, or linked to this very account: PekoHub knows
+        // of an owner this computer doesn't, so no name is guessed.
+        for said in [
+            taken_by_another_account(None, Some("rlsn".into()), "acct-b"),
+            taken_by_another_account(Some("acct-b"), Some("rlsn".into()), "acct-b"),
+            taken_by_another_account(Some("acct-a"), None, "acct-b"),
+        ] {
+            assert!(!said.contains('@'), "{said}");
+            assert!(said.contains("another PekoHub account"), "{said}");
+        }
+    }
 
     #[test]
     fn origins_and_tunnel_urls() {

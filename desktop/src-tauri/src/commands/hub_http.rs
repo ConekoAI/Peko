@@ -221,6 +221,9 @@ fn check_grant(params: &serde_json::Map<String, serde_json::Value>) -> Result<()
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubAccount {
+    /// The account's ID: the one a computer it registered links its
+    /// person to (`local_user_account`).
+    pub id: Option<String>,
     pub handle: String,
     pub display_name: Option<String>,
     /// The account's picture as a `data:` URL: the webview's content
@@ -270,6 +273,8 @@ pub async fn hub_account(
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Me {
+        #[serde(default)]
+        id: Option<String>,
         namespace: String,
         display_name: Option<String>,
         avatar_url: Option<String>,
@@ -292,6 +297,7 @@ pub async fn hub_account(
         None => None,
     };
     Ok(Some(HubAccount {
+        id: me.id,
         handle: me.namespace,
         display_name: me.display_name,
         avatar,

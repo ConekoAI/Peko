@@ -2027,6 +2027,8 @@ export function pekoShareLink(name: string): Promise<string | null> {
 
 /** The signed-in PekoHub account; `avatar` is a `data:` URL when it has a picture. */
 export interface HubAccount {
+  /** The account's ID; absent from an older app backend. */
+  id?: string | null;
   handle: string;
   displayName: string | null;
   avatar: string | null;

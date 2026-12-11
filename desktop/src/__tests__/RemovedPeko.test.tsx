@@ -170,6 +170,11 @@ beforeEach(() => {
         return 0;
       case "runtime_did":
         return THIS_MAC;
+      // Signed in as the account this computer is linked to.
+      case "hub_account":
+        return { id: "acct-mine", handle: "me", displayName: "Me", avatar: null };
+      case "local_user_account":
+        return { id: "acct-mine", name: "Me" };
       case "credential_get_raw":
         return a.provider === "pekohub" ? JSON.stringify({ access_token: "token" }) : null;
       case "hub_get":

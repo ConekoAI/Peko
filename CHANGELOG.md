@@ -4,6 +4,26 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Signing in as an account this computer isn't linked to.** PekoHub
+  refuses to link a computer another account has, and the app said only
+  *HTTP 403 Forbidden*. The engine now names the account the computer is
+  on and says what to do: *This computer is connected to another PekoHub
+  account, @rlsn. Disconnect it from @rlsn first …* (`peko runtime
+  register` says the same). Peko Desktop also stopped listing the
+  signed-in account's pekos as yours while this computer is linked to
+  another account, or to none, and takes out those it saved: your chats
+  with them would have gone out as the computer's account. The app reads
+  the signed-in account's ID from PekoHub (`hub_account` now carries
+  `id`).
+- **Peko Desktop hides your pekos on a computer not on your device list.**
+  PekoHub lists a peko under your account once its computer signs in, but
+  until that computer joins your device list (ADR-111) nothing is sealed to
+  it and nothing it says as you is acted on, so a chat with its pekos went
+  nowhere. They now stay out of Chats until it joins, and come back on
+  their own once it does.
+
 ## [0.14.0] - 2026-12-11
 
 ### Added

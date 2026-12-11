@@ -21,7 +21,14 @@ vi.mock("../hooks/useRuntimes", () => ({
   loadOAuthBundle: () => bundleMock(),
 }));
 
-import { longAway, ownPekosToAdopt, ownPekosToForget } from "../hooks/useRemotePrincipals";
+import {
+  longAway,
+  ownPekosToAdopt,
+  ownPekosToForget,
+  pekosOfAnotherAccount,
+  pekosOnUnlistedComputers,
+  signedInHere,
+} from "../hooks/useRemotePrincipals";
 import { timeAgo } from "../lib/format";
 import { usePrincipalStatus } from "../hooks/usePrincipalStatus";
 import { effectiveRegistration } from "../components/modals/PrincipalProfileModal";
@@ -121,6 +128,64 @@ describe("ownPekosToForget", () => {
       saved("elsewhere", "h4", true, "https://api.pekohub.ai"),
     ]);
     expect(gone.map((r) => r.principalName)).toEqual(["deleted"]);
+  });
+});
+
+// 2026-12-11: signed in as one account on a computer another account
+// has, the app listed the signed-in account's pekos as yours.
+describe("signed in as an account this computer isn't linked to", () => {
+  const mine = { id: "acct-a", handle: "alice" };
+  const other = { id: "acct-b", handle: "miz" };
+
+  it("lists your account's pekos only when the computer is linked to it", () => {
+    expect(signedInHere(mine, { id: "acct-a" })).toBe(true);
+    expect(signedInHere(other, { id: "acct-a" })).toBe(false);
+    expect(signedInHere(mine, null)).toBe(false);
+    expect(signedInHere(null, { id: "acct-a" })).toBe(false);
+    // Not known yet: nothing is decided.
+    expect(signedInHere(undefined, { id: "acct-a" })).toBeUndefined();
+    expect(signedInHere(mine, undefined)).toBeUndefined();
+    expect(signedInHere({ id: null }, { id: "acct-a" })).toBeUndefined();
+  });
+
+  it("takes the signed-in account's saved pekos out of the list", () => {
+    const list = [
+      { ...saved("nova", "h1"), owner: "miz" },
+      saved("kit", "h2"),
+      { ...saved("zed", "h3", false), owner: "miz" },
+    ];
+    expect(pekosOfAnotherAccount(list, other, { id: "acct-a" }).map((r) => r.principalName)).toEqual(["nova"]);
+    expect(pekosOfAnotherAccount(list, mine, { id: "acct-a" })).toEqual([]);
+    // A computer linked to no account, or an unknown one, keeps them.
+    expect(pekosOfAnotherAccount(list, other, null)).toEqual([]);
+    expect(pekosOfAnotherAccount(list, other, undefined)).toEqual([]);
+  });
+});
+
+// 2026-12-11: YUMO signed in to the account but never joined its device
+// list; its pekos were listed as yours, and nothing reached them.
+describe("pekosOnUnlistedComputers", () => {
+  const on = (runtimeId: string | null, name: string, hubId: string) => ({
+    ...own(name, hubId, null),
+    runtimeId,
+  });
+  const pekos = [on("did:key:zMac", "kit", "h1"), on("did:key:zYumo", "nova", "h2"), on(null, "zed", "h3")];
+  const list = (onList: boolean) => ({
+    onList,
+    devices: [
+      { id: "did:key:zMac", kind: "computer" },
+      { id: "did:key:zPhone", kind: "phone" },
+    ],
+  });
+
+  it("hides yours on a computer not on your device list", () => {
+    expect([...pekosOnUnlistedComputers(pekos, list(true))]).toEqual(["h2"]);
+  });
+
+  it("hides nothing until this computer holds the list and is on it", () => {
+    expect(pekosOnUnlistedComputers(pekos, undefined).size).toBe(0);
+    expect(pekosOnUnlistedComputers(pekos, list(false)).size).toBe(0);
+    expect(pekosOnUnlistedComputers(undefined, list(true)).size).toBe(0);
   });
 });
 

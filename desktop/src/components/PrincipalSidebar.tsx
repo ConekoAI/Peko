@@ -1,16 +1,21 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { isGenesisPending, usePrincipals } from "../hooks/usePrincipals";
+import { isGenesisPending, useLocalUserAccount, usePrincipals } from "../hooks/usePrincipals";
 import { useModels } from "../hooks/useModels";
 import { usePekohubBundle } from "../hooks/useRuntimes";
 import { useSettings } from "../hooks/useSettings";
+import { useHubAccount } from "../hooks/useYourProfile";
+import { useAccountDevices } from "../hooks/useAccountDevices";
 import {
   AWAY_AFTER_DAYS,
   longAway,
   ownPekosToAdopt,
   ownPekosToForget,
   useThisRuntimeDid,
+  pekosOfAnotherAccount,
+  pekosOnUnlistedComputers,
+  signedInHere,
   useAccessiblePrincipals,
   useAdoptPekoDms,
   useRemotePeko,
@@ -379,12 +384,26 @@ export default function PrincipalSidebar({
       configuredHubUrl(settings),
     [settings],
   );
+  // Only while this computer is linked to the account signed in: one
+  // signed in on a computer another account has lists no pekos as yours.
+  const signedIn = !!pekohubBundle;
+  const { data: hubAccount } = useHubAccount(pekohubBaseUrl, signedIn);
+  const { data: linkedAccount } = useLocalUserAccount();
+  const yoursHere = signedInHere(signedIn ? hubAccount : null, linkedAccount);
   const { data: accessiblePekos, isSuccess: ownListed } = useAccessiblePrincipals(
-    pekohubBundle ? pekohubBaseUrl : undefined,
+    pekohubBundle && yoursHere ? pekohubBaseUrl : undefined,
     pekohubBundle?.access_token,
   );
   // Pekos you have DMs with on other computers join the list the same way.
   useAdoptPekoDms(pekohubBundle ? pekohubBaseUrl : undefined);
+
+  // Yours on a computer not yet on your device list are hidden until it
+  // joins: nothing reaches them as yours meanwhile.
+  const { data: devices } = useAccountDevices();
+  const hiddenOwn = useMemo(
+    () => pekosOnUnlistedComputers(accessiblePekos, devices),
+    [accessiblePekos, devices],
+  );
 
   // Which listed pekos are this computer's: its engine says.
   const { data: thisRuntime } = useThisRuntimeDid();
@@ -392,7 +411,12 @@ export default function PrincipalSidebar({
   const adopting = useRef(new Set<string>());
   useEffect(() => {
     if (!accessiblePekos || !principals || !remotePrincipals) return;
-    const toAdopt = ownPekosToAdopt(accessiblePekos, principals, remotePrincipals, thisRuntime);
+    const toAdopt = ownPekosToAdopt(
+      accessiblePekos.filter((p) => !hiddenOwn.has(p.hubId)),
+      principals,
+      remotePrincipals,
+      thisRuntime,
+    );
     for (const peko of toAdopt) {
       const key = `${peko.hubId}:${peko.principalName}`;
       if (adopting.current.has(key)) continue;
@@ -404,7 +428,7 @@ export default function PrincipalSidebar({
         { onSettled: () => adopting.current.delete(key) },
       );
     }
-  }, [accessiblePekos, principals, remotePrincipals, thisRuntime, pekohubBaseUrl, adoptMut]);
+  }, [accessiblePekos, hiddenOwn, principals, remotePrincipals, thisRuntime, pekohubBaseUrl, adoptMut]);
 
   // Yours follow your account: one it no longer lists leaves this list.
   const removeMut = useRemotePrincipalRemove();
@@ -427,6 +451,21 @@ export default function PrincipalSidebar({
     }
   }, [ownListed, accessiblePekos, pekohubBaseUrl, remotePrincipals, thisRuntime, removeMut]);
 
+  // Signed in as an account this computer isn't linked to: the pekos
+  // saved as that account's leave the list too.
+  useEffect(() => {
+    if (!signedIn || !remotePrincipals) return;
+    for (const gone of pekosOfAnotherAccount(remotePrincipals, hubAccount, linkedAccount)) {
+      const key = gone.hubId ?? gone.principalName;
+      if (forgetting.current.has(key)) continue;
+      forgetting.current.add(key);
+      removeMut.mutate(
+        { hubUrl: gone.hubUrl, owner: gone.owner, principalName: gone.principalName },
+        { onSettled: () => forgetting.current.delete(key) },
+      );
+    }
+  }, [signedIn, remotePrincipals, hubAccount, linkedAccount, removeMut]);
+
   const filtered = useMemo(() => {
     if (!principals) return [];
     if (!search.trim()) return principals;
@@ -438,13 +477,15 @@ export default function PrincipalSidebar({
     if (!remotePrincipals) return [];
     // A saved peko that now lives on this computer is listed once, here.
     const hereHub = new Set((principals ?? []).map((p) => p.hubId).filter(Boolean));
-    const remote = remotePrincipals.filter((rp) => !(rp.hubId && hereHub.has(rp.hubId)));
+    const remote = remotePrincipals.filter(
+      (rp) => !(rp.hubId && (hereHub.has(rp.hubId) || hiddenOwn.has(rp.hubId))),
+    );
     const q = search.trim().toLowerCase();
     if (!q) return remote;
     return remote.filter(
       (rp) => rp.principalName.toLowerCase().includes(q) || rp.owner.toLowerCase().includes(q),
     );
-  }, [remotePrincipals, principals, search]);
+  }, [remotePrincipals, principals, search, hiddenOwn]);
   // Pekos of computers away for days sit apart, folded, below the rest.
   const [showAway, setShowAway] = useState(false);
   const [presentRemote, awayRemote] = useMemo(() => {
