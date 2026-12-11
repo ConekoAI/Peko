@@ -64,6 +64,17 @@
     "codeTitle": "把這台電腦加到 {{who}}",
     "codeBody": "在你已用 {{who}} 登入的電腦或手機上，選擇「新增裝置」，然後在這裡輸入它顯示的代碼。加入後，這台電腦才算登入。",
     "add": "新增這台電腦",
-    "adding": "正在新增…"
+    "adding": "正在新增…",
+    "useRecoveryKey": "手邊沒有裝置？使用復原金鑰",
+    "useCode": "改用裝置上的代碼",
+    "recoveryKeyLabel": "復原金鑰",
+    "recoveryUseBody": "輸入你產生復原金鑰時記下的內容。它會把這台電腦加到你的裝置中，你的其他裝置也會收到通知。",
+    "recoveryOfferTitle": "產生復原金鑰？",
+    "recoveryOfferBody": "如果你遺失所有使用 Peko 的裝置，復原金鑰可以把一台新電腦加到你的帳戶。它只顯示一次，請記下並與裝置分開保存。",
+    "makeRecoveryKey": "產生復原金鑰",
+    "notNow": "以後再說",
+    "recoveryShownTitle": "你的復原金鑰",
+    "recoveryShownBody": "請記下它，並與裝置分開妥善保存。它只顯示這一次，拿到它的人可以把電腦加到你的帳戶。",
+    "wroteItDown": "我已記下"
   }
 }

@@ -64,6 +64,17 @@
     "codeTitle": "Diesen Computer zu {{who}} hinzufügen",
     "codeBody": "Wähle auf einem Computer oder Telefon, das du schon als {{who}} nutzt, „Gerät hinzufügen“ und gib den angezeigten Code hier ein. Dieser Computer ist angemeldet, sobald er hinzugefügt ist.",
     "add": "Diesen Computer hinzufügen",
-    "adding": "Wird hinzugefügt…"
+    "adding": "Wird hinzugefügt…",
+    "useRecoveryKey": "Kein Gerät zur Hand? Wiederherstellungsschlüssel verwenden",
+    "useCode": "Stattdessen einen Code von einem Gerät verwenden",
+    "recoveryKeyLabel": "Wiederherstellungsschlüssel",
+    "recoveryUseBody": "Gib den Wiederherstellungsschlüssel ein, den du beim Erstellen notiert hast. Er fügt diesen Computer deinen Geräten hinzu, und deine anderen Geräte erfahren es.",
+    "recoveryOfferTitle": "Wiederherstellungsschlüssel erstellen?",
+    "recoveryOfferBody": "Verlierst du einmal alle Geräte mit Peko, fügt ein Wiederherstellungsschlüssel einen neuen Computer zu deinem Konto hinzu. Er wird nur einmal angezeigt: Schreib ihn auf und bewahre ihn getrennt von deinen Geräten auf.",
+    "makeRecoveryKey": "Wiederherstellungsschlüssel erstellen",
+    "notNow": "Später",
+    "recoveryShownTitle": "Dein Wiederherstellungsschlüssel",
+    "recoveryShownBody": "Schreib ihn auf und bewahre ihn sicher auf, getrennt von deinen Geräten. Er wird nur jetzt angezeigt, und wer ihn hat, kann deinem Konto einen Computer hinzufügen.",
+    "wroteItDown": "Ich habe ihn notiert"
   }
 }

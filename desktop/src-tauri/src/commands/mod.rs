@@ -196,6 +196,8 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         runtime::runtime_hub_register,
         runtime::account_sign_in,
         runtime::account_sign_in_code,
+        runtime::account_sign_in_recovery,
+        runtime::recovery_key_make,
         runtime::account_sign_in_cancel,
         runtime::account_sign_out,
         runtime::runtime_did,

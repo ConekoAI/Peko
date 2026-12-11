@@ -81,8 +81,10 @@ impl AppState {
             was_local: linked.is_none(),
             was_paused: paused::is(),
         };
-        // A sign-in started again replaces one that waits.
+        // A sign-in started again replaces one that waits, and waits for
+        // PekoHub's current list, not one held from before.
         *self.pending_sign_in.lock().await = None;
+        self.principal_manager.device_lists().forget_unanchored();
         self.register_runtime(hub, token).await?;
         match self.wait_for_list().await {
             ListState::OnIt => self.finish_sign_in(pending).await,
@@ -113,6 +115,27 @@ impl AppState {
         }
         self.device_sync()
             .join(code)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let pending = self
+            .pending_sign_in
+            .lock()
+            .await
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("[no_sign_in] The sign-in was stopped meanwhile"))?;
+        self.finish_sign_in(pending).await
+    }
+
+    /// D3: finish a sign-in that waits with the account's recovery key.
+    pub(super) async fn sign_in_with_recovery_key(
+        &self,
+        key: &str,
+    ) -> anyhow::Result<SignInAnswer> {
+        if self.pending_sign_in.lock().await.is_none() {
+            anyhow::bail!("[no_sign_in] No sign-in is waiting. Sign in again.");
+        }
+        self.device_sync()
+            .join_with_recovery_key(key)
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
         let pending = self
@@ -164,7 +187,9 @@ impl AppState {
             if status.on_list {
                 return ListState::OnIt;
             }
-            if !status.devices.is_empty() {
+            // Only a list that came over a live connection says this
+            // computer is not on it: a code is sent over the same one.
+            if !status.devices.is_empty() && self.tunnel_connected().await {
                 return ListState::NotOnIt;
             }
             if Instant::now() >= deadline {

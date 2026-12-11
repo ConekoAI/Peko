@@ -1409,6 +1409,33 @@ impl IpcClient {
             .await
     }
 
+    /// Finish a sign-in that waits with the account's recovery key in
+    /// place of a code (runtime ADR-151 D3).
+    pub async fn account_sign_in_recovery(&self, key: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "account_sign_in_recovery",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "key": key,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(60))
+            .await
+    }
+
+    /// Make the account's recovery key (runtime ADR-151 D3). Answered with
+    /// `recovery_key_made`.
+    pub async fn recovery_key_make(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "recovery_key_make",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(60))
+            .await
+    }
+
     /// Stop a sign-in that waits for a code (runtime ADR-151 D2).
     pub async fn account_sign_in_cancel(&self) -> Result<serde_json::Value> {
         ensure_daemon().await?;

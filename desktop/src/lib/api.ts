@@ -1845,6 +1845,19 @@ export function accountSignInCode(code: string): Promise<SignInState> {
   return invoke<SignInState>("account_sign_in_code", { code });
 }
 
+/** Finish a sign-in that waits with your recovery key instead of a code. */
+export function accountSignInRecovery(key: string): Promise<SignInState> {
+  return invoke<SignInState>("account_sign_in_recovery", { key });
+}
+
+/**
+ * Make your account's recovery key, replacing the one you had (runtime
+ * ADR-151 D3). It is shown once and kept nowhere.
+ */
+export function recoveryKeyMake(): Promise<string> {
+  return invoke<string>("recovery_key_make");
+}
+
 /** Stop a sign-in that waits for a code; a local folder stays local. */
 export function accountSignInCancel(): Promise<void> {
   return invoke<void>("account_sign_in_cancel");
@@ -2687,7 +2700,8 @@ export async function markRead(channel: string, at: string): Promise<boolean> {
 export interface AccountDevice {
   /** Its key as a `did:key` (a computer's runtime id). */
   id: string;
-  kind: "computer" | "phone";
+  /** `recovery`: your recovery key (runtime ADR-151 D3), no device. */
+  kind: "computer" | "phone" | "recovery";
   name?: string | null;
   /** A phone's id at PekoHub. */
   hubDeviceId?: string | null;

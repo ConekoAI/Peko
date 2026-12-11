@@ -132,7 +132,14 @@
       "relay": "Por PekoHub",
       "waiting": "Esperando la misma red",
       "offline": "Sin conexión"
-    }
+    },
+    "recoveryUsed": "Tu clave de recuperación añadió un dispositivo",
+    "keepIt": "Conservarlo",
+    "recoveryTitle": "Clave de recuperación",
+    "recoveryNone": "Aún no tienes. Si pierdes todos tus dispositivos, una clave de recuperación añade un ordenador nuevo a tu cuenta.",
+    "recoveryHave": "Creada {{when}}. Crear una nueva la sustituye.",
+    "recoveryReplace": "Crear una clave nueva",
+    "recoveryWarning": "Anótala ahora: no se vuelve a mostrar. La clave anterior deja de funcionar."
   },
   "privacy": {
     "title": "Privacidad",

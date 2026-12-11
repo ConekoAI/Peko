@@ -39,6 +39,8 @@ Commands:
   send           Send a message to a peko, a person or a group
   stop           Stop what a peko is doing in your conversation
   log            Read your conversation with a peko, a person or a group
+  signin         Sign this Peko folder in to your PekoHub account
+  signout        Sign out here: your pekos pause until you sign in again
   auth           Sign in to PekoHub (`peko auth login`) and see who you are
   credential     Provider API key management (OS keychain backed)
   system         System diagnostics and maintenance
@@ -660,6 +662,51 @@ Options:
 
       --sent
           Follow everything the peko posts in every one-to-one conversation, each line naming whom it went to. For a script that relays a peko's conversations to another service. Only the peko's owner can. With `--since`, the peko's posts newer than the duration come first. With `--json`: NDJSON, one `{"to", "channel", "message"}` object per line
+```
+
+## `peko signin`
+
+```text
+Sign this Peko folder in to your PekoHub account
+
+Signing in adds this computer to your devices on the spot: as your first one, or with a code from a device you already use (or your recovery key). A folder belongs to one account; one with pekos of its own asks first whether they come along.
+
+Examples: peko signin peko signin --code K7DX-KQ7R-MTPZ
+
+Usage: peko signin [OPTIONS]
+
+Options:
+      --hub <HUB>
+          PekoHub API origin (`pekohub.ai` and `pekohub.org` are read as `api.pekohub.ai`)
+          
+          [default: https://api.pekohub.ai]
+
+      --api-key <API_KEY>
+          API key of the account (for scripts; otherwise you approve a sign-in code on the website)
+          
+          [env: PEKOHUB_API_KEY=]
+
+      --bring
+          This folder's pekos and conversations come along to your account (asked otherwise)
+
+      --code <CODE>
+          A code from a device already on your account (asked otherwise)
+
+      --recovery-key <RECOVERY_KEY>
+          Your account's recovery key, when no device of yours is at hand
+          
+          [env: PEKO_RECOVERY_KEY=]
+```
+
+## `peko signout`
+
+```text
+Sign out here: your pekos pause until you sign in again
+
+The folder stays yours and this computer stays on your devices.
+
+Usage: peko signout [OPTIONS]
+
 ```
 
 ## `peko auth`
@@ -1569,13 +1616,14 @@ Examples: peko device add peko device join K7DX-KQ7R-MTPZ peko device list peko 
 Usage: peko device [OPTIONS] <COMMAND>
 
 Commands:
-  add      Show a code that adds a device to your account
-  join     Join this computer to your account with a code from another device
-  list     List your account's devices, and what waits for you about it
-  remove   Remove a device from your account
-  approve  Approve something that waits about your account (from `peko device list`)
-  deny     Refuse something that waits about your account
-  help     Print this message or the help of the given subcommand(s)
+  add           Show a code that adds a device to your account
+  join          Join this computer to your account with a code from another device
+  list          List your account's devices, and what waits for you about it
+  recovery-key  Make your account's recovery key, replacing the one you had
+  remove        Remove a device from your account
+  approve       Approve something that waits about your account (from `peko device list`)
+  deny          Refuse something that waits about your account
+  help          Print this message or the help of the given subcommand(s)
 
 ```
 
@@ -1611,6 +1659,17 @@ Arguments:
 List your account's devices, and what waits for you about it
 
 Usage: peko device list [OPTIONS]
+
+```
+
+### `peko device recovery-key`
+
+```text
+Make your account's recovery key, replacing the one you had
+
+Write it down and keep it away from your devices. On a new computer with none of your devices at hand, `peko signin` takes it in place of a code. It is shown once and kept nowhere.
+
+Usage: peko device recovery-key [OPTIONS]
 
 ```
 

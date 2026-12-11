@@ -5443,6 +5443,14 @@ reports `signed_out`. Signing in again removes it. The PekoHub sign-in itself
 (`provider:pekohub/default` in the vault) is written by the engine only once a
 sign-in ends on the account's device list (`account_sign_in`).
 
+A device list may carry the account's recovery key (ADR-151 D3): an `add` of
+`{"kind": "recovery", "name": "Recovery key", ...}` whose `id` is the did:key of
+an ed25519 key shown to the person once (52 Crockford characters in groups of
+four) and kept nowhere. It is never the first link, at most one is on a list,
+and a link it signs may only add a `computer` or `phone`. `device_lists.json`
+keeps `recovery_seen`: the devices a recovery key added that the owner kept or
+removed.
+
 Conversation `SessionEntry.channel_id` is the sole binding. Binding clears
 `peer_type`/`peer_id`, and index backfill does not restore actor stamps onto a
 channel-bound entry. Per-principal session paths live in channel `meta.json.bindings`;

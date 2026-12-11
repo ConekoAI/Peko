@@ -1888,6 +1888,29 @@
           "type": "object"
         },
         {
+          "description": "ADR-151 D3: finish a sign-in that waits with the account's recovery\nkey instead of a code. Answered with `AccountSignInState`; a key\nthat is not the account's is an `Error` and the sign-in still waits.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_recovery",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-151 D2: stop a sign-in that waits for a code. A folder that was\nlocal is local again: its registration is undone. Answered with\n`Done`.",
           "properties": {
             "request_id": {
@@ -4643,6 +4666,25 @@
             "type",
             "request_id",
             "code"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-151 D3: make this account's recovery key, replacing the one on\nits list. Answered with `RecoveryKeyMade`: the key, shown once and\nkept nowhere. Local callers only; this computer must be on the list.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "recovery_key_make",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
           ],
           "type": "object"
         },
@@ -9591,6 +9633,30 @@
           "x-stability": "internal"
         },
         {
+          "description": "ADR-151 D3: finish a sign-in that waits with the account's recovery\nkey instead of a code. Answered with `AccountSignInState`; a key\nthat is not the account's is an `Error` and the sign-in still waits.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_recovery",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "key"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "ADR-151 D2: stop a sign-in that waits for a code. A folder that was\nlocal is local again: its registration is undone. Answered with\n`Done`.",
           "properties": {
             "request_id": {
@@ -12443,6 +12509,26 @@
           "x-stability": "stable"
         },
         {
+          "description": "ADR-151 D3: make this account's recovery key, replacing the one on\nits list. Answered with `RecoveryKeyMade`: the key, shown once and\nkept nowhere. Local callers only; this computer must be on the list.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "recovery_key_make",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "ADR-111: this account's devices, whether this computer is on them,\nand what waits for the owner about the account (owner changes,\npekos' new identities, contacts' devices that start over). Local\ncallers only. Answered with `DeviceListResult`.",
           "properties": {
             "request_id": {
@@ -14268,6 +14354,30 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "Response to `RecoveryKeyMake` (ADR-151 D3): the new recovery key,\n13 groups of four. Shown once; nothing here keeps it.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "recovery_key_made",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "key"
+          ],
+          "type": "object",
+          "x-stability": "internal"
         },
         {
           "description": "Response to `DeviceList` (ADR-111), oldest device first.",

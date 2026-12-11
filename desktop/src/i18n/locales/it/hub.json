@@ -64,6 +64,17 @@
     "codeTitle": "Aggiungi questo computer a {{who}}",
     "codeBody": "Su un computer o telefono che usi già come {{who}}, scegli Aggiungi un dispositivo e scrivi qui il codice che mostra. Questo computer risulta connesso una volta aggiunto.",
     "add": "Aggiungi questo computer",
-    "adding": "Aggiunta in corso…"
+    "adding": "Aggiunta in corso…",
+    "useRecoveryKey": "Nessun dispositivo a portata di mano? Usa la chiave di recupero",
+    "useCode": "Usa il codice di un dispositivo",
+    "recoveryKeyLabel": "Chiave di recupero",
+    "recoveryUseBody": "Scrivi la chiave di recupero che hai annotato quando l’hai creata. Aggiunge questo computer ai tuoi dispositivi, e gli altri vengono avvisati.",
+    "recoveryOfferTitle": "Creare una chiave di recupero?",
+    "recoveryOfferBody": "Se un giorno perdi tutti i dispositivi con Peko, una chiave di recupero aggiunge un nuovo computer al tuo account. Viene mostrata una sola volta: annotala e tienila lontano dai tuoi dispositivi.",
+    "makeRecoveryKey": "Crea una chiave di recupero",
+    "notNow": "Non ora",
+    "recoveryShownTitle": "La tua chiave di recupero",
+    "recoveryShownBody": "Annotala e conservala in un posto sicuro, lontano dai tuoi dispositivi. Viene mostrata solo ora, e chi la possiede può aggiungere un computer al tuo account.",
+    "wroteItDown": "L’ho annotata"
   }
 }

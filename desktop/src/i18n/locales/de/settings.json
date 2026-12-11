@@ -132,7 +132,14 @@
       "relay": "Über PekoHub",
       "waiting": "Wartet auf dasselbe Netzwerk",
       "offline": "Offline"
-    }
+    },
+    "recoveryUsed": "Dein Wiederherstellungsschlüssel hat ein Gerät hinzugefügt",
+    "keepIt": "Behalten",
+    "recoveryTitle": "Wiederherstellungsschlüssel",
+    "recoveryNone": "Noch keiner. Verlierst du alle Geräte, fügt ein Wiederherstellungsschlüssel einen neuen Computer zu deinem Konto hinzu.",
+    "recoveryHave": "Erstellt {{when}}. Ein neuer ersetzt ihn.",
+    "recoveryReplace": "Neuen Schlüssel erstellen",
+    "recoveryWarning": "Schreib ihn jetzt auf: Er wird nicht noch einmal angezeigt. Der alte Schlüssel gilt nicht mehr."
   },
   "privacy": {
     "title": "Datenschutz",

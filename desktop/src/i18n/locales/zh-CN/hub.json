@@ -64,6 +64,17 @@
     "codeTitle": "把这台电脑加到 {{who}}",
     "codeBody": "在你已用 {{who}} 登录的电脑或手机上，选择“添加设备”，然后在这里输入它显示的代码。加上后，这台电脑才算登录。",
     "add": "添加这台电脑",
-    "adding": "正在添加…"
+    "adding": "正在添加…",
+    "useRecoveryKey": "手边没有设备？使用恢复密钥",
+    "useCode": "改用设备上的代码",
+    "recoveryKeyLabel": "恢复密钥",
+    "recoveryUseBody": "输入你生成恢复密钥时记下的内容。它会把这台电脑加到你的设备中，你的其他设备也会收到通知。",
+    "recoveryOfferTitle": "生成恢复密钥？",
+    "recoveryOfferBody": "如果你丢失了所有使用 Peko 的设备，恢复密钥可以把一台新电脑加到你的账户。它只显示一次，请记下并与设备分开保存。",
+    "makeRecoveryKey": "生成恢复密钥",
+    "notNow": "以后再说",
+    "recoveryShownTitle": "你的恢复密钥",
+    "recoveryShownBody": "请记下它，并与设备分开妥善保存。它只显示这一次，拿到它的人可以把电脑加到你的账户。",
+    "wroteItDown": "我已记下"
   }
 }

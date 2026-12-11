@@ -37,6 +37,8 @@
   {"type": "runtime_unregister", "protocol_version": 1, "request_id": 1, "token": "access-token", "discard_unsent": false},
   {"type": "account_sign_in", "protocol_version": 1, "request_id": 1, "hub": "https://api.pekohub.ai", "token": "access-token", "bundle": "{\"access_token\":\"access-token\"}", "bring": true},
   {"type": "account_sign_in_code", "protocol_version": 1, "request_id": 1, "code": "ABCD-EFGH-JKMN"},
+  {"type": "account_sign_in_recovery", "protocol_version": 1, "request_id": 1, "key": "0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000"},
+  {"type": "recovery_key_make", "protocol_version": 1, "request_id": 1},
   {"type": "account_sign_in_cancel", "protocol_version": 1, "request_id": 1},
   {"type": "account_sign_out", "protocol_version": 1, "request_id": 1},
   {"type": "person_name_set", "protocol_version": 1, "request_id": 1, "name": "Maya Lin"},

@@ -2286,6 +2286,10 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
         self.device_sync().join(code).await
     }
 
+    async fn make_recovery_key(&self) -> Result<String, String> {
+        self.device_sync().make_recovery_key().await
+    }
+
     async fn identity_code(&self, of: &str) -> (Option<String>, Option<String>) {
         match crate::principal::policy_gate::identity_code(&self.principal_manager, of).await {
             Some(found) => (found.name, Some(found.code)),
@@ -2320,6 +2324,7 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
                 kind: match m.device.kind {
                     crate::security::device_list::DeviceKind::Computer => "computer",
                     crate::security::device_list::DeviceKind::Phone => "phone",
+                    crate::security::device_list::DeviceKind::Recovery => "recovery",
                 }
                 .into(),
                 name: m.device.name.clone(),
@@ -2336,20 +2341,49 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
                     .and_then(|id| last_seen.get(id).cloned().flatten()),
             })
             .collect();
-        let security = crate::principal::policy_gate::security_requests(&self.principal_manager)
-            .await
-            .into_iter()
-            .map(|r| crate::ipc::packet::SecurityInfo {
-                id: r.id,
-                kind: r.kind,
-                summary: r.summary,
-                reason: r.reason,
-                peko: r.peko,
-                created_at: r.created_at.to_rfc3339(),
-                code: r.code,
-                pinned_code: r.pinned_code,
-            })
-            .collect();
+        let mut security: Vec<crate::ipc::packet::SecurityInfo> =
+            crate::principal::policy_gate::security_requests(&self.principal_manager)
+                .await
+                .into_iter()
+                .map(|r| crate::ipc::packet::SecurityInfo {
+                    id: r.id,
+                    kind: r.kind,
+                    summary: r.summary,
+                    reason: r.reason,
+                    peko: r.peko,
+                    created_at: r.created_at.to_rfc3339(),
+                    code: r.code,
+                    pinned_code: r.pinned_code,
+                })
+                .collect();
+        // ADR-151 D3: a device the recovery key added, for the owner to see.
+        if let Some(own) = status.account.as_deref() {
+            for added in self
+                .principal_manager
+                .device_lists()
+                .unseen_recovery_adds(own, &status.me)
+            {
+                let name = added
+                    .device
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| "A device".into());
+                security.push(crate::ipc::packet::SecurityInfo {
+                    id: recovery_request_id(&added.device.id),
+                    kind: "recovery_used".into(),
+                    summary: format!("Your recovery key added {name} to your devices. Was it you?"),
+                    reason: "Keep it if you added it. If you did not, remove it: it leaves your \
+                             devices, and nothing more reaches it. Then make a new recovery key."
+                        .into(),
+                    peko: None,
+                    created_at: chrono::DateTime::from_timestamp(added.added_at, 0)
+                        .unwrap_or_default()
+                        .to_rfc3339(),
+                    code: None,
+                    pinned_code: None,
+                });
+            }
+        }
         crate::ipc::packet::DevicesView {
             code: status.code,
             account: status.account,
@@ -2365,6 +2399,35 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
     }
 
     async fn decide_security(&self, id: &str, approve: bool) -> Result<String, String> {
+        // ADR-151 D3: a device the recovery key added.
+        if id.starts_with(RECOVERY_ID_PREFIX) {
+            let own = self
+                .device_sync()
+                .status()
+                .await
+                .account
+                .ok_or("[not_registered] This computer is not signed in")?;
+            let lists = self.principal_manager.device_lists();
+            let added = lists
+                .unseen_recovery_adds(&own, "")
+                .into_iter()
+                .find(|m| recovery_request_id(&m.device.id) == id)
+                .ok_or("[not_found] Nothing waits with that id")?;
+            let name = added
+                .device
+                .name
+                .clone()
+                .unwrap_or_else(|| "The device".into());
+            if !approve {
+                self.device_remove(&added.device.id, "owner").await?;
+            }
+            lists.mark_recovery_seen(&added.device.id);
+            return Ok(if approve {
+                format!("Kept {name} on your devices.")
+            } else {
+                format!("Removed {name} from your devices. Make a new recovery key.")
+            });
+        }
         crate::principal::policy_gate::decide_account_claim(
             &self.principal_manager,
             id,
@@ -2495,6 +2558,16 @@ fn with_reactions(ev: &ChannelEvent, reactions: &peko_channel::Reactions) -> Val
         }
     }
     value
+}
+
+/// ADR-151 D3: ids of the Security list's "your recovery key added …".
+const RECOVERY_ID_PREFIX: &str = "apr_recovery";
+
+/// The id the owner decides a recovery key's add by.
+fn recovery_request_id(device: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(device.as_bytes());
+    format!("{RECOVERY_ID_PREFIX}{}", hex::encode(&hash[..8]))
 }
 
 #[cfg(test)]

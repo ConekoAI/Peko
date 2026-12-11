@@ -132,7 +132,14 @@
       "relay": "Through PekoHub",
       "waiting": "Waiting for the same network",
       "offline": "Offline"
-    }
+    },
+    "recoveryUsed": "Your recovery key added a device",
+    "keepIt": "Keep it",
+    "recoveryTitle": "Recovery key",
+    "recoveryNone": "None yet. If you lose every device, a recovery key adds a new computer to your account.",
+    "recoveryHave": "Made {{when}}. Making a new one replaces it.",
+    "recoveryReplace": "Make a new recovery key",
+    "recoveryWarning": "Write it down now: it is not shown again. The old key no longer works."
   },
   "privacy": {
     "title": "Privacy",

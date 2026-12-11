@@ -34,6 +34,20 @@ All notable changes to Peko.
   switches between them and adds a person (`~/.peko-<name>`); switching
   starts the engine in the other folder, and the pekos of the one left
   pause.
+- **A recovery key (ADR-151 D3).** Settings → Devices (or `peko device
+  recovery-key`) makes your account's recovery key: 52 letters and digits,
+  shown once, kept on no device. On a new computer with none of your
+  devices at hand, sign-in takes it in place of a code. It sits on your
+  device list as a `recovery` entry that can only add a computer or a
+  phone; your other computers ask whether to keep each device it added.
+  The app offers to make one once, after you sign in. A list with a
+  recovery key needs this release on every computer and phone of the
+  account.
+- **`peko signin` and `peko signout`.** Sign this folder in from the
+  command line, with the same steps as the app (`--bring`, `--code`,
+  `--recovery-key`, or asked on a terminal), and sign out.
+- **PekoHub unregisters a computer taken off your device list**, its pekos
+  with it.
 - **PekoHub lists only pekos on computers on your device list**
   (`/v1/me/accessible-pekos`), so a computer that signed in but never joined
   the list shows none of its pekos as yours.

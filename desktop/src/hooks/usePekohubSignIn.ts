@@ -8,7 +8,10 @@ import {
   accountSignIn,
   accountSignInCancel,
   accountSignInCode,
+  accountSignInRecovery,
+  accountDevices,
   configuredHubUrl,
+  recoveryKeyMake,
   hubAccount,
   localPerson,
   peopleList,
@@ -24,7 +27,7 @@ import { carryProfileToHub } from "./useYourProfile";
  * along (D5), `code` waits for a code from a device already on the
  * account's list.
  */
-export type SignInStep = "idle" | "browser" | "decide" | "code";
+export type SignInStep = "idle" | "browser" | "decide" | "code" | "recoveryOffer" | "recoveryShown";
 
 /**
  * Signing in to PekoHub, wherever it is offered: the profile menu and the
@@ -46,6 +49,8 @@ export function usePekohubSignIn() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<SignInState | null>(null);
+  // D3: the recovery key just made, shown once.
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
   // The sign-in the engine still waits on: in memory only.
   const pending = useRef<OAuthConnectResult | null>(null);
   const attempt = useRef(0);
@@ -78,9 +83,52 @@ export function usePekohubSignIn() {
       void queryClient.invalidateQueries({ queryKey: ["account-devices"] });
       void queryClient.invalidateQueries({ queryKey: ["principals"] });
       void carryProfile();
+      await offerRecoveryKey();
       return;
     }
     setStep(answer.state === "needsCode" ? "code" : "decide");
+  }
+
+  /**
+   * D3: an account with no recovery key is offered one once, right after
+   * signing in on a computer that is on its list.
+   */
+  async function offerRecoveryKey() {
+    const devices = await accountDevices().catch(() => null);
+    if (!devices?.onList || !devices.account) return;
+    if (devices.devices.some((d) => d.kind === "recovery")) return;
+    const asked = `peko:recovery-offered:${devices.account}`;
+    if (localStorage.getItem(asked)) return;
+    localStorage.setItem(asked, "1");
+    setStep("recoveryOffer");
+  }
+
+  /** D3: make the recovery key, and show it once. */
+  async function makeRecoveryKey() {
+    setError(null);
+    setBusy(true);
+    try {
+      setRecoveryKey(await recoveryKeyMake());
+      setStep("recoveryShown");
+      void queryClient.invalidateQueries({ queryKey: ["account-devices"] });
+    } catch (err) {
+      failed(err, t("hub.menu.signInFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** D3: finish a sign-in that waits with the recovery key. */
+  async function submitRecoveryKey(key: string) {
+    setError(null);
+    setBusy(true);
+    try {
+      await follow(await accountSignInRecovery(key));
+    } catch (err) {
+      failed(err, t("hub.menu.signInFailed"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   function failed(err: unknown, fallback: string) {
@@ -168,6 +216,7 @@ export function usePekohubSignIn() {
     pending.current = null;
     setStep("idle");
     setState(null);
+    setRecoveryKey(null);
     setError(null);
     setBusy(false);
     if (waiting) await accountSignInCancel().catch(() => undefined);
@@ -178,6 +227,9 @@ export function usePekohubSignIn() {
     bring,
     keepHere,
     submitCode,
+    submitRecoveryKey,
+    makeRecoveryKey,
+    recoveryKey,
     cancel,
     step,
     state,

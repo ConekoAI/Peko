@@ -64,6 +64,17 @@
     "codeTitle": "Ajouter cet ordinateur à {{who}}",
     "codeBody": "Sur un ordinateur ou un téléphone que vous utilisez déjà en tant que {{who}}, choisissez Ajouter un appareil et saisissez ici le code affiché. Cet ordinateur est connecté une fois ajouté.",
     "add": "Ajouter cet ordinateur",
-    "adding": "Ajout…"
+    "adding": "Ajout…",
+    "useRecoveryKey": "Pas d’appareil sous la main ? Utilisez votre clé de récupération",
+    "useCode": "Utiliser plutôt le code d’un appareil",
+    "recoveryKeyLabel": "Clé de récupération",
+    "recoveryUseBody": "Saisissez la clé de récupération notée lors de sa création. Elle ajoute cet ordinateur à vos appareils, et vos autres appareils en sont avertis.",
+    "recoveryOfferTitle": "Créer une clé de récupération ?",
+    "recoveryOfferBody": "Si vous perdez un jour tous vos appareils Peko, une clé de récupération ajoute un nouvel ordinateur à votre compte. Elle n’est affichée qu’une fois : notez-la et gardez-la loin de vos appareils.",
+    "makeRecoveryKey": "Créer une clé de récupération",
+    "notNow": "Plus tard",
+    "recoveryShownTitle": "Votre clé de récupération",
+    "recoveryShownBody": "Notez-la et gardez-la en lieu sûr, loin de vos appareils. Elle n’est affichée que maintenant, et qui la détient peut ajouter un ordinateur à votre compte.",
+    "wroteItDown": "Je l’ai notée"
   }
 }

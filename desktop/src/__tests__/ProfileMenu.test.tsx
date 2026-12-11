@@ -24,8 +24,10 @@ const localPersonMock = vi.fn();
 const accountSignInMock = vi.fn();
 const accountSignInCodeMock = vi.fn();
 const accountSignInCancelMock = vi.fn();
+const accountSignInRecoveryMock = vi.fn();
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
+  accountSignInRecovery: (key: string) => accountSignInRecoveryMock(key),
   accountSignIn: (...args: unknown[]) => accountSignInMock(...args),
   accountSignInCode: (code: string) => accountSignInCodeMock(code),
   accountSignInCancel: () => accountSignInCancelMock(),
@@ -197,6 +199,24 @@ describe("ProfileMenu", () => {
     expect(accountSignInCodeMock).toHaveBeenLastCalledWith("abcd-efgh-jkmn");
     await waitFor(() => expect(screen.queryByTestId("sign-in-code")).toBeNull());
     expect(afterSignInMock).toHaveBeenCalledTimes(1);
+  });
+
+  // Runtime ADR-151 D3: no device at hand, the recovery key adds this one.
+  it("finishes with the recovery key in place of a code", async () => {
+    runOAuthFlowMock.mockResolvedValue(signedInWith("needsCode"));
+    accountSignInRecoveryMock.mockResolvedValue({ state: "signedIn", account: "acct", handle: "miz" });
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pekohub-signin"));
+    });
+    fireEvent.click(await screen.findByTestId("sign-in-use-recovery"));
+    fireEvent.change(screen.getByTestId("sign-in-recovery-key"), { target: { value: "abcd efgh" } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("sign-in-code-go"));
+    });
+    expect(accountSignInRecoveryMock).toHaveBeenCalledWith("abcd efgh");
+    await waitFor(() => expect(afterSignInMock).toHaveBeenCalledTimes(1));
   });
 
   it("stopping at the code undoes the sign-in", async () => {

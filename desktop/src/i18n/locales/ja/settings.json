@@ -132,7 +132,14 @@
       "relay": "PekoHub 経由",
       "waiting": "同じネットワークを待っています",
       "offline": "オフライン"
-    }
+    },
+    "recoveryUsed": "復旧キーでデバイスが追加されました",
+    "keepIt": "残す",
+    "recoveryTitle": "復旧キー",
+    "recoveryNone": "まだありません。デバイスをすべて失っても、復旧キーで新しいコンピューターをアカウントに追加できます。",
+    "recoveryHave": "{{when}}に作成。新しく作ると置き換わります。",
+    "recoveryReplace": "新しい復旧キーを作成",
+    "recoveryWarning": "今すぐ書き留めてください。再表示はされません。古いキーは使えなくなります。"
   },
   "privacy": {
     "title": "プライバシー",

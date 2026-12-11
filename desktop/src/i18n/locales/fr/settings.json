@@ -132,7 +132,14 @@
       "relay": "Par PekoHub",
       "waiting": "En attente du même réseau",
       "offline": "Hors ligne"
-    }
+    },
+    "recoveryUsed": "Votre clé de récupération a ajouté un appareil",
+    "keepIt": "Le garder",
+    "recoveryTitle": "Clé de récupération",
+    "recoveryNone": "Aucune pour l’instant. Si vous perdez tous vos appareils, une clé de récupération ajoute un nouvel ordinateur à votre compte.",
+    "recoveryHave": "Créée {{when}}. En créer une nouvelle la remplace.",
+    "recoveryReplace": "Créer une nouvelle clé",
+    "recoveryWarning": "Notez-la maintenant : elle ne sera plus affichée. L’ancienne clé ne fonctionne plus."
   },
   "privacy": {
     "title": "Confidentialité",

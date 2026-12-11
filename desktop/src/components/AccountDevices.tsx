@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Laptop, Loader2, ShieldAlert, Smartphone, Trash2 } from "lucide-react";
+import { KeyRound, Laptop, Loader2, ShieldAlert, Smartphone, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   deviceAdd,
   deviceJoin,
   deviceRemove,
+  recoveryKeyMake,
   securityDecide,
   type AccountDevice,
   type JoinCodeShown,
@@ -168,7 +169,7 @@ export default function AccountDevices({ className }: { className?: string }) {
           )}
 
           <ul className="rows mt-3">
-            {(data?.devices ?? []).map((device) => (
+            {(data?.devices ?? []).filter((d) => d.kind !== "recovery").map((device) => (
               <DeviceRow
                 key={device.id}
                 device={device}
@@ -246,6 +247,10 @@ export default function AccountDevices({ className }: { className?: string }) {
             <p className="mt-2 text-xs text-danger" role="alert">
               {messageOf(remove.error)}
             </p>
+          )}
+
+          {data?.onList && (
+            <RecoveryKeySection made={data.devices.find((d) => d.kind === "recovery")?.addedAt ?? null} />
           )}
 
           {data?.onList && data.code && (
@@ -357,7 +362,14 @@ function SecurityList({ items }: { items: SecurityItem[] }) {
         ? t("settings.devices.keyChange")
         : item.kind === "devices_reset"
           ? t("settings.devices.devicesReset")
-          : item.summary;
+          : item.kind === "recovery_used"
+            ? t("settings.devices.recoveryUsed")
+            : item.summary;
+  // Runtime ADR-151 D3: a device the recovery key added is kept or removed.
+  const label = (item: SecurityItem, approve: boolean) =>
+    item.kind === "recovery_used"
+      ? t(approve ? "settings.devices.keepIt" : "settings.devices.remove")
+      : t(approve ? "settings.devices.approve" : "settings.devices.deny");
   return (
     <div className="mt-3" data-testid="account-security">
       <h4 className="flex items-center gap-1.5 text-sm font-medium text-fg">
@@ -394,7 +406,7 @@ function SecurityList({ items }: { items: SecurityItem[] }) {
                 className="btn-primary btn-xs"
                 data-testid={`security-approve-${item.id}`}
               >
-                {t("settings.devices.approve")}
+                {label(item, true)}
               </button>
               <button
                 type="button"
@@ -403,7 +415,7 @@ function SecurityList({ items }: { items: SecurityItem[] }) {
                 className="btn-secondary btn-xs"
                 data-testid={`security-deny-${item.id}`}
               >
-                {t("settings.devices.deny")}
+                {label(item, false)}
               </button>
             </div>
           </li>
@@ -417,6 +429,66 @@ function SecurityList({ items }: { items: SecurityItem[] }) {
       {decide.error && (
         <p className="mt-2 text-xs text-danger" role="alert">
           {messageOf(decide.error)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Runtime ADR-151 D3: the account's recovery key. Making one replaces the
+ * old; the new one is shown once, to write down, and kept nowhere.
+ */
+function RecoveryKeySection({ made }: { made: string | null }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [key, setKey] = useState<string | null>(null);
+  const make = useMutation({
+    mutationFn: recoveryKeyMake,
+    onSuccess: (made) => {
+      setKey(made);
+      void qc.invalidateQueries({ queryKey: KEY });
+    },
+  });
+  return (
+    <div className="mt-5 border-t border-line pt-4" data-testid="recovery-key">
+      <h4 className="flex items-center gap-1.5 text-sm font-medium text-fg">
+        <KeyRound className="h-4 w-4 text-fg-subtle" />
+        {t("settings.devices.recoveryTitle")}
+      </h4>
+      <p className="mt-1 text-xs text-fg-muted">
+        {made
+          ? t("settings.devices.recoveryHave", { when: timeAgo(made) })
+          : t("settings.devices.recoveryNone")}
+      </p>
+      {key ? (
+        <div className="mt-2 space-y-2">
+          <p
+            className="select-all break-all rounded-md bg-surface-sunken p-3 font-mono text-sm tracking-wide text-fg"
+            data-testid="recovery-key-shown"
+          >
+            {key}
+          </p>
+          <p className="text-xs text-warn">{t("settings.devices.recoveryWarning")}</p>
+          <button type="button" onClick={() => setKey(null)} className="btn-secondary btn-xs">
+            {t("hub.signIn.wroteItDown")}
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={make.isPending}
+          onClick={() => make.mutate()}
+          className="btn-secondary btn-sm mt-2"
+          data-testid="recovery-key-make"
+        >
+          {make.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          {made ? t("settings.devices.recoveryReplace") : t("hub.signIn.makeRecoveryKey")}
+        </button>
+      )}
+      {make.error && (
+        <p className="mt-2 text-xs text-danger" role="alert">
+          {messageOf(make.error)}
         </p>
       )}
     </div>

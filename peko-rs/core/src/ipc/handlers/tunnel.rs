@@ -112,6 +112,14 @@ pub(crate) trait TunnelHost: Send + Sync {
         anyhow::bail!("this engine does not sign in")
     }
 
+    /// ADR-151 D3: finish a sign-in that waits with the recovery key.
+    async fn account_sign_in_recovery(
+        &self,
+        _key: &str,
+    ) -> anyhow::Result<crate::tunnel::sign_in::SignInAnswer> {
+        anyhow::bail!("this engine does not sign in")
+    }
+
     /// ADR-151 D2: stop a sign-in that waits for a code.
     async fn account_sign_in_cancel(&self) -> anyhow::Result<()> {
         anyhow::bail!("this engine does not sign in")
@@ -176,6 +184,7 @@ impl RequestHandler for TunnelHandler {
                 | RequestPacket::RuntimeUnregister { .. }
                 | RequestPacket::AccountSignIn { .. }
                 | RequestPacket::AccountSignInCode { .. }
+                | RequestPacket::AccountSignInRecovery { .. }
                 | RequestPacket::AccountSignInCancel { .. }
                 | RequestPacket::AccountSignOut { .. }
                 | RequestPacket::PersonNameSet { .. }
@@ -233,6 +242,7 @@ impl RequestHandler for TunnelHandler {
             | RequestPacket::RuntimeUnregister { request_id, .. }
             | RequestPacket::AccountSignIn { request_id, .. }
             | RequestPacket::AccountSignInCode { request_id, .. }
+            | RequestPacket::AccountSignInRecovery { request_id, .. }
             | RequestPacket::AccountSignInCancel { request_id }
             | RequestPacket::AccountSignOut { request_id }
                 if !caller.is_local() =>
@@ -376,6 +386,13 @@ impl RequestHandler for TunnelHandler {
             }
             RequestPacket::AccountSignInCode { request_id, code } => {
                 let response = match self.host.account_sign_in_code(&code).await {
+                    Ok(answer) => sign_in_state(request_id, answer),
+                    Err(e) => refused(request_id, &e),
+                };
+                send_response(sink, response).await?;
+            }
+            RequestPacket::AccountSignInRecovery { request_id, key } => {
+                let response = match self.host.account_sign_in_recovery(&key).await {
                     Ok(answer) => sign_in_state(request_id, answer),
                     Err(e) => refused(request_id, &e),
                 };

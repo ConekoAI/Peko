@@ -227,6 +227,50 @@ pub async fn account_sign_in_code(code: String) -> Result<SignInState, String> {
     Ok(state)
 }
 
+/// Finish a sign-in that waits with the account's recovery key
+/// (runtime ADR-151 D3).
+#[tauri::command]
+pub async fn account_sign_in_recovery(key: String) -> Result<SignInState, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .account_sign_in_recovery(&key)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (state, restart) = sign_in_state_from(&value)?;
+    if restart {
+        restart_engine();
+    }
+    Ok(state)
+}
+
+/// Make the account's recovery key, replacing the one it had (runtime
+/// ADR-151 D3). The key, shown once.
+#[tauri::command]
+pub async fn recovery_key_make() -> Result<String, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .recovery_key_make()
+        .await
+        .map_err(|e| e.to_string())?;
+    match value.get("type").and_then(|t| t.as_str()) {
+        Some("recovery_key_made") => value
+            .get("key")
+            .and_then(|k| k.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| "the engine sent no key".to_string()),
+        Some("error") => Err(value
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("the engine made no key")
+            .to_string()),
+        other => Err(format!("unexpected answer from the engine: {other:?}")),
+    }
+}
+
 /// Stop a sign-in that waits for a code (runtime ADR-151 D2).
 #[tauri::command]
 pub async fn account_sign_in_cancel() -> Result<(), String> {

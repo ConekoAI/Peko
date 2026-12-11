@@ -678,6 +678,11 @@ pub enum RequestPacket {
     /// the sign-in still waits.
     #[serde(rename = "account_sign_in_code")]
     AccountSignInCode { request_id: u64, code: String },
+    /// ADR-151 D3: finish a sign-in that waits with the account's recovery
+    /// key instead of a code. Answered with `AccountSignInState`; a key
+    /// that is not the account's is an `Error` and the sign-in still waits.
+    #[serde(rename = "account_sign_in_recovery")]
+    AccountSignInRecovery { request_id: u64, key: String },
     /// ADR-151 D2: stop a sign-in that waits for a code. A folder that was
     /// local is local again: its registration is undone. Answered with
     /// `Done`.
@@ -1784,6 +1789,12 @@ pub enum RequestPacket {
     #[serde(rename = "device_join")]
     DeviceJoin { request_id: u64, code: String },
 
+    /// ADR-151 D3: make this account's recovery key, replacing the one on
+    /// its list. Answered with `RecoveryKeyMade`: the key, shown once and
+    /// kept nowhere. Local callers only; this computer must be on the list.
+    #[serde(rename = "recovery_key_make")]
+    RecoveryKeyMake { request_id: u64 },
+
     /// ADR-111: this account's devices, whether this computer is on them,
     /// and what waits for the owner about the account (owner changes,
     /// pekos' new identities, contacts' devices that start over). Local
@@ -2051,6 +2062,7 @@ impl RequestPacket {
             | Self::RuntimeUnregister { request_id, .. }
             | Self::AccountSignIn { request_id, .. }
             | Self::AccountSignInCode { request_id, .. }
+            | Self::AccountSignInRecovery { request_id, .. }
             | Self::AccountSignInCancel { request_id }
             | Self::AccountSignOut { request_id }
             | Self::PersonNameSet { request_id, .. }
@@ -2141,6 +2153,7 @@ impl RequestPacket {
             | Self::ChannelBoard { request_id, .. }
             | Self::ChannelUndelivered { request_id, .. }
             | Self::DeviceAdd { request_id }
+            | Self::RecoveryKeyMake { request_id }
             | Self::DeviceJoin { request_id, .. }
             | Self::DeviceList { request_id }
             | Self::NetworkStatus { request_id }
@@ -3066,6 +3079,11 @@ pub enum ResponsePacket {
         /// RFC 3339.
         expires_at: String,
     },
+
+    /// Response to `RecoveryKeyMake` (ADR-151 D3): the new recovery key,
+    /// 13 groups of four. Shown once; nothing here keeps it.
+    #[serde(rename = "recovery_key_made")]
+    RecoveryKeyMade { request_id: u64, key: String },
 
     /// Response to `DeviceList` (ADR-111), oldest device first.
     #[serde(rename = "device_list_result")]
@@ -5088,6 +5106,7 @@ impl ResponsePacket {
             | Self::ChannelBoardResult { request_id, .. }
             | Self::ChannelUndeliveredResult { request_id, .. }
             | Self::DeviceCodeShown { request_id, .. }
+            | Self::RecoveryKeyMade { request_id, .. }
             | Self::DeviceListResult { request_id, .. }
             | Self::NetworkStatusResult { request_id, .. }
             | Self::LendingResult { request_id, .. }
@@ -5223,6 +5242,7 @@ impl ResponsePacket {
             Self::ChannelBoardResult { .. } => "ChannelBoardResult",
             Self::ChannelUndeliveredResult { .. } => "ChannelUndeliveredResult",
             Self::DeviceCodeShown { .. } => "DeviceCodeShown",
+            Self::RecoveryKeyMade { .. } => "RecoveryKeyMade",
             Self::DeviceListResult { .. } => "DeviceListResult",
             Self::NetworkStatusResult { .. } => "NetworkStatusResult",
             Self::LendingResult { .. } => "LendingResult",

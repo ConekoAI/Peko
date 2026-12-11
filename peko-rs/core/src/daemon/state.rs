@@ -3474,6 +3474,13 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
         self.sign_in_with_code(code).await
     }
 
+    async fn account_sign_in_recovery(
+        &self,
+        key: &str,
+    ) -> anyhow::Result<crate::tunnel::sign_in::SignInAnswer> {
+        self.sign_in_with_recovery_key(key).await
+    }
+
     async fn account_sign_in_cancel(&self) -> anyhow::Result<()> {
         self.cancel_sign_in().await
     }
@@ -3490,6 +3497,11 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
     }
 
     async fn unregister_runtime(&self, token: &str, discard_unsent: bool) -> anyhow::Result<()> {
+        // Close the tunnel first: PekoHub closes it when the computer
+        // leaves, and a client still running would only reconnect, and hold
+        // the place of the next connection (ADR-151: a sign-in stopped and
+        // started again at once).
+        AppState::stop_tunnel(self).await;
         crate::tunnel::registration::unregister_runtime(
             &self.path_resolver,
             Arc::clone(&self.vault),
@@ -3497,7 +3509,6 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
             discard_unsent,
         )
         .await?;
-        AppState::stop_tunnel(self).await;
         // ADR-095 D7: back to the local key.
         if let Err(e) =
             crate::principal::dm_rekey::reconcile_local_user_dms(&self.principal_manager).await

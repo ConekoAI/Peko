@@ -9,7 +9,9 @@ const deviceAddMock = vi.fn();
 const deviceJoinMock = vi.fn();
 const deviceRemoveMock = vi.fn();
 const securityDecideMock = vi.fn();
+const recoveryKeyMakeMock = vi.fn();
 vi.mock("../lib/api", () => ({
+  recoveryKeyMake: () => recoveryKeyMakeMock(),
   accountDevices: () => accountDevicesMock(),
   deviceAdd: () => deviceAddMock(),
   deviceJoin: (code: string) => deviceJoinMock(code),
@@ -127,6 +129,45 @@ describe("AccountDevices", () => {
     fireEvent.click(screen.getByTestId(`security-deny-${item.id}`));
     await waitFor(() => expect(securityDecideMock).toHaveBeenCalledWith(item.id, false));
     expect(await screen.findByText("Kept ada's old identity.")).toBeInTheDocument();
+  });
+
+  // Runtime ADR-151 D3: the recovery key is no device row; it is made
+  // here, shown once, and a device it added is kept or removed.
+  it("makes a recovery key and shows it once", async () => {
+    const key = {
+      id: "did:key:zKey",
+      kind: "recovery" as const,
+      name: "Recovery key",
+      addedAt: new Date().toISOString(),
+      addedBy: desk.id,
+      this: false,
+    };
+    accountDevicesMock.mockResolvedValue(view({ devices: [desk, key] }));
+    recoveryKeyMakeMock.mockResolvedValue("ABCD-EFGH-JKMN-PQRS");
+    renderCard();
+    expect(await screen.findByTestId("recovery-key")).toHaveTextContent(/Making a new one replaces it/);
+    expect(screen.queryByTestId(`device-${key.id}`)).toBeNull();
+    fireEvent.click(screen.getByTestId("recovery-key-make"));
+    expect(await screen.findByTestId("recovery-key-shown")).toHaveTextContent("ABCD-EFGH-JKMN-PQRS");
+    fireEvent.click(screen.getByText("I've written it down"));
+    expect(screen.queryByTestId("recovery-key-shown")).toBeNull();
+  });
+
+  it("asks whether to keep a device the recovery key added", async () => {
+    const item = {
+      id: "apr_recovery0123",
+      kind: "recovery_used",
+      summary: "Your recovery key added Laptop to your devices. Was it you?",
+      reason: "",
+      createdAt: new Date().toISOString(),
+    };
+    accountDevicesMock.mockResolvedValue(view({ security: [item] }));
+    securityDecideMock.mockResolvedValue("Removed Laptop from your devices.");
+    renderCard();
+    expect(await screen.findByTestId(`security-${item.id}`)).toHaveTextContent("Your recovery key added a device");
+    expect(screen.getByTestId(`security-approve-${item.id}`)).toHaveTextContent("Keep it");
+    fireEvent.click(screen.getByTestId(`security-deny-${item.id}`));
+    await waitFor(() => expect(securityDecideMock).toHaveBeenCalledWith(item.id, false));
   });
 
   it("shows the account's code, and the codes a change asks you to compare (runtime ADR-112)", async () => {
