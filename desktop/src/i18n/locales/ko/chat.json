@@ -247,5 +247,9 @@
       "food": "음식과 음료",
       "things": "사물"
     }
+  },
+  "search": {
+    "placeholder": "{{name}} 검색",
+    "empty": "메시지를 찾을 수 없습니다"
   }
 }

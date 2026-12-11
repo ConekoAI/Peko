@@ -249,5 +249,9 @@
       "food": "Food and drink",
       "things": "Things"
     }
+  },
+  "search": {
+    "placeholder": "Search {{name}}",
+    "empty": "No messages found"
   }
 }

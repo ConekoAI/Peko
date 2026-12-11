@@ -53,6 +53,9 @@ import { PersonFaceButton } from "../components/PersonFace";
 import SetupPanel from "../components/peko/SetupPanel";
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
 import PekoProfileModal from "../components/modals/PekoProfileModal";
+import ChatSearch from "../components/chat/ChatSearch";
+import { useMessageJump } from "../lib/messageJump";
+import { channelOf } from "../lib/unread";
 import { openSettings } from "../lib/settingsModal";
 import UsageMeter from "../components/peko/UsageMeter";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
@@ -811,6 +814,7 @@ function PrincipalToolbar({
   status,
   computer,
   actions,
+  search,
 }: {
   peko: PekoIdentity;
   /** What it is called on screen, when not its handle (runtime ADR-142 D7). */
@@ -823,6 +827,8 @@ function PrincipalToolbar({
   computer?: string | null;
   /** Buttons at the header's end. */
   actions?: ReactNode;
+  /** The field that searches this chat's messages. */
+  search?: ReactNode;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -868,6 +874,7 @@ function PrincipalToolbar({
           />
         )}
         {actions && <div className="flex items-center gap-1">{actions}</div>}
+        {search}
       </div>
       <PekoProfileModal
         open={profileOpen}
@@ -1605,11 +1612,23 @@ export default function Chat() {
     if (!quoted) return null;
     return { author: quoted.isUser ? yourName : pekoFace.name, text: quoted.event.content ?? "" };
   }
+  // A quoted message or a search result: go to it, loading back to it if needed.
+  const jump = useMessageJump(!!nextOlderCursor, loadOlder);
   function jumpTo(msgId: string) {
-    document
-      .querySelector(`[data-msg-id="${CSS.escape(msgId)}"]`)
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    void jump(msgId);
   }
+  // The chat with a peko of this computer is searched whole by the engine;
+  // one on another computer, in what is loaded.
+  const searchChannel = remotePeko ? undefined : channelOf(selectedPrincipal);
+  const searchLoaded = useMemo(
+    () =>
+      displayItems.flatMap((i) =>
+        i.event.content
+          ? [{ msgId: i.msgId, author: i.sender ?? "", text: i.event.content, at: i.event.timestamp }]
+          : [],
+      ),
+    [displayItems],
+  );
 
   if (isLoading || firstPerson) {
     return (
@@ -1749,6 +1768,15 @@ export default function Chat() {
         }
         status={isStreaming ? workStatusLine(phase, workingSecs) : answeringLine}
         computer={remotePeko?.runtimeName}
+        search={
+          <ChatSearch
+            name={pekoShownAs ?? pekoFace.name}
+            channelId={searchChannel}
+            loaded={searchLoaded}
+            nameOf={(author) => (author.startsWith("user:") ? yourName : (pekoShownAs ?? pekoFace.name))}
+            onJump={jumpTo}
+          />
+        }
         actions={
           ownsSecrets && (hasRecentChanges || changesOpen) ? (
             <button

@@ -173,6 +173,8 @@ vi.mock("../components/modals/PrincipalProfileModal", () => ({
   default: () => null,
 }));
 vi.mock("../components/modals/PekoProfileModal", () => ({ default: () => null }));
+// The header's message search has its own test (ChatSearch.test.tsx).
+vi.mock("../components/chat/ChatSearch", () => ({ default: () => null }));
 // The header's spend meter has its own test (UsagePanel.test.tsx).
 vi.mock("../components/peko/UsageMeter", () => ({ default: () => null }));
 

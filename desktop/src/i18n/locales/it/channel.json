@@ -39,7 +39,9 @@
     "leave": "Esci",
     "leaveTitle": "Esci dal gruppo",
     "leaveTitleCreator": "Esci dal gruppo (ne resterai il creatore)",
-    "rename": "Rinomina gruppo"
+    "rename": "Rinomina gruppo",
+    "showMembers": "Mostra elenco membri",
+    "hideMembers": "Nascondi elenco membri"
   },
   "members": {
     "loading": "Caricamento dei membri…",

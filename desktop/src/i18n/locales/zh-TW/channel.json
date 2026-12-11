@@ -37,7 +37,9 @@
     "leave": "退出",
     "leaveTitle": "退出群組",
     "leaveTitleCreator": "退出群組（你仍是建立者）",
-    "rename": "重新命名群組"
+    "rename": "重新命名群組",
+    "showMembers": "顯示成員列表",
+    "hideMembers": "隱藏成員列表"
   },
   "members": {
     "loading": "正在載入成員…",

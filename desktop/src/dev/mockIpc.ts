@@ -848,8 +848,14 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         members: ["user:local", "principal:local:prin_aria", "principal:local:prin_bolt"],
         runtimeId: "local",
       };
-    case "channel_events":
-      return channelEvents(String(args.channelId));
+    case "channel_events": {
+      const all = channelEvents(String(args.channelId));
+      if (typeof args.query !== "string") return all;
+      const q = args.query.toLowerCase();
+      return all.filter(
+        (e) => e.kind === "posted" && typeof e.text === "string" && e.text.toLowerCase().includes(q),
+      );
+    }
     case "channel_events_page": {
       const all = channelEvents(String(args.channelId));
       const end = args.before == null ? all.length : Math.min(all.length, Number(args.before));

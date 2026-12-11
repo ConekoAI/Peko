@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { currentLocale } from "../i18n";
-import { Hash, User, Users, ChevronDown, ChevronUp, UserPlus, LogOut, Pencil, Share2 } from "lucide-react";
+import { Hash, User, Users, UserPlus, LogOut, Pencil, Share2 } from "lucide-react";
 import { useChannel, useChannelInfo } from "../hooks/useChannels";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
 import { groupMonogram } from "../lib/format";
 import RuntimeBadge from "./RuntimeBadge";
-import MemberList from "./MemberList";
 import GroupSharePanel from "./GroupSharePanel";
 import GroupRenameModal from "./modals/GroupRenameModal";
 import { mayRename } from "../lib/channelPeople";
@@ -35,6 +34,9 @@ export default function ChannelHeader({
   onInviteClick,
   onLeaveClick,
   title,
+  membersOpen,
+  onToggleMembers,
+  search,
 }: {
   channelId: string;
   runtimeId?: string;
@@ -44,12 +46,17 @@ export default function ChannelHeader({
   onLeaveClick?: () => void;
   /** Shown instead of the channel's stored name (a person DM's person). */
   title?: string;
+  /** The member list beside the conversation is showing. */
+  membersOpen?: boolean;
+  /** Show or hide it; no button without this. */
+  onToggleMembers?: () => void;
+  /** The field that searches this conversation's messages. */
+  search?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const { data: detail } = useChannel(channelId, runtimeId);
   const { data: info } = useChannelInfo(channelId);
   const directory = useChannelDirectory(channelId);
-  const [showMembers, setShowMembers] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [renaming, setRenaming] = useState(false);
   // Runtime ADR-140: the pekos answering here, each with one word.
@@ -199,23 +206,25 @@ export default function ChannelHeader({
               <span>{t("channel.header.leave")}</span>
             </button>
           )}
-          <span aria-hidden className="mx-1 h-5 w-px bg-line" />
-          <button
-            type="button"
-            onClick={() => setShowMembers((v) => !v)}
-            aria-expanded={showMembers}
-            className={`btn-ghost btn-sm ${showMembers ? "bg-surface-sunken text-fg" : ""}`}
-            data-testid="channel-toggle-members"
-          >
-            <Users className="h-3.5 w-3.5" />
-            {/* The roster, not the join events (the creator never "joins"). */}
-            <span>{info?.people?.length || info?.members?.length || detail.memberCount}</span>
-            {showMembers ? (
-              <ChevronUp className="h-3 w-3" />
-            ) : (
-              <ChevronDown className="h-3 w-3" />
-            )}
-          </button>
+          {onToggleMembers && (
+            <>
+              <span aria-hidden className="mx-1 h-5 w-px bg-line" />
+              <button
+                type="button"
+                onClick={onToggleMembers}
+                aria-pressed={!!membersOpen}
+                aria-label={membersOpen ? t("channel.header.hideMembers") : t("channel.header.showMembers")}
+                title={membersOpen ? t("channel.header.hideMembers") : t("channel.header.showMembers")}
+                className={`btn-ghost btn-sm ${membersOpen ? "bg-surface-sunken text-fg" : ""}`}
+                data-testid="channel-toggle-members"
+              >
+                <Users className="h-3.5 w-3.5" />
+                {/* The roster, not the join events (the creator never "joins"). */}
+                <span>{info?.people?.length || info?.members?.length || detail.memberCount}</span>
+              </button>
+            </>
+          )}
+          {search && <div className="ml-1">{search}</div>}
         </div>
       </div>
       {share && showShare && <GroupSharePanel channelId={channelId} group={share} />}
@@ -225,11 +234,6 @@ export default function ChannelHeader({
         name={name}
         onClose={() => setRenaming(false)}
       />
-      {showMembers && (
-        <div className="border-t border-line">
-          <MemberList channelId={channelId} runtimeId={runtimeId} />
-        </div>
-      )}
     </div>
   );
 }

@@ -247,5 +247,9 @@
       "food": "食べ物と飲み物",
       "things": "もの"
     }
+  },
+  "search": {
+    "placeholder": "{{name}} を検索",
+    "empty": "メッセージが見つかりません"
   }
 }

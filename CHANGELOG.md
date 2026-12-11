@@ -220,6 +220,18 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Peko Desktop: search a chat's messages, and a group's members beside
+  it.** Every chat's header has a search field for that chat. A
+  conversation kept on this computer (a group, a chat with a person, a
+  chat with one of this computer's pekos) is searched whole by the engine
+  (`channel_peek` with `query`, the newest 50 matches); a chat with a peko
+  on another computer is searched in the messages loaded. Results show
+  who wrote each and when, with the match marked, and choosing one goes
+  to the message, loading earlier messages back to it when needed. A
+  quoted message that is not loaded yet is reached the same way. A
+  group's member list is a column on the right of the conversation, one
+  member a row, shown and hidden from the member count in the header and
+  kept as you left it; it used to open as a band under the header.
 - **Peko Desktop: a new layout.** Settings is a window over the page you
   are on, not a page: its sections are listed down the left in groups
   (You, App, This computer) and each kind of setting has a page of its own

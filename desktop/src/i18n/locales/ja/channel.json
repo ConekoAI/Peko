@@ -37,7 +37,9 @@
     "leave": "退出",
     "leaveTitle": "グループから退出",
     "leaveTitleCreator": "グループから退出（作成者であることは変わりません）",
-    "rename": "グループ名を変更"
+    "rename": "グループ名を変更",
+    "showMembers": "メンバーリストを表示",
+    "hideMembers": "メンバーリストを隠す"
   },
   "members": {
     "loading": "メンバーを読み込み中…",

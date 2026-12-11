@@ -282,6 +282,14 @@ A new component earns a class here when it appears a third time.
   and `shadow-pop`, floating 8px from the bottom-left corner over the rail
   and the sidebar and spanning both (312px). Where a page has no sidebar
   (a group) it is only your face, and the rail's foot carries the rest.
+- **A chat's header** ends with its search field (`ChatSearch`): a small
+  `input` that lists matching messages in a `popover` under it, the match
+  marked in `lime-soft`; choosing one goes to the message, which is marked
+  `lime-soft` for a moment.
+- **A group's members** stand in a 288px column on the right of its
+  conversation (`surface-raised`, hairline on its left), one member a row
+  under an eyebrow with a count. The button with the member count in the
+  header shows and hides it, and it stays as it was left.
 - **Settings windows** (`SettingsShell`) are the one large modal: up to
   1040 × 720, pages listed down a 240px `surface-raised` column in groups
   under eyebrows (`nav-item`), the chosen page on the right under its

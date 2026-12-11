@@ -3,6 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { AlertCircle, Loader2, MessageCircle, RefreshCw } from "lucide-react";
 import PersonChatHeader from "../components/PersonChatHeader";
+import MemberList from "../components/MemberList";
+import ChatSearch from "../components/chat/ChatSearch";
+import { useMessageJump } from "../lib/messageJump";
 import { markSeen } from "../lib/unread";
 import { Trans, useTranslation } from "react-i18next";
 import ChannelHeader from "../components/ChannelHeader";
@@ -69,6 +72,9 @@ import {
  * Posts can be picked to export or forward (issue #817), as messages in
  * a peko's chat can: the same bar, the same file, the same dialog.
  */
+/** Where the member list's open or closed state is kept. */
+const MEMBERS_KEY = "peko.memberList";
+
 export default function ChannelView() {
   const { t } = useTranslation();
   const params = useParams({ strict: false });
@@ -247,9 +253,7 @@ export default function ChannelView() {
     }
   }
   function jumpTo(msgId: string) {
-    document
-      .querySelector(`[data-msg-id="${CSS.escape(msgId)}"]`)
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    void jump(msgId);
   }
   const canPost = isMember || !!person;
   // Posts picked to export or forward (issue #817): any post you can
@@ -333,6 +337,35 @@ export default function ChannelView() {
       setLoadingOlder(false);
     }
   }
+  // A quoted message or a search result: go to it, loading back to it if needed.
+  const jump = useMessageJump(canLoadOlder, loadOlder);
+  // A group's members stand beside its conversation, as you left them.
+  const [membersOpen, setMembersOpen] = useState(() => {
+    try {
+      return localStorage.getItem(MEMBERS_KEY) !== "closed";
+    } catch {
+      return true;
+    }
+  });
+  function toggleMembers() {
+    setMembersOpen((open) => {
+      try {
+        localStorage.setItem(MEMBERS_KEY, open ? "closed" : "open");
+      } catch {
+        // Private mode: the choice lasts until the app closes.
+      }
+      return !open;
+    });
+  }
+  const searchField = (
+    <ChatSearch
+      name={person ? personLabel(person) : (groupName ?? channelId)}
+      channelId={channelId}
+      runtimeId={runtimeId}
+      nameOf={(author) => directory.resolve(author).label}
+      onJump={jumpTo}
+    />
+  );
   useLayoutEffect(() => {
     const el = scrollerRef.current;
     if (el && scrollAnchorRef.current !== null) {
@@ -382,10 +415,9 @@ export default function ChannelView() {
   }
 
   return (
-    // `relative`: the composer's drop overlay covers the whole conversation.
-    <div className="relative flex h-full flex-col overflow-hidden bg-surface">
+    <div className="flex h-full flex-col overflow-hidden bg-surface">
       {person ? (
-        <PersonChatHeader address={person.peer} name={personLabel(person)} />
+        <PersonChatHeader address={person.peer} name={personLabel(person)} search={searchField} />
       ) : (
         <ChannelHeader
           channelId={channelId}
@@ -394,8 +426,16 @@ export default function ChannelView() {
           isCreator={isCreator}
           onInviteClick={() => setInviteOpen(true)}
           onLeaveClick={() => setLeaveOpen(true)}
+          membersOpen={membersOpen}
+          onToggleMembers={toggleMembers}
+          search={searchField}
         />
       )}
+
+      {/* Under the header: the conversation, and a group's members beside it. */}
+      <div className="flex min-h-0 flex-1">
+      {/* `relative`: the composer's drop overlay covers the whole conversation. */}
+      <div className="relative flex min-w-0 flex-1 flex-col">
 
       {/* Runtime ADR-101: a group's board; a DM has none. */}
       {!person && isMember && <BoardPanel channelId={channelId} />}
@@ -674,6 +714,17 @@ export default function ChannelView() {
           onDismiss={inviteToastQueue.dismiss}
         />
       )}
+      </div>
+      {!person && membersOpen && (
+        <aside
+          aria-label={t("channel.header.hideMembers")}
+          className="w-72 shrink-0 overflow-y-auto border-l border-line bg-surface-raised"
+          data-testid="channel-members"
+        >
+          <MemberList channelId={channelId} runtimeId={runtimeId} />
+        </aside>
+      )}
+      </div>
     </div>
   );
 }

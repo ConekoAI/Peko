@@ -38,7 +38,9 @@
     "leave": "Leave",
     "leaveTitle": "Leave group",
     "leaveTitleCreator": "Leave group (you'll stay its creator)",
-    "rename": "Rename group"
+    "rename": "Rename group",
+    "showMembers": "Show member list",
+    "hideMembers": "Hide member list"
   },
   "members": {
     "loading": "Loading members…",

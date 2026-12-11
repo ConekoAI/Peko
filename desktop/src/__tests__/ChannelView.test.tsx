@@ -279,6 +279,29 @@ describe("ChannelView", () => {
     expect(screen.getByTestId("channel-leave-button")).toBeInTheDocument();
   });
 
+  it("stands a group's members beside its conversation, hidden and shown from the header", async () => {
+    localStorage.clear();
+    channelMembersMock.mockResolvedValue({
+      channelId: "chan_alpha",
+      runtimeId: "local",
+      members: ["principal:prin_alice"],
+    });
+    channelEventsMock.mockResolvedValue(sampleEvents);
+    renderView();
+    const toggle = await screen.findByTestId("channel-toggle-members");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(toggle).toHaveAttribute("title", "Hide member list");
+    expect(screen.getByTestId("channel-members")).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("channel-members")).toBeNull();
+    expect(toggle).toHaveAttribute("title", "Show member list");
+    // It stays as you left it.
+    expect(localStorage.getItem("peko.memberList")).toBe("closed");
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("channel-members")).toBeInTheDocument();
+    localStorage.clear();
+  });
+
   it("hides Invite + Leave when the local user is not a member", async () => {
     channelMembersMock.mockResolvedValue({
       channelId: "chan_alpha",

@@ -2894,6 +2894,28 @@ export async function channelEvents(
   });
 }
 
+/**
+ * Search a conversation on this computer: its newest posts whose text
+ * holds `query`, whatever the letters' case (`channel_peek` search mode).
+ * At most `limit` of them.
+ */
+export async function channelSearch(
+  channelId: string,
+  query: string,
+  runtimeId?: RuntimeId,
+  limit = 50,
+): Promise<ChannelEvent[]> {
+  return invoke<ChannelEvent[]>("channel_events", {
+    channelId,
+    since: null,
+    tail: limit,
+    before: null,
+    query,
+    author: null,
+    runtimeId: runtimeId ?? null,
+  });
+}
+
 /** One page of a conversation, oldest first. */
 export interface ChannelEventsPage {
   events: ChannelEvent[];

@@ -38,7 +38,9 @@
     "leave": "Verlassen",
     "leaveTitle": "Gruppe verlassen",
     "leaveTitleCreator": "Gruppe verlassen (du bleibst ihr Ersteller)",
-    "rename": "Gruppe umbenennen"
+    "rename": "Gruppe umbenennen",
+    "showMembers": "Mitgliederliste anzeigen",
+    "hideMembers": "Mitgliederliste ausblenden"
   },
   "members": {
     "loading": "Mitglieder werden geladen…",

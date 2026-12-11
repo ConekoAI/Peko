@@ -249,5 +249,9 @@
       "food": "Essen und Trinken",
       "things": "Dinge"
     }
+  },
+  "search": {
+    "placeholder": "{{name}} durchsuchen",
+    "empty": "Keine Nachrichten gefunden"
   }
 }

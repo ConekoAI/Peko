@@ -37,7 +37,9 @@
     "leave": "나가기",
     "leaveTitle": "그룹 나가기",
     "leaveTitleCreator": "그룹 나가기 (만든 사람 자격은 유지됩니다)",
-    "rename": "그룹 이름 바꾸기"
+    "rename": "그룹 이름 바꾸기",
+    "showMembers": "멤버 목록 표시",
+    "hideMembers": "멤버 목록 숨기기"
   },
   "members": {
     "loading": "멤버를 불러오는 중…",

@@ -251,5 +251,9 @@
       "food": "Comida y bebida",
       "things": "Objetos"
     }
+  },
+  "search": {
+    "placeholder": "Buscar en {{name}}",
+    "empty": "No se encontraron mensajes"
   }
 }

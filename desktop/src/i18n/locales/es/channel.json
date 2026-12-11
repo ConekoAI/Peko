@@ -39,7 +39,9 @@
     "leave": "Salir",
     "leaveTitle": "Salir del grupo",
     "leaveTitleCreator": "Salir del grupo (seguirás siendo quien lo creó)",
-    "rename": "Cambiar el nombre del grupo"
+    "rename": "Cambiar el nombre del grupo",
+    "showMembers": "Mostrar lista de miembros",
+    "hideMembers": "Ocultar lista de miembros"
   },
   "members": {
     "loading": "Cargando miembros…",

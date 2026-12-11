@@ -109,7 +109,7 @@ export default function MemberList({
         <div className="eyebrow mb-1.5 px-2">
           {t("channel.members.local")}
         </div>
-        <ul className="grid gap-0.5 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="flex flex-col gap-0.5">
           {local.map((did) => {
             const who = directory.resolve(did);
             const wakePeko = wakeOf.get(did.replace(/^principal:(local:)?/, ""));
@@ -117,33 +117,26 @@ export default function MemberList({
               <li
                 key={did}
                 title={did}
-                className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
+                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-2 py-1.5 text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
                 data-testid={`channel-member-${did}`}
               >
                 {who.peko ? (
-                  <PekoAvatar peko={who.peko} size="sm" />
+                  <PekoAvatar peko={who.peko} size="md" />
                 ) : (
                   <PersonFaceButton
                     address={did}
                     name={who.label}
                     handle={who.handle}
                     isYou={who.isYou}
-                    size="sm"
+                    size="md"
                   />
                 )}
-                <span className="min-w-0 flex-1 truncate">
-                  <span className="font-medium">{who.label}</span>
-                  {who.handle && (
-                    <span className="ml-1.5 text-xs text-fg-muted" data-testid="member-handle">
-                      @{who.handle}
-                    </span>
-                  )}
-                </span>
+                <MemberName label={who.label} handle={who.handle} />
                 {wakePeko ? (
-                  <>
+                  <MemberControls>
                     <WakeLimit channelId={channelId} pekoName={wakePeko.name} />
                     <WakePicker channelId={channelId} pekoName={wakePeko.name} wake={wakePeko.wake} />
-                  </>
+                  </MemberControls>
                 ) : (
                   <RuntimeBadge runtimeId="local" />
                 )}
@@ -158,7 +151,7 @@ export default function MemberList({
           <div className="eyebrow mb-1.5 px-2">
             {t("channel.members.remote")}
           </div>
-          <ul className="grid gap-0.5 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="flex flex-col gap-0.5">
             {remote.map((row) => (
               <li
                 key={row.principal}
@@ -181,6 +174,37 @@ export default function MemberList({
     </div>
   );
 }
+/** A member's name, with their handle (else what they are) under it. */
+function MemberName({
+  label,
+  handle,
+  kind,
+  title,
+}: {
+  label: string;
+  handle?: string | null;
+  kind?: string;
+  title?: string;
+}) {
+  return (
+    <span className="min-w-0 flex-1" title={title}>
+      <span className="block truncate font-medium leading-tight">{label}</span>
+      {handle ? (
+        <span className="block truncate text-xs leading-tight text-fg-muted" data-testid="member-handle">
+          @{handle}
+        </span>
+      ) : kind ? (
+        <span className="block truncate text-xs leading-tight text-fg-muted">{kind}</span>
+      ) : null}
+    </span>
+  );
+}
+
+/** What you may set about a member, on a line of its own under their name. */
+function MemberControls({ children }: { children: React.ReactNode }) {
+  return <span className="flex w-full flex-wrap items-center gap-1.5 pl-[42px]">{children}</span>;
+}
+
 /** Everyone in the group once: on this computer, then elsewhere. */
 function PeopleList({
   channelId,
@@ -207,48 +231,48 @@ function PeopleList({
     return (
       <li
         key={p.address}
-        className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-2 py-1.5 text-sm text-fg-soft transition-colors hover:bg-surface-sunken"
         data-testid={`channel-member-${p.address}`}
       >
         {who.peko ? (
-          <PekoAvatar peko={who.peko} size="sm" />
+          <PekoAvatar peko={who.peko} size="md" />
         ) : (
           <PersonFaceButton
             address={p.address}
             name={who.label}
             handle={who.handle}
             isYou={who.isYou}
-            size="sm"
+            size="md"
           />
         )}
         {/* The address shows over the name only: on the whole row it covered the row's menu. */}
-        <span className="min-w-0 flex-1 truncate" title={shownAddress(p.address)}>
-          <span className="font-medium">{who.label}</span>
-          {who.handle && (
-            <span className="ml-1.5 text-xs text-fg-muted" data-testid="member-handle">
-              @{who.handle}
-            </span>
-          )}
-        </span>
+        <MemberName
+          label={who.label}
+          handle={who.handle}
+          title={shownAddress(p.address)}
+          // With no handle to show, say whether this is a peko or a person.
+          kind={p.kind === "principal" ? t("channel.members.peko") : t("channel.members.person")}
+        />
         {rank && (
           <span className="badge-neutral shrink-0" data-testid={`member-rank-${p.address}`}>
             {t(`channel.members.${rank}`)}
           </span>
         )}
-        <span className="shrink-0 text-2xs text-fg-muted">
-          {p.kind === "principal" ? t("channel.members.peko") : t("channel.members.person")}
-        </span>
-        {wakePeko && (
-          <>
-            <WakeLimit channelId={channelId} pekoName={wakePeko.name} />
-            <WakePicker channelId={channelId} pekoName={wakePeko.name} wake={wakePeko.wake} />
-          </>
-        )}
-        {powers.remove && (
-          <RemoveMember channelId={channelId} address={p.address} name={who.label} />
-        )}
         {(powers.makeAdmin || powers.removeAdmin || powers.handOver) && (
           <ManageMember channelId={channelId} address={p.address} name={who.label} powers={powers} />
+        )}
+        {(wakePeko || powers.remove) && (
+          <MemberControls>
+            {wakePeko && (
+              <>
+                <WakeLimit channelId={channelId} pekoName={wakePeko.name} />
+                <WakePicker channelId={channelId} pekoName={wakePeko.name} wake={wakePeko.wake} />
+              </>
+            )}
+            {powers.remove && (
+              <RemoveMember channelId={channelId} address={p.address} name={who.label} />
+            )}
+          </MemberControls>
         )}
       </li>
     );
@@ -257,16 +281,16 @@ function PeopleList({
     <div className="p-3">
       <section data-testid="channel-members-local">
         <div className="eyebrow mb-1.5 px-2">
-          {t("channel.members.here")}
+          {t("channel.members.here")} — {here.length}
         </div>
-        <ul className="grid gap-0.5 sm:grid-cols-2 lg:grid-cols-3">{here.map(row)}</ul>
+        <ul className="flex flex-col gap-0.5">{here.map(row)}</ul>
       </section>
       {elsewhere.length > 0 && (
         <section className="mt-3" data-testid="channel-members-remote">
           <div className="eyebrow mb-1.5 px-2">
-            {t("channel.members.elsewhere")}
+            {t("channel.members.elsewhere")} — {elsewhere.length}
           </div>
-          <ul className="grid gap-0.5 sm:grid-cols-2 lg:grid-cols-3">{elsewhere.map(row)}</ul>
+          <ul className="flex flex-col gap-0.5">{elsewhere.map(row)}</ul>
         </section>
       )}
     </div>
