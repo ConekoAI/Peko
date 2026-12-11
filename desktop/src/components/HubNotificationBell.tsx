@@ -34,7 +34,12 @@ function ago(at: string): string {
  * signed in to PekoHub. Opening the list marks what it shows as read; an
  * item opens its page on the PekoHub website, where it is acted on.
  */
-export default function HubNotificationBell() {
+export default function HubNotificationBell({
+  variant = "rail",
+}: {
+  /** `rail` is a tile in the app rail; `bar` an icon button in the profile bar. */
+  variant?: "rail" | "bar";
+} = {}) {
   const { t } = useTranslation();
   const { data: settings } = useSettings();
   const { data: bundle } = usePekohubBundle();
@@ -112,11 +117,20 @@ export default function HubNotificationBell() {
             : t("hub.notifications.label")
         }
         title={t("hub.notifications.label")}
-        className="relative flex h-11 w-11 items-center justify-center rounded-[22px] bg-surface-sunken text-fg-soft transition-all duration-200 hover:rounded-xl hover:bg-brand hover:text-white"
+        className={
+          variant === "bar"
+            ? "btn-icon relative"
+            : "relative flex h-11 w-11 items-center justify-center rounded-[22px] bg-surface-sunken text-fg-soft transition-all duration-200 hover:rounded-xl hover:bg-brand hover:text-brand-fg"
+        }
       >
-        <Bell className="h-5 w-5" />
+        <Bell className={variant === "bar" ? "h-4 w-4" : "h-5 w-5"} />
         {unread > 0 && (
-          <span className="count-badge absolute -bottom-1 -right-1 ring-[3px] ring-surface-rail">
+          <span
+            className={[
+              "count-badge absolute -bottom-1 -right-1",
+              variant === "bar" ? "ring-2 ring-surface-card" : "ring-[3px] ring-surface-rail",
+            ].join(" ")}
+          >
             {unread > 9 ? "9+" : unread}
           </span>
         )}
@@ -126,7 +140,10 @@ export default function HubNotificationBell() {
         <div
           role="menu"
           aria-label={t("hub.notifications.label")}
-          className="popover absolute bottom-0 left-full z-50 ml-3 w-80"
+          className={[
+            "popover absolute z-50 w-80",
+            variant === "bar" ? "bottom-full left-0 mb-3" : "bottom-0 left-full ml-3",
+          ].join(" ")}
         >
           <div className="eyebrow px-2.5 pb-1.5 pt-2">PekoHub</div>
           {list.isError ? (

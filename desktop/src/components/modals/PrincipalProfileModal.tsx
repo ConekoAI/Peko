@@ -32,21 +32,20 @@ import {
 import { carryRenamedPeko, validPekoName } from "../../lib/renamePeko";
 import type { ModelSummary, PekoRegistration } from "../../types";
 import {
-  X,
-  MessageSquare,
   Loader2,
-  Pencil,
   Trash2,
   AlertTriangle,
   Link2,
   Copy,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Circle,
+  Gauge,
   Package,
-  SlidersHorizontal,
+  Share2,
+  UserRound,
 } from "lucide-react";
+import SettingsShell, { type ShellGroup } from "../SettingsShell";
+import { openSettings } from "../../lib/settingsModal";
 import PekoAvatar from "../peko/PekoAvatar";
 import RemotePekoProfile from "./RemotePekoProfile";
 import { IdentityCodeRow } from "../IdentityCode";
@@ -74,6 +73,9 @@ interface PrincipalProfileModalProps {
   focus?: "usage";
 }
 
+/** The pages of a peko's settings. */
+type PekoTab = "profile" | "model" | "sharing" | "export" | "danger";
+
 const STATUS_OPTIONS: PrincipalStatusValue[] = ["online", "offline", "busy", "error"];
 
 /**
@@ -86,7 +88,7 @@ function isRegistration(value: string | undefined): value is PekoRegistration {
   return (REGISTRATION_OPTIONS as readonly string[]).includes(value ?? "");
 }
 
-function registrationLabel(exposure: string | undefined): string {
+export function registrationLabel(exposure: string | undefined): string {
   return isRegistration(exposure)
     ? translate(`peko.profile.registration.${exposure}.label`)
     : (exposure ?? "—");
@@ -146,9 +148,9 @@ export default function PrincipalProfileModal(props: PrincipalProfileModalProps)
 }
 
 /**
- * Principal detail / settings modal. Supports viewing the current
- * config, editing mutable fields (description, status, exposure, pinned
- * model), and removing the principal with a confirmation step.
+ * A peko's settings, in the window Settings uses: its profile (picture,
+ * name, bio), and for its owner its model and usage, sharing, export and
+ * the danger zone, a page each.
  */
 function LocalPekoProfile({
   open,
@@ -194,16 +196,15 @@ function LocalPekoProfile({
   const qc = useQueryClient();
   const removeMut = usePrincipalRemove();
 
-  const [isEditing, setIsEditing] = useState(false);
-  // The owner's view: usage, sharing, links, export, removal.
-  const [managing, setManaging] = useState(focus === "usage");
+  // The page shown. The owner has them all; anyone else only the profile.
+  const [tab, setTab] = useState<PekoTab>(focus === "usage" ? "model" : "profile");
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   // The remove confirmation opens below the fold of a long profile:
   // bring it into view.
   const dangerRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (confirmingRemove) dangerRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-  }, [confirmingRemove]);
+  }, [confirmingRemove, tab]);
   const [description, setDescription] = useState("");
   // Runtime ADR-142 D7: the name people see, edited with the profile.
   const [displayName, setDisplayName] = useState("");
@@ -316,9 +317,8 @@ function LocalPekoProfile({
 
   useEffect(() => {
     if (!open) {
-      setIsEditing(false);
-      setManaging(false);
       setConfirmingRemove(false);
+      setChangingHandle(false);
       setDescription("");
       setAvatar("");
       setStatus("");
@@ -334,7 +334,7 @@ function LocalPekoProfile({
       removeMut.reset();
       return;
     }
-    setManaging(focus === "usage");
+    setTab(focus === "usage" ? "model" : "profile");
   }, [open, focus]);
 
   const loadedName = principal?.name;
@@ -358,21 +358,52 @@ function LocalPekoProfile({
     setExposure(effectiveRegistration(principal));
   }
 
-  function startEditing() {
-    fillForm();
-    setRegisterError(null);
-    updateMut.reset();
-    setIsEditing(true);
-  }
+  // Filled when it opens, once the peko is read; not again while you type.
+  useEffect(() => {
+    if (open && loadedName) fillForm();
+  }, [open, loadedName]);
+  // A picture saved becomes the peko's avatar: the form follows it.
+  const savedAvatar = principal?.avatar ?? "";
+  useEffect(() => {
+    setAvatar(savedAvatar);
+    setUpload(null);
+  }, [savedAvatar]);
 
   if (!open) return null;
 
   const isOwner = !!principal && !isRemote && isLocalUser(principal.owner, linkedAccount?.id);
-  const showManage = managing && isOwner;
+  // What Save on the profile page would change.
+  const dirty =
+    !!principal &&
+    (displayName.trim() !== (principal.displayName ?? "").trim() ||
+      description.trim() !== (principal.description ?? "").trim() ||
+      avatar.trim() !== (principal.avatar ?? "") ||
+      !!upload);
+  // Registration is its own runtime operation (`principal_register`
+  // updates PekoHub over the tunnel), saved on the Sharing page.
+  const registrationChanged =
+    !!principal && !isRemote && !!exposure && exposure !== effectiveRegistration(principal);
+
+  async function handleRegister() {
+    if (!principal || !registrationChanged) return;
+    setRegisterError(null);
+    setRegistering(true);
+    try {
+      await principalRegister({
+        name: principalName,
+        registration: exposure as PekoRegistration,
+        runtimeId: principal.runtimeId,
+      });
+      void qc.invalidateQueries({ queryKey: ["principals"] });
+    } catch (err) {
+      setRegisterError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRegistering(false);
+    }
+  }
 
   async function handleSave() {
     if (!principal) return;
-    setRegisterError(null);
     const name = principalName;
     const payload = {
       name,
@@ -391,38 +422,15 @@ function LocalPekoProfile({
         !upload && avatar.trim() !== (principal.avatar ?? "") ? avatar.trim() : undefined,
       status: status || undefined,
     };
-    // Registration is its own runtime operation (`principal_register`
-    // updates PekoHub over the tunnel), run after the config update.
-    const registrationChanged =
-      !isRemote && !!exposure && exposure !== effectiveRegistration(principal);
     updateMut.mutate(payload, {
       onSuccess: async () => {
-        if (upload) {
-          try {
-            await pictureMut.mutateAsync({ name, image: upload.image });
-            setUpload(null);
-          } catch {
-            // Shown with the other errors.
-            return;
-          }
+        if (!upload) return;
+        try {
+          await pictureMut.mutateAsync({ name, image: upload.image });
+          setUpload(null);
+        } catch {
+          // Shown with the other errors.
         }
-        if (registrationChanged) {
-          setRegistering(true);
-          try {
-            await principalRegister({
-              name,
-              registration: exposure as PekoRegistration,
-              runtimeId: principal.runtimeId,
-            });
-            void qc.invalidateQueries({ queryKey: ["principals"] });
-          } catch (err) {
-            setRegisterError(err instanceof Error ? err.message : String(err));
-            return;
-          } finally {
-            setRegistering(false);
-          }
-        }
-        setIsEditing(false);
       },
     });
   }
@@ -566,142 +574,212 @@ function LocalPekoProfile({
     );
   }
 
-  return (
-    <div className="modal-backdrop">
-      <div className="modal-panel flex max-h-[75vh] w-full max-w-lg flex-col">
-        <div className="modal-header shrink-0 justify-between">
-          <div className="flex min-w-0 items-center gap-3">
-            {showManage && !isEditing && (
-              <button
-                onClick={() => setManaging(false)}
-                className="btn-icon -ml-1.5"
-                title={t("common.back")}
-                aria-label={t("common.back")}
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-            )}
-            <PekoAvatar
-              peko={pekoIdentity(
-                principal
-                  ? { ...principal, avatar: isEditing ? avatar : principal.avatar }
-                  : { name: principalName },
-              )}
-              picture={isEditing ? upload?.dataUrl : undefined}
-              size="lg"
-            />
-            {isLoading ? (
-              <Loader2 className="h-5 w-5 animate-spin text-fg-subtle" />
-            ) : principal ? (
-              <div>
-                <h2 className="text-lg font-semibold text-fg">
-                  {pekoTitle(principal)}
-                </h2>
-                {pekoTitle(principal) !== principal.name && (
-                  <p className="text-xs text-fg-muted" data-testid="peko-handle">
-                    @{principal.name}
-                  </p>
-                )}
-                {principal.description && !isEditing && !showManage && (
-                  <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-xs text-fg-muted">
-                    {principal.description}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <p className="text-sm text-fg-muted">
-                {t("peko.profile.notFound")}
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-1">
-            {principal && !isEditing && (
-              <button
-                onClick={startEditing}
-                className="btn-icon -mr-1.5"
-                title={t("common.edit")}
-                aria-label={t("common.edit")}
-              >
-                <Pencil className="h-4 w-4" />
-              </button>
-            )}
-            <button
-              onClick={onClose}
-              className="btn-icon -mr-1.5"
-              aria-label={t("common.close")}
-              title={t("common.close")}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+  const tabs: ShellGroup<PekoTab>[] = [
+    {
+      items: [
+        { id: "profile", label: t("peko.settings.profile"), icon: UserRound },
+        ...(isOwner
+          ? [
+              { id: "model" as const, label: t("peko.settings.model"), icon: Gauge },
+              { id: "sharing" as const, label: t("peko.sharing.title"), icon: Share2 },
+              { id: "export" as const, label: t("peko.profile.export"), icon: Package },
+            ]
+          : []),
+      ],
+    },
+    ...(isOwner
+      ? [
+          {
+            items: [
+              {
+                id: "danger" as const,
+                label: t("peko.profile.dangerZone"),
+                icon: AlertTriangle,
+                danger: true,
+              },
+            ],
+          },
+        ]
+      : []),
+  ];
+  const active: PekoTab = isOwner ? tab : "profile";
+  const saving = updateMut.isPending || pictureMut.isPending;
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
-          {principal && !isEditing && !showManage && (
+  return (
+    <SettingsShell
+      label={t("peko.settings.title")}
+      testId="peko-settings"
+      head={
+        <div className="flex min-w-0 items-center gap-2.5 px-1">
+          <PekoAvatar
+            peko={pekoIdentity(principal ? { ...principal, avatar } : { name: principalName })}
+            picture={upload?.dataUrl}
+            size="md"
+          />
+          {isLoading ? (
+            <Loader2 className="h-4 w-4 animate-spin text-fg-subtle" />
+          ) : principal ? (
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold leading-tight text-fg">
+                {pekoTitle(principal)}
+              </h2>
+              <p className="truncate text-xs leading-tight text-fg-muted" data-testid="peko-handle">
+                @{principal.name}
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-fg-muted">{t("peko.profile.notFound")}</p>
+          )}
+        </div>
+      }
+      groups={tabs}
+      active={active}
+      onSelect={setTab}
+      onClose={onClose}
+      footer={
+        principal && active === "profile" ? (
+          <>
+            <button
+              onClick={() => {
+                fillForm();
+                updateMut.reset();
+              }}
+              disabled={!dirty || saving}
+              className="btn-secondary"
+            >
+              {t("peko.sharing.discard")}
+            </button>
+            <button
+              onClick={() => void handleSave()}
+              disabled={!dirty || saving}
+              className="btn-primary"
+              data-testid="save-peko-profile"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {t("common.save")}
+            </button>
+          </>
+        ) : undefined
+      }
+    >
+      <div className="space-y-4 text-sm">
+          {principal && active === "profile" && (
             <>
-              <div className="space-y-1">
-                <span className="block text-sm text-fg-muted">{t("peko.new.bio")}</span>
-                <p className="whitespace-pre-line break-words text-sm text-fg">
-                  {principal.description || "—"}
-                </p>
-              </div>
-              {/* PR #9: live status badge, polled via usePrincipalStatus.
-                  For local principals we also surface a "Quick status"
-                  dropdown inside `isEditing` (PR #3 added the
-                  `principalSetStatus` IPC arm). For remote principals,
-                  status is owner-controlled via the pekohub dashboard
-                  and we deliberately don't expose the editor here. */}
-              <StatusBadgeRow
-                status={currentStatus}
-                loading={statusQuery.isLoading && !liveStatus}
-                isRemote={isRemote}
-              />
-              <Row
-                label={t("peko.profile.hub")}
-                value={
-                  isRemote
-                    ? principal.exposure || "—"
-                    : registrationLabel(effectiveRegistration(principal))
-                }
-              />
-              <Row
-                label={t("peko.profile.preferredModel")}
-                value={
-                  preferredModel?.displayName ??
-                  principal.preferredModelId ??
-                  "—"
-                }
-              />
-              <Row
-                label={t("peko.profile.owner")}
-                value={ownerLabel(principal.owner, linkedAccount, you)}
-              />
               {!isRemote && (
-                <IdentityCodeRow
-                  of={principal.name}
-                  label={t("peko.code.label")}
-                  hint={t("peko.code.ownHint", { name: principal.name })}
-                  testId="peko-code"
-                  copyOnly
-                />
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="field-label block">{t("peko.new.avatar")}</span>
+                    {(avatar || upload) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAvatar("");
+                          setUpload(null);
+                        }}
+                        className="text-xs text-fg-muted hover:text-fg-soft"
+                      >
+                        {t("common.clear")}
+                      </button>
+                    )}
+                  </div>
+                  <AvatarPicker
+                    value={avatar}
+                    label={t("peko.profile.avatarSuggestions")}
+                    onPick={(value) => {
+                      setAvatar(value);
+                      setUpload(null);
+                    }}
+                    uploaded={upload?.dataUrl ?? currentPicture ?? undefined}
+                    onUpload={setUpload}
+                  />
+                </div>
               )}
-              {isOwner && (
-                <button
-                  onClick={() => setManaging(true)}
-                  className="btn-secondary w-full justify-between"
-                  data-testid="manage-peko"
+              {!isRemote && (
+                <div>
+                  <label htmlFor="principal-name" className="field-label mb-1.5 block">
+                    {t("peko.profile.name")}
+                  </label>
+                  <input
+                    id="principal-name"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder={principal.name}
+                    maxLength={64}
+                    className="input"
+                    autoComplete="off"
+                    data-testid="principal-name-input"
+                  />
+                  <p className="field-hint mt-1">
+                    {t("peko.profile.nameHint", { handle: principal.name })}
+                  </p>
+                </div>
+              )}
+              <div>
+                <label
+                  htmlFor="principal-description"
+                  className="field-label mb-1.5 block"
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    {t("peko.profile.manage")}
-                  </span>
-                  <ChevronRight className="h-4 w-4" />
-                </button>
+                  {t("peko.new.bio")}
+                </label>
+                <BioField
+                  id="principal-description"
+                  value={description}
+                  onChange={setDescription}
+                  placeholder={t("peko.profile.descriptionPlaceholder")}
+                />
+              </div>
+
+              {!isRemote && (
+                <div className="max-w-xs">
+                    <label
+                      htmlFor="principal-status"
+                      className="field-label mb-1.5 block"
+                    >
+                      {t("peko.profile.quickStatus")}
+                    </label>
+                    <select
+                      id="principal-status"
+                      value={status}
+                      onChange={(e) => handleQuickStatusChange(e.target.value)}
+                      className="select"
+                    >
+                      <option value="">—</option>
+                      {STATUS_OPTIONS.map((o) => (
+                        <option key={o} value={o}>
+                          {statusBadge(o).label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              <div className="space-y-3 rounded-xl border border-line bg-surface-raised p-3.5">
+                {/* PR #9: live status, polled via usePrincipalStatus. */}
+                <StatusBadgeRow
+                  status={currentStatus}
+                  loading={statusQuery.isLoading && !liveStatus}
+                  isRemote={isRemote}
+                />
+                <Row
+                  label={t("peko.profile.owner")}
+                  value={ownerLabel(principal.owner, linkedAccount, you)}
+                />
+                {!isRemote && (
+                  <IdentityCodeRow
+                    of={principal.name}
+                    label={t("peko.code.label")}
+                    hint={t("peko.code.ownHint", { name: principal.name })}
+                    testId="peko-code"
+                    copyOnly
+                  />
+                )}
+              </div>
+              {updateError && (
+                <div className="note-danger px-3 py-2 text-xs">{updateError}</div>
               )}
             </>
           )}
 
-          {principal && !isEditing && showManage && (
+          {principal && active === "model" && (
             <>
               {!isRemote && (
                 <UsagePanel
@@ -752,9 +830,69 @@ function LocalPekoProfile({
                   }
                   onSeeAll={() => {
                     onClose();
-                    void navigate({ to: "/settings", hash: "usage" });
+                    openSettings("usage");
                   }}
                 />
+              )}
+            </>
+          )}
+
+          {principal && active === "sharing" && (
+            <>
+              {!isRemote && (
+                <div className="rounded-xl border border-line bg-surface-raised p-3.5">
+                  <div className="flex items-end gap-2">
+                    <div className="min-w-0 flex-1">
+                    <label
+                      htmlFor="principal-exposure"
+                      className="field-label mb-1.5 block"
+                    >
+                      {t("peko.profile.hub")}
+                    </label>
+                    <select
+                      id="principal-exposure"
+                      value={exposure}
+                      onChange={(e) => setExposure(e.target.value)}
+                      className="select"
+                    >
+                      {REGISTRATION_OPTIONS.map((o) => (
+                        <option key={o} value={o}>
+                          {t(`peko.profile.registration.${o}.label`)}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-2xs text-fg-subtle">
+                      {isRegistration(exposure) ? t(`peko.profile.registration.${exposure}.hint`) : ""}
+                    </p>
+                  </div>
+                    <button
+                      onClick={() => void handleRegister()}
+                      disabled={!registrationChanged || registering}
+                      className="btn-secondary mb-5"
+                      data-testid="save-registration"
+                    >
+                      {registering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      {t("common.save")}
+                    </button>
+                  </div>
+          {exposureConflictDetail !== null ? (
+            <div
+              data-testid="exposure-conflict"
+              className="rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-xs text-warn"
+            >
+              <p className="font-medium">
+                {t("peko.profile.exposureConflict")}
+              </p>
+              {exposureConflictDetail && (
+                <p className="mt-1 opacity-80">{exposureConflictDetail}</p>
+              )}
+            </div>
+          ) : (
+            registerError && (
+              <div className="note-danger mt-2 px-3 py-2 text-xs">{registerError}</div>
+            )
+          )}
+                </div>
               )}
               {!isRemote && <SharingPanel name={principal.name} />}
               {/* Public share link (PR-D). Only meaningful when exposure
@@ -891,6 +1029,11 @@ function LocalPekoProfile({
                 </div>
               )}
 
+            </>
+          )}
+
+          {principal && active === "export" && (
+            <>
               {/* .peko export (ADR-056): full-existence package —
                   workspace, memory, AND private keys. Local runtimes
                   only (the Rust command rejects remote runtime ids).
@@ -963,6 +1106,11 @@ function LocalPekoProfile({
                 </div>
               )}
 
+            </>
+          )}
+
+          {principal && active === "danger" && (
+            <>
               <section
                 ref={dangerRef}
                 aria-labelledby="peko-danger-zone"
@@ -1107,208 +1255,11 @@ function LocalPekoProfile({
                   </div>
                 )}
               </section>
+              {removeError && <div className="note-danger px-3 py-2 text-xs">{removeError}</div>}
             </>
           )}
-
-          {principal && isEditing && (
-            <>
-              {!isRemote && (
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <span className="field-label block">{t("peko.new.avatar")}</span>
-                    {(avatar || upload) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAvatar("");
-                          setUpload(null);
-                        }}
-                        className="text-xs text-fg-muted hover:text-fg-soft"
-                      >
-                        {t("common.clear")}
-                      </button>
-                    )}
-                  </div>
-                  <AvatarPicker
-                    value={avatar}
-                    label={t("peko.profile.avatarSuggestions")}
-                    onPick={(value) => {
-                      setAvatar(value);
-                      setUpload(null);
-                    }}
-                    uploaded={upload?.dataUrl ?? currentPicture ?? undefined}
-                    onUpload={setUpload}
-                  />
-                </div>
-              )}
-              {!isRemote && (
-                <div>
-                  <label htmlFor="principal-name" className="field-label mb-1.5 block">
-                    {t("peko.profile.name")}
-                  </label>
-                  <input
-                    id="principal-name"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder={principal.name}
-                    maxLength={64}
-                    className="input"
-                    autoComplete="off"
-                    data-testid="principal-name-input"
-                  />
-                  <p className="field-hint mt-1">
-                    {t("peko.profile.nameHint", { handle: principal.name })}
-                  </p>
-                </div>
-              )}
-              <div>
-                <label
-                  htmlFor="principal-description"
-                  className="field-label mb-1.5 block"
-                >
-                  {t("peko.new.bio")}
-                </label>
-                <BioField
-                  id="principal-description"
-                  value={description}
-                  onChange={setDescription}
-                  placeholder={t("peko.profile.descriptionPlaceholder")}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                {/* PR #9: live status badge is shown above in the
-                    read-only view. The "Quick status" dropdown here
-                    is local-only — remote principals' status is
-                    owner-controlled from the pekohub dashboard (PR
-                    #7) and the runtime IPC doesn't accept
-                    `set-status` for a hub remote. Keeping the field
-                    out of the layout also avoids the empty-cell
-                    rendering trap that would otherwise shift the
-                    exposure select to a 1/2 grid by itself. */}
-                {!isRemote && (
-                  <div>
-                    <label
-                      htmlFor="principal-status"
-                      className="field-label mb-1.5 block"
-                    >
-                      {t("peko.profile.quickStatus")}
-                    </label>
-                    <select
-                      id="principal-status"
-                      value={status}
-                      onChange={(e) => handleQuickStatusChange(e.target.value)}
-                      className="select"
-                    >
-                      <option value="">—</option>
-                      {STATUS_OPTIONS.map((o) => (
-                        <option key={o} value={o}>
-                          {statusBadge(o).label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {!isRemote && (
-                  <div>
-                    <label
-                      htmlFor="principal-exposure"
-                      className="field-label mb-1.5 block"
-                    >
-                      {t("peko.profile.hub")}
-                    </label>
-                    <select
-                      id="principal-exposure"
-                      value={exposure}
-                      onChange={(e) => setExposure(e.target.value)}
-                      className="select"
-                    >
-                      {REGISTRATION_OPTIONS.map((o) => (
-                        <option key={o} value={o}>
-                          {t(`peko.profile.registration.${o}.label`)}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="mt-1 text-2xs text-fg-subtle">
-                      {isRegistration(exposure) ? t(`peko.profile.registration.${exposure}.hint`) : ""}
-                    </p>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-
-          {exposureConflictDetail !== null ? (
-            <div
-              data-testid="exposure-conflict"
-              className="rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-xs text-warn"
-            >
-              <p className="font-medium">
-                {t("peko.profile.exposureConflict")}
-              </p>
-              {exposureConflictDetail && (
-                <p className="mt-1 opacity-80">{exposureConflictDetail}</p>
-              )}
-            </div>
-          ) : (
-            (updateError || registerError || removeError) && (
-              <div className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger">
-                {updateError || registerError || removeError}
-              </div>
-            )
-          )}
-
-        </div>
-
-        <div className="modal-footer shrink-0">
-          {principal && !isEditing && (
-            <button
-              onClick={() => {
-                onClose();
-                navigate({
-                  to: "/chat/$pekoName",
-                  params: { pekoName: principal.name },
-                });
-              }}
-              className="btn-primary"
-            >
-              <MessageSquare className="h-3.5 w-3.5" />
-              {t("common.chat")}
-            </button>
-          )}
-
-          {isEditing ? (
-            <>
-              <button
-                onClick={() => setIsEditing(false)}
-                disabled={updateMut.isPending || pictureMut.isPending || registering}
-                className="btn-secondary"
-              >
-                {t("common.cancel")}
-              </button>
-              <button
-                onClick={() => void handleSave()}
-                disabled={updateMut.isPending || pictureMut.isPending || registering}
-                className="btn-primary"
-              >
-                {updateMut.isPending || pictureMut.isPending || registering ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : null}
-                {t("common.save")}
-              </button>
-            </>
-          ) : (
-            <button
-              onClick={onClose}
-              className="btn-secondary"
-            >
-              {t("common.close")}
-            </button>
-          )}
-        </div>
       </div>
-    </div>
+    </SettingsShell>
   );
 }
 

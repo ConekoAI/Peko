@@ -142,7 +142,6 @@
     "hub": "PekoHub",
     "preferredModel": "首选模型",
     "owner": "所有者",
-    "manage": "用量、共享等",
     "shareLink": "分享链接",
     "copyLink": "复制链接",
     "inviteLink": "邀请链接",
@@ -273,5 +272,10 @@
     "hint": "点击查看用量并设置预算。",
     "overHint": "已超出预算：在重置或你调高预算前不会再调用模型。点击修改。",
     "seeAll": "全部用量"
+  },
+  "settings": {
+    "title": "peko 设置",
+    "profile": "资料",
+    "model": "模型与用量"
   }
 }

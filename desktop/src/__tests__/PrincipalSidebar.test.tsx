@@ -136,7 +136,7 @@ vi.mock("../lib/unread", async (importOriginal) => ({
     runtimeId && runtimeId !== "local" ? `${runtimeId}#${name}` : name,
 }));
 
-vi.mock("../components/modals/PrincipalProfileModal", () => ({
+vi.mock("../components/modals/PekoProfileModal", () => ({
   default: (props: { principalName: string; runtimeId?: string }) => (
     <div data-testid="profile">
       {props.principalName} @ {props.runtimeId}

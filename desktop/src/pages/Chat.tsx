@@ -52,6 +52,8 @@ import PekoAvatar from "../components/peko/PekoAvatar";
 import { PersonFaceButton } from "../components/PersonFace";
 import SetupPanel from "../components/peko/SetupPanel";
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
+import PekoProfileModal from "../components/modals/PekoProfileModal";
+import { openSettings } from "../lib/settingsModal";
 import UsageMeter from "../components/peko/UsageMeter";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
 import { messageTime, shownAddress, timeAgo } from "../lib/format";
@@ -824,14 +826,17 @@ function PrincipalToolbar({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [profileOpen, setProfileOpen] = useState<false | "profile" | "usage">(false);
+  // Its name opens its profile card; the meter opens its settings on usage.
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const local = !runtimeId || runtimeId === "local";
   return (
     <div className="flex h-14 shrink-0 select-none items-center justify-between border-b border-line bg-surface px-4">
       <button
         type="button"
-        onClick={() => setProfileOpen("profile")}
+        onClick={() => setProfileOpen(true)}
         title={t("peko.remote.profileLabel", { name: peko.name })}
+        data-testid="peko-chat-header"
         className="-mx-1.5 flex min-w-0 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-surface-sunken"
       >
         <PekoAvatar peko={peko} size="md" />
@@ -858,18 +863,25 @@ function PrincipalToolbar({
         {local && (
           <UsageMeter
             name={peko.name}
-            onOpen={() => setProfileOpen("usage")}
-            onSeeAll={() => void navigate({ to: "/settings", hash: "usage" })}
+            onOpen={() => setUsageOpen(true)}
+            onSeeAll={() => openSettings("usage")}
           />
         )}
         {actions && <div className="flex items-center gap-1">{actions}</div>}
       </div>
-      <PrincipalProfileModal
-        open={profileOpen !== false}
-        focus={profileOpen === "usage" ? "usage" : undefined}
+      <PekoProfileModal
+        open={profileOpen}
         principalName={peko.name}
         runtimeId={runtimeId}
         onClose={() => setProfileOpen(false)}
+        onRemoved={() => navigate({ to: "/chat", replace: true })}
+      />
+      <PrincipalProfileModal
+        open={usageOpen}
+        focus="usage"
+        principalName={peko.name}
+        runtimeId={runtimeId}
+        onClose={() => setUsageOpen(false)}
         onRemoved={() => navigate({ to: "/chat", replace: true })}
       />
     </div>

@@ -23,7 +23,7 @@ import {
   statusBadge,
   type PrincipalStatusValue,
 } from "../hooks/usePrincipalStatus";
-import PrincipalProfileModal from "./modals/PrincipalProfileModal";
+import PekoProfileModal from "./modals/PekoProfileModal";
 import {
   Search,
   Loader2,
@@ -103,10 +103,21 @@ function NewChatMenu({
 
   return (
     <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t("sidebar.newChat")}
+        title={t("sidebar.newChat")}
+        onClick={() => setOpen((v) => !v)}
+        className={["btn-icon", open ? "bg-surface-sunken text-fg" : ""].join(" ")}
+      >
+        <Plus className="h-4 w-4" />
+      </button>
       {open && (
         <div
           role="menu"
-          className="popover absolute bottom-full left-0 right-0 mb-2"
+          className="popover absolute right-0 top-full z-40 mt-1.5 w-56"
         >
           {items.map(({ label, icon: Icon, run }) => (
             <button
@@ -125,16 +136,6 @@ function NewChatMenu({
           ))}
         </div>
       )}
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="btn-secondary w-full"
-      >
-        <Plus className="h-4 w-4" />
-        {t("sidebar.newChat")}
-      </button>
     </div>
   );
 }
@@ -495,11 +496,20 @@ export default function PrincipalSidebar({
   }
 
   return (
-    <div className="flex h-full w-64 shrink-0 flex-col border-r border-line bg-surface-raised">
-      <div className="flex h-12 shrink-0 items-center border-b border-line px-4">
+    // The profile bar floats over the foot of this list: the padding keeps
+    // the last rows clear of it.
+    <div className="flex h-full w-64 shrink-0 flex-col border-r border-line bg-surface-raised pb-[60px]">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line pl-4 pr-2">
         <h3 className="h-section truncate">
           {t("sidebar.title")}
         </h3>
+        <NewChatMenu
+          onCreate={onCreateClick}
+          onImport={onImportClick}
+          onConnect={onConnectClick}
+          onDiscover={() => navigate({ to: "/discover" })}
+          onMessagePerson={() => setMessagingPerson(true)}
+        />
       </div>
 
       <div className="px-3 pb-1 pt-3">
@@ -682,16 +692,6 @@ export default function PrincipalSidebar({
 
       {messagingPerson && <MessagePersonForm onClose={() => setMessagingPerson(false)} />}
 
-      <div className="border-t border-line p-3">
-        <NewChatMenu
-          onCreate={onCreateClick}
-          onImport={onImportClick}
-          onConnect={onConnectClick}
-          onDiscover={() => navigate({ to: "/discover" })}
-          onMessagePerson={() => setMessagingPerson(true)}
-        />
-      </div>
-
       {contextMenu && (
         <PrincipalContextMenu
           position={{ x: contextMenu.x, y: contextMenu.y }}
@@ -721,7 +721,7 @@ export default function PrincipalSidebar({
       )}
 
       {profilePeko && (
-        <PrincipalProfileModal
+        <PekoProfileModal
           open
           principalName={profilePeko.name}
           runtimeId={profilePeko.runtimeId}

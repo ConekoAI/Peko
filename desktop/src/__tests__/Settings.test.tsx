@@ -131,6 +131,9 @@ vi.mock("../components/modals/EditModelModal", () => ({
     open ? <div data-testid="edit-model-modal">Edit Model</div> : null,
 }));
 
+// You, over the pages: its own tests cover the profile.
+vi.mock("../hooks/useYourProfile", () => ({ useYourProfile: () => ({ profile: null }) }));
+
 import Settings from "../pages/Settings";
 
 function renderSettings() {
@@ -360,10 +363,39 @@ describe("Settings sections", () => {
     });
   });
 
-  describe("General", () => {
+  describe("Account and Appearance", () => {
+    it("lists its pages in groups, and opens on the one asked for", () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <Settings initial="about" />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+      for (const group of ["You", "App", "This computer"]) {
+        expect(screen.getByText(group)).toBeInTheDocument();
+      }
+      expect(screen.getByTestId("settings-tab-about")).toHaveAttribute("aria-current", "page");
+      expect(screen.getByTestId("settings-tab-account")).not.toHaveAttribute("aria-current");
+    });
+
+    it("closes on Escape and from its close button", () => {
+      const onClose = vi.fn();
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <Settings onClose={onClose} />
+        </QueryClientProvider>,
+      );
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect(onClose).toHaveBeenCalledTimes(2);
+    });
+
     it("shows the theme you chose, not always System", () => {
       localStorage.setItem("peko-theme", "dark");
       renderSettings();
+      switchTab(/appearance/i);
       expect(screen.getByRole("radio", { name: /dark/i })).toHaveAttribute("aria-checked", "true");
       expect(screen.getByRole("radio", { name: /system/i })).toHaveAttribute("aria-checked", "false");
       localStorage.clear();

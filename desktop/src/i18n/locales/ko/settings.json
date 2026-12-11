@@ -1,8 +1,14 @@
 {
   "title": "설정",
   "sectionsLabel": "설정 섹션",
+  "groups": {
+    "you": "나",
+    "app": "앱",
+    "computer": "이 컴퓨터"
+  },
   "sections": {
-    "general": "일반",
+    "account": "계정",
+    "computer": "컴퓨터 사용",
     "models": "모델",
     "usage": "사용량",
     "advanced": "고급",

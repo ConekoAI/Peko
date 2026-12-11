@@ -1,7 +1,7 @@
-import { useNavigate } from "@tanstack/react-router";
 import { ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAccountDevices } from "../hooks/useAccountDevices";
+import { openSettings } from "../lib/settingsModal";
 
 /**
  * Above every page while this computer is signed in to PekoHub but not on
@@ -10,7 +10,6 @@ import { useAccountDevices } from "../hooks/useAccountDevices";
  */
 export default function DeviceListBanner() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { data } = useAccountDevices();
   if (!data?.account || data.onList) return null;
   return (
@@ -25,9 +24,7 @@ export default function DeviceListBanner() {
         type="button"
         className="btn-primary btn-xs"
         onClick={() => {
-          void navigate({ to: "/settings", hash: "devices" }).then(() =>
-            document.getElementById("devices")?.scrollIntoView?.({ block: "start" }),
-          );
+          openSettings("devices");
         }}
         data-testid="device-list-banner-join"
       >

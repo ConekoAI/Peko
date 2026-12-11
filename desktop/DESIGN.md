@@ -277,6 +277,17 @@ A new component earns a class here when it appears a third time.
 - **Desktop** is three columns: a 72px rail (`surface-rail`), a 256px
   sidebar (`surface-raised`), and the conversation (`surface`). Modals are
   `max-w-md` by default, `max-w-lg` for forms with two columns.
+- **The profile bar** (`ProfileBar`) is you: your face, name and handle,
+  then notifications and Settings. It is a `surface-card` with a hairline
+  and `shadow-pop`, floating 8px from the bottom-left corner over the rail
+  and the sidebar and spanning both (312px). Where a page has no sidebar
+  (a group) it is only your face, and the rail's foot carries the rest.
+- **Settings windows** (`SettingsShell`) are the one large modal: up to
+  1040 × 720, pages listed down a 240px `surface-raised` column in groups
+  under eyebrows (`nav-item`), the chosen page on the right under its
+  title. Settings and a peko's settings both use it, and nothing else
+  does. A page that saves as a whole has its Save in a `modal-footer`;
+  a danger zone is the last page, alone in its group, in `danger`.
 - **PekoHub** pages are a centred column: `max-w-5xl` for lists and the
   console, `max-w-2xl` for reading and forms. Phone width first, 16px
   gutters, no horizontal scroll.

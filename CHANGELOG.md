@@ -220,6 +220,21 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Peko Desktop: a new layout.** Settings is a window over the page you
+  are on, not a page: its sections are listed down the left in groups
+  (You, App, This computer) and each kind of setting has a page of its own
+  (Account, Devices, Privacy, Appearance, Models, Usage, Computer use,
+  Network, Advanced, About). You are at the foot of the left panel, in a
+  bar across the rail and the chat list: your face, name and handle open
+  the account menu, with notifications and Settings beside them. A peko
+  has a profile card as a person does (face, name, handle, status, bio,
+  PekoHub registration, model, owner and identity code), opened from its
+  chat's header or the chat list. A peko's settings open from that card
+  in the same large window as Settings, a page each for
+  its profile, model and usage, sharing, export and the danger zone. Its
+  PekoHub registration is now saved on the Sharing page by itself, and
+  the profile page saves only what changed. *New chat* is the + beside
+  the Chats heading. The `/settings` route is gone.
 - **Suggested replies stack on the right, one per line.** In Peko Desktop a
   peko's suggested replies are larger pills on your side of the chat, and
   the one you point at or reach with the keyboard is filled and marked; only

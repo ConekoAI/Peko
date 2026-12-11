@@ -144,7 +144,6 @@
     "hub": "PekoHub",
     "preferredModel": "Modèle préféré",
     "owner": "Propriétaire",
-    "manage": "Utilisation, partage et plus",
     "shareLink": "Lien de partage",
     "copyLink": "Copier le lien",
     "inviteLink": "Lien d'invitation",
@@ -275,5 +274,10 @@
     "hint": "Cliquez pour voir l’usage et fixer un budget.",
     "overHint": "Budget atteint : plus d’appels au modèle jusqu’au renouvellement ou si vous l’augmentez. Cliquez pour le modifier.",
     "seeAll": "Toute l’utilisation"
+  },
+  "settings": {
+    "title": "Réglages du peko",
+    "profile": "Profil",
+    "model": "Modèle et utilisation"
   }
 }

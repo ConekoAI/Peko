@@ -1,8 +1,14 @@
 {
   "title": "設定",
   "sectionsLabel": "設定のセクション",
+  "groups": {
+    "you": "あなた",
+    "app": "アプリ",
+    "computer": "このコンピューター"
+  },
   "sections": {
-    "general": "一般",
+    "account": "アカウント",
+    "computer": "コンピューターの使用",
     "models": "モデル",
     "usage": "使用量",
     "advanced": "詳細",

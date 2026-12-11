@@ -1,8 +1,14 @@
 {
   "title": "Einstellungen",
   "sectionsLabel": "Einstellungsbereiche",
+  "groups": {
+    "you": "Du",
+    "app": "App",
+    "computer": "Dieser Computer"
+  },
   "sections": {
-    "general": "Allgemein",
+    "account": "Konto",
+    "computer": "Computernutzung",
     "models": "Modelle",
     "usage": "Nutzung",
     "advanced": "Erweitert",

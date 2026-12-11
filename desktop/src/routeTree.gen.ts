@@ -12,7 +12,6 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as DiscoverRouteImport } from './routes/discover'
-import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ChannelsIndexRouteImport } from './routes/channels.index'
 import { Route as ChannelsChannelIdRouteImport } from './routes/channels.$channelId'
 import { Route as ChatPekoNameRouteImport } from './routes/chat.$pekoName'
@@ -31,11 +30,6 @@ const ChatRoute = ChatRouteImport.update({
 const DiscoverRoute = DiscoverRouteImport.update({
   id: '/discover',
   path: '/discover',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsRoute = SettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChannelsIndexRoute = ChannelsIndexRouteImport.update({
@@ -63,7 +57,6 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/chat': typeof ChatRouteWithChildren
   '/discover': typeof DiscoverRoute
-  '/settings': typeof SettingsRoute
   '/channels/$channelId': typeof ChannelsChannelIdRoute
   '/chat/$pekoName': typeof ChatPekoNameRoute
   '/people/$channelId': typeof PeopleChannelIdRoute
@@ -73,7 +66,6 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/chat': typeof ChatRouteWithChildren
   '/discover': typeof DiscoverRoute
-  '/settings': typeof SettingsRoute
   '/channels/$channelId': typeof ChannelsChannelIdRoute
   '/chat/$pekoName': typeof ChatPekoNameRoute
   '/people/$channelId': typeof PeopleChannelIdRoute
@@ -84,7 +76,6 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/chat': typeof ChatRouteWithChildren
   '/discover': typeof DiscoverRoute
-  '/settings': typeof SettingsRoute
   '/channels/$channelId': typeof ChannelsChannelIdRoute
   '/chat/$pekoName': typeof ChatPekoNameRoute
   '/people/$channelId': typeof PeopleChannelIdRoute
@@ -96,7 +87,6 @@ export interface FileRouteTypes {
     | '/'
     | '/chat'
     | '/discover'
-    | '/settings'
     | '/channels/$channelId'
     | '/chat/$pekoName'
     | '/people/$channelId'
@@ -106,7 +96,6 @@ export interface FileRouteTypes {
     | '/'
     | '/chat'
     | '/discover'
-    | '/settings'
     | '/channels/$channelId'
     | '/chat/$pekoName'
     | '/people/$channelId'
@@ -116,7 +105,6 @@ export interface FileRouteTypes {
     | '/'
     | '/chat'
     | '/discover'
-    | '/settings'
     | '/channels/$channelId'
     | '/chat/$pekoName'
     | '/people/$channelId'
@@ -127,7 +115,6 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ChatRoute: typeof ChatRouteWithChildren
   DiscoverRoute: typeof DiscoverRoute
-  SettingsRoute: typeof SettingsRoute
   ChannelsChannelIdRoute: typeof ChannelsChannelIdRoute
   PeopleChannelIdRoute: typeof PeopleChannelIdRoute
   ChannelsIndexRoute: typeof ChannelsIndexRoute
@@ -154,13 +141,6 @@ declare module '@tanstack/react-router' {
       path: '/discover'
       fullPath: '/discover'
       preLoaderRoute: typeof DiscoverRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings': {
-      id: '/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/channels/': {
@@ -208,7 +188,6 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ChatRoute: ChatRouteWithChildren,
   DiscoverRoute: DiscoverRoute,
-  SettingsRoute: SettingsRoute,
   ChannelsChannelIdRoute: ChannelsChannelIdRoute,
   PeopleChannelIdRoute: PeopleChannelIdRoute,
   ChannelsIndexRoute: ChannelsIndexRoute,

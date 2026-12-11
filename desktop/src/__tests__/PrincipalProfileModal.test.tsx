@@ -94,14 +94,16 @@ vi.mock("../components/peko/SharingPanel", () => ({ default: () => null }));
 
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
 
-/** Edit, pick a registration, Save; the config update succeeds. */
+/** A page of the peko's settings, by its id in the list on the left. */
+function openTab(id: "profile" | "model" | "sharing" | "export" | "danger") {
+  fireEvent.click(screen.getByTestId(`settings-tab-${id}`));
+}
+
+/** On Sharing: pick a registration and save it. */
 function saveRegistration(value: string) {
-  updateState.mutate.mockImplementation(
-    (_payload: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.(),
-  );
-  fireEvent.click(screen.getByTitle("Edit"));
+  openTab("sharing");
   fireEvent.change(screen.getByLabelText("PekoHub"), { target: { value } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByTestId("save-registration"));
 }
 
 const LOCAL_PUBLIC = {
@@ -125,10 +127,13 @@ function renderModal(principal: unknown = LOCAL_PUBLIC) {
   );
 }
 
-/** The profile, opened on the owner's view (usage, sharing, links, export, removal). */
-function renderManage(principal: unknown = LOCAL_PUBLIC) {
+/** The peko's settings, opened on one of the owner's pages. */
+function renderTab(
+  tab: "model" | "sharing" | "export" | "danger",
+  principal: unknown = LOCAL_PUBLIC,
+) {
   const view = renderModal(principal);
-  fireEvent.click(screen.getByTestId("manage-peko"));
+  openTab(tab);
   return view;
 }
 
@@ -152,12 +157,12 @@ describe("PrincipalProfileModal", () => {
 
   it("shows the share link the hub gives, and none when there is none", () => {
     shareLinkState.data = "https://pekohub.ai/peko/alice/helper";
-    const { unmount } = renderManage();
+    const { unmount } = renderTab("sharing");
     expect(screen.getByText("https://pekohub.ai/peko/alice/helper")).toBeInTheDocument();
     unmount();
     // Not registered, or the hub doesn't know it: no link rather than a wrong one.
     shareLinkState.data = null;
-    renderManage();
+    renderTab("sharing");
     expect(screen.queryByText(/\/peko\//)).toBeNull();
     shareLinkState.data = "https://pekohub.ai/peko/alice/helper";
   });
@@ -169,8 +174,7 @@ describe("PrincipalProfileModal", () => {
       (_payload: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.(),
     );
     renderModal();
-    expect(screen.queryByTestId("peko-handle")).toBeNull();
-    fireEvent.click(screen.getByTitle("Edit"));
+    expect(screen.getByTestId("peko-handle")).toHaveTextContent("@helper");
     const field = screen.getByTestId("principal-name-input");
     expect(field).toHaveValue("");
     expect(field).toHaveAttribute("placeholder", "helper");
@@ -189,8 +193,10 @@ describe("PrincipalProfileModal", () => {
     renderModal({ ...LOCAL_PUBLIC, displayName: "Helper Bot" });
     expect(screen.getByRole("heading", { name: "Helper Bot" })).toBeInTheDocument();
     expect(screen.getByTestId("peko-handle")).toHaveTextContent("@helper");
-    fireEvent.click(screen.getByTitle("Edit"));
     expect(screen.getByTestId("principal-name-input")).toHaveValue("Helper Bot");
+    // Nothing changed: nothing to save.
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Bio"), { target: { value: "new bio" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(
       (updateState.mutate.mock.calls[0][0] as { displayName?: string }).displayName,
@@ -200,7 +206,7 @@ describe("PrincipalProfileModal", () => {
   // Runtime ADR-142: a new handle is in the danger zone, typed and confirmed.
   it("changes the handle only from the danger zone, once the old one is typed", async () => {
     principalRenameMock.mockResolvedValue({});
-    renderManage();
+    renderTab("danger");
     fireEvent.click(screen.getByTestId("change-handle"));
     expect(screen.getByText(/the old address stops working/)).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("principal-handle-input"), { target: { value: "ada" } });
@@ -219,7 +225,7 @@ describe("PrincipalProfileModal", () => {
   });
 
   it("says why a handle can't change, and changes nothing", async () => {
-    renderManage();
+    renderTab("danger");
     fireEvent.click(screen.getByTestId("change-handle"));
     fireEvent.change(screen.getByTestId("principal-handle-confirm"), { target: { value: "helper" } });
     fireEvent.change(screen.getByTestId("principal-handle-input"), { target: { value: "not a handle" } });
@@ -245,8 +251,8 @@ describe("PrincipalProfileModal", () => {
         runtimeId: "local",
       }),
     );
-    const payload = updateState.mutate.mock.calls[0][0] as Record<string, unknown>;
-    expect(payload).not.toHaveProperty("exposure");
+    // It is saved by itself: the profile is not sent again.
+    expect(updateState.mutate).not.toHaveBeenCalled();
   });
 
   it("renders the dedicated one-online-copy alert when registration rejects with [exposure_conflict]", async () => {
@@ -270,7 +276,7 @@ describe("PrincipalProfileModal", () => {
   });
 
   it("export panel warns about private keys and defaults to ~/.peko/exports/<name>.peko", () => {
-    renderManage();
+    renderTab("export");
     expect(screen.getByText(/private keys/i)).toBeInTheDocument();
     const input = screen.getByLabelText(/destination path/i) as HTMLInputElement;
     expect(input.value).toBe("~/.peko/exports/helper.peko");
@@ -280,7 +286,7 @@ describe("PrincipalProfileModal", () => {
     exportState.mutate.mockImplementation(
       (_vars: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.(),
     );
-    renderManage();
+    renderTab("export");
     fireEvent.click(screen.getByTestId("export-peko-submit"));
     expect(exportState.mutate).toHaveBeenCalledWith(
       { name: "helper", output: "~/.peko/exports/helper.peko" },
@@ -292,7 +298,7 @@ describe("PrincipalProfileModal", () => {
   });
 
   it("blocks export when the destination does not end in .peko", () => {
-    renderManage();
+    renderTab("export");
     const input = screen.getByLabelText(/destination path/i);
     fireEvent.change(input, { target: { value: "/tmp/helper.txt" } });
     expect(screen.getByText(/must end in/i)).toBeInTheDocument();
@@ -304,11 +310,10 @@ describe("PrincipalProfileModal", () => {
 
   it("saves a picked avatar, and sends none when it is unchanged", () => {
     renderModal({ ...LOCAL_PUBLIC, avatar: "🐱" });
-    fireEvent.click(screen.getByTitle("Edit"));
+    fireEvent.change(screen.getByLabelText("Bio"), { target: { value: "new bio" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(updateState.mutate.mock.calls[0][0]).toMatchObject({ avatar: undefined });
 
-    // The mocked update never succeeds, so the form stays open.
     fireEvent.click(screen.getByRole("button", { name: "Use Hedgehog" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(updateState.mutate.mock.calls[1][0]).toMatchObject({ avatar: "garden:hedgehog" });
@@ -316,7 +321,6 @@ describe("PrincipalProfileModal", () => {
 
   it("clears the avatar with an empty value", () => {
     renderModal({ ...LOCAL_PUBLIC, avatar: "🐱" });
-    fireEvent.click(screen.getByTitle("Edit"));
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(updateState.mutate.mock.calls[0][0]).toMatchObject({ avatar: "" });
@@ -324,7 +328,6 @@ describe("PrincipalProfileModal", () => {
 
   it("saves a bio of several lines, clears it with an empty one, and stops at 300 characters", () => {
     renderModal();
-    fireEvent.click(screen.getByTitle("Edit"));
     const bio = screen.getByLabelText("Bio");
     fireEvent.change(bio, { target: { value: "Reads papers.\nKeeps notes." } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -341,9 +344,8 @@ describe("PrincipalProfileModal", () => {
     expect(screen.getByTestId("bio-count")).toHaveTextContent("300/300");
   });
 
-  it("edit mode uses peko copy for the description placeholder", () => {
+  it("uses peko copy for the description placeholder", () => {
     renderModal();
-    fireEvent.click(screen.getByTitle("Edit"));
     expect(
       screen.getByPlaceholderText("What this peko does"),
     ).toBeInTheDocument();
@@ -359,8 +361,8 @@ describe("PrincipalProfileModal", () => {
     render(
       <PrincipalProfileModal open principalName="helper" onClose={onClose} onRemoved={onRemoved} />,
     );
-    fireEvent.click(screen.getByTestId("manage-peko"));
-    // No Activity page any more; one footer, no stray cancel buttons.
+    openTab("danger");
+    // No Activity page any more, and no stray cancel buttons.
     expect(screen.queryByRole("button", { name: /activity/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /cancel/i })).toBeNull();
 
@@ -383,7 +385,6 @@ describe("PrincipalProfileModal", () => {
     expect(owner).toHaveTextContent("Mei");
     expect(owner).not.toHaveTextContent("You");
     expect(screen.queryByText("Runtime")).toBeNull();
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
   });
 
   it("names the linked PekoHub account, under either of the person's addresses", () => {
@@ -406,18 +407,23 @@ describe("PrincipalProfileModal", () => {
     expect(owner).toHaveTextContent("user:hub:9a2f0000-0000-4000-8000-000000000000");
     expect(owner).not.toHaveTextContent("Mei");
     // Usage, sharing and removal are the owner's.
-    expect(screen.queryByTestId("manage-peko")).toBeNull();
+    for (const tab of ["model", "sharing", "export", "danger"]) {
+      expect(screen.queryByTestId(`settings-tab-${tab}`)).toBeNull();
+    }
   });
 
-  it("keeps usage, sharing, export and removal behind the owner's button", () => {
+  it("gives usage, sharing, export and removal a page each", () => {
     renderModal();
+    expect(screen.getByText("Owner")).toBeInTheDocument();
     expect(screen.queryByText(/private keys/i)).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove…" })).toBeNull();
-    fireEvent.click(screen.getByTestId("manage-peko"));
+    openTab("export");
     expect(screen.getByText(/private keys/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Remove…" })).toBeInTheDocument();
     expect(screen.queryByText("Owner")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    openTab("danger");
+    expect(screen.getByRole("button", { name: "Remove…" })).toBeInTheDocument();
+    expect(screen.queryByText(/private keys/i)).toBeNull();
+    openTab("profile");
     expect(screen.getByText("Owner")).toBeInTheDocument();
   });
 
@@ -427,42 +433,42 @@ describe("PrincipalProfileModal", () => {
       { id: "slow", displayName: "Slow model", enabled: true },
     ];
     try {
-      renderManage({ ...LOCAL_PUBLIC, preferredModelId: "fast" });
+      renderTab("model", { ...LOCAL_PUBLIC, preferredModelId: "fast" });
       const select = screen.getByLabelText("Preferred model") as HTMLSelectElement;
       expect(select.value).toBe("fast");
       fireEvent.change(select, { target: { value: "slow" } });
       expect(updateState.mutate).toHaveBeenCalledWith({ name: "helper", preferredModelId: "slow" });
-      // The edit form no longer asks for it.
-      fireEvent.click(screen.getByRole("button", { name: "Back" }));
-      fireEvent.click(screen.getByTitle("Edit"));
+      // The profile page does not ask for it.
+      openTab("profile");
       expect(screen.queryByLabelText("Preferred model")).toBeNull();
     } finally {
       modelsState.data = [];
     }
   });
 
-  it("opens on the owner's view from the usage meter", () => {
+  it("opens on Model and usage from the usage meter", () => {
     principalState.data = LOCAL_PUBLIC;
     render(<PrincipalProfileModal open principalName="helper" onClose={vi.fn()} focus="usage" />);
-    expect(screen.getByText(/private keys/i)).toBeInTheDocument();
+    expect(screen.getByTestId("settings-tab-model")).toHaveAttribute("aria-current", "page");
   });
 
-  it("fills the edit form with the peko as it is, each time it opens", () => {
+  it("fills the form with the peko as it is, each time it opens", () => {
     const withAll = { ...LOCAL_PUBLIC, avatar: "garden:hedgehog", exposure: "private", hubId: "h1" };
     principalState.data = withAll;
     const { rerender } = render(
       <PrincipalProfileModal open principalName="helper" onClose={vi.fn()} />,
     );
     for (let round = 0; round < 2; round++) {
-      fireEvent.click(screen.getByTitle("Edit"));
       expect(screen.getByLabelText("Bio")).toHaveValue("personal assistant");
       expect(screen.getByLabelText("Quick status")).toHaveValue("online");
-      expect(screen.getByLabelText("PekoHub")).toHaveValue("private");
       expect(screen.getByRole("button", { name: "Use Hedgehog" })).toHaveAttribute(
         "aria-pressed",
         "true",
       );
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      // What was typed and not saved is gone the next time.
+      fireEvent.change(screen.getByLabelText("Bio"), { target: { value: "typed, not saved" } });
+      openTab("sharing");
+      expect(screen.getByLabelText("PekoHub")).toHaveValue("private");
       // Closed and opened again: the form used to come back empty.
       rerender(<PrincipalProfileModal open={false} principalName="helper" onClose={vi.fn()} />);
       rerender(<PrincipalProfileModal open principalName="helper" onClose={vi.fn()} />);

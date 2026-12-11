@@ -1,8 +1,14 @@
 {
   "title": "設定",
   "sectionsLabel": "設定分區",
+  "groups": {
+    "you": "你",
+    "app": "應用程式",
+    "computer": "這台電腦"
+  },
   "sections": {
-    "general": "一般",
+    "account": "帳號",
+    "computer": "電腦使用",
     "models": "模型",
     "usage": "用量",
     "advanced": "進階",

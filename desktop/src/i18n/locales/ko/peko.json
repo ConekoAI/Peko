@@ -142,7 +142,6 @@
     "hub": "PekoHub",
     "preferredModel": "선호 모델",
     "owner": "소유자",
-    "manage": "사용량, 공유 등",
     "shareLink": "공유 링크",
     "copyLink": "링크 복사",
     "inviteLink": "초대 링크",
@@ -273,5 +272,10 @@
     "hint": "클릭하여 사용량을 보고 예산을 정하세요.",
     "overHint": "예산 초과: 초기화되거나 예산을 올릴 때까지 모델을 호출하지 않습니다. 클릭하여 변경.",
     "seeAll": "전체 사용량"
+  },
+  "settings": {
+    "title": "peko 설정",
+    "profile": "프로필",
+    "model": "모델 및 사용량"
   }
 }
