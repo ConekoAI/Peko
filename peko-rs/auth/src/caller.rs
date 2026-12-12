@@ -190,18 +190,6 @@ impl CallerContext {
         }
     }
 
-    /// Build a local caller with a specific runtime DID.
-    #[must_use]
-    pub fn local_with_did(runtime_did: String) -> Self {
-        let bucket = format!("local:{runtime_did}");
-        Self {
-            identity: Identity::Local,
-            auth_method: AuthMethod::LocalTrust,
-            rate_limit_bucket: bucket.clone(),
-            api_key_scopes: vec![ApiKeyScope::Read, ApiKeyScope::Write, ApiKeyScope::Admin],
-        }
-    }
-
     /// The single attribution identity this caller speaks as — derived
     /// from the caller, never from the request packet.
     ///

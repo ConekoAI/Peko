@@ -298,13 +298,6 @@ impl PekoConfig {
         Ok(config)
     }
 
-    /// Save configuration to TOML file
-    pub fn to_file(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        let contents = toml::to_string_pretty(self)?;
-        std::fs::write(path, contents)?;
-        Ok(())
-    }
-
     /// Create default config with data directory
     #[must_use]
     pub fn with_data_dir(data_dir: PathBuf) -> Self {

@@ -374,11 +374,6 @@ impl Provider {
         self.chat_response_with_system(None, message, model).await
     }
 
-    /// Warm up the HTTP connection pool
-    pub async fn warmup(&self) -> anyhow::Result<()> {
-        Ok(())
-    }
-
     /// Chat with optional system prompt (zeroclaw-compatible interface)
     pub async fn chat_with_system(
         &self,

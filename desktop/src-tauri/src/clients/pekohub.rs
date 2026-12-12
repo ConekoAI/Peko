@@ -3,7 +3,6 @@
 //! All methods return raw `serde_json::Value` so that the command layer
 //! can map them into frontend-facing structs, keeping the client thin.
 
-use reqwest::header::AUTHORIZATION;
 use serde::Deserialize;
 
 const DEFAULT_BASE_URL: &str = "https://pekohub.ai/api";
@@ -32,10 +31,6 @@ pub struct AccessiblePrincipal {
 
 /// Path helpers factored out so unit tests can pin the hub URL
 /// contract without standing up a mock HTTP server.
-fn accessible_pekos_url(base_url: &str) -> String {
-    format!("{}/v1/me/accessible-pekos", base_url)
-}
-
 fn public_peko_url(base_url: &str, owner: &str, name: &str) -> String {
     format!("{}/v1/public/pekos/{}/{}", base_url, owner, name)
 }
@@ -247,16 +242,6 @@ impl PekohubClient {
     }
 
     // ------------------------------------------------------------------
-    // Auth helpers
-    // ------------------------------------------------------------------
-
-    async fn auth_header(&self) -> Option<(String, String)> {
-        Self::token(&self.base_url)
-            .await
-            .map(|t| (AUTHORIZATION.to_string(), format!("Bearer {}", t)))
-    }
-
-    // ------------------------------------------------------------------
     // Runtime management
     // ------------------------------------------------------------------
 
@@ -271,24 +256,6 @@ impl PekohubClient {
         Err(format!(
             "{runtime_id}: PekoHub doesn't report other runtimes' health"
         ))
-    }
-
-    /// List principals the authenticated user has access to. Post-ADR-005
-    /// the hub surface is `GET /v1/me/accessible-pekos` (the retired
-    /// `/v1/me/accessible-principals` path 404s with no alias) and the
-    /// semantics narrowed to owner-only + `exposure='private'` rows —
-    /// the hub no longer returns caller-allowed entries.
-    pub async fn list_accessible_principals(&self) -> Result<AccessiblePrincipalsResponse, String> {
-        let url = accessible_pekos_url(&self.base_url);
-        let mut req = self.http.get(&url);
-        if let Some((k, v)) = self.auth_header().await {
-            req = req.header(&k, v);
-        }
-        let resp = req.send().await.map_err(|e| e.to_string())?;
-        if !resp.status().is_success() {
-            return Err(format!("pekohub error: {}", resp.status()));
-        }
-        resp.json().await.map_err(|e| e.to_string())
     }
 
     // ------------------------------------------------------------------
@@ -478,16 +445,6 @@ fn format_unix_seconds(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Pin: the accessible-principals listing moved to
-    /// `/v1/me/accessible-pekos` (pekohub ADR-005); the retired
-    /// `/v1/me/accessible-principals` path 404s with no alias.
-    #[test]
-    fn accessible_pekos_url_uses_new_path() {
-        let url = accessible_pekos_url("https://pekohub.org/api");
-        assert_eq!(url, "https://pekohub.org/api/v1/me/accessible-pekos");
-        assert!(!url.contains("accessible-principals"));
-    }
 
     /// Pin: the public lookup moved to `/v1/public/pekos/{owner}/{pekoName}`
     /// (pekohub ADR-005); the retired `/v1/public/principals/*` paths

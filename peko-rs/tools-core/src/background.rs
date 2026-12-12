@@ -66,13 +66,7 @@ pub struct BackgroundContext {
     pub spawner: Option<Arc<dyn BackgroundSpawner>>,
 }
 
-impl BackgroundContext {
-    /// Whether this call is already running as a background task.
-    #[must_use]
-    pub fn is_task_body(&self) -> bool {
-        self.progress.is_some()
-    }
-}
+impl BackgroundContext {}
 
 #[cfg(test)]
 mod tests {

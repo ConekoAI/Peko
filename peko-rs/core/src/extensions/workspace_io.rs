@@ -19,24 +19,7 @@ pub enum HookOutput {
     Vec(Vec<HookOutput>),
 }
 
-impl HookOutput {
-    #[must_use]
-    pub fn as_text(&self) -> Option<&str> {
-        if let Self::Text(text) = self {
-            Some(text)
-        } else {
-            None
-        }
-    }
-    #[must_use]
-    pub fn as_json(&self) -> Option<&serde_json::Value> {
-        if let Self::Json(value) = self {
-            Some(value)
-        } else {
-            None
-        }
-    }
-}
+impl HookOutput {}
 
 #[derive(Debug, Clone, Default)]
 pub enum HookInput {

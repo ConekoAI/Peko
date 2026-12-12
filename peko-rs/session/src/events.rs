@@ -418,25 +418,10 @@ impl SessionEvent {
         }
     }
 
-    /// Check if this is a session.ended event
-    #[must_use]
-    pub fn is_session_ended(&self) -> bool {
-        matches!(self, SessionEvent::SessionEnded(_))
-    }
-
     /// Check if this is a message event
     #[must_use]
     pub fn is_message(&self) -> bool {
         matches!(self, SessionEvent::MessageV2(_))
-    }
-
-    /// Check if this is an assistant message
-    #[must_use]
-    pub fn is_assistant_message(&self) -> bool {
-        match self {
-            SessionEvent::MessageV2(m) => m.role() == peko_message::MessageRole::Assistant,
-            _ => false,
-        }
     }
 
     /// Get content from assistant message (for title generation)
@@ -462,31 +447,6 @@ impl SessionEvent {
     // ====================================================================================
     // Display/View Methods
     // ====================================================================================
-
-    /// Get display type for CLI/API (replaces `HistoryEvent` type discrimination)
-    ///
-    /// Returns a stable string identifier for the event type, suitable for
-    /// display in CLI tools and API responses.
-    #[must_use]
-    pub fn display_type(&self) -> &str {
-        match self {
-            SessionEvent::SessionCreated(_) => "session.created",
-            SessionEvent::MessageV2(m) => match m.role() {
-                peko_message::MessageRole::User => "user",
-                peko_message::MessageRole::Assistant => "assistant",
-                peko_message::MessageRole::System => "system",
-                peko_message::MessageRole::Tool => "tool",
-            },
-            SessionEvent::Thinking(_) => "thinking",
-            SessionEvent::SpawnRequest(_) => "spawn.request",
-            SessionEvent::SpawnResult(_) => "spawn.result",
-            SessionEvent::A2aSent(_) => "a2a.sent",
-            SessionEvent::A2aReceived(_) => "a2a.received",
-            SessionEvent::HookTrigger(_) => "hook.trigger",
-            SessionEvent::System(_) => "system",
-            SessionEvent::SessionEnded(_) => "session.ended",
-        }
-    }
 }
 
 // ====================================================================================
@@ -503,10 +463,4 @@ pub fn generate_event_id() -> String {
 #[must_use]
 pub fn generate_message_id() -> String {
     format!("msg_{}", uuid::Uuid::new_v4().simple())
-}
-
-/// Generate a unique tool call ID
-#[must_use]
-pub fn generate_tool_call_id() -> String {
-    format!("call_{}", uuid::Uuid::new_v4().simple())
 }

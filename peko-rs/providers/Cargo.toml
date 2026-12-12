@@ -20,7 +20,6 @@ peko-message = { path = "../message" }
 
 # Workspace member — quota meter the `StackedMeteredProvider` wrapper
 # (in `peko-engine`) charges via the active `QuotaScope` stack.
-peko-quota = { path = "../quota" }
 
 # Wire-shape + serialization.
 serde = { version = "1.0", features = ["derive"] }

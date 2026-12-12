@@ -276,21 +276,6 @@ impl SessionEntry {
         }
     }
 
-    /// Builder-style: same as [`set_model_context_limit`] but returns
-    /// `self` for fluent construction in call sites that already use
-    /// chained builders (e.g. `StatelessAgentService`).
-    #[must_use]
-    pub fn with_model_context_limit(mut self, limit: usize) -> Self {
-        self.set_model_context_limit(limit);
-        self
-    }
-
-    /// Increment message count
-    pub fn increment_messages(&mut self) {
-        self.message_count += 1;
-        self.touch();
-    }
-
     /// Set message count from a computed value (reconciliation).
     /// No-op + no `touch()` when the value matches the existing count,
     /// so reconcilers don't churn `updated_at`.
@@ -328,11 +313,6 @@ impl SessionEntry {
     pub fn set_slug(&mut self, slug: Option<impl Into<String>>) {
         self.slug = slug.map(Into::into);
         self.touch();
-    }
-
-    /// Set trigger (e.g. "user" → "branch" → "resume").
-    pub fn set_trigger(&mut self, trigger: impl Into<String>) {
-        self.trigger = trigger.into();
     }
 
     /// Snapshot the persisted compaction quota state (compaction audit
@@ -616,19 +596,6 @@ impl SessionIndex {
         Ok(sessions.get(session_id).cloned())
     }
 
-    /// Get session by ID, reading `sessions.json` directly from disk
-    /// (both caches bypassed).
-    ///
-    /// Used by callers that must observe a write made moments ago by a
-    /// *different* `MetadataController` — the 30s index cache and the
-    /// controller cache would both hide it. (Introduced for the
-    /// retired per-iteration `compact_requested` peek; the peer-child
-    /// provisioning tests are the remaining callers.)
-    pub async fn get_uncached(&self, session_id: &str) -> Result<Option<SessionEntry>> {
-        let on_disk = Self::read_sessions_file(&self.sessions_path).await?;
-        Ok(on_disk.get(session_id).cloned())
-    }
-
     /// Insert or update session (O(1))
     pub async fn insert(&mut self, entry: SessionEntry) -> Result<()> {
         let session_id = entry.session_id.to_string();
@@ -863,16 +830,6 @@ impl SessionIndex {
     // =================================================================================
     // Persistence
     // =================================================================================
-
-    /// Save sessions.json if modified
-    pub async fn save_sessions(&mut self) -> Result<()> {
-        if !self.sessions_modified {
-            return Ok(());
-        }
-        let lock = dir_lock(&self.dir);
-        let _guard = lock.lock().await;
-        self.merge_save_sessions().await
-    }
 
     /// Save peers.json if modified
     pub async fn save_peers(&mut self) -> Result<()> {

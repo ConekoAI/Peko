@@ -265,21 +265,6 @@ impl BackgroundCompactor {
         }
     }
 
-    /// Create with custom config, quota, and an explicit context window.
-    /// The context window is passed through to the compactor for threshold checks.
-    #[allow(dead_code)]
-    pub fn with_config_and_window(
-        provider: Arc<peko_providers::Provider>,
-        config: CompactionConfig,
-        quota: CompactionQuota,
-        meter: Arc<QuotaMeter>,
-        _context_window: usize,
-    ) -> Self {
-        // For now, the context window is used by the caller when calling
-        // should_request(). The compactor itself uses the config values.
-        Self::with_config(provider, config, quota, meter)
-    }
-
     /// Request compaction (non-blocking)
     /// Returns receiver for result
     pub async fn request_compaction(
@@ -395,13 +380,6 @@ impl BackgroundCompactor {
             cooldown_remaining,
             if state.is_compacting { "yes" } else { "no" }
         )
-    }
-
-    /// Reset consecutive auto counter (call after successful manual compaction)
-    #[allow(dead_code)]
-    pub async fn reset_consecutive(&self) {
-        let mut state = self.state.lock().await;
-        state.consecutive_auto = 0;
     }
 
     /// Hydrate the worker quota state from the persisted per-session

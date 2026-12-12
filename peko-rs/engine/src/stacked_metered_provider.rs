@@ -174,13 +174,6 @@ impl StackedMeteredProvider {
         self.inner.spec()
     }
 
-    /// How many meters are stacked on this wrapper. Empty means
-    /// passthrough (no quota will be charged).
-    #[must_use]
-    pub fn stack_len(&self) -> usize {
-        self.meters.len()
-    }
-
     /// Blocking chat with native tool calling. Charges the meter
     /// stack after the inner call returns. Phase 3 — folds the
     /// computed USD cost alongside the token counters via

@@ -237,11 +237,9 @@ where
     // recovery).
     {
         let mut session_guard = session.write().await;
-        session_guard.set_rotation_sink(Arc::new(SessionManagerRotationSink::new(
-            Arc::clone(&session_manager),
-            prompt.name.clone(),
-            peer.clone(),
-        )));
+        session_guard.set_rotation_sink(Arc::new(SessionManagerRotationSink::new(Arc::clone(
+            &session_manager,
+        ))));
     }
     // SessionStart hook was removed (per-turn rebuild refactor):
     // the bootstrap context is now produced by `SessionContextBuild`

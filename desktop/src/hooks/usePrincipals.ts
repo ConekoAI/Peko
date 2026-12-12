@@ -349,10 +349,6 @@ export function useYourName(): string {
 
 // ─── Principal send (chat) ──────────────────────────────────────
 
-export interface PrincipalSendOptions {
-  onEvent?: (msg: ChatStreamMsg) => void;
-}
-
 /**
  * Monotonically increasing `requestId` source for streaming sends.
  *

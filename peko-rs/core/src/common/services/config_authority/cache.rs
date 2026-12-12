@@ -52,20 +52,6 @@ impl ConfigCache {
         debug!("Removed cache for agent '{}'", agent);
     }
 
-    /// Remove an entry from cache (synchronous version for sync contexts)
-    pub fn remove_sync(&self, agent: &str) {
-        // Use try_write to avoid blocking; if lock is contended, skip
-        if let Ok(mut cache) = self.cache.try_write() {
-            cache.remove(agent);
-            debug!("Removed cache for agent '{}'", agent);
-        } else {
-            debug!(
-                "Cache lock contested, skipping invalidation for '{}'",
-                agent
-            );
-        }
-    }
-
     /// Clear all entries from cache
     pub async fn clear(&self) {
         let mut cache = self.cache.write().await;

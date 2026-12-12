@@ -344,23 +344,6 @@ impl AgenticLoop {
         }
     }
 
-    /// Phase 9b.N.5b.7: replace the constructor-supplied
-    /// `BackgroundCompactorFactory` with a custom implementation. Used
-    /// by callers that want a different compactor backend, or by tests
-    /// that inject a mock factory after construction.
-    ///
-    /// Phase 9b.N.5b.9c: the constructor gained a required
-    /// `compactor_factory` parameter; this builder is now the only
-    /// way to swap the factory after `new`. The
-    /// `BackgroundCompactorFactoryAdapter` (root-side
-    /// `src/engine/background_compactor_factory_compat.rs`) is the
-    /// canonical factory for production callers.
-    #[must_use]
-    pub fn with_provider_factory(mut self, factory: Arc<dyn BackgroundCompactorFactory>) -> Self {
-        self.compactor_factory = factory;
-        self
-    }
-
     /// Arm the run-scoped forced compaction (Agent tool
     /// `action = "compact"`): the compaction driver built for this run
     /// fires a `CompactionPhase::StandaloneTurn` compaction on
@@ -791,80 +774,6 @@ impl AgenticLoop {
             phase: LifecyclePhase::Start,
             error: None,
         });
-
-        self.run_inner(messages, session, on_event, run_id, streaming_config)
-            .await
-    }
-
-    /// Like [`Self::run_streaming_with_resume`] but skips the user-message
-    /// persistence step. Used by the steering path: the IPC handler has
-    /// already called `session.add_user(content)` to persist the queued
-    /// steering message, so the loop must not add it again.
-    ///
-    /// The actual steering content reaches the LLM via the inbox drain
-    /// at the start of `run_inner`'s first iteration: any pending
-    /// `InboxItem::Steering` items are pushed onto `messages` as
-    /// `LlmMessage::user(...)` turns, in arrival order. Persistence is
-    /// already done; only the in-memory copy is materialized here.
-    pub async fn run_streaming_with_resume_skip_user_add(
-        &self,
-        on_event: impl Fn(AgenticEvent) + Send + Sync + 'static,
-        session: &dyn SessionView,
-        history: Option<Vec<LlmMessage>>,
-        streaming_config: OrchestratorConfig,
-    ) -> Result<AgenticResult> {
-        let run_id = format!("run_{}", chrono::Utc::now().timestamp_millis());
-
-        let session_id = session.id().await;
-        info!("Using session: {}", session_id);
-
-        // Emit start event
-        on_event(AgenticEvent::Lifecycle {
-            run_id: run_id.clone(),
-            phase: LifecyclePhase::Start,
-            error: None,
-        });
-
-        info!(
-            "Starting v4 streaming agentic loop for agent: {} (session: {}) [skip-user-add, steering path]",
-            self.agent.name(),
-            session_id
-        );
-
-        // Phase 1: placeholder system message; overwritten by the
-        // renderer on iteration 1. The legacy `add_system` JSONL
-        // persistence path is gone.
-        // See the repair note at the streaming intake above (finding N1).
-        let messages = if let Some(h) = history.map(peko_message::repair::repair_history) {
-            info!("Loaded {} messages from history", h.len());
-            let has_system = history_has_prompt_slot(&h);
-            if has_system {
-                h
-            } else {
-                let mut msgs = vec![LlmMessage {
-                    role: MessageRole::System,
-                    content: vec![ContentBlock::Text {
-                        text: format!("You are {}.", self.agent.name()),
-                    }],
-                    ..Default::default()
-                }];
-                msgs.extend(h);
-                msgs
-            }
-        } else {
-            vec![LlmMessage {
-                role: MessageRole::System,
-                content: vec![ContentBlock::Text {
-                    text: format!("You are {}.", self.agent.name()),
-                }],
-                ..Default::default()
-            }]
-        };
-
-        // No `messages.push(LlmMessage::user(...))` and no `s.add_user(...)`
-        // here. The user turn was persisted by the IPC handler; the
-        // steering content is delivered to the LLM at iteration start
-        // by the inbox drain inside `run_inner`.
 
         self.run_inner(messages, session, on_event, run_id, streaming_config)
             .await

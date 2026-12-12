@@ -58,12 +58,6 @@ impl RateLimiter {
         }
     }
 
-    /// Create with default limits
-    #[must_use]
-    pub fn default_limits() -> Self {
-        Self::new(30, 100, 10, 20)
-    }
-
     /// Check if a request from the given bucket is allowed.
     ///
     /// Returns `true` if the request should be allowed, `false` if rate limited.
@@ -125,12 +119,6 @@ impl RateLimiter {
                 true
             }
         }
-    }
-
-    /// Get current count for a bucket (for diagnostics)
-    pub async fn current_count(&self, bucket: &str) -> u32 {
-        let state = self.inner.read().await;
-        state.buckets.get(bucket).map(|e| e.count).unwrap_or(0)
     }
 }
 

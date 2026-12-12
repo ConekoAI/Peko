@@ -280,23 +280,6 @@ impl RuntimeAuthority {
         Ok(LocalPath(layout.local.root))
     }
 
-    /// Hand out a `LocalPath` for the principal's cron schedule file.
-    pub fn local_cron_schedule(
-        &self,
-        principal: &PrincipalId,
-    ) -> Result<LocalPath, AuthorityError> {
-        self.assert_local_entitled()?;
-        let (_name, layout) = self.principal_layout(principal)?;
-        Ok(LocalPath(layout.local.cron_schedule))
-    }
-
-    /// Hand out a `LocalPath` for the principal's sessions directory.
-    pub fn local_sessions_dir(&self, principal: &PrincipalId) -> Result<LocalPath, AuthorityError> {
-        self.assert_local_entitled()?;
-        let (_name, layout) = self.principal_layout(principal)?;
-        Ok(LocalPath(layout.local.sessions_dir))
-    }
-
     // ---------------------------------------------------------------------
     // Shared tier — per-principal capability-bearing config (principal
     // identity, agents, MCP configs, the kb knowledge base). Any
@@ -315,26 +298,6 @@ impl RuntimeAuthority {
         Ok(SharedPath(layout.shared.config_file))
     }
 
-    /// Hand out a `SharedPath` for the principal's agents directory.
-    pub fn shared_roles_dir(&self, principal: &PrincipalId) -> Result<SharedPath, AuthorityError> {
-        self.assert_shared_read_entitled()?;
-        let (_name, layout) = self.principal_layout(principal)?;
-        Ok(SharedPath(layout.shared.roles_dir))
-    }
-
-    /// Hand out a `SharedPath` for the principal's identity directory
-    /// (`identity.json`).
-    pub fn shared_identity_dir(
-        &self,
-        principal: &PrincipalId,
-    ) -> Result<SharedPath, AuthorityError> {
-        self.assert_shared_read_entitled()?;
-        let (_name, layout) = self.principal_layout(principal)?;
-        // The identity dir is the Shared root joined with `"identity"`,
-        // matching the legacy `principal_identity_dir` layout.
-        Ok(SharedPath(layout.shared.root.join("identity")))
-    }
-
     // ---------------------------------------------------------------------
     // Runtime tier — runtime-wide binaries. Not principal-scoped; any
     // actor (including `ActorRef::Public`) can read or write.
@@ -346,12 +309,6 @@ impl RuntimeAuthority {
     #[must_use]
     pub fn runtime_layout(&self) -> RuntimeLayout {
         self.resolver.runtime_layout()
-    }
-
-    /// Hand out a `RuntimePath` for the OCI registry cache root.
-    #[must_use]
-    pub fn runtime_registry_root(&self) -> RuntimePath {
-        RuntimePath(self.resolver.registry_root())
     }
 
     /// Hand out a `RuntimePath` for the runtime-wide lock directory.

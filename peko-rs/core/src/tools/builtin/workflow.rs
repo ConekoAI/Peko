@@ -954,7 +954,6 @@ mod tests {
             permissions: vec![],
             preferred_model_id: None,
             quota: None,
-            children: Default::default(),
             bootstrap: None,
         }
     }

@@ -2,7 +2,6 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   settingsList,
   settingsSet,
-  credentialGetById,
   credentialListGeneric,
   credentialSetGeneric,
   credentialDeleteById,
@@ -25,14 +24,6 @@ export function useSetSetting() {
 }
 
 // ─── Generic vault credentials ───────────────────────────────────
-
-export function useCredentialById(id: string | undefined) {
-  return useQuery({
-    queryKey: ["credential", id],
-    queryFn: () => credentialGetById(id!),
-    enabled: !!id,
-  });
-}
 
 export function useGenericCredentialList(
   namespace?: string,

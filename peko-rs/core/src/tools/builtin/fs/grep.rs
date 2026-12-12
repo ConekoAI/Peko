@@ -89,19 +89,6 @@ fn default_true() -> bool {
     true
 }
 
-/// Match result for a single occurrence
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MatchResult {
-    pub path: String,
-    pub line: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub context_before: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub context_after: Option<Vec<String>>,
-}
-
 /// Grep tool - Search file contents
 pub struct GrepTool {
     /// Default workspace directory (for relative paths)

@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# TanStack router plugin's scratch files during `tauri dev`
+.tanstack/
+
 # Tauri sidecar binaries — populated by `npm run sidecar:fetch`
 # from the freshly-built peko-runtime binary. Not checked in because
 # they are host-specific (target-triple suffix) and rebuilt on demand.

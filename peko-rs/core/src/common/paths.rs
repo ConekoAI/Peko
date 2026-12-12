@@ -554,29 +554,6 @@ impl PathResolver {
         self.peers_root_dir().join(peer_id)
     }
 
-    /// F20: Get the path to a peer's config file.
-    ///
-    /// Path: `{config_dir}/peers/{peer_id}/peer.toml`
-    #[must_use]
-    pub fn peer_config(&self, peer_id: &str) -> PathBuf {
-        self.peer_dir(peer_id).join("peer.toml")
-    }
-
-    /// Get the path to a principal's identity storage directory.
-    ///
-    /// Returns the directory `{config_dir}/principals/{name}/identity/`.
-    /// Kept as a thin wrapper because some legacy code paths (Phase A
-    /// IPC handlers, manager internals) still reach for the bare path;
-    /// migrate them to `principal_layout(name).shared.root.join("identity")`
-    /// as you touch them.
-    #[must_use]
-    pub fn principal_identity_path(&self, principal: &str) -> PathBuf {
-        self.principal_layout(principal)
-            .shared
-            .root
-            .join("identity")
-    }
-
     // ========================================================================
     // Phase A: Three-Tier Storage Layout — typed accessors
     // ========================================================================
@@ -981,15 +958,6 @@ impl PathResolver {
         std::fs::create_dir_all(&layout.local.plans_dir)?;
         Ok(())
     }
-
-    /// Ensure an agent's data directories exist
-    ///
-    /// Creates the personal sessions and workspace directories for the agent.
-    pub fn ensure_agent_data_dirs(&self, agent: &str) -> std::io::Result<()> {
-        std::fs::create_dir_all(self.agent_sessions_dir(agent))?;
-        std::fs::create_dir_all(self.agent_workspace(agent))?;
-        Ok(())
-    }
 }
 
 // =============================================================================
@@ -1388,12 +1356,6 @@ impl GlobalPaths {
             user,
             authority,
         }
-    }
-
-    /// Build a `GlobalPaths` from directory paths (user defaults to `"local"`).
-    #[must_use]
-    pub fn with_default_user(config_dir: PathBuf, data_dir: PathBuf, cache_dir: PathBuf) -> Self {
-        Self::new(config_dir, data_dir, cache_dir, "local".to_string())
     }
 
     /// Get the underlying path resolver.

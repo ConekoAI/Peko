@@ -146,14 +146,6 @@ pub struct AsyncExecutor {
 }
 
 impl AsyncExecutor {
-    /// Clone the underlying task registry so per-agent introspection
-    /// tools (`Async action status`, `Async action list`, `Async action stop`) can be bound to
-    /// the agent's own executor and stay scoped to its tasks.
-    #[must_use]
-    pub fn clone_registry(&self) -> SharedAsyncTaskRegistry {
-        self.registry.clone()
-    }
-
     /// Create a new unified async executor.
     ///
     /// `inbox_registry` is required (no private default): completion

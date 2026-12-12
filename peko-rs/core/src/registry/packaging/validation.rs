@@ -74,11 +74,6 @@ impl ValidationResult {
         self.valid = false;
     }
 
-    /// Add a warning
-    pub fn add_warning(&mut self, warning: ValidationWarning) {
-        self.warnings.push(warning);
-    }
-
     /// Check if validation passed
     #[must_use]
     pub fn is_valid(&self) -> bool {

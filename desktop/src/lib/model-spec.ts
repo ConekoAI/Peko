@@ -122,11 +122,6 @@ function formatUsd(value: number | undefined): string {
   return `$${value.toFixed(2)}`;
 }
 
-// Default-reference helper for tests that want to assert the
-// text-only fallback. Exposed here so the test file doesn't have to
-// import from `src/types/index.ts` directly.
-export const DEFAULT_SPEC = MODEL_SPEC_DEFAULT;
-
 /** Which media a model takes besides text (runtime ADR-088). */
 export interface ModelInputs {
   image: boolean;

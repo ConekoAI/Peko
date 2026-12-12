@@ -983,24 +983,6 @@ pub async fn principal_react(
     Ok(())
 }
 
-/// The models one of your pekos on another computer can answer you with,
-/// from its host (runtime ADR-097 D1), for the composer's model picker.
-/// A local peko's models are `model_list`'s; this is for `runtime_id =
-/// hub:…` only.
-#[tauri::command]
-pub async fn remote_peko_models(
-    state: tauri::State<'_, AppState>,
-    name: String,
-    runtime_id: String,
-) -> Result<Vec<crate::clients::hub_remote_client::PekoModel>, String> {
-    match state.resolve_peko_runtime(Some(&runtime_id), &name).await {
-        crate::state::ResolvedRuntime::HubRemote(client) => client.models().await,
-        crate::state::ResolvedRuntime::Local => {
-            Err("remote_peko_models is for pekos on other computers".to_string())
-        }
-    }
-}
-
 /// Your messages to a peko on another computer that haven't reached it
 /// yet, by message id: its computer has been away (asleep or off) since.
 /// Empty for a peko on this computer.
@@ -1014,40 +996,6 @@ pub async fn remote_peko_undelivered(
         crate::state::ResolvedRuntime::HubRemote(client) => client.undelivered().await,
         crate::state::ResolvedRuntime::Local => Ok(Vec::new()),
     }
-}
-
-/// Stop the running turn in the caller's thread with `name`
-/// (`principal_stop`). `peer = None` is the owner's thread. Returns the
-/// daemon's `done` envelope; `success: false` with "no running turn…"
-/// just means there was nothing to stop.
-#[tauri::command]
-pub async fn principal_stop(
-    state: tauri::State<'_, AppState>,
-    name: String,
-    peer: Option<String>,
-    runtime_id: Option<String>,
-) -> Result<serde_json::Value, String> {
-    let resolved = state
-        .resolve_peko_runtime(runtime_id.as_deref(), &name)
-        .await;
-    if matches!(resolved, crate::state::ResolvedRuntime::HubRemote(_)) {
-        return Err("Stopping a run is not supported for remote pekos yet".to_string());
-    }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
-    let value = client
-        .principal_stop(&name, peer.as_deref())
-        .await
-        .map_err(|e| format!("Couldn't stop the peko: {e}"))?;
-    if crate::ipc::is_error_response(&value) {
-        return Err(value
-            .get("message")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Couldn't stop the peko")
-            .to_string());
-    }
-    Ok(value)
 }
 
 /// Live log watches keyed by the id `principal_log_watch_start` returns.
@@ -1295,48 +1243,6 @@ pub async fn principal_register(
     Ok(value)
 }
 
-/// Grant a permission on a local principal. Mirror of
-/// `RequestPacket::PrincipalGrantPermission`. `subject` is an actor in
-/// Display form (`user:<route>`, `principal:<route>`, `visitor:<route>`,
-/// `public`); `permission` is `chat` / `view_settings` /
-/// `manage_settings` / `trusted`.
-#[tauri::command]
-pub async fn principal_grant_permission(
-    name: String,
-    subject: String,
-    permission: String,
-    runtime_id: Option<String>,
-) -> Result<serde_json::Value, String> {
-    reject_if_remote(runtime_id)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
-    client
-        .principal_grant_permission(&name, &subject, &permission)
-        .await
-        .map_err(|e| format!("Couldn't grant the permission: {e}"))
-}
-
-/// Revoke a previously-granted permission on a local principal.
-/// Mirror of `RequestPacket::PrincipalRevokePermission` — a grant is
-/// named by its `(subject, permission)` pair.
-#[tauri::command]
-pub async fn principal_revoke_permission(
-    name: String,
-    subject: String,
-    permission: String,
-    runtime_id: Option<String>,
-) -> Result<serde_json::Value, String> {
-    reject_if_remote(runtime_id)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
-    client
-        .principal_revoke_permission(&name, &subject, &permission)
-        .await
-        .map_err(|e| format!("Couldn't revoke the permission: {e}"))
-}
-
 /// List the permissions currently granted on a local principal.
 /// Mirror of `RequestPacket::PrincipalPermissions`. Returns the
 /// `permissions: Vec<PermissionGrant>` envelope verbatim so the
@@ -1514,28 +1420,6 @@ pub async fn principal_import_preview(
         .await
         .map_err(|e| format!("Couldn't read the .peko file: {e}"))?;
     error_envelope_to_err(&value, "Couldn't read the .peko file")?;
-    Ok(value)
-}
-
-/// Load (or confirm already loaded) an on-disk principal into the
-/// daemon's in-memory manager. Mirror of `RequestPacket::PrincipalReload`
-/// — idempotent. The frontend calls this after local create/import
-/// flows that materialize a workspace out of band. Returns the
-/// `principal_loaded { name, loaded }` envelope.
-#[tauri::command]
-pub async fn principal_reload(
-    name: String,
-    runtime_id: Option<String>,
-) -> Result<serde_json::Value, String> {
-    reject_if_remote(runtime_id)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
-    let value = client
-        .principal_reload(&name)
-        .await
-        .map_err(|e| format!("Couldn't reload your pekos: {e}"))?;
-    error_envelope_to_err(&value, "Couldn't reload your pekos")?;
     Ok(value)
 }
 

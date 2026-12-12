@@ -280,22 +280,6 @@ impl TunnelClient {
         }
     }
 
-    /// Seal what this client sends and open what it receives (ADR-110),
-    /// through PekoHub only.
-    #[must_use]
-    pub fn with_sealer(self, sealer: Arc<Sealer>) -> Self {
-        let (router, hub_rx) = Router::new(RouterConfig {
-            runtime_id: self.credential.runtime_id.clone(),
-            signing_key: Arc::clone(&self.signing_key),
-            sealer: Some(Arc::clone(&sealer)),
-            devices: None,
-            policy: None,
-            network: crate::common::types::config::NetworkConfig::default(),
-            links_path: None,
-        });
-        self.with_router(router, hub_rx, sealer)
-    }
-
     /// Send and receive through `router` (ADR-125), which seals with
     /// `sealer`; `hub_rx` is the queue [`Router::new`] gave with it.
     #[must_use]

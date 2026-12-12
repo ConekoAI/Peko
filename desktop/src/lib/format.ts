@@ -1,38 +1,4 @@
-import { currentLocale, t } from "../i18n";
-
-export function formatDate(date: string | number): string {
-  // Handle raw millisecond timestamps from backend
-  const ms = typeof date === "number" ? date : Number(date);
-  if (!isNaN(ms) && ms > 1000000000000) {
-    return new Date(ms).toLocaleString(currentLocale(), {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  }
-  // Fallback: try parsing as ISO/date string
-  const d = new Date(date);
-  if (isNaN(d.getTime())) return String(date);
-  return d.toLocaleString(currentLocale(), {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-export function formatDuration(seconds: number): string {
-  if (seconds < 60) return t("time.duration.seconds", { s: seconds });
-  if (seconds < 3600) return t("time.duration.minutes", { m: Math.floor(seconds / 60), s: seconds % 60 });
-  const hours = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  if (hours < 24) return t("time.duration.hours", { h: hours, m: mins });
-  const days = Math.floor(hours / 24);
-  return t("time.duration.days", { d: days, h: hours % 24 });
-}
+import { t } from "../i18n";
 
 export function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B";

@@ -61,6 +61,21 @@ All notable changes to Peko.
   (`/v1/me/accessible-pekos`), so a computer that signed in but never joined
   the list shows none of its pekos as yours.
 
+### Removed
+
+- **Code nothing used.** About 3,000 lines across the runtime and Peko
+  Desktop that no caller reached: unreferenced functions and types, the
+  desktop's never-invoked commands (`daemon_*`, `system_doctor`,
+  `system_clean`, `runtime_hub_register`, `principal_reload`,
+  `principal_stop`, permission grant/revoke, `remote_peko_models`,
+  `credential_get_by_id`) with their unused frontend wrappers and
+  components, its stub folder watcher, and 15 unused crate dependencies.
+- **The `[children]` capture in `peko.toml`.** Standing children were
+  retired in 2026-09; an old file that still has the table keeps loading,
+  but the engine no longer warns about it and a rewrite of the file drops it.
+  The `Session` tool's output no longer accepts its pre-rename field names
+  (`agent_id`, `label`) on read.
+
 ### Fixed
 
 - **Signing in as an account this computer isn't linked to.** PekoHub

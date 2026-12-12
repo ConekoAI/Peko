@@ -200,34 +200,6 @@ impl Agent {
         Self::new_with_session_manager_and_resolver(config, session_manager, None, tooling).await
     }
 
-    /// Create a new agent backed by a `LlmResolver` (v3+ path).
-    ///
-    /// The resolver is consulted in `init_provider` to build a
-    /// one-shot `Provider` from the agent's `preferred_*` hints (or
-    /// the runtime default). The resolver is the only source of truth —
-    /// when it has no matching entry (or is absent), the agent is
-    /// constructed without an LLM provider (a warning is logged at
-    /// build time).
-    pub async fn new_with_resolver(
-        config: AgentConfig,
-        resolver: Arc<peko_providers::LlmResolver>,
-        tooling: Arc<ToolingRuntime>,
-    ) -> Result<Self> {
-        let path_resolver: Arc<dyn peko_subject::PathResolverLike> =
-            Arc::new(peko_session::DefaultPathResolver::new());
-        let session_manager = SessionManager::new()
-            .with_path_resolver(path_resolver, &config.name)
-            .await?;
-        let session_manager = Arc::new(TokioRwLock::new(session_manager));
-        Self::new_with_session_manager_and_resolver(
-            config,
-            session_manager,
-            Some(resolver),
-            tooling,
-        )
-        .await
-    }
-
     /// Create a new agent with an existing session manager.
     ///
     /// Used for subagent execution where the child must share the parent's
@@ -778,12 +750,6 @@ impl Agent {
         self.state.current()
     }
 
-    /// Get provider reference
-    #[must_use]
-    pub fn get_provider(&self) -> Option<&peko_providers::Provider> {
-        self.provider.as_deref()
-    }
-
     /// Set state
     /// Set agent state (public for channel use)
     pub fn set_state(&self, state: AgentState) {
@@ -1117,50 +1083,6 @@ impl Agent {
 
         self.set_state(AgentState::Idle);
         result
-    }
-
-    /// Like [`Self::execute_streaming_with_session`] but skips the
-    /// user-message persistence step. Used by the steering path: the
-    /// IPC handler has already called `session.add_user(content)` to
-    /// persist the queued steering message, so the loop must not add
-    /// it again.
-    ///
-    /// The actual steering content reaches the LLM via the inbox
-    /// drain at the start of `run_inner`'s first iteration (see
-    /// [`peko_engine::agentic_loop::AgenticLoop::run_streaming_with_resume_skip_user_add`]).
-    #[allow(clippy::too_many_arguments)]
-    pub async fn run_streaming_with_session_skip_user_add<F>(
-        &self,
-        on_event: F,
-        session: std::sync::Arc<tokio::sync::RwLock<peko_session::Session>>,
-        history: Option<Vec<peko_message::LlmMessage>>,
-    ) -> Result<peko_engine::AgenticResult>
-    where
-        F: Fn(peko_engine::AgenticEvent) + Send + Sync + 'static,
-    {
-        let Some(provider) = self.provider_arc() else {
-            return Err(anyhow::anyhow!("No provider configured"));
-        };
-
-        {
-            let session_id = session.read().await.id.clone();
-            let mut current = self.current_session_id.write().await;
-            *current = Some(session_id);
-        }
-
-        let agent_arc = Arc::new(self.clone());
-        let session_id = self.current_session_id.read().await.clone();
-        // F19: same unlimited fallback as the other `execute_*` paths.
-        let quota_meter = Arc::new(peko_quota::QuotaMeter::unlimited());
-        let loop_ = self
-            .build_agentic_loop(agent_arc, provider, session_id, None, quota_meter)
-            .await?;
-
-        let streaming_config = peko_engine::OrchestratorConfig::live();
-
-        loop_
-            .run_streaming_with_resume_skip_user_add(on_event, &session, history, streaming_config)
-            .await
     }
 
     /// Construct the per-call wiring for the agentic loop so async

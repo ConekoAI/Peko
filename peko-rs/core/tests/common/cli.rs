@@ -120,14 +120,6 @@ impl PekoCli {
         self.peko_dir().join("run").join("daemon.sock")
     }
 
-    /// Windows-only: the per-test unique named-pipe name. Set as
-    /// `PEKO_DAEMON_PIPE` on every spawned command so the daemon binds
-    /// here instead of the global `\\.\pipe\peko-{user}` default.
-    #[cfg(windows)]
-    pub fn daemon_pipe(&self) -> &str {
-        &self.pipe_name
-    }
-
     /// Cross-platform endpoint description for panic messages and
     /// diagnostics. Prefer this over the platform-specific accessors in
     /// new test code.

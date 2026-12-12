@@ -58,16 +58,12 @@ use serde::{Deserialize, Serialize};
 /// Identity model (2026-09-26 dedup): `session_id` (the canonical
 /// UUID) is the only storage key; `path` (`sess:/a/b`) is the
 /// addressable slug path and the field every consumer should use.
-/// The old `session_key` duplicate of `session_id` is gone from the
-/// wire (tolerated on read via serde's unknown-field behavior).
-/// `agent_name` / `title` were previously serialized as `agent_id` /
-/// `label` — the old names are accepted as read aliases.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub session_id: String,
-    #[serde(alias = "agent_id", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_name: Option<String>,
-    #[serde(alias = "label", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub created_at: String,
     pub last_activity: String,
@@ -304,7 +300,7 @@ pub struct SessionStatusResult {
     pub peer_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub peer_id: Option<String>,
-    #[serde(alias = "label", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_session: Option<String>,
@@ -582,32 +578,6 @@ mod tests {
         assert_eq!(back.session_id, info.session_id);
         assert_eq!(back.peer_type, info.peer_type);
         assert!(!back.run_active);
-    }
-
-    #[test]
-    fn session_info_legacy_json_aliases_still_deserialize() {
-        // Pre-rename wire shapes must still deserialize: `session_key`
-        // (duplicate of session_id) is ignored, `agent_id` / `label`
-        // alias into `agent_name` / `title`, and the pre-refactor
-        // `kind` / `is_active` fields are tolerated.
-        let legacy = serde_json::json!({
-            "session_key": "k",
-            "session_id": "k",
-            "kind": "main",
-            "agent_id": "test-agent",
-            "label": "My Session",
-            "created_at": "2024-01-01T00:00:00Z",
-            "last_activity": "2024-01-01T01:00:00Z",
-            "message_count": 3,
-            "is_active": true
-        });
-        let back: SessionInfo = serde_json::from_value(legacy).unwrap();
-        assert_eq!(back.session_id, "k");
-        assert_eq!(back.agent_name.as_deref(), Some("test-agent"));
-        assert_eq!(back.title.as_deref(), Some("My Session"));
-        assert!(!back.run_active);
-        assert_eq!(back.slug, None);
-        assert_eq!(back.path, "");
     }
 
     #[test]

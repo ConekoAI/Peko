@@ -451,32 +451,6 @@ impl Session {
             .await
     }
 
-    /// Add a thinking block (streaming reasoning)
-    ///
-    /// Stores the thinking content in LLM-native format (`LlmMessageEvent` with
-    /// thinking block) for consistent session storage.
-    pub async fn add_thinking(
-        &mut self,
-        thinking: impl Into<String>,
-        signature: Option<String>,
-    ) -> Result<()> {
-        let thinking_block = crate::events::ThinkingBlock {
-            text: thinking.into(),
-            signature,
-        };
-
-        // Store as system message with thinking block
-        // Note: In the future, we may want a dedicated role for thinking
-        self.add_llm_message(
-            "system",
-            vec![], // No text content, just thinking
-            None,
-            Some(thinking_block),
-            None,
-        )
-        .await
-    }
-
     // ============================================================
     // Core LLM-Native Implementation
     // ============================================================

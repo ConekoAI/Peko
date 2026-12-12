@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use peko_auth::host::PrincipalResourceView;
@@ -164,22 +163,6 @@ pub struct PrincipalConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota: Option<QuotaConfig>,
 
-    /// Deprecated capture for legacy `[children.<name>]` tables.
-    ///
-    /// Standing named children (agent-session paradigm, Phase 2) were
-    /// removed on 2026-09-12: the runtime no longer provisions declared
-    /// children at root-agent run setup — sessions are spawned on
-    /// demand via the `Agent` tool, ingress peers get standing children
-    /// automatically, and the only auto-created nodes are the default
-    /// `/tmp` and `/trash` (see `principal::default_nodes`). The table
-    /// is still parsed (unvalidated) so legacy `peko.toml` files
-    /// keep loading; `warn_deprecated_children` names the ignored
-    /// entries at load time.
-    ///
-    /// `BTreeMap` keeps the serialized form stable (sorted by name).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub children: BTreeMap<String, ChildDeclaration>,
-
     /// Shell commands that run as the first stage of genesis, before any
     /// model is checked or called (issue #818). A seed declares them and
     /// whoever grows a peko from it accepts them first; see
@@ -230,32 +213,6 @@ impl PrincipalConfig {
         }
         self.routing.root_prompt.is_some()
     }
-
-    /// Log a warning for every entry in the deprecated `[children]`
-    /// table so operators learn their declarations are ignored.
-    pub fn warn_deprecated_children(&self, principal: &str) {
-        for name in self.children.keys() {
-            tracing::warn!(
-                "principal '{principal}': [children.{name}] is deprecated and ignored — \
-                 declared standing children are no longer provisioned; spawn sessions \
-                 on demand via the Agent tool instead"
-            );
-        }
-    }
-}
-
-/// A legacy standing named child declared under `[children]` in
-/// `peko.toml`. Parsed only so legacy configs keep loading; the
-/// runtime ignores the declarations.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChildDeclaration {
-    /// Agent type the child ran as when attached/resumed. Defaults to
-    /// empty: the capture tolerates half-written legacy declarations.
-    #[serde(default)]
-    pub subagent_type: String,
-    /// Optional human-readable description.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -725,7 +682,6 @@ mod tests {
             permissions: Vec::new(),
             preferred_model_id: Some("ollama-llama3.1".into()),
             quota: None,
-            children: Default::default(),
             bootstrap: None,
         };
         let serialized = toml::to_string(&cfg).expect("serialize");
@@ -758,7 +714,6 @@ mod tests {
             permissions: Vec::new(),
             preferred_model_id: None,
             quota: None,
-            children: Default::default(),
             bootstrap: None,
         };
         let serialized = toml::to_string(&cfg).expect("serialize");
@@ -788,7 +743,6 @@ mod tests {
             permissions: Vec::new(),
             preferred_model_id: None,
             quota: None,
-            children: Default::default(),
             bootstrap: None,
         };
         let serialized = toml::to_string(&cfg).expect("serialize");
@@ -861,7 +815,6 @@ mod tests {
             permissions: Vec::new(),
             preferred_model_id: None,
             quota: None,
-            children: Default::default(),
             bootstrap: None,
         };
         let view: &dyn peko_auth::host::PrincipalResourceView = &cfg;
@@ -917,105 +870,17 @@ mod tests {
             permissions: Vec::new(),
             preferred_model_id: None,
             quota: None,
-            children: Default::default(),
             bootstrap: None,
         }
     }
 
-    // ─── [children] standing named children (Phase 2) ───────────────
-
-    /// `[children]` parses into the map; absent table ⇒ empty map
-    /// (and the key is not emitted on serialize).
+    /// A `peko.toml` that still has the `[children]` table, retired on
+    /// 2026-09-12, keeps loading: unknown tables are ignored.
     #[test]
-    fn children_table_parses_and_defaults_empty() {
-        let toml = r#"
-            name = "kids"
-            exposure = "private"
-
-            [children.memory]
-            subagent_type = "archivist"
-            description = "Long-term memory curator"
-
-            [children.about-user]
-            subagent_type = "profiler"
-        "#;
-        let cfg: PrincipalConfig = toml::from_str(toml).expect("children TOML must parse");
-        assert_eq!(cfg.children.len(), 2);
-        let memory = &cfg.children["memory"];
-        assert_eq!(memory.subagent_type, "archivist");
-        assert_eq!(
-            memory.description.as_deref(),
-            Some("Long-term memory curator")
-        );
-        let about = &cfg.children["about-user"];
-        assert_eq!(about.subagent_type, "profiler");
-        assert_eq!(about.description, None);
-
-        // Absent table ⇒ empty map.
-        let cfg: PrincipalConfig = toml::from_str("name = \"plain\"").unwrap();
-        assert!(cfg.children.is_empty());
-        // …and an empty map is not emitted on serialize.
-        let serialized = toml::to_string(&cfg).expect("serialize");
-        assert!(
-            !serialized.contains("[children]"),
-            "absent children leaked into TOML: {serialized}"
-        );
-    }
-
-    /// Declared-children provisioning is REMOVED (2026-09-12): the
-    /// `[children]` table is an unvalidated legacy capture, so
-    /// previously-rejected shapes now parse fine (they are ignored).
-    #[test]
-    fn children_invalid_names_are_tolerated() {
-        // Quoted TOML keys so `/` and whitespace survive into the map.
-        for bad_key in [
-            r#"children."with/slash""#,
-            "children.' leading'",
-            "children.'trailing '",
-        ] {
-            let toml = format!("name = \"x\"\n\n[{bad_key}]\nsubagent_type = \"t\"\n");
-            let cfg = toml::from_str::<PrincipalConfig>(&toml).expect("legacy shapes parse");
-            assert_eq!(cfg.children.len(), 1, "key {bad_key} captured");
-        }
-    }
-
-    /// The legacy capture does not validate `subagent_type` either —
-    /// even a missing key parses (serde default for the field is not
-    /// required since `description` is optional and `subagent_type`
-    /// remains required by the struct shape; a declaration missing it
-    /// is refused by serde itself, which is fine for a legacy shim:
-    /// such a config was already broken under the old validator).
-    #[test]
-    fn children_capture_requires_subagent_type_field() {
-        let missing = "name = \"x\"\n\n[children.memory]\ndescription = \"d\"\n";
-        let cfg = toml::from_str::<PrincipalConfig>(missing)
-            .expect("missing subagent_type is tolerated by the capture");
-        assert_eq!(cfg.children["memory"].subagent_type, "");
-    }
-
-    /// The `[children]` table round-trips losslessly so config
-    /// rewrites (e.g. `peko principal set-model`) don't drop it.
-    #[test]
-    fn children_roundtrip() {
-        let mut cfg = make_test_config("rt", peko_auth::ActorRef::User("user:a".into()));
-        cfg.children.insert(
-            "memory".to_string(),
-            ChildDeclaration {
-                subagent_type: "archivist".to_string(),
-                description: Some("curator".to_string()),
-            },
-        );
-        let serialized = toml::to_string(&cfg).expect("serialize");
-        assert!(
-            serialized.contains("[children.memory]"),
-            "got: {serialized}"
-        );
-        let back: PrincipalConfig = toml::from_str(&serialized).expect("deserialize");
-        assert_eq!(back.children["memory"].subagent_type, "archivist");
-        assert_eq!(
-            back.children["memory"].description.as_deref(),
-            Some("curator")
-        );
+    fn a_retired_children_table_still_loads() {
+        let toml = "name = \"kids\"\n\n[children.memory]\nsubagent_type = \"archivist\"\n";
+        let cfg: PrincipalConfig = toml::from_str(toml).expect("old config must load");
+        assert_eq!(cfg.name, "kids");
     }
 
     // ─── boot_state (ADR-054 genesis pipeline) ──────────────────────

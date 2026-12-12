@@ -9,7 +9,7 @@
 use crate::id::SessionId;
 use crate::index::{SessionEntry, SessionIndex};
 use crate::jsonl::SessionStorage;
-use crate::metadata::{ReconciliationResult, SessionMetadata};
+use crate::metadata::SessionMetadata;
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 use tracing::{debug, info, warn};
@@ -742,120 +742,6 @@ impl MetadataController {
         Ok(actual_count)
     }
 
-    /// Reconcile metadata with actual JSONL content (internal maintenance helper)
-    #[doc(hidden)]
-    pub async fn reconcile_metadata(
-        &mut self,
-        session_id: &str,
-        metadata: &mut SessionMetadata,
-    ) -> Result<ReconciliationResult> {
-        // Use new SessionEvent format for counting (supports both new and legacy formats)
-        let events = self
-            .storage
-            .load_events(session_id)
-            .await
-            .with_context(|| format!("Failed to load JSONL for session {session_id}"))?;
-
-        // Count message events (message.v2 is the new format)
-        let actual_count = events.iter().filter(|e| e.is_message()).count();
-
-        let old_count = metadata.message_count;
-
-        if actual_count == old_count {
-            Ok(ReconciliationResult::new(session_id))
-        } else {
-            metadata.set_message_count(actual_count);
-            self.index.insert(metadata.clone()).await?;
-            self.index.save().await?;
-
-            Ok(ReconciliationResult::new(session_id)
-                .with_discrepancy("message_count", old_count, actual_count)
-                .reconciled(old_count, actual_count))
-        }
-    }
-
-    /// Check consistency without modifying
-    pub async fn check_consistency(&mut self, session_id: &str) -> Result<ConsistencyStatus> {
-        // Get index entry
-        let index_count = match self.index.get(session_id).await? {
-            Some(e) => e.message_count,
-            None => {
-                return Ok(ConsistencyStatus {
-                    session_id: session_id.to_string(),
-                    exists_in_index: false,
-                    exists_in_jsonl: self.storage.session_exists(session_id).await,
-                    index_message_count: 0,
-                    jsonl_message_count: 0,
-                    is_consistent: false,
-                });
-            }
-        };
-
-        // Count JSONL messages using new SessionEvent format
-        let jsonl_count = if self.storage.session_exists(session_id).await {
-            let events = self.storage.load_events(session_id).await?;
-            events.iter().filter(|e| e.is_message()).count()
-        } else {
-            0
-        };
-
-        Ok(ConsistencyStatus {
-            session_id: session_id.to_string(),
-            exists_in_index: true,
-            exists_in_jsonl: self.storage.session_exists(session_id).await,
-            index_message_count: index_count,
-            jsonl_message_count: jsonl_count,
-            is_consistent: index_count == jsonl_count,
-        })
-    }
-
-    /// Sync all sessions from JSONL (for maintenance)
-    ///
-    /// This syncs the index with the actual JSONL content (source of truth).
-    #[doc(hidden)]
-    pub async fn reconcile_all(&mut self) -> Result<Vec<ReconciliationResult>> {
-        info!("Starting sync of all sessions from JSONL");
-
-        let entries = self.index.list_all().await?;
-        let mut results = Vec::new();
-
-        for entry in entries {
-            let session_id = entry.session_id;
-            let old_count = entry.message_count;
-
-            match self.sync_from_jsonl(&session_id.to_string()).await {
-                Ok(new_count) => {
-                    if new_count == old_count {
-                        results.push(ReconciliationResult::new(session_id.to_string()));
-                    } else {
-                        info!(
-                            "Synced session {}: {} -> {}",
-                            session_id, old_count, new_count
-                        );
-                        results.push(
-                            ReconciliationResult::new(session_id.to_string())
-                                .with_discrepancy("message_count", old_count, new_count)
-                                .reconciled(old_count, new_count),
-                        );
-                    }
-                }
-                Err(e) => {
-                    warn!("Failed to sync session {}: {}", session_id, e);
-                    results.push(ReconciliationResult::new(session_id.to_string()));
-                }
-            }
-        }
-
-        let synced_count = results.iter().filter(|r| r.was_reconciled).count();
-        info!(
-            "Sync complete: {}/{} sessions updated",
-            synced_count,
-            results.len()
-        );
-
-        Ok(results)
-    }
-
     // ====================================================================================
     // Proxy Methods for SessionIndex (Phase 2b: Privatize SessionIndex)
     // ====================================================================================
@@ -890,21 +776,6 @@ impl MetadataController {
         self.index.get_active_for_peer(peer_key).await
     }
 
-    /// List all sessions directly from index (proxy to `SessionIndex`)
-    ///
-    /// This bypasses the metadata cache and returns raw `SessionEntry` objects.
-    pub async fn list_all_from_index(&mut self) -> Result<Vec<SessionEntry>> {
-        self.index.list_all().await
-    }
-
-    /// List sessions for agent directly from index (proxy to `SessionIndex`)
-    pub async fn list_for_agent_from_index(
-        &mut self,
-        agent_name: &str,
-    ) -> Result<Vec<SessionEntry>> {
-        self.index.list_for_agent(agent_name).await
-    }
-
     /// List sessions for a specific peer directly from index (proxy to `SessionIndex`)
     ///
     /// This returns `SessionEntry` objects directly without conversion to `SessionMetadata`.
@@ -926,17 +797,6 @@ impl MetadataController {
     pub async fn save_index(&mut self) -> Result<()> {
         self.index.save().await
     }
-}
-
-/// Consistency check result
-#[derive(Debug, Clone)]
-pub struct ConsistencyStatus {
-    pub session_id: String,
-    pub exists_in_index: bool,
-    pub exists_in_jsonl: bool,
-    pub index_message_count: usize,
-    pub jsonl_message_count: usize,
-    pub is_consistent: bool,
 }
 
 #[cfg(test)]

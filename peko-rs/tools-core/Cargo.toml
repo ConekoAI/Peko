@@ -19,7 +19,6 @@ tokio = { version = "1.35", features = ["rt", "macros", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 # Used in `context_source.rs` to log unknown-field warnings during
 # runtime context resolution.
-tracing = "0.1"
 
 dirs = "7.0"
 
