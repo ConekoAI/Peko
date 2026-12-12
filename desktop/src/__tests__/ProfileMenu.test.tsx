@@ -25,13 +25,17 @@ const localPersonMock = vi.fn();
 const accountSignInMock = vi.fn();
 const accountSignInCodeMock = vi.fn();
 const accountSignInCancelMock = vi.fn();
+const personPlaceBackMock = vi.fn();
 const accountSignInRecoveryMock = vi.fn();
+const accountSignInWaitMock = vi.fn();
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   accountSignInRecovery: (key: string) => accountSignInRecoveryMock(key),
   accountSignIn: (...args: unknown[]) => accountSignInMock(...args),
   accountSignInCode: (code: string) => accountSignInCodeMock(code),
   accountSignInCancel: () => accountSignInCancelMock(),
+  accountSignInWait: (again: boolean) => accountSignInWaitMock(again),
+  personPlaceBack: (before: unknown, created: string[]) => personPlaceBackMock(before, created),
   hubAccount: (hub: string) => hubAccountMock(hub),
   localPerson: () => localPersonMock(),
   // The spy resolves; a `{ reject }` answer is thrown here, the way Tauri's
@@ -233,6 +237,72 @@ describe("ProfileMenu", () => {
     expect(accountSignInCancelMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("sign-in-code")).toBeNull();
     expect(afterSignInMock).not.toHaveBeenCalled();
+  });
+
+  // Runtime ADR-151 §7 A2: a sign-in that opened another place and stopped
+  // goes back to the place it left, and the empty place it made goes.
+  it("stopping at the code goes back to the place the sign-in left", async () => {
+    runOAuthFlowMock.mockResolvedValue({
+      ...signedInWith("needsCode"),
+      switched: true,
+      cameFrom: { before: { name: "acct-rlsn", loggedOut: false }, created: ["acct-miz"] },
+    });
+    accountSignInCancelMock.mockResolvedValue(undefined);
+    personPlaceBackMock.mockReset().mockResolvedValue(undefined);
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pekohub-signin"));
+    });
+    await screen.findByTestId("sign-in-code");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    expect(accountSignInCancelMock).toHaveBeenCalled();
+    expect(personPlaceBackMock).toHaveBeenCalledWith({ name: "acct-rlsn", loggedOut: false }, ["acct-miz"]);
+  });
+
+  // Runtime ADR-153: a computer not on the list shows a number to enter on a
+  // device that is, and is signed in once that device approves it.
+  it("shows the number to approve on another device, then signs in", async () => {
+    runOAuthFlowMock.mockResolvedValue(
+      signedInWith("needsApproval", { number: "47", devices: [{ name: "Maya's iPhone", kind: "phone" }] }),
+    );
+    let approve: (v: unknown) => void = () => {};
+    accountSignInWaitMock.mockReset().mockReturnValueOnce(new Promise((resolve) => (approve = resolve)));
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pekohub-signin"));
+    });
+    expect(await screen.findByTestId("sign-in-number")).toHaveTextContent("47");
+    expect(screen.getByText(/Maya's iPhone/)).toBeInTheDocument();
+    expect(afterSignInMock).not.toHaveBeenCalled();
+    await act(async () => {
+      approve({ state: "signedIn", account: "acct", handle: "miz" });
+    });
+    await waitFor(() => expect(afterSignInMock).toHaveBeenCalled());
+    expect(accountSignInWaitMock).toHaveBeenCalledWith(false);
+  });
+
+  it("an ask that ended offers to ask again", async () => {
+    runOAuthFlowMock.mockResolvedValue(signedInWith("needsApproval", { number: "47" }));
+    accountSignInWaitMock
+      .mockReset()
+      .mockResolvedValueOnce({ state: "needsApproval", ended: "Declined on Office PC." })
+      .mockResolvedValueOnce({ state: "needsApproval", number: "12" })
+      .mockReturnValue(new Promise(() => {}));
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pekohub-signin"));
+    });
+    expect(await screen.findByText("Declined on Office PC.")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("sign-in-ask-again"));
+    });
+    expect(accountSignInWaitMock).toHaveBeenCalledWith(true);
+    expect(await screen.findByTestId("sign-in-number")).toHaveTextContent("12");
   });
 
   // Runtime ADR-151 D5: a local folder's pekos come along only if you say so.

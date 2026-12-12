@@ -61,6 +61,29 @@
     "notNow": "Not now",
     "recoveryShownTitle": "Your recovery key",
     "recoveryShownBody": "Write it down and keep it somewhere safe, away from your devices. It is shown only now, and whoever has it can add a computer to your account.",
-    "wroteItDown": "I've written it down"
+    "wroteItDown": "I've written it down",
+    "approveTitle": "Approve this computer on a device you use",
+    "approveBody": "On a computer or phone you already use as {{who}}, open the request and enter this number.",
+    "approveBodyOn": "On {{devices}}, open the request from Peko and enter this number.",
+    "numberLabel": "Number to enter on your other device",
+    "waitingForApproval": "Waiting for approval…",
+    "askAgain": "Ask again",
+    "noRequest": "Use a code or your recovery key instead"
+  },
+  "join": {
+    "notifyTitle": "Sign-in request",
+    "title": "{{name}} wants to sign in as you",
+    "bodyComputer": "If you're signing in on {{name}}, enter the number it shows. If you're not, choose Not me.",
+    "bodyPhone": "If you're signing in on {{name}}, enter the number the phone shows. If you're not, choose Not me.",
+    "numberLabel": "The number on the other device",
+    "approve": "Approve",
+    "notMe": "Not me",
+    "joined": "{{name}} is on your devices",
+    "joinedBody": "It's signed in as you now. You can remove it anytime in Settings → Devices.",
+    "declined": "Turned down",
+    "declinedBody": "The device was told, and nothing was added. If you weren't signing in, change your PekoHub password.",
+    "mismatch": "That number doesn't match the one on {{name}}, so it wasn't added. If you weren't signing in, someone may have your PekoHub password.",
+    "paused": "Numbers that didn't match were entered here three times today. Requests show again in an hour.",
+    "gone": "That request is over. Ask again from the new device."
   }
 }

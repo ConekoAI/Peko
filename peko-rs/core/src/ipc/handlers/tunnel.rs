@@ -132,6 +132,14 @@ pub(crate) trait TunnelHost: Send + Sync {
         anyhow::bail!("this engine does not sign in")
     }
 
+    /// ADR-153: wait for a device on the list to approve this computer.
+    async fn account_sign_in_wait(
+        &self,
+        _again: bool,
+    ) -> anyhow::Result<crate::tunnel::sign_in::SignInAnswer> {
+        anyhow::bail!("this engine does not sign in")
+    }
+
     /// ADR-151 D7: sign this folder's person out.
     async fn account_sign_out(&self) -> anyhow::Result<()> {
         anyhow::bail!("this engine does not sign in")
@@ -141,10 +149,24 @@ pub(crate) trait TunnelHost: Send + Sync {
 /// The wire form of a sign-in's answer.
 fn sign_in_state(request_id: u64, answer: crate::tunnel::sign_in::SignInAnswer) -> ResponsePacket {
     use crate::tunnel::sign_in::SignInState;
+    let (mut number, mut devices, mut ended) = (None, Vec::new(), None);
     let (state, pekos) = match answer.state {
         SignInState::SignedIn => ("signed_in", None),
         SignInState::NeedsCode => ("needs_code", None),
         SignInState::NeedsDecision { pekos } => ("needs_decision", Some(pekos)),
+        SignInState::NeedsApproval {
+            number: n,
+            devices: d,
+            ended: e,
+        } => {
+            number = n;
+            devices = d
+                .into_iter()
+                .map(|(name, kind)| crate::ipc::packet::SignInDevice { name, kind })
+                .collect();
+            ended = e;
+            ("needs_approval", None)
+        }
     };
     ResponsePacket::AccountSignInState {
         request_id,
@@ -152,6 +174,9 @@ fn sign_in_state(request_id: u64, answer: crate::tunnel::sign_in::SignInAnswer) 
         account: Some(answer.account.id),
         handle: answer.account.handle,
         pekos,
+        number,
+        devices,
+        ended,
         restart: answer.restart,
     }
 }
@@ -194,6 +219,7 @@ impl RequestHandler for TunnelHandler {
                 | RequestPacket::AccountSignInCode { .. }
                 | RequestPacket::AccountSignInRecovery { .. }
                 | RequestPacket::AccountSignInCancel { .. }
+                | RequestPacket::AccountSignInWait { .. }
                 | RequestPacket::AccountSignOut { .. }
                 | RequestPacket::PersonNameSet { .. }
                 | RequestPacket::PersonProfileSet { .. }
@@ -253,6 +279,7 @@ impl RequestHandler for TunnelHandler {
             | RequestPacket::AccountSignInCode { request_id, .. }
             | RequestPacket::AccountSignInRecovery { request_id, .. }
             | RequestPacket::AccountSignInCancel { request_id }
+            | RequestPacket::AccountSignInWait { request_id, .. }
             | RequestPacket::AccountSignOut { request_id }
                 if !caller.is_local() =>
             {
@@ -425,6 +452,13 @@ impl RequestHandler for TunnelHandler {
             }
             RequestPacket::AccountSignInRecovery { request_id, key } => {
                 let response = match self.host.account_sign_in_recovery(&key).await {
+                    Ok(answer) => sign_in_state(request_id, answer),
+                    Err(e) => refused(request_id, &e),
+                };
+                send_response(sink, response).await?;
+            }
+            RequestPacket::AccountSignInWait { request_id, again } => {
+                let response = match self.host.account_sign_in_wait(again).await {
                     Ok(answer) => sign_in_state(request_id, answer),
                     Err(e) => refused(request_id, &e),
                 };

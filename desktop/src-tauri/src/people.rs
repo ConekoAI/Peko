@@ -193,6 +193,19 @@ fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A place a stopped sign-in made goes, while nothing is in it yet: no
+/// account and no pekos. Anything else stays. Whether it went.
+pub fn discard_if_empty(folder: &Path, name: &str) -> bool {
+    if !plain_name(name) {
+        return false;
+    }
+    let dir = folder.join(PEOPLE).join(name);
+    if !dir.is_dir() || place_account(&dir).is_some() || crate::home::count_pekos(&dir) > 0 {
+        return false;
+    }
+    std::fs::remove_dir_all(&dir).is_ok()
+}
+
 /// Where an account signs in (A2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Landing {
@@ -503,6 +516,22 @@ mod tests {
         assert_eq!(landing(folder, "acct-new", Some("rlsn")), Landing::New);
         assert_eq!(local_place(folder), None);
         assert_eq!(new_place(folder, LOCAL).unwrap().name, "local-2");
+    }
+
+    #[test]
+    fn a_place_a_stopped_sign_in_made_goes_only_while_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path();
+        let empty = new_place(folder, "acct-miz").unwrap();
+        assert!(discard_if_empty(folder, &empty.name));
+        assert!(!folder.join("people/acct-miz").exists());
+        // Signed in meanwhile, or given a peko: it stays.
+        person(&folder.join("people/acct-ada"), Some("acct-ada"));
+        assert!(!discard_if_empty(folder, "acct-ada"));
+        let with_peko = new_place(folder, "local").unwrap();
+        std::fs::create_dir_all(with_peko.dir.join("pekos/kit")).unwrap();
+        assert!(!discard_if_empty(folder, "local"));
+        assert!(!discard_if_empty(folder, "../people"));
     }
 
     #[test]

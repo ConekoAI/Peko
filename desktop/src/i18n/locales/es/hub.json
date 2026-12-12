@@ -61,6 +61,29 @@
     "notNow": "Ahora no",
     "recoveryShownTitle": "Tu clave de recuperación",
     "recoveryShownBody": "Anótala y guárdala en un lugar seguro, lejos de tus dispositivos. Solo se muestra ahora, y quien la tenga puede añadir un ordenador a tu cuenta.",
-    "wroteItDown": "Ya la anoté"
+    "wroteItDown": "Ya la anoté",
+    "approveTitle": "Aprueba este ordenador en un dispositivo que uses",
+    "approveBody": "En un ordenador o teléfono que ya usas como {{who}}, abre la solicitud e introduce este número.",
+    "approveBodyOn": "En {{devices}}, abre la solicitud de Peko e introduce este número.",
+    "numberLabel": "Número para introducir en tu otro dispositivo",
+    "waitingForApproval": "Esperando aprobación…",
+    "askAgain": "Volver a pedir",
+    "noRequest": "Usar un código o tu clave de recuperación"
+  },
+  "join": {
+    "notifyTitle": "Solicitud de inicio de sesión",
+    "title": "{{name}} quiere iniciar sesión como tú",
+    "bodyComputer": "Si estás iniciando sesión en {{name}}, introduce el número que muestra. Si no, elige No soy yo.",
+    "bodyPhone": "Si estás iniciando sesión en {{name}}, introduce el número que muestra el teléfono. Si no, elige No soy yo.",
+    "numberLabel": "El número del otro dispositivo",
+    "approve": "Aprobar",
+    "notMe": "No soy yo",
+    "joined": "{{name}} ya está entre tus dispositivos",
+    "joinedBody": "Ya tiene la sesión iniciada como tú. Puedes quitarlo cuando quieras en Ajustes → Dispositivos.",
+    "declined": "Rechazado",
+    "declinedBody": "Se avisó al dispositivo y no se añadió nada. Si no estabas iniciando sesión, cambia tu contraseña de PekoHub.",
+    "mismatch": "Ese número no coincide con el de {{name}}, así que no se añadió. Si no estabas iniciando sesión, puede que alguien tenga tu contraseña de PekoHub.",
+    "paused": "Hoy se introdujeron aquí tres veces números que no coincidían. Las solicitudes volverán a aparecer en una hora.",
+    "gone": "Esa solicitud terminó. Vuelve a pedirla desde el dispositivo nuevo."
   }
 }

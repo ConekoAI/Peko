@@ -9,7 +9,9 @@ import {
   oauthTokenRefresh,
   accountSignIn,
   personLogOut,
+  personPlaceBack,
   personPlaceFor,
+  type PlaceBefore,
   accountSignOut,
   type SignInState,
   hubOAuthRevoke,
@@ -155,6 +157,14 @@ export interface OAuthConnectResult {
    * place first; everything read before was another place's.
    */
   switched: boolean;
+  /** Where to go back to if the sign-in stops (runtime ADR-151 §7 A2). */
+  cameFrom: CameFrom | null;
+}
+
+/** The place a sign-in left, and the places it made. */
+export interface CameFrom {
+  before: PlaceBefore;
+  created: string[];
 }
 
 /**
@@ -356,9 +366,19 @@ export async function exchangeOAuthCode(
   // it in, adding this computer to the account's devices, and keeps the
   // sign-in only once it is on the list. Nothing is stored here.
   const place = await personPlaceFor(baseUrl, accessToken);
+  const cameFrom: CameFrom | null = place.before
+    ? { before: place.before, created: place.created ? [place.created] : [] }
+    : null;
   const bundle = JSON.stringify(buildTokenBundle(tokenResp, baseUrl));
-  const signIn = await accountSignIn(baseUrl, accessToken, bundle, false);
-  return { hub: baseUrl, token: accessToken, bundle, state: signIn, switched: place.switched };
+  let signIn: SignInState;
+  try {
+    signIn = await accountSignIn(baseUrl, accessToken, bundle, false);
+  } catch (err) {
+    // A sign-in refused there goes back to where it came from.
+    if (cameFrom) await personPlaceBack(cameFrom.before, cameFrom.created).catch(() => undefined);
+    throw err;
+  }
+  return { hub: baseUrl, token: accessToken, bundle, state: signIn, switched: place.switched, cameFrom };
 }
 
 /**

@@ -14,7 +14,7 @@ Some commands change who can reach what, spend money, or cannot be undone. The e
 - `peko create`, `peko remove`, `peko rename`, `peko import`
 - `peko permit`, `peko revoke`, `peko invite`, `peko register`, and any change to `ACCESS.toml` or `POLICY.md`
 - `peko model add`, `peko credential` (any change), `peko quota set`
-- `peko device add`, `peko device join`, `peko device remove`, `peko device recovery-key`
+- `peko device requests`, `peko device allow`, `peko device decline`, `peko device add`, `peko device join`, `peko device remove`, `peko device recovery-key`
 - `peko network mode`, `peko signin`, `peko signout`, `peko auth login`
 - `peko seed publish`: page `seeds` says what goes in the question
 
@@ -47,7 +47,7 @@ Reading commands (`list`, `show`, `status`, `log`, `audit`) change nothing.
 
 **Quota and spending.** `peko quota status <name>`; `peko quota set <name>` with `--budget`, `--cycle` and token limits. What every peko on this computer spent on models, by day, model, peko or whom for: `peko usage` (`--by day --by model`, `--since 7d`, `--month 2026-11`); spend is an estimate from each model's price.
 
-**Phones and computers.** `peko device list`. A phone or another computer joins with `peko device add` here and the code on the other device. `peko device recovery-key` makes the account's recovery key, which your owner writes down: on a new computer with no device of theirs at hand, `peko signin` takes it in place of a code.
+**Phones and computers.** `peko device list`. A phone or another computer asks to join when it signs in and shows a two-digit number: `peko device requests` lists what asks, and `peko device allow` takes the number your owner reads off the new device (`peko device decline` if it wasn't them). Older devices still join with `peko device add` here and the code on the other device. `peko device recovery-key` makes the account's recovery key, which your owner writes down: on a new computer with no device of theirs at hand, `peko signin` takes it in place of a code.
 
 **How this computer reaches others.** `peko network status`; `peko network mode`. Signing in to PekoHub: `peko signin` adds this computer to your owner's devices as it signs in; `peko signout` pauses this folder's pekos (you among them) until they sign in again. `peko auth status` says who this computer is signed in as.
 

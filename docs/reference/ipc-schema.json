@@ -1959,6 +1959,28 @@
           "type": "object"
         },
         {
+          "description": "ADR-153: a sign-in answered `needs_approval` waits here for a device\nalready on the list to add this computer. Answers within about\ntwenty seconds with `AccountSignInState`: `signed_in` once it is\non the list, else `needs_approval` again (with `ended` when the ask\nis over: declined, a number that didn't match, expired). `again`\nasks anew, with a new number.",
+          "properties": {
+            "again": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_wait",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-151 D7: sign this folder's person out. The computer stays on\ntheir device list and the folder stays theirs; its pekos pause and\nthe tunnel closes until they sign in again. Answered with `Done`.",
           "properties": {
             "request_id": {
@@ -4699,6 +4721,54 @@
           "type": "object"
         },
         {
+          "description": "ADR-153 D3: new devices asking to join this account, shown on this\none. Answered with `DeviceJoinRequestsResult`. Local callers only.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "device_join_requests",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-153 D2: the person's answer to a device asking to join: the\nnumber it shows, or none for *Not me*. Answered with\n`DeviceJoinAnswered` once the device is on the list; a number that\ndoes not match is an `Error` starting `[mismatch]`, and the ask is\nover. Local callers only.",
+          "properties": {
+            "number": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "device_join_answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "request"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-151 D3: make this account's recovery key, replacing the one on\nits list. Answered with `RecoveryKeyMade`: the key, shown once and\nkept nowhere. Local callers only; this computer must be on the list.",
           "properties": {
             "request_id": {
@@ -6165,6 +6235,34 @@
         "added_at",
         "added_by",
         "this"
+      ],
+      "type": "object"
+    },
+    "DeviceJoinAskInfo": {
+      "description": "ADR-153: a new device asking to join, as `device_join_requests` lists it.",
+      "properties": {
+        "asked_at": {
+          "description": "RFC 3339.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`computer` or `phone`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "How the device names itself (its word, not checked).",
+          "type": "string"
+        },
+        "request": {
+          "description": "Names the ask in `device_join_answer`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request",
+        "name",
+        "kind",
+        "asked_at"
       ],
       "type": "object"
     },
@@ -9754,6 +9852,29 @@
           "x-stability": "internal"
         },
         {
+          "description": "ADR-153: a sign-in answered `needs_approval` waits here for a device\nalready on the list to add this computer. Answers within about\ntwenty seconds with `AccountSignInState`: `signed_in` once it is\non the list, else `needs_approval` again (with `ended` when the ask\nis over: declined, a number that didn't match, expired). `again`\nasks anew, with a new number.",
+          "properties": {
+            "again": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_wait",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "ADR-151 D7: sign this folder's person out. The computer stays on\ntheir device list and the folder stays theirs; its pekos pause and\nthe tunnel closes until they sign in again. Answered with `Done`.",
           "properties": {
             "request_id": {
@@ -12586,6 +12707,56 @@
           "x-stability": "stable"
         },
         {
+          "description": "ADR-153 D3: new devices asking to join this account, shown on this\none. Answered with `DeviceJoinRequestsResult`. Local callers only.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "device_join_requests",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-153 D2: the person's answer to a device asking to join: the\nnumber it shows, or none for *Not me*. Answered with\n`DeviceJoinAnswered` once the device is on the list; a number that\ndoes not match is an `Error` starting `[mismatch]`, and the ask is\nover. Local callers only.",
+          "properties": {
+            "number": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "device_join_answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "request"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "ADR-151 D3: make this account's recovery key, replacing the one on\nits list. Answered with `RecoveryKeyMade`: the key, shown once and\nkept nowhere. Local callers only; this computer must be on the list.",
           "properties": {
             "request_id": {
@@ -14433,6 +14604,68 @@
           "x-stability": "stable"
         },
         {
+          "description": "Response to `DeviceJoinRequests` (ADR-153 D3).",
+          "properties": {
+            "paused_secs": {
+              "description": "Asks are not shown here for this many more seconds, after\nnumbers that didn't match (ADR-153 D2).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "requests": {
+              "items": {
+                "$ref": "#/$defs/DeviceJoinAskInfo"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "device_join_requests_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "requests"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Response to `DeviceJoinAnswer` (ADR-153 D2): the name of the device\nthat joined, or none after *Not me*.",
+          "properties": {
+            "joined": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "device_join_answered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "Response to `RecoveryKeyMake` (ADR-151 D3): the new recovery key,\n13 groups of four. Shown once; nothing here keeps it.",
           "properties": {
             "key": {
@@ -16021,7 +16254,7 @@
           "x-stability": "internal"
         },
         {
-          "description": "ADR-151 D2: where a sign-in stands. `state` is `signed_in`,\n`needs_code` or `needs_decision` (with `pekos`).",
+          "description": "ADR-151 D2: where a sign-in stands. `state` is `signed_in`,\n`needs_code`, `needs_decision` (with `pekos`) or, ADR-153,\n`needs_approval` (with `number` and `devices`, or `ended`).",
           "properties": {
             "account": {
               "description": "The account signing in, its UUID.",
@@ -16030,8 +16263,29 @@
                 "null"
               ]
             },
+            "devices": {
+              "description": "ADR-153 `needs_approval`: the account's devices that can approve.",
+              "items": {
+                "$ref": "#/$defs/SignInDevice"
+              },
+              "type": "array"
+            },
+            "ended": {
+              "description": "ADR-153 `needs_approval`: the ask is over, and why.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "handle": {
               "description": "Its handle.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "number": {
+              "description": "ADR-153 `needs_approval`: the number to enter on another device.",
               "type": [
                 "string",
                 "null"
@@ -18045,6 +18299,23 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "SignInDevice": {
+      "description": "ADR-153: one of the account's devices, as a sign-in waiting for\napproval names it.",
+      "properties": {
+        "kind": {
+          "description": "`computer` or `phone`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
       "type": "object"
     },
     "Status": {

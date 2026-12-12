@@ -34,9 +34,23 @@ pub struct SigninArgs {
 
 /// Where the engine says a sign-in stands.
 enum Standing {
-    SignedIn { handle: Option<String> },
-    NeedsCode { handle: Option<String> },
-    NeedsDecision { handle: Option<String>, pekos: u32 },
+    SignedIn {
+        handle: Option<String>,
+    },
+    NeedsCode {
+        handle: Option<String>,
+    },
+    /// ADR-153: a device already on the list approves this one.
+    NeedsApproval {
+        handle: Option<String>,
+        number: Option<String>,
+        devices: Vec<String>,
+        ended: Option<String>,
+    },
+    NeedsDecision {
+        handle: Option<String>,
+        pekos: u32,
+    },
 }
 
 fn standing(packet: ResponsePacket) -> anyhow::Result<Standing> {
@@ -45,9 +59,18 @@ fn standing(packet: ResponsePacket) -> anyhow::Result<Standing> {
             state,
             handle,
             pekos,
+            number,
+            devices,
+            ended,
             ..
         } => match state.as_str() {
             "signed_in" => Ok(Standing::SignedIn { handle }),
+            "needs_approval" => Ok(Standing::NeedsApproval {
+                handle,
+                number,
+                devices: devices.into_iter().map(|d| d.name).collect(),
+                ended,
+            }),
             "needs_code" => Ok(Standing::NeedsCode { handle }),
             "needs_decision" => Ok(Standing::NeedsDecision {
                 handle,
@@ -120,6 +143,84 @@ pub async fn handle_signin(
                 "This folder has {pekos} peko(s). Run again with --bring to bring them to {who}."
             ),
         }
+    }
+
+    // ADR-153: a device already on the list approves this one by its
+    // number. A code or recovery key given on the command line is used
+    // instead.
+    if let Standing::NeedsApproval { handle, .. } = &state {
+        if args.code.is_some() || args.recovery_key.is_some() {
+            state = Standing::NeedsCode {
+                handle: handle.clone(),
+            };
+        }
+    }
+    let mut told = false;
+    while let Standing::NeedsApproval {
+        handle,
+        number,
+        devices,
+        ended,
+    } = &state
+    {
+        let who = shown(handle.as_deref());
+        if let Some(why) = ended {
+            eprintln!("{why}");
+            match ask("Ask again? [Y/n] ")?
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("" | "y" | "yes") => {
+                    told = false;
+                    state = standing(
+                        client
+                            .request_response(RequestPacket::AccountSignInWait {
+                                request_id: 0,
+                                again: true,
+                            })
+                            .await?,
+                    )?;
+                    continue;
+                }
+                _ => {
+                    client
+                        .request_response(RequestPacket::AccountSignInCancel { request_id: 0 })
+                        .await?;
+                    anyhow::bail!("Not signed in: nothing was kept.");
+                }
+            }
+        }
+        if !told {
+            told = true;
+            let on = if devices.is_empty() {
+                "a device you already use".to_string()
+            } else {
+                devices.join(", ")
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "needs_approval": true, "number": number })
+                );
+            } else {
+                println!(
+                    "Approve this computer on {on} (signed in as {who}). Enter this number there:"
+                );
+                println!();
+                println!("    {}", number.as_deref().unwrap_or("--"));
+                println!();
+                println!("On another computer: `peko device allow`. Waiting… (Ctrl-C to stop)");
+            }
+        }
+        state = standing(
+            client
+                .request_response(RequestPacket::AccountSignInWait {
+                    request_id: 0,
+                    again: false,
+                })
+                .await?,
+        )?;
     }
 
     // D2/D3: this computer joins the account's devices on the spot.

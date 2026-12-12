@@ -154,6 +154,9 @@ pub struct DeviceNotifyPayload {
     pub approval: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peko: Option<String>,
+    /// ADR-153: the device asking to join that it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<String>,
     pub iat: i64,
 }
 
@@ -853,6 +856,7 @@ mod tests {
             msg_id: Some("msg_1".into()),
             approval: None,
             peko: None,
+            join: None,
             iat: 1,
         };
         let sealed = seal_notification(&key, &phone.agreement_key, &notification).unwrap();

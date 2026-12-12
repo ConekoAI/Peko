@@ -61,6 +61,29 @@
     "notNow": "Später",
     "recoveryShownTitle": "Dein Wiederherstellungsschlüssel",
     "recoveryShownBody": "Schreib ihn auf und bewahre ihn sicher auf, getrennt von deinen Geräten. Er wird nur jetzt angezeigt, und wer ihn hat, kann deinem Konto einen Computer hinzufügen.",
-    "wroteItDown": "Ich habe ihn notiert"
+    "wroteItDown": "Ich habe ihn notiert",
+    "approveTitle": "Bestätige diesen Computer auf einem deiner Geräte",
+    "approveBody": "Öffne auf einem Computer oder Handy, das du schon als {{who}} nutzt, die Anfrage und gib diese Zahl ein.",
+    "approveBodyOn": "Öffne auf {{devices}} die Anfrage von Peko und gib diese Zahl ein.",
+    "numberLabel": "Zahl für dein anderes Gerät",
+    "waitingForApproval": "Warte auf Bestätigung…",
+    "askAgain": "Erneut anfragen",
+    "noRequest": "Stattdessen einen Code oder deinen Wiederherstellungsschlüssel verwenden"
+  },
+  "join": {
+    "notifyTitle": "Anmeldeanfrage",
+    "title": "{{name}} möchte sich als du anmelden",
+    "bodyComputer": "Wenn du dich auf {{name}} anmeldest, gib die dort angezeigte Zahl ein. Wenn nicht, wähle „Nicht ich“.",
+    "bodyPhone": "Wenn du dich auf {{name}} anmeldest, gib die Zahl ein, die das Handy zeigt. Wenn nicht, wähle „Nicht ich“.",
+    "numberLabel": "Die Zahl auf dem anderen Gerät",
+    "approve": "Bestätigen",
+    "notMe": "Nicht ich",
+    "joined": "{{name}} gehört jetzt zu deinen Geräten",
+    "joinedBody": "Es ist jetzt als du angemeldet. Du kannst es jederzeit unter Einstellungen → Geräte entfernen.",
+    "declined": "Abgelehnt",
+    "declinedBody": "Das Gerät wurde informiert, nichts wurde hinzugefügt. Wenn du dich nicht angemeldet hast, ändere dein PekoHub-Passwort.",
+    "mismatch": "Diese Zahl stimmt nicht mit der auf {{name}} überein, daher wurde es nicht hinzugefügt. Wenn du dich nicht angemeldet hast, kennt womöglich jemand dein PekoHub-Passwort.",
+    "paused": "Hier wurden heute dreimal falsche Zahlen eingegeben. Anfragen erscheinen in einer Stunde wieder.",
+    "gone": "Diese Anfrage ist vorbei. Frag erneut vom neuen Gerät aus an."
   }
 }
