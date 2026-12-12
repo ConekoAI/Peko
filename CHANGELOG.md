@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-12
+
 ### Changed
 
 - **Signing in adds this computer to your devices, in one step (ADR-151).**
