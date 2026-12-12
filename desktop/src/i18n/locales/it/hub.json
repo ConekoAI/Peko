@@ -10,6 +10,7 @@
     "signInAgain": "Ricomincia l'accesso",
     "signInWith": "Accedi con PekoHub",
     "signOut": "Esci",
+    "logOut": "Esci",
     "disconnect": "Scollega questo computer…",
     "relink": "Ricollega l'account PekoHub",
     "waiting": "In attesa che PekoHub ti riporti qui… completa l'accesso nel browser per continuare. Se la pagina non si è aperta, ricomincia.",
@@ -18,13 +19,7 @@
     "signInFailed": "Accesso non riuscito. Controlla il browser e riprova.",
     "disconnectFailed": "Impossibile scollegare questo computer: {{error}}",
     "useSignInPicture": "Usa la mia immagine di accesso",
-    "editProfile": "Modifica profilo",
-    "people": "Persone su questo computer",
-    "addPerson": "Aggiungi una persona su questo computer",
-    "personLocal": "Solo su questo computer",
-    "personSignedOut": "disconnesso",
-    "personUnnamed": "Qualcuno",
-    "switchFailed": "Impossibile cambiare: {{error}}"
+    "editProfile": "Modifica profilo"
   },
   "profile": {
     "title": "Il tuo profilo",

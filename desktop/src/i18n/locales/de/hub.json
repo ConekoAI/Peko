@@ -10,6 +10,7 @@
     "signInAgain": "Anmeldung neu starten",
     "signInWith": "Mit PekoHub anmelden",
     "signOut": "Abmelden",
+    "logOut": "Abmelden",
     "disconnect": "Diesen Computer trennen…",
     "relink": "PekoHub-Konto neu verknüpfen",
     "waiting": "Warten auf die Rückleitung von PekoHub… schließe die Anmeldung im Browser ab, um fortzufahren. Falls sich die Seite nicht geöffnet hat, starte neu.",
@@ -18,13 +19,7 @@
     "signInFailed": "Anmeldung fehlgeschlagen. Prüfe deinen Browser und versuch es erneut.",
     "disconnectFailed": "Dieser Computer konnte nicht getrennt werden: {{error}}",
     "useSignInPicture": "Mein Anmeldebild verwenden",
-    "editProfile": "Profil bearbeiten",
-    "people": "Personen auf diesem Computer",
-    "addPerson": "Eine Person auf diesem Computer hinzufügen",
-    "personLocal": "Nur auf diesem Computer",
-    "personSignedOut": "abgemeldet",
-    "personUnnamed": "Jemand",
-    "switchFailed": "Wechsel nicht möglich: {{error}}"
+    "editProfile": "Profil bearbeiten"
   },
   "profile": {
     "title": "Dein Profil",

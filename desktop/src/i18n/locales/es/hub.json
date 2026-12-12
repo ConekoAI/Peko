@@ -10,6 +10,7 @@
     "signInAgain": "Volver a iniciar sesión",
     "signInWith": "Iniciar sesión con PekoHub",
     "signOut": "Cerrar sesión",
+    "logOut": "Cerrar sesión",
     "disconnect": "Desconectar este ordenador…",
     "relink": "Volver a vincular la cuenta de PekoHub",
     "waiting": "Esperando a que PekoHub te redirija de vuelta… completa el inicio de sesión en el navegador para continuar. Si la página no se abrió, empieza de nuevo.",
@@ -18,13 +19,7 @@
     "signInFailed": "No se pudo iniciar sesión. Revisa el navegador e inténtalo de nuevo.",
     "disconnectFailed": "Este ordenador no pudo desconectarse: {{error}}",
     "useSignInPicture": "Usar mi imagen de inicio de sesión",
-    "editProfile": "Editar perfil",
-    "people": "Personas en este ordenador",
-    "addPerson": "Añadir una persona en este ordenador",
-    "personLocal": "Solo en este ordenador",
-    "personSignedOut": "sesión cerrada",
-    "personUnnamed": "Alguien",
-    "switchFailed": "No se pudo cambiar: {{error}}"
+    "editProfile": "Editar perfil"
   },
   "profile": {
     "title": "Tu perfil",

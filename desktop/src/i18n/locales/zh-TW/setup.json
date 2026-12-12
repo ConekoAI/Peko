@@ -100,5 +100,11 @@
     "signedInAs": "已以 @{{handle}} 登入",
     "signedIn": "已登入 PekoHub",
     "skipHint": "隨時可以從左下角的個人檔案登入。"
+  },
+  "signInScreen": {
+    "title": "誰在使用 Peko？",
+    "body": "這台電腦上的每個人都有自己的 peko、對話和金鑰。",
+    "local": "不登入直接使用",
+    "localHint": "peko 只留在這台電腦上：不連接手機，也不與其他人交流。"
   }
 }

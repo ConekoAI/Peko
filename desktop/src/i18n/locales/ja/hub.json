@@ -10,6 +10,7 @@
     "signInAgain": "サインインをやり直す",
     "signInWith": "PekoHub でサインイン",
     "signOut": "サインアウト",
+    "logOut": "ログアウト",
     "disconnect": "このコンピューターの接続を解除…",
     "relink": "PekoHub アカウントを再リンク",
     "waiting": "PekoHub からのリダイレクトを待っています… ブラウザーでサインインを完了してください。ページが開かなかった場合は、やり直してください。",
@@ -18,13 +19,7 @@
     "signInFailed": "サインインに失敗しました。ブラウザーを確認して、もう一度お試しください。",
     "disconnectFailed": "このコンピューターの接続を解除できませんでした: {{error}}",
     "useSignInPicture": "サインイン時の画像を使う",
-    "editProfile": "プロフィールを編集",
-    "people": "このコンピューターの利用者",
-    "addPerson": "このコンピューターに人を追加",
-    "personLocal": "このコンピューターのみ",
-    "personSignedOut": "サインアウト中",
-    "personUnnamed": "だれか",
-    "switchFailed": "切り替えられませんでした: {{error}}"
+    "editProfile": "プロフィールを編集"
   },
   "profile": {
     "title": "あなたのプロフィール",

@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, LogIn, LogOut, Pencil, RefreshCw, Unplug, User } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { usePekohubBundle, usePekohubLogout } from "../hooks/useRuntimes";
+import { useLogOut, usePekohubBundle, usePekohubLogout } from "../hooks/useRuntimes";
 import { useSettings } from "../hooks/useSettings";
 import { usePekohubSignIn } from "../hooks/usePekohubSignIn";
 import { configuredHubUrl, runtimeHubDisconnect } from "../lib/api";
 import { useYourProfile } from "../hooks/useYourProfile";
 import ConfirmModal from "./modals/ConfirmModal";
 import SignInSteps from "./SignInSteps";
-import PeopleOnThisComputer from "./PeopleOnThisComputer";
 import { YourFace, YourProfileCard, YourProfileModal } from "./YourProfile";
 import { PEKOHUB_SIGN_IN_EVENT } from "../lib/pekohubSignIn";
 
@@ -49,6 +48,7 @@ export default function ProfileMenu({
   const { data: settings } = useSettings();
   const { data: bundle, isPending } = usePekohubBundle();
   const logout = usePekohubLogout();
+  const logOut = useLogOut();
   const queryClient = useQueryClient();
 
   const [open, setOpen] = useState(false);
@@ -104,8 +104,9 @@ export default function ProfileMenu({
     };
   }, [open]);
 
-  function handleSignOut() {
-    logout.mutate(pekohubBaseUrl);
+  /** Runtime ADR-151 §7 A3: log out, back to the sign-in screen. */
+  function handleLogOut() {
+    logOut.mutate({ signedIn, baseUrl: pekohubBaseUrl });
     setOpen(false);
   }
 
@@ -220,10 +221,6 @@ export default function ProfileMenu({
               <div className="my-1 h-px bg-line" />
             </>
           )}
-          <PeopleOnThisComputer
-            onSwitched={() => setOpen(false)}
-            onAdded={() => void handleSignIn()}
-          />
           <div className="px-2.5 pb-1.5 pt-1 text-xs font-medium text-fg-muted">
             {signedIn
               ? handle
@@ -248,22 +245,6 @@ export default function ProfileMenu({
             </button>
           )}
 
-          {signedIn && (
-            <button
-              role="menuitem"
-              data-testid="pekohub-signout"
-              onClick={handleSignOut}
-              disabled={logout.isPending}
-              className="menu-item hover:bg-danger-soft hover:text-danger"
-            >
-              {logout.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <LogOut className="h-4 w-4" />
-              )}
-              {t("hub.menu.signOut")}
-            </button>
-          )}
 
           {signedIn && (
             <button
@@ -318,6 +299,22 @@ export default function ProfileMenu({
               )}
             </div>
           )}
+
+          <div className="my-1 h-px bg-line" />
+          <button
+            role="menuitem"
+            data-testid="log-out"
+            onClick={handleLogOut}
+            disabled={logOut.isPending}
+            className="menu-item"
+          >
+            {logOut.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <LogOut className="h-4 w-4" />
+            )}
+            {t("hub.menu.logOut")}
+          </button>
 
           {disconnectError && (
             <div

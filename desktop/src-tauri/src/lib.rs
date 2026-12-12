@@ -6,6 +6,7 @@ pub mod computer;
 pub mod external_links;
 pub mod home;
 pub mod ipc;
+pub mod people;
 pub mod sidecar;
 pub mod state;
 pub mod storage;

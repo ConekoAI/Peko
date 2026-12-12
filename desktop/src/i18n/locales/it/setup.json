@@ -102,5 +102,11 @@
     "signedInAs": "Accesso effettuato come @{{handle}}",
     "signedIn": "Accesso a PekoHub effettuato",
     "skipHint": "Puoi accedere in qualsiasi momento dal tuo profilo, in basso a sinistra."
+  },
+  "signInScreen": {
+    "title": "Chi usa Peko?",
+    "body": "Ogni persona su questo computer ha i propri peko, conversazioni e chiavi.",
+    "local": "Usa senza account",
+    "localHint": "I peko restano su questo computer: niente telefono, niente altre persone."
   }
 }

@@ -185,8 +185,8 @@ pub fn admit(
                 |h| format!("@{h}"),
             );
             Admission::Refuse(format!(
-                "[other_account] This Peko folder belongs to {owner}. Sign in as {owner} here, \
-                 or add a person for {} on this computer.",
+                "[other_account] This place belongs to {owner}. Sign in as {owner} here, \
+                 or log out in Peko Desktop and log in as {}.",
                 account.shown()
             ))
         }
@@ -215,7 +215,7 @@ mod tests {
         };
         assert!(said.starts_with("[other_account]"), "{said}");
         assert!(said.contains("belongs to @rlsn"), "{said}");
-        assert!(said.contains("for @miz"), "{said}");
+        assert!(said.contains("log in as @miz"), "{said}");
         assert_eq!(
             admit(Some("acct-miz"), Some("miz"), &miz(), 2, false),
             Admission::Proceed

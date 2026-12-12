@@ -44,18 +44,28 @@ passes the folder to the engine it starts as `PEKO_HOME`. While there is no
 folder yet, or the named one is gone (a drive not connected), the app holds
 its engine and shows setup instead.
 
-A Peko folder belongs to one person (ADR-151 D1), local or one PekoHub
-account. Peko Desktop keeps every person's folder on the computer in the
-same file, and `home` names the open one (D6); the runtime reads only
-`home`:
+A computer has one Peko folder, and each person who uses it has a place
+inside it (ADR-151 §7): `people/<name>/`, laid out as a whole `PEKO_HOME`
+(its own runtime key, vault, pekos and conversations). A place belongs to
+one person (D1), local or one PekoHub account; the no-account person's is
+`people/local`, an account's is named after its account ID, and the name
+carries no meaning (the app reads whose a place is from the place).
+`people.toml` at the top of the folder names the open place:
 
-```toml
-home = "/Users/ada/.peko-miz"
-folders = ["/Users/ada/.peko", "/Users/ada/.peko-miz"]
+```text
+~/.peko/
+  people.toml          open = "be27dc44-7285-4e8d-8cc5-2ea19634b854"
+  people/
+    local/             the person without an account
+    be27dc44-…/        @rlsn's place
 ```
 
-A person added from the app gets `~/.peko-<name>`. Switching person stops
-the engine, rewrites `home`, and starts the engine in the other folder.
+`adopt_home_pointer` makes the open place `PEKO_HOME` for `peko` and the
+engine; a folder with no `people.toml` is one place, as before, and an
+explicit `PEKO_HOME` names a place directly. Peko Desktop opens a person's
+place when they log in, stops the engine when they log out, and moves an
+older folder (and the `~/.peko-<name>` folders its pointer listed as
+`folders`) into `people/` before it starts the engine.
 
 ## Sealed envelopes (ADR-110)
 

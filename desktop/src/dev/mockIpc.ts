@@ -445,10 +445,12 @@ let network = {
 
 // First-run setup (src-tauri/src/home.rs): `?setup=fresh` or
 // `?setup=missing` shows the wizard; the folder picker answers with a
-// sample folder each time it is asked.
+// sample folder each time it is asked. `?setup=signIn` shows the sign-in
+// screen nobody is logged in from (runtime ADR-151 §7 A3).
 const setupMode =
   typeof location !== "undefined" ? new URLSearchParams(location.search).get("setup") : null;
-let setupHeld = setupMode === "fresh" || setupMode === "missing";
+let setupHeld = setupMode === "fresh" || setupMode === "missing" || setupMode === "signIn";
+let setupReason = setupMode;
 let setupHome = setupMode === "missing" ? "/Volumes/T7/Peko" : "/Users/you/.peko";
 let lending = {
   computer: "Mac mini",
@@ -520,11 +522,22 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     case "setup_status":
       return {
         needed: setupHeld,
-        reason: setupHeld ? setupMode : null,
+        reason: setupHeld ? setupReason : null,
         home: setupHome,
         defaultHome: "/Users/you/.peko",
         platform: "macos",
       };
+    case "person_use_local":
+      setupHeld = false;
+      return "/Users/you/.peko/people/local";
+    case "person_log_out":
+      setupHeld = true;
+      setupReason = "signIn";
+      return undefined;
+    case "person_place_for":
+    case "person_place_new":
+      setupHeld = false;
+      return { home: "/Users/you/.peko/people/acct", switched: true, handle: "you" };
     case "setup_check_folder":
       return mockFolderCheck(String(args.path));
     case "setup_use_folder": {

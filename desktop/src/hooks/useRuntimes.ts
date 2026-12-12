@@ -8,6 +8,8 @@ import {
   oauthTokenExchange,
   oauthTokenRefresh,
   accountSignIn,
+  personLogOut,
+  personPlaceFor,
   accountSignOut,
   type SignInState,
   hubOAuthRevoke,
@@ -148,6 +150,11 @@ export interface OAuthConnectResult {
   /** The sign-in as JSON, for the engine to keep once signed in. */
   bundle: string;
   state: SignInState;
+  /**
+   * Runtime ADR-151 §7 A2: the engine was started anew in the account's
+   * place first; everything read before was another place's.
+   */
+  switched: boolean;
 }
 
 /**
@@ -344,12 +351,14 @@ export async function exchangeOAuthCode(
   // future OAuth flow (low impact, but unnecessary surface).
   writeActiveFlow(null);
 
-  // Runtime ADR-151 D2: the engine signs this folder in, adding this
-  // computer to the account's devices, and keeps the sign-in only once
-  // it is on the list. Nothing is stored here.
+  // Runtime ADR-151 §7 A2: the account's place opens first (its own,
+  // else the no-account one, else a new one). Then D2: the engine signs
+  // it in, adding this computer to the account's devices, and keeps the
+  // sign-in only once it is on the list. Nothing is stored here.
+  const place = await personPlaceFor(baseUrl, accessToken);
   const bundle = JSON.stringify(buildTokenBundle(tokenResp, baseUrl));
   const signIn = await accountSignIn(baseUrl, accessToken, bundle, false);
-  return { hub: baseUrl, token: accessToken, bundle, state: signIn };
+  return { hub: baseUrl, token: accessToken, bundle, state: signIn, switched: place.switched };
 }
 
 /**
@@ -421,6 +430,26 @@ export function usePekohubLogout() {
       qc.invalidateQueries({ queryKey: ["runtimes"] });
       qc.invalidateQueries({ queryKey: ["credentials", "pekohub"] });
       qc.invalidateQueries({ queryKey: ["pekohub-bundle"] });
+    },
+  });
+}
+
+/**
+ * Runtime ADR-151 §7 A3: *Log out*. An account's person signs out first
+ * (their pekos pause, the computer stays on their list); then the engine
+ * stops and the app shows the sign-in screen.
+ */
+export function useLogOut() {
+  const qc = useQueryClient();
+  const signOut = usePekohubLogout();
+  return useMutation({
+    mutationFn: async ({ signedIn, baseUrl }: { signedIn: boolean; baseUrl?: string }) => {
+      if (signedIn) await signOut.mutateAsync(baseUrl).catch(() => undefined);
+      await personLogOut();
+    },
+    onSuccess: async () => {
+      writeActiveFlow(null);
+      await qc.invalidateQueries({ queryKey: ["app-setup"] });
     },
   });
 }
