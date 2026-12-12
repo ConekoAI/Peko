@@ -126,14 +126,14 @@ pub async fn install_runtime(
         Arc::new(
             WriteTool::new()
                 .with_workspace(workspace.clone())
-                .with_lock_dir(peko_tools_core::default_data_dir().join("locks")),
+                .with_lock_dir(path_resolver.data_dir().join("locks")),
         ),
         Arc::new(GlobTool::new().with_workspace(workspace.clone())),
         Arc::new(GrepTool::new().with_workspace(workspace.clone())),
         Arc::new(
             EditTool::new()
                 .with_workspace(workspace.clone())
-                .with_lock_dir(peko_tools_core::default_data_dir().join("locks")),
+                .with_lock_dir(path_resolver.data_dir().join("locks")),
         ),
         Arc::new(CronTool::new()),
         // PR-4a — channel reading as a tool. The principal's
@@ -393,30 +393,29 @@ mod tests {
 
     #[tokio::test]
     async fn partial_runtime_install_fills_gaps_and_preserves_existing_instances() {
+        // A resolver in a temp folder: never the real data folder.
+        let dir = tempfile::tempdir().unwrap();
+        let resolver = PathResolver::with_dirs(
+            dir.path().to_path_buf(),
+            dir.path().join("data"),
+            dir.path().join("cache"),
+        );
         let catalog = ToolCatalog::new();
         let custom: Arc<dyn Tool> = Arc::new(BashTool::new().with_workspace("/custom"));
         catalog
             .register_system(Arc::clone(&custom), ToolSource::BuiltIn)
             .await;
-        install_runtime(
-            &catalog,
-            &PathResolver::new(),
-            Arc::new(peko_channel::NoopChannelPort),
-        )
-        .await
-        .unwrap();
+        install_runtime(&catalog, &resolver, Arc::new(peko_channel::NoopChannelPort))
+            .await
+            .unwrap();
         assert!(Arc::ptr_eq(
             &custom,
             &catalog.get("Bash", PrincipalId::system()).await.unwrap().0
         ));
         let read = catalog.get("Read", PrincipalId::system()).await.unwrap().0;
-        install_runtime(
-            &catalog,
-            &PathResolver::new(),
-            Arc::new(peko_channel::NoopChannelPort),
-        )
-        .await
-        .unwrap();
+        install_runtime(&catalog, &resolver, Arc::new(peko_channel::NoopChannelPort))
+            .await
+            .unwrap();
         assert!(Arc::ptr_eq(
             &read,
             &catalog.get("Read", PrincipalId::system()).await.unwrap().0

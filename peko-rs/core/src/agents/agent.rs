@@ -1648,7 +1648,11 @@ mod tests {
             ..Default::default()
         };
 
-        let agent = Agent::new(config, tooling).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // Sessions and identity in a temp folder, never the real `~/.peko`.
+        let agent = Agent::new_for_test(config, dir.path(), tooling)
+            .await
+            .unwrap();
 
         // Agent should have a session manager
         let manager = agent.session_manager();
@@ -1673,7 +1677,11 @@ mod tests {
             ..Default::default()
         };
 
-        let agent = Agent::new(config, tooling).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // Sessions and identity in a temp folder, never the real `~/.peko`.
+        let agent = Agent::new_for_test(config, dir.path(), tooling)
+            .await
+            .unwrap();
 
         // Session manager should be able to route to sessions
         let peer = ActorRef::User("test_user".into());
@@ -1703,7 +1711,11 @@ mod tests {
             ..Default::default()
         };
 
-        let agent = Agent::new(config, tooling).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // Sessions and identity in a temp folder, never the real `~/.peko`.
+        let agent = Agent::new_for_test(config, dir.path(), tooling)
+            .await
+            .unwrap();
         let peer = ActorRef::User("alice".into());
 
         let resolved = agent
@@ -1731,7 +1743,11 @@ mod tests {
             ..Default::default()
         };
 
-        let agent = Agent::new(config, tooling).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // Sessions and identity in a temp folder, never the real `~/.peko`.
+        let agent = Agent::new_for_test(config, dir.path(), tooling)
+            .await
+            .unwrap();
         let peer = ActorRef::User("bob".into());
 
         // Create a parent session first

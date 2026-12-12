@@ -4944,7 +4944,8 @@ mod tests {
             ..Default::default()
         };
 
-        let agent = Agent::new(config, tooling)
+        let dir = tempfile::tempdir().unwrap();
+        let agent = Agent::new_for_test(config, dir.path(), tooling)
             .await
             .expect("Failed to create agent");
 
@@ -4952,7 +4953,11 @@ mod tests {
         let core = agent.tooling().for_run();
         crate::tools::installation::install_runtime(
             core.catalog(),
-            &crate::common::paths::PathResolver::new(),
+            &crate::common::paths::PathResolver::with_dirs(
+                dir.path().to_path_buf(),
+                dir.path().join("data"),
+                dir.path().join("cache"),
+            ),
             Arc::new(peko_channel::NoopChannelPort),
         )
         .await

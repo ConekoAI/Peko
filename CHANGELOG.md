@@ -44,6 +44,14 @@ All notable changes to Peko.
   for other people into `people/` too. It waits while an engine still runs
   in the folder. A changed on-disk layout: a minor release.
 
+### Fixed
+
+- **Write and Edit keep their file locks in the engine's own data folder**
+  (`PEKO_HOME/data/locks`), not always in the system's data folder: with
+  people's places (ADR-151 §7) each place's engine kept them outside it.
+  Unit tests no longer write into `~/.peko` or the system's Peko data folder,
+  and CI checks they leave the home folder alone.
+
 ## [0.15.0] - 2026-12-12
 
 ### Changed
