@@ -37,6 +37,37 @@ describe("DeviceListBanner", () => {
     expect(openSettingsMock).toHaveBeenCalledWith("devices");
   });
 
+  // Runtime ADR-152 D8: PekoHub no longer knows this computer.
+  it("asks a computer PekoHub forgot to sign in again or be removed here", async () => {
+    accountDevicesMock.mockResolvedValue({
+      ...base,
+      account: "user:hub:maya",
+      onList: true,
+      removed: { how: "forgotten", at: "2026-12-12T10:00:00Z" },
+    });
+    const signIn = vi.fn();
+    window.addEventListener("peko:pekohub-sign-in", signIn);
+    wrap(<DeviceListBanner />);
+    const banner = await screen.findByTestId("computer-removed-banner");
+    expect(banner).toHaveTextContent("PekoHub removed this computer");
+    fireEvent.click(screen.getByTestId("computer-removed-remove"));
+    expect(openSettingsMock).toHaveBeenCalledWith("devices");
+    fireEvent.click(screen.getByTestId("computer-removed-sign-in"));
+    window.removeEventListener("peko:pekohub-sign-in", signIn);
+  });
+
+  it("says a code is needed when another device removed this computer", async () => {
+    accountDevicesMock.mockResolvedValue({
+      ...base,
+      account: "user:hub:maya",
+      onList: false,
+      removed: { how: "off_list", at: "2026-12-12T10:00:00Z" },
+    });
+    wrap(<DeviceListBanner />);
+    expect(await screen.findByTestId("computer-removed-banner")).toHaveTextContent("with a code");
+    expect(screen.queryByTestId("device-list-banner")).toBeNull();
+  });
+
   it("says nothing once it is on the list, or before it signs in", async () => {
     accountDevicesMock.mockResolvedValue({ ...base, account: "user:hub:a", onList: true });
     const { unmount } = wrap(<DeviceListBanner />);

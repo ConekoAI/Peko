@@ -6,6 +6,24 @@ All notable changes to Peko.
 
 ### Changed
 
+- **One list of your devices (ADR-152).** Your computers and phones are
+  one list, the signed device list, and PekoHub follows it: a phone, like a
+  computer, leaves PekoHub when it leaves your list. *Settings → Devices*
+  shows when each device was last seen, and notes one not seen for 30 days.
+  Removing a device on PekoHub's website now asks your devices too: *Remove*
+  takes it off your list, *Keep it* leaves it. New tunnel messages
+  `device_status_request` / `device_status` and `device_removal_keep` /
+  `device_removal_kept`.
+- **Remove this computer, in one action (ADR-152).** In the danger zone of
+  *Settings → Devices*: it leaves your devices and PekoHub, its pekos stay
+  here local-only, and you are signed out. It replaces *Disconnect this
+  computer* and *Re-link PekoHub account*; the profile menu holds *Edit
+  profile*, *Sign in* and *Log out*. IPC `computer_remove` (the app's);
+  `runtime_unregister` stays for `peko runtime unregister`.
+- **A computer PekoHub forgot asks you (ADR-152).** One removed on the website
+  or by another of your devices stops reconnecting and says so above every
+  page: *Sign in again*, or *Remove from this computer*.
+
 - **People log in and out of Peko Desktop, like any chat app (ADR-151 §7).**
   A computer has one Peko folder, and each person who uses Peko there has a
   place inside it (`~/.peko/people/<name>/`, with its own pekos,

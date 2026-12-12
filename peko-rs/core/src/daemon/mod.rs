@@ -326,8 +326,13 @@ impl Daemon {
         info!("✅ Daemon ready to accept requests");
 
         // Start PekoHub tunnel if credentials exist (ADR-035), unless the
-        // folder's person signed out (ADR-151 D7).
-        match if signed_out {
+        // folder's person signed out (ADR-151 D7) or PekoHub no longer
+        // knows this computer (ADR-152 D8: the owner decides here first).
+        let forgotten = crate::tunnel::sign_in::removed(&app_state.path_resolver).is_some();
+        if forgotten {
+            info!("PekoHub no longer knows this computer; tunnel not started");
+        }
+        match if signed_out || forgotten {
             Ok(false)
         } else {
             app_state

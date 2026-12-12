@@ -70,7 +70,11 @@
   },
   "deviceList": {
     "notOn": "Cet ordinateur ne fait pas encore partie des appareils de votre compte : ce qu'il envoie en votre nom attend.",
-    "join": "L'ajouter"
+    "join": "L'ajouter",
+    "forgotten": "PekoHub a retiré cet ordinateur de votre compte. Reconnectez-vous pour le remettre, ou retirez-le de cet ordinateur.",
+    "offList": "Un autre de vos appareils a retiré cet ordinateur. Reconnectez-vous avec un code de l'un d'eux, ou retirez-le de cet ordinateur.",
+    "signInAgain": "Se reconnecter",
+    "removeHere": "Retirer de cet ordinateur"
   },
   "computer": {
     "strip": {

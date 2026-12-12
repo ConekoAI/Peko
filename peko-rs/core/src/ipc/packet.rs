@@ -651,6 +651,22 @@ pub enum RequestPacket {
         discard_unsent: bool,
     },
 
+    /// ADR-152 D3/D8: remove this computer from its person's account in
+    /// one action: off their device list, its pekos local-only, off
+    /// PekoHub, and the sign-in forgotten here. Works when PekoHub has
+    /// already forgotten the computer. `token` signs the PekoHub request
+    /// when one is still needed (this computer is the list's last device).
+    /// Local callers only. Answered with `ComputerRemoved`; with posts
+    /// still unsent, refused unless `discard_unsent`.
+    #[serde(rename = "computer_remove")]
+    ComputerRemove {
+        request_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+        #[serde(default)]
+        discard_unsent: bool,
+    },
+
     /// ADR-151 D2: sign this Peko folder in to PekoHub as the account
     /// `token` belongs to. The folder must be local or already that
     /// account's (D1); a local folder with pekos is answered
@@ -2060,6 +2076,7 @@ impl RequestPacket {
             | Self::TunnelStatus { request_id }
             | Self::RuntimeRegister { request_id, .. }
             | Self::RuntimeUnregister { request_id, .. }
+            | Self::ComputerRemove { request_id, .. }
             | Self::AccountSignIn { request_id, .. }
             | Self::AccountSignInCode { request_id, .. }
             | Self::AccountSignInRecovery { request_id, .. }
@@ -2578,8 +2595,8 @@ pub struct DeviceInfo {
     pub added_by: String,
     /// Whether it is this computer.
     pub this: bool,
-    /// RFC 3339, to the minute: when a phone last asked this computer for
-    /// something.
+    /// RFC 3339: when a phone last asked this computer for something, or
+    /// (ADR-152 D5) when PekoHub last heard from the device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<String>,
     /// ADR-125 D9: how another computer is reached now (`direct`,
@@ -2594,7 +2611,9 @@ pub struct DeviceInfo {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SecurityInfo {
     pub id: String,
-    /// `owner_change`, `key_change`, or `devices_reset`.
+    /// `owner_change`, `key_change`, `devices_reset`, `recovery_used`, or
+    /// `device_removal` (ADR-152 D4: a device removed on PekoHub's website,
+    /// approved to remove it from the list too, denied to keep it).
     pub kind: String,
     pub summary: String,
     pub reason: String,
@@ -2629,6 +2648,22 @@ pub struct DevicesView {
     /// ADR-112: the account's code, once this computer holds its list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// ADR-152 D8: PekoHub no longer knows this computer, and the owner
+    /// decides here: sign in again, or remove it from this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<RemovedInfo>,
+}
+
+/// How this computer learned PekoHub forgot it (ADR-152 D8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RemovedInfo {
+    /// `forgotten`: removed on PekoHub's website, still on the person's
+    /// list (signing in again needs only the browser). `off_list`: another
+    /// device took it off the list (signing in again needs a code).
+    pub how: String,
+    /// RFC 3339.
+    pub at: String,
 }
 
 /// The person's read state in one conversation (ADR-108 D5).
@@ -3583,6 +3618,15 @@ pub enum ResponsePacket {
         runtime_did: String,
         /// The Hub account the runtime and its local user now belong to.
         account: String,
+    },
+
+    /// ADR-152 D3: this computer is removed from its person's account;
+    /// `local_only` are the pekos that went local-only.
+    #[serde(rename = "computer_removed")]
+    ComputerRemoved {
+        request_id: u64,
+        #[serde(default)]
+        local_only: Vec<String>,
     },
 
     /// ADR-151 D2: where a sign-in stands. `state` is `signed_in`,
@@ -5065,6 +5109,7 @@ impl ResponsePacket {
             | Self::TunnelStatus { request_id, .. }
             | Self::RuntimeRegistered { request_id, .. }
             | Self::AccountSignInState { request_id, .. }
+            | Self::ComputerRemoved { request_id, .. }
             | Self::SeedPublished { request_id, .. }
             | Self::Status { request_id, .. }
             | Self::QuotaStatus { request_id, .. }
@@ -5201,6 +5246,7 @@ impl ResponsePacket {
             Self::TunnelStatus { .. } => "TunnelStatus",
             Self::RuntimeRegistered { .. } => "RuntimeRegistered",
             Self::AccountSignInState { .. } => "AccountSignInState",
+            Self::ComputerRemoved { .. } => "ComputerRemoved",
             Self::SeedPublished { .. } => "SeedPublished",
             Self::Status { .. } => "Status",
             Self::QuotaStatus { .. } => "QuotaStatus",

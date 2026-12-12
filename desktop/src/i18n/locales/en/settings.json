@@ -105,9 +105,9 @@
     "thisComputer": "this computer",
     "addedAt": "added {{when}}",
     "lastSeen": "last used {{when}}",
+    "quiet": "Not seen since {{when}}. If it is gone, remove it.",
     "remove": "Remove",
     "removeConfirm": "Remove it? It can no longer act as you.",
-    "removeThisConfirm": "Remove this computer? It stops acting as you until it joins again.",
     "add": "Add a device",
     "scanOrType": "Scan this with Peko on your phone, or type the code on your other computer.",
     "warning": "Whoever uses it acts as you. Show it only to your own device.",
@@ -134,6 +134,7 @@
       "offline": "Offline"
     },
     "recoveryUsed": "Your recovery key added a device",
+    "removedOnHub": "Removed on PekoHub's website",
     "keepIt": "Keep it",
     "recoveryTitle": "Recovery key",
     "recoveryNone": "None yet. If you lose every device, a recovery key adds a new computer to your account.",
@@ -270,5 +271,16 @@
       "save": "Save budget",
       "needsConfirm": "This change needs confirming in the peko's chat."
     }
+  },
+  "removeComputer": {
+    "title": "Danger zone",
+    "button": "Remove this computer…",
+    "hint": "Takes this computer off your account: off your devices and PekoHub. Your pekos stay here, local-only, and you're signed out.",
+    "confirmTitle": "Remove this computer?",
+    "confirmMessage": "It leaves your devices and PekoHub, and you're signed out here. Your pekos stay on this computer, local-only: nobody reaches them through PekoHub. This computer's copies of your chats with pekos on other computers are deleted; those computers keep them.",
+    "confirm": "Remove",
+    "removing": "Removing…",
+    "unsentMessage": "{{count}} message(s) to pekos on other computers haven't reached them yet, because those computers are offline. Removing this computer now loses them. Wait until they're delivered, or remove it anyway.",
+    "anyway": "Remove anyway"
   }
 }

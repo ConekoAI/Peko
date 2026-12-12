@@ -21,7 +21,7 @@ use tokio::sync::{oneshot, RwLock};
 use tracing::{debug, info, warn};
 
 use super::devices::{DeviceGate, DeviceRecord};
-use super::protocol::TunnelMessage;
+use super::protocol::{DeviceStatusEntry, TunnelMessage};
 use super::seal::Sealer;
 use super::TunnelHandle;
 use crate::principal::manager::PrincipalManager;
@@ -35,6 +35,15 @@ use crate::security::join::{
 };
 
 /// How long PekoHub has to take an appended link.
+/// How long a device status or a keep waits for PekoHub (ADR-152).
+const STATUS_WAIT: Duration = Duration::from_secs(4);
+/// How long PekoHub's answer about the devices is reused (ADR-152).
+const STATUS_FRESH: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(20)
+};
+
 const APPEND_WAIT: Duration = if cfg!(test) {
     Duration::from_secs(3)
 } else {
@@ -78,6 +87,14 @@ struct Joining {
 #[derive(Default)]
 struct SyncState {
     appends: HashMap<String, oneshot::Sender<Result<u64, String>>>,
+    /// ADR-152 D4/D5: asks about the account's devices, waiting for PekoHub.
+    statuses: HashMap<String, oneshot::Sender<Vec<DeviceStatusEntry>>>,
+    /// ADR-152 D4: keeps of a device the website removed, waiting.
+    keeps: HashMap<String, oneshot::Sender<bool>>,
+    /// ADR-152: PekoHub's last answer about the account's devices (`None`
+    /// when it did not answer), and when, so a page that polls does not
+    /// wait on PekoHub each time.
+    status_cache: Option<(Instant, Option<Vec<DeviceStatusEntry>>)>,
     offers: HashMap<String, Offer>,
     joining: Option<Joining>,
     /// Conversations a computer not on the list posted in, so it is asked
@@ -371,6 +388,130 @@ impl DeviceSync {
                 Err(error.unwrap_or_else(|| "PekoHub did not take the change".into()))
             });
         }
+    }
+
+    /// PekoHub's answer about the account's devices (ADR-152 D4/D5).
+    pub fn on_status(&self, request_id: &str, devices: Vec<DeviceStatusEntry>) {
+        let waiter = self.state.lock().unwrap().statuses.remove(request_id);
+        if let Some(waiter) = waiter {
+            let _ = waiter.send(devices);
+        }
+    }
+
+    /// PekoHub's answer to a keep (ADR-152 D4).
+    pub fn on_kept(&self, request_id: &str, ok: bool) {
+        let waiter = self.state.lock().unwrap().keeps.remove(request_id);
+        if let Some(waiter) = waiter {
+            let _ = waiter.send(ok);
+        }
+    }
+
+    /// ADR-152 D4/D5: when each of the account's listed devices was last
+    /// seen, and which the website asked to remove, as PekoHub says.
+    /// `None` when PekoHub cannot be asked now. It is shown to the person
+    /// and never acted on: only their tap removes a device.
+    pub async fn hub_status(&self) -> Option<Vec<DeviceStatusEntry>> {
+        if let Some((at, cached)) = &self.state.lock().unwrap().status_cache {
+            if at.elapsed() < STATUS_FRESH {
+                return cached.clone();
+            }
+        }
+        let answer = self.ask_hub_status().await;
+        self.state.lock().unwrap().status_cache = Some((Instant::now(), answer.clone()));
+        answer
+    }
+
+    /// Forget PekoHub's last answer: a device was kept or removed.
+    fn forget_status(&self) {
+        self.state.lock().unwrap().status_cache = None;
+    }
+
+    async fn ask_hub_status(&self) -> Option<Vec<DeviceStatusEntry>> {
+        let request_id = format!("status_{}", uuid::Uuid::new_v4().simple());
+        let (tx, rx) = oneshot::channel();
+        self.state
+            .lock()
+            .unwrap()
+            .statuses
+            .insert(request_id.clone(), tx);
+        if !self
+            .send(TunnelMessage::DeviceStatusRequest {
+                request_id: request_id.clone(),
+            })
+            .await
+        {
+            self.state.lock().unwrap().statuses.remove(&request_id);
+            return None;
+        }
+        match tokio::time::timeout(STATUS_WAIT, rx).await {
+            Ok(Ok(devices)) => Some(devices),
+            _ => {
+                self.state.lock().unwrap().statuses.remove(&request_id);
+                None
+            }
+        }
+    }
+
+    /// ADR-152 D4: keep a device the website asked to remove.
+    ///
+    /// # Errors
+    ///
+    /// Not connected to PekoHub, or it had no such request.
+    pub async fn keep(&self, device_id: &str) -> Result<(), String> {
+        let request_id = format!("keep_{}", uuid::Uuid::new_v4().simple());
+        let (tx, rx) = oneshot::channel();
+        self.state
+            .lock()
+            .unwrap()
+            .keeps
+            .insert(request_id.clone(), tx);
+        if !self
+            .send(TunnelMessage::DeviceRemovalKeep {
+                request_id: request_id.clone(),
+                device_id: device_id.to_string(),
+            })
+            .await
+        {
+            self.state.lock().unwrap().keeps.remove(&request_id);
+            return Err("not connected to PekoHub".into());
+        }
+        self.forget_status();
+        match tokio::time::timeout(STATUS_WAIT, rx).await {
+            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(false)) => Err("PekoHub has no such request".into()),
+            _ => {
+                self.state.lock().unwrap().keeps.remove(&request_id);
+                Err("PekoHub did not answer".into())
+            }
+        }
+    }
+
+    /// ADR-152 D3: take this computer off its account's list, before it
+    /// disconnects from PekoHub. `Ok(false)` when there is nothing to
+    /// take off (not on a list), or it is the list's last device, which
+    /// stays so the account keeps a list.
+    ///
+    /// # Errors
+    ///
+    /// PekoHub did not take the change.
+    pub async fn remove_self(&self) -> Result<bool, String> {
+        let Some(own) = self.own().await else {
+            return Ok(false);
+        };
+        let Some(list) = self.lists().list(&own) else {
+            return Ok(false);
+        };
+        if list.member(&self.me).is_none() || list.members().count() <= 1 {
+            return Ok(false);
+        }
+        self.append(
+            Change::Remove {
+                device_id: self.me.clone(),
+            },
+            None,
+        )
+        .await
+        .map(|_| true)
     }
 
     fn refresh_phones_for(&self, own: Option<&str>) {
@@ -806,6 +947,7 @@ impl DeviceSync {
     ///
     /// No such device on the list, or PekoHub did not take the change.
     pub async fn remove(&self, id: &str) -> Result<(), String> {
+        self.forget_status();
         let own = self
             .own()
             .await

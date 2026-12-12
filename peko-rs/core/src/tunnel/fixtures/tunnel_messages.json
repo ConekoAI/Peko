@@ -765,5 +765,30 @@
     "nameplate": "K7",
     "to": "device:dev_5f0c1c1e9a7b4f52a4f1c0de",
     "type": "device_join"
+  },
+  {
+    "requestId": "status-1",
+    "type": "device_status_request"
+  },
+  {
+    "devices": [
+      {
+        "id": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
+        "lastSeenAt": "2026-12-12T10:00:00Z",
+        "removalAskedAt": "2026-12-12T11:00:00Z"
+      }
+    ],
+    "requestId": "status-1",
+    "type": "device_status"
+  },
+  {
+    "deviceId": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
+    "requestId": "keep-1",
+    "type": "device_removal_keep"
+  },
+  {
+    "ok": true,
+    "requestId": "keep-1",
+    "type": "device_removal_kept"
   }
 ]

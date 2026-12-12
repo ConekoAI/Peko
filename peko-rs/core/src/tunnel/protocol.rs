@@ -1465,6 +1465,40 @@ pub enum TunnelMessage {
         to: Option<String>,
         body: crate::security::join::JoinStep,
     },
+    /// ADR-152 D4/D5: ask PekoHub about this computer's account's devices.
+    #[serde(rename = "device_status_request", rename_all = "camelCase")]
+    DeviceStatusRequest { request_id: String },
+    /// When each listed device was last seen, and which the website asked
+    /// to remove. PekoHub's word: shown to the person, never acted on.
+    #[serde(rename = "device_status", rename_all = "camelCase")]
+    DeviceStatus {
+        request_id: String,
+        #[serde(default)]
+        devices: Vec<DeviceStatusEntry>,
+    },
+    /// ADR-152 D4: the person keeps a device the website asked to remove.
+    #[serde(rename = "device_removal_keep", rename_all = "camelCase")]
+    DeviceRemovalKeep {
+        request_id: String,
+        device_id: String,
+    },
+    /// Whether PekoHub ended that request.
+    #[serde(rename = "device_removal_kept", rename_all = "camelCase")]
+    DeviceRemovalKept { request_id: String, ok: bool },
+}
+
+/// One listed device as PekoHub sees it (ADR-152 D4/D5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceStatusEntry {
+    /// Its id on the list.
+    pub id: String,
+    /// When PekoHub last heard from it (RFC 3339), if ever.
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+    /// When the website asked to remove it, if it did.
+    #[serde(default)]
+    pub removal_asked_at: Option<String>,
 }
 
 /// A runtime's key statement as PekoHub serves it (ADR-110 D2).

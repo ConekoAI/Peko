@@ -105,9 +105,9 @@
     "thisComputer": "este ordenador",
     "addedAt": "añadido {{when}}",
     "lastSeen": "usado {{when}}",
+    "quiet": "Sin ver desde el {{when}}. Si ya no está, elimínalo.",
     "remove": "Quitar",
     "removeConfirm": "¿Quitarlo? Ya no podrá actuar como tú.",
-    "removeThisConfirm": "¿Quitar este ordenador? Deja de actuar como tú hasta que se una de nuevo.",
     "add": "Añadir un dispositivo",
     "scanOrType": "Escanéalo con Peko en tu teléfono o escribe el código en tu otro ordenador.",
     "warning": "Quien lo use actúa como tú. Muéstralo solo a tu propio dispositivo.",
@@ -134,6 +134,7 @@
       "offline": "Sin conexión"
     },
     "recoveryUsed": "Tu clave de recuperación añadió un dispositivo",
+    "removedOnHub": "Eliminado en el sitio web de PekoHub",
     "keepIt": "Conservarlo",
     "recoveryTitle": "Clave de recuperación",
     "recoveryNone": "Aún no tienes. Si pierdes todos tus dispositivos, una clave de recuperación añade un ordenador nuevo a tu cuenta.",
@@ -271,5 +272,16 @@
       "save": "Guardar presupuesto",
       "needsConfirm": "Este cambio hay que confirmarlo en el chat del peko."
     }
+  },
+  "removeComputer": {
+    "title": "Zona de peligro",
+    "button": "Eliminar este ordenador…",
+    "hint": "Saca este ordenador de tu cuenta: de tus dispositivos y de PekoHub. Tus pekos se quedan aquí, solo en local, y se cierra tu sesión.",
+    "confirmTitle": "¿Eliminar este ordenador?",
+    "confirmMessage": "Sale de tus dispositivos y de PekoHub, y se cierra tu sesión aquí. Tus pekos se quedan en este ordenador, solo en local: nadie los alcanza a través de PekoHub. Se borran las copias de tus chats con pekos de otros ordenadores; esos ordenadores las conservan.",
+    "confirm": "Eliminar",
+    "removing": "Eliminando…",
+    "unsentMessage": "{{count}} mensaje(s) a pekos de otros ordenadores aún no han llegado porque esos ordenadores están desconectados. Si eliminas este ordenador ahora, se perderán. Espera a que se entreguen o elimínalo de todos modos.",
+    "anyway": "Eliminar de todos modos"
   }
 }

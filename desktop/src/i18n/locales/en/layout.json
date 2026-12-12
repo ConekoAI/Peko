@@ -69,7 +69,11 @@
   },
   "deviceList": {
     "notOn": "This computer isn't on your account's devices yet, so what it sends as you waits.",
-    "join": "Add it"
+    "join": "Add it",
+    "forgotten": "PekoHub removed this computer from your account. Sign in again to put it back, or remove it from this computer.",
+    "offList": "Another of your devices removed this computer. Sign in again with a code from one of them, or remove it from this computer.",
+    "signInAgain": "Sign in again",
+    "removeHere": "Remove from this computer"
   },
   "computer": {
     "strip": {

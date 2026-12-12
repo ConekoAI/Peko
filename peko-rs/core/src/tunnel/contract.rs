@@ -130,6 +130,10 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::DeviceListAppend { .. } => "device_list_append",
         TunnelMessage::DeviceListAppended { .. } => "device_list_appended",
         TunnelMessage::DeviceJoin { .. } => "device_join",
+        TunnelMessage::DeviceStatusRequest { .. } => "device_status_request",
+        TunnelMessage::DeviceStatus { .. } => "device_status",
+        TunnelMessage::DeviceRemovalKeep { .. } => "device_removal_keep",
+        TunnelMessage::DeviceRemovalKept { .. } => "device_removal_kept",
     }
 }
 
@@ -226,6 +230,10 @@ const ALL_VARIANTS: &[&str] = &[
     "device_list_append",
     "device_list_appended",
     "device_join",
+    "device_status_request",
+    "device_status",
+    "device_removal_keep",
+    "device_removal_kept",
 ];
 
 const RUNTIME_A: &str = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
@@ -1076,6 +1084,25 @@ fn samples() -> Vec<TunnelMessage> {
                 payload: "{\"v\":\"peko-device-list/1\"}".into(),
                 mac: "mac".into(),
             },
+        },
+        TunnelMessage::DeviceStatusRequest {
+            request_id: "status-1".into(),
+        },
+        TunnelMessage::DeviceStatus {
+            request_id: "status-1".into(),
+            devices: vec![super::protocol::DeviceStatusEntry {
+                id: RUNTIME_B.into(),
+                last_seen_at: Some("2026-12-12T10:00:00Z".into()),
+                removal_asked_at: Some("2026-12-12T11:00:00Z".into()),
+            }],
+        },
+        TunnelMessage::DeviceRemovalKeep {
+            request_id: "keep-1".into(),
+            device_id: RUNTIME_B.into(),
+        },
+        TunnelMessage::DeviceRemovalKept {
+            request_id: "keep-1".into(),
+            ok: true,
         },
     ]
 }

@@ -105,9 +105,9 @@
     "thisComputer": "cet ordinateur",
     "addedAt": "ajouté {{when}}",
     "lastSeen": "utilisé {{when}}",
+    "quiet": "Pas vu depuis le {{when}}. S'il n'est plus là, retirez-le.",
     "remove": "Retirer",
     "removeConfirm": "Le retirer ? Il ne pourra plus agir en votre nom.",
-    "removeThisConfirm": "Retirer cet ordinateur ? Il cesse d'agir en votre nom jusqu'à ce qu'il revienne.",
     "add": "Ajouter un appareil",
     "scanOrType": "Scannez-le avec Peko sur votre téléphone, ou saisissez le code sur votre autre ordinateur.",
     "warning": "Qui l'utilise agit en votre nom. Ne le montrez qu'à votre propre appareil.",
@@ -134,6 +134,7 @@
       "offline": "Hors ligne"
     },
     "recoveryUsed": "Votre clé de récupération a ajouté un appareil",
+    "removedOnHub": "Retiré sur le site de PekoHub",
     "keepIt": "Le garder",
     "recoveryTitle": "Clé de récupération",
     "recoveryNone": "Aucune pour l’instant. Si vous perdez tous vos appareils, une clé de récupération ajoute un nouvel ordinateur à votre compte.",
@@ -271,5 +272,16 @@
       "save": "Enregistrer le budget",
       "needsConfirm": "Ce changement doit être confirmé dans le chat du peko."
     }
+  },
+  "removeComputer": {
+    "title": "Zone de danger",
+    "button": "Retirer cet ordinateur…",
+    "hint": "Retire cet ordinateur de votre compte : de vos appareils et de PekoHub. Vos pekos restent ici, en local uniquement, et vous êtes déconnecté.",
+    "confirmTitle": "Retirer cet ordinateur ?",
+    "confirmMessage": "Il quitte vos appareils et PekoHub, et vous êtes déconnecté ici. Vos pekos restent sur cet ordinateur, en local uniquement : personne ne les joint via PekoHub. Les copies de vos discussions avec des pekos d'autres ordinateurs sont supprimées ici ; ces ordinateurs les gardent.",
+    "confirm": "Retirer",
+    "removing": "Retrait…",
+    "unsentMessage": "{{count}} message(s) vers des pekos d'autres ordinateurs ne leur sont pas encore parvenus, car ces ordinateurs sont hors ligne. Retirer cet ordinateur maintenant les perd. Attendez qu'ils soient remis, ou retirez-le quand même.",
+    "anyway": "Retirer quand même"
   }
 }

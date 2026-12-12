@@ -105,9 +105,9 @@
     "thisComputer": "這台電腦",
     "addedAt": "{{when}}新增",
     "lastSeen": "{{when}}使用過",
+    "quiet": "自 {{when}} 起未見。如果它已不在，請移除。",
     "remove": "移除",
     "removeConfirm": "移除它？它將無法再以你的身分行事。",
-    "removeThisConfirm": "移除這台電腦？在重新加入之前，它將不再以你的身分行事。",
     "add": "新增裝置",
     "scanOrType": "用手機上的 Peko 掃描它，或在另一台電腦上輸入代碼。",
     "warning": "使用它的人將以你的身分行事。只給你自己的裝置看。",
@@ -134,6 +134,7 @@
       "offline": "離線"
     },
     "recoveryUsed": "你的復原金鑰新增了一台裝置",
+    "removedOnHub": "已在 PekoHub 網站上移除",
     "keepIt": "保留",
     "recoveryTitle": "復原金鑰",
     "recoveryNone": "還沒有。如果你遺失所有裝置，復原金鑰可以把一台新電腦加到你的帳戶。",
@@ -269,5 +270,16 @@
       "save": "儲存預算",
       "needsConfirm": "這項變更需要在 Peko 的聊天中確認。"
     }
+  },
+  "removeComputer": {
+    "title": "危險操作",
+    "button": "移除這台電腦…",
+    "hint": "把這台電腦移出你的帳號：離開你的裝置和 PekoHub。你的 peko 留在這裡，僅限本機，你也會登出。",
+    "confirmTitle": "移除這台電腦？",
+    "confirmMessage": "它會離開你的裝置和 PekoHub，你也會在這裡登出。你的 peko 留在這台電腦上，僅限本機：沒有人能透過 PekoHub 聯絡到它們。這台電腦上與其他電腦的 peko 的聊天副本會被刪除；那些電腦仍會保留。",
+    "confirm": "移除",
+    "removing": "正在移除…",
+    "unsentMessage": "傳給其他電腦上 peko 的 {{count}} 則訊息還沒送達，因為那些電腦處於離線狀態。現在移除這台電腦會遺失它們。等送達後再操作，或仍然移除。",
+    "anyway": "仍然移除"
   }
 }

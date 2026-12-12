@@ -105,9 +105,9 @@
     "thisComputer": "este computador",
     "addedAt": "adicionado {{when}}",
     "lastSeen": "usado {{when}}",
+    "quiet": "Não visto desde {{when}}. Se não existe mais, remova.",
     "remove": "Remover",
     "removeConfirm": "Remover? Ele não poderá mais agir como você.",
-    "removeThisConfirm": "Remover este computador? Ele deixa de agir como você até entrar de novo.",
     "add": "Adicionar um dispositivo",
     "scanOrType": "Escaneie com o Peko no seu telefone ou digite o código no seu outro computador.",
     "warning": "Quem usar age como você. Mostre só para o seu próprio dispositivo.",
@@ -134,6 +134,7 @@
       "offline": "Offline"
     },
     "recoveryUsed": "Sua chave de recuperação adicionou um dispositivo",
+    "removedOnHub": "Removido no site do PekoHub",
     "keepIt": "Manter",
     "recoveryTitle": "Chave de recuperação",
     "recoveryNone": "Nenhuma ainda. Se você perder todos os dispositivos, uma chave de recuperação adiciona um computador novo à sua conta.",
@@ -271,5 +272,16 @@
       "save": "Salvar orçamento",
       "needsConfirm": "Esta mudança precisa ser confirmada no chat do peko."
     }
+  },
+  "removeComputer": {
+    "title": "Zona de perigo",
+    "button": "Remover este computador…",
+    "hint": "Tira este computador da sua conta: dos seus dispositivos e do PekoHub. Seus pekos ficam aqui, só locais, e você sai da conta.",
+    "confirmTitle": "Remover este computador?",
+    "confirmMessage": "Ele sai dos seus dispositivos e do PekoHub, e você sai da conta aqui. Seus pekos ficam neste computador, só locais: ninguém os alcança pelo PekoHub. As cópias das suas conversas com pekos de outros computadores são apagadas aqui; esses computadores as mantêm.",
+    "confirm": "Remover",
+    "removing": "Removendo…",
+    "unsentMessage": "{{count}} mensagem(ns) para pekos de outros computadores ainda não chegaram porque esses computadores estão offline. Remover este computador agora as perde. Espere até serem entregues ou remova mesmo assim.",
+    "anyway": "Remover mesmo assim"
   }
 }

@@ -1646,14 +1646,15 @@ export interface HubDisconnect {
 }
 
 /**
- * Disconnect this computer from the PekoHub account (runtime ADR-091 D5):
- * its pekos go local-only and its copies of your conversations with pekos
- * on other computers are deleted (their hosts keep them). With messages
+ * Remove this computer from your account, in one action (runtime ADR-152
+ * D3, D8): off your devices and PekoHub, its pekos local-only, and your
+ * copies of chats with pekos on other computers deleted (their hosts keep
+ * them). It works when PekoHub already forgot the computer. With messages
  * still undelivered nothing changes and `unsent` says how many, unless
  * `discardUnsent`.
  */
-export async function runtimeHubDisconnect(hub: string, discardUnsent: boolean): Promise<HubDisconnect> {
-  return invoke<HubDisconnect>("runtime_hub_disconnect", { hub, discardUnsent });
+export async function computerRemove(hub: string, discardUnsent: boolean): Promise<HubDisconnect> {
+  return invoke<HubDisconnect>("computer_remove", { hub, discardUnsent });
 }
 
 /**
@@ -2612,6 +2613,12 @@ export interface AccountDevices {
   security: SecurityItem[];
   /** Runtime ADR-112: your account's code, once this computer holds its list. */
   code?: string | null;
+  /**
+   * Runtime ADR-152 D8: PekoHub no longer knows this computer. `forgotten`:
+   * removed on PekoHub's website (signing in again needs only the browser);
+   * `off_list`: another device removed it (signing in again needs a code).
+   */
+  removed?: { how: "forgotten" | "off_list"; at: string } | null;
 }
 
 /** An identity's code (runtime ADR-112), as this computer holds it. */

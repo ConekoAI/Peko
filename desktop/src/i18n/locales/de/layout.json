@@ -69,7 +69,11 @@
   },
   "deviceList": {
     "notOn": "Dieser Computer gehört noch nicht zu den Geräten deines Kontos. Was er in deinem Namen sendet, wartet.",
-    "join": "Hinzufügen"
+    "join": "Hinzufügen",
+    "forgotten": "PekoHub hat diesen Computer aus deinem Konto entfernt. Melde dich wieder an, um ihn zurückzuholen, oder entferne ihn von diesem Computer.",
+    "offList": "Ein anderes deiner Geräte hat diesen Computer entfernt. Melde dich mit einem Code von einem davon wieder an, oder entferne ihn von diesem Computer.",
+    "signInAgain": "Wieder anmelden",
+    "removeHere": "Von diesem Computer entfernen"
   },
   "computer": {
     "strip": {

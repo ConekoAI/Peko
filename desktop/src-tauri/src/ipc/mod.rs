@@ -1400,20 +1400,21 @@ impl IpcClient {
     /// pekos on other computers; with messages in them undelivered it
     /// refuses unless `discard_unsent`. `token` is the account's access
     /// token. Answered with `done` or `error`.
-    pub async fn runtime_unregister(
+    /// Runtime ADR-152 D3/D8: remove this computer, in one action.
+    pub async fn computer_remove(
         &self,
-        token: &str,
+        token: Option<&str>,
         discard_unsent: bool,
     ) -> Result<serde_json::Value> {
         ensure_daemon().await?;
         let req = serde_json::json!({
-            "type": "runtime_unregister",
+            "type": "computer_remove",
             "protocol_version": PROTOCOL_VERSION,
             "request_id": 1u64,
             "token": token,
             "discard_unsent": discard_unsent,
         });
-        self.request_response_with_timeout(req, Duration::from_secs(30))
+        self.request_response_with_timeout(req, Duration::from_secs(60))
             .await
     }
 

@@ -105,9 +105,9 @@
     "thisComputer": "questo computer",
     "addedAt": "aggiunto {{when}}",
     "lastSeen": "usato {{when}}",
+    "quiet": "Non visto dal {{when}}. Se non c'è più, rimuovilo.",
     "remove": "Rimuovi",
     "removeConfirm": "Rimuoverlo? Non potrà più agire come te.",
-    "removeThisConfirm": "Rimuovere questo computer? Smette di agire come te finché non rientra.",
     "add": "Aggiungi un dispositivo",
     "scanOrType": "Scansionalo con Peko sul telefono o scrivi il codice sull'altro computer.",
     "warning": "Chi lo usa agisce come te. Mostralo solo al tuo dispositivo.",
@@ -134,6 +134,7 @@
       "offline": "Offline"
     },
     "recoveryUsed": "La tua chiave di recupero ha aggiunto un dispositivo",
+    "removedOnHub": "Rimosso sul sito di PekoHub",
     "keepIt": "Tienilo",
     "recoveryTitle": "Chiave di recupero",
     "recoveryNone": "Ancora nessuna. Se perdi tutti i dispositivi, una chiave di recupero aggiunge un nuovo computer al tuo account.",
@@ -271,5 +272,16 @@
       "save": "Salva budget",
       "needsConfirm": "Questa modifica va confermata nella chat del peko."
     }
+  },
+  "removeComputer": {
+    "title": "Zona pericolosa",
+    "button": "Rimuovi questo computer…",
+    "hint": "Toglie questo computer dal tuo account: dai tuoi dispositivi e da PekoHub. I tuoi peko restano qui, solo in locale, e vieni disconnesso.",
+    "confirmTitle": "Rimuovere questo computer?",
+    "confirmMessage": "Lascia i tuoi dispositivi e PekoHub, e qui vieni disconnesso. I tuoi peko restano su questo computer, solo in locale: nessuno li raggiunge tramite PekoHub. Le copie delle chat con peko su altri computer vengono eliminate qui; quei computer le conservano.",
+    "confirm": "Rimuovi",
+    "removing": "Rimozione…",
+    "unsentMessage": "{{count}} messaggio/i a peko su altri computer non sono ancora arrivati perché quei computer sono offline. Rimuovendo ora questo computer andranno persi. Aspetta che vengano consegnati o rimuovilo comunque.",
+    "anyway": "Rimuovi comunque"
   }
 }

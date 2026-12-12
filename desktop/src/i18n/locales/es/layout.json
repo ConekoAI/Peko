@@ -70,7 +70,11 @@
   },
   "deviceList": {
     "notOn": "Este ordenador aún no está entre los dispositivos de tu cuenta, así que lo que envía en tu nombre espera.",
-    "join": "Añadirlo"
+    "join": "Añadirlo",
+    "forgotten": "PekoHub quitó este ordenador de tu cuenta. Vuelve a iniciar sesión para recuperarlo, o elimínalo de este ordenador.",
+    "offList": "Otro de tus dispositivos quitó este ordenador. Vuelve a iniciar sesión con un código de uno de ellos, o elimínalo de este ordenador.",
+    "signInAgain": "Volver a iniciar sesión",
+    "removeHere": "Eliminar de este ordenador"
   },
   "computer": {
     "strip": {
