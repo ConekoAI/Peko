@@ -26,5 +26,4 @@ impl Updater {
     pub async fn check(&self) -> Result<bool> {
         Ok(false)
     }
-
 }
