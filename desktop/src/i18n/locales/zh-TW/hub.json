@@ -10,6 +10,7 @@
     "signInAgain": "重新開始登入",
     "signInWith": "使用 PekoHub 登入",
     "signOut": "登出",
+    "logOut": "登出",
     "disconnect": "中斷這台電腦的連線…",
     "relink": "重新連結 PekoHub 帳號",
     "waiting": "正在等待 PekoHub 將你導回…請在瀏覽器中完成登入以繼續。如果頁面沒有開啟，請重新開始。",
@@ -18,13 +19,7 @@
     "signInFailed": "登入失敗。請檢查瀏覽器後再試一次。",
     "disconnectFailed": "這台電腦無法中斷連線：{{error}}",
     "useSignInPicture": "使用登入時的圖片",
-    "editProfile": "編輯個人檔案",
-    "people": "這台電腦上的人",
-    "addPerson": "在這台電腦上新增一個人",
-    "personLocal": "僅在這台電腦上",
-    "personSignedOut": "已登出",
-    "personUnnamed": "某人",
-    "switchFailed": "無法切換：{{error}}"
+    "editProfile": "編輯個人檔案"
   },
   "profile": {
     "title": "你的個人檔案",

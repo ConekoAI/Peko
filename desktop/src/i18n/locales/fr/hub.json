@@ -10,6 +10,7 @@
     "signInAgain": "Relancer la connexion",
     "signInWith": "Se connecter avec PekoHub",
     "signOut": "Se déconnecter",
+    "logOut": "Se déconnecter",
     "disconnect": "Dissocier cet ordinateur…",
     "relink": "Réassocier le compte PekoHub",
     "waiting": "En attente de la redirection depuis PekoHub… terminez la connexion dans votre navigateur pour continuer. Si la page ne s'est pas ouverte, recommencez.",
@@ -18,13 +19,7 @@
     "signInFailed": "Échec de la connexion. Vérifiez votre navigateur et réessayez.",
     "disconnectFailed": "Impossible de dissocier cet ordinateur : {{error}}",
     "useSignInPicture": "Utiliser mon image de connexion",
-    "editProfile": "Modifier le profil",
-    "people": "Personnes sur cet ordinateur",
-    "addPerson": "Ajouter une personne sur cet ordinateur",
-    "personLocal": "Sur cet ordinateur seulement",
-    "personSignedOut": "déconnecté",
-    "personUnnamed": "Quelqu’un",
-    "switchFailed": "Impossible de changer : {{error}}"
+    "editProfile": "Modifier le profil"
   },
   "profile": {
     "title": "Ton profil",

@@ -1,0 +1,117 @@
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Loader2, LogIn, ShieldAlert } from "lucide-react";
+
+import PekoMark from "../PekoMark";
+import TitleBar from "../TitleBar";
+import SignInSteps from "../SignInSteps";
+import { usePekohubSignIn } from "../../hooks/usePekohubSignIn";
+import { personLogOut, personUseLocal } from "../../lib/api";
+
+/**
+ * Runtime ADR-151 §7 A3: who uses Peko on this computer. Shown after
+ * someone logs out, and at start while nobody is logged in. Signing in
+ * opens the account's own place (A2); *Use without an account* opens the
+ * no-account person's. Until one of them is done the engine stays
+ * stopped, so a sign-in that stops part-way leaves nobody logged in.
+ */
+export default function SignInScreen({ onDone }: { onDone: () => void }) {
+  const { t } = useTranslation();
+  const flow = usePekohubSignIn();
+  const [local, setLocal] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const started = useRef(false);
+  const finished = useRef(false);
+
+  // Signed in, and anything shown after it (the recovery key) closed.
+  const signedIn = flow.state?.state === "signedIn" && flow.step === "idle" && !flow.busy;
+  useEffect(() => {
+    if (signedIn && !finished.current) {
+      finished.current = true;
+      onDone();
+    }
+  }, [signedIn, onDone]);
+
+  // A sign-in that failed after its place opened: nobody is logged in.
+  const failedAt = flow.step === "idle" ? flow.error : null;
+  useEffect(() => {
+    if (failedAt && started.current) void personLogOut().catch(() => undefined);
+  }, [failedAt]);
+
+  const signIn = () => {
+    started.current = true;
+    void flow.signIn();
+  };
+
+  // Stopping the steps after the browser leaves nobody logged in too.
+  const steps = {
+    ...flow,
+    cancel: async () => {
+      await flow.cancel();
+      await personLogOut().catch(() => undefined);
+    },
+  };
+
+  const useLocal = async () => {
+    setLocal(true);
+    setLocalError(null);
+    try {
+      await personUseLocal();
+      finished.current = true;
+      onDone();
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLocal(false);
+    }
+  };
+
+  const error = failedAt ?? localError;
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-surface-rail" data-testid="sign-in-screen">
+      <TitleBar />
+      <div className="flex flex-1 items-center justify-center overflow-auto p-6">
+        <div className="flex w-full max-w-[420px] animate-scale-in flex-col items-center rounded-2xl border border-line bg-surface-card px-10 py-10 text-center shadow-lifted">
+          <PekoMark className="h-12 w-12" />
+          <h1 className="mt-5 text-2xl font-semibold tracking-tight text-fg">{t("setup.signInScreen.title")}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-fg-muted">{t("setup.signInScreen.body")}</p>
+
+          <button
+            type="button"
+            className="btn-primary mt-8 w-full justify-center"
+            onClick={signIn}
+            disabled={local}
+            data-testid="sign-in-screen-sign-in"
+            autoFocus
+          >
+            {flow.signingIn ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
+            {flow.signingIn ? t("hub.menu.signInAgain") : t("hub.menu.signInWith")}
+          </button>
+          <p className="field-hint mt-2">
+            {flow.signingIn ? t("hub.menu.waiting") : t("setup.account.opens")}
+          </p>
+
+          <button
+            type="button"
+            className="btn-ghost mt-6"
+            onClick={() => void useLocal()}
+            disabled={local || flow.signingIn || flow.busy}
+            data-testid="sign-in-screen-local"
+          >
+            {local && <Loader2 className="h-4 w-4 animate-spin" />}
+            {t("setup.signInScreen.local")}
+          </button>
+          <p className="field-hint mt-1">{t("setup.signInScreen.localHint")}</p>
+
+          {error && (
+            <p className="note-danger mt-6 text-left" role="alert">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              {error}
+            </p>
+          )}
+        </div>
+      </div>
+      <SignInSteps signIn={steps} onKeepHere={() => void flow.keepHere()} />
+    </div>
+  );
+}

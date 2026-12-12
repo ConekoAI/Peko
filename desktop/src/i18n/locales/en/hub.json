@@ -10,6 +10,7 @@
     "signInAgain": "Start sign-in again",
     "signInWith": "Sign in with PekoHub",
     "signOut": "Sign out",
+    "logOut": "Log out",
     "disconnect": "Disconnect this computer…",
     "relink": "Re-link PekoHub account",
     "waiting": "Waiting for PekoHub to redirect you back… complete the sign-in in your browser to continue. If the page didn't open, start again.",
@@ -18,13 +19,7 @@
     "signInFailed": "Sign-in failed. Check your browser and try again.",
     "disconnectFailed": "This computer couldn't disconnect: {{error}}",
     "useSignInPicture": "Use my sign-in picture",
-    "editProfile": "Edit profile",
-    "people": "People on this computer",
-    "addPerson": "Add a person on this computer",
-    "personLocal": "On this computer only",
-    "personSignedOut": "signed out",
-    "personUnnamed": "Someone",
-    "switchFailed": "Couldn't switch: {{error}}"
+    "editProfile": "Edit profile"
   },
   "profile": {
     "title": "Your profile",

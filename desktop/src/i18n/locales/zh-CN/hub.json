@@ -10,6 +10,7 @@
     "signInAgain": "重新开始登录",
     "signInWith": "使用 PekoHub 登录",
     "signOut": "退出登录",
+    "logOut": "退出登录",
     "disconnect": "断开这台电脑…",
     "relink": "重新关联 PekoHub 账户",
     "waiting": "正在等待 PekoHub 跳转回来…请在浏览器中完成登录以继续。如果页面没有打开，请重新开始。",
@@ -18,13 +19,7 @@
     "signInFailed": "登录失败。请检查浏览器后重试。",
     "disconnectFailed": "这台电脑无法断开连接：{{error}}",
     "useSignInPicture": "使用登录时的图片",
-    "editProfile": "编辑个人资料",
-    "people": "这台电脑上的人",
-    "addPerson": "在这台电脑上添加一个人",
-    "personLocal": "仅在这台电脑上",
-    "personSignedOut": "已退出登录",
-    "personUnnamed": "某人",
-    "switchFailed": "无法切换：{{error}}"
+    "editProfile": "编辑个人资料"
   },
   "profile": {
     "title": "你的个人资料",

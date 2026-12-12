@@ -4,6 +4,28 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **People log in and out of Peko Desktop, like any chat app (ADR-151 §7).**
+  A computer has one Peko folder, and each person who uses Peko there has a
+  place inside it (`~/.peko/people/<name>/`, with its own pekos,
+  conversations, vault and keys). *Sign in with PekoHub* opens your own
+  place, making one the first time, so signing in as another account no
+  longer stops at "this folder belongs to someone else". *Log out* signs you
+  out and shows a sign-in screen; *Use without an account* opens the place
+  of the person with no account. The profile menu's list of people, its
+  switcher and *Add a person on this computer* are gone. `peko` and the
+  engine use the open place (`people.toml`); `PEKO_HOME` still names a
+  place directly.
+- **Upgrading moves your folder into a place.** Before the engine starts,
+  Peko Desktop moves `~/.peko` (or the folder you chose) into
+  `people/<your account>/`, together with the data and cache an engine
+  without `PEKO_HOME` kept in the system's folders
+  (`~/Library/Application Support/peko`, `%APPDATA%\peko`,
+  `~/.local/share/peko`), and moves the `~/.peko-<name>` folders it made
+  for other people into `people/` too. It waits while an engine still runs
+  in the folder. A changed on-disk layout: a minor release.
+
 ## [0.15.0] - 2026-12-12
 
 ### Changed

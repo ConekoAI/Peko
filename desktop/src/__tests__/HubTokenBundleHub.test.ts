@@ -28,6 +28,9 @@ describe("the stored sign-in belongs to its hub", () => {
           return undefined;
         case "credential_get_raw":
           return stored;
+        // Runtime ADR-151 §7 A2: the account's place opens first.
+        case "person_place_for":
+          return { home: "/p/people/acct", switched: false, handle: "maya" };
         // Runtime ADR-151 D2: the engine keeps the sign-in once signed in.
         case "account_sign_in":
           stored = args.bundle as string;

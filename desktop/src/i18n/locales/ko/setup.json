@@ -100,5 +100,11 @@
     "signedInAs": "@{{handle}}(으)로 로그인됨",
     "signedIn": "PekoHub에 로그인됨",
     "skipHint": "왼쪽 아래 프로필에서 언제든지 로그인할 수 있습니다."
+  },
+  "signInScreen": {
+    "title": "누가 Peko를 사용하나요?",
+    "body": "이 컴퓨터의 각 사람은 자신만의 peko, 대화, 키를 가집니다.",
+    "local": "계정 없이 사용",
+    "localHint": "peko는 이 컴퓨터에만 있습니다. 휴대폰이나 다른 사람과 연결되지 않습니다."
   }
 }

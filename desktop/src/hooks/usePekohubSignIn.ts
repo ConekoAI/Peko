@@ -14,9 +14,7 @@ import {
   recoveryKeyMake,
   hubAccount,
   localPerson,
-  peopleList,
-  personAdd,
-  personSwitch,
+  personPlaceNew,
   type SignInState,
 } from "../lib/api";
 import { carryProfileToHub } from "./useYourProfile";
@@ -71,6 +69,15 @@ export function usePekohubSignIn() {
     } catch {
       // Best effort: PekoHub's profile stays as it is.
     }
+  }
+
+  /**
+   * The engine now runs in another place: forget what was read from the
+   * last one, except whether the app shows the sign-in screen, which the
+   * screen itself decides once the sign-in is done.
+   */
+  async function resetOtherPlace() {
+    await queryClient.resetQueries({ predicate: (q) => q.queryKey[0] !== "app-setup" });
   }
 
   /** Go where the engine's answer says. */
@@ -143,6 +150,8 @@ export function usePekohubSignIn() {
     try {
       const result = await runOAuthFlow({ baseUrl, scope });
       if (mine !== attempt.current) return;
+      // Everything read so far was another place's.
+      if (result.switched) await resetOtherPlace();
       pending.current = result;
       await follow(result.state);
     } catch (err) {
@@ -170,9 +179,8 @@ export function usePekohubSignIn() {
   }
 
   /**
-   * D5's other answer: this folder's pekos stay here, and the account
-   * signs in on a folder of its own: the one it has on this computer
-   * already, else a new one (D6).
+   * D5's other answer: the no-account person's pekos stay theirs, and the
+   * account signs in on a new place of its own (ADR-151 §7 A2).
    */
   async function keepHere() {
     const signIn = pending.current;
@@ -180,14 +188,8 @@ export function usePekohubSignIn() {
     setError(null);
     setBusy(true);
     try {
-      const handle = signIn.state.handle ?? "";
-      const theirs = (await peopleList()).find(
-        (p) => !p.open && !!handle && p.handle === handle,
-      );
-      if (theirs) await personSwitch(theirs.home);
-      else await personAdd(handle || "person");
-      // Everything read so far was the other folder's.
-      await queryClient.resetQueries();
+      await personPlaceNew(signIn.hub, signIn.token);
+      await resetOtherPlace();
       await follow(await accountSignIn(signIn.hub, signIn.token, signIn.bundle, false));
     } catch (err) {
       failed(err, t("hub.menu.signInFailed"));

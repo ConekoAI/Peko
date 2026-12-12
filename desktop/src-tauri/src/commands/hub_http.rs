@@ -241,6 +241,58 @@ pub struct HubAccount {
 
 const AVATAR_MAX_BYTES: usize = 512 * 1024;
 
+/// Whom `token` signs in as on the hub at `hub` (`GET /v1/auth/me`): the
+/// account's ID and handle. Runtime ADR-151 §7 A2: the app opens that
+/// account's place before the engine signs it in.
+pub(crate) async fn account_of_token(
+    http: &reqwest::Client,
+    hub: &str,
+    token: &str,
+) -> Result<(String, Option<String>), String> {
+    let url = hub_url(hub, "/v1/auth/me")?;
+    let host = host_of(&url);
+    let answer = send(
+        http.get(url)
+            .header("Accept", "application/json")
+            .bearer_auth(token),
+        &host,
+    )
+    .await?;
+    if !(200..300).contains(&answer.status) {
+        return Err(format!(
+            "{host} did not take the sign-in ({})",
+            answer.status
+        ));
+    }
+    let me: serde_json::Value =
+        serde_json::from_str(&answer.body).map_err(|e| format!("{host} answered oddly: {e}"))?;
+    let id = me
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|id| uuid_like(id))
+        .ok_or_else(|| format!("{host} returned no account ID"))?
+        .to_string();
+    let handle = me
+        .get("namespace")
+        .and_then(|v| v.as_str())
+        .filter(|h| !h.trim().is_empty())
+        .map(str::to_owned);
+    Ok((id, handle))
+}
+
+/// An account ID as PekoHub gives them: a UUID, which also makes it a
+/// safe folder name.
+fn uuid_like(id: &str) -> bool {
+    id.len() == 36
+        && id.chars().enumerate().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
 /// The signed-in account (`GET /v1/auth/me`) on the hub at `hub`, with its
 /// picture; `None` when the app isn't signed in or the hub no longer takes
 /// the sign-in.

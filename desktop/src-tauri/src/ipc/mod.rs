@@ -18,7 +18,7 @@ use thiserror::Error;
 
 use crate::sidecar::sync_probe;
 
-mod transport;
+pub(crate) mod transport;
 #[cfg(windows)]
 pub(crate) use transport::pipe_name;
 use transport::Transport;

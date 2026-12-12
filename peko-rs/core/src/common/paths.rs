@@ -317,16 +317,47 @@ pub fn read_home_pointer(path: &Path) -> Option<PathBuf> {
     home.is_absolute().then_some(home)
 }
 
-/// Make the pointer file's folder this process's `PEKO_HOME`, when
-/// `PEKO_HOME` is not already set. `peko` and `peko-daemon` call it first
-/// thing, before any other thread starts, so every resolver below
-/// (config, data, cache, run dir, the socket) sees one home and the
-/// command line reaches the engine Peko Desktop runs.
+/// The place of the person open in `folder` (ADR-151 §7 A1): with a
+/// `people/` inside it, `people/<open>` as `people.toml` names it, when
+/// that place is there; `None` for a folder that is one place, as before.
+#[must_use]
+pub fn open_person_place(folder: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(folder.join("people.toml")).ok()?;
+    let table = text.parse::<toml::Table>().ok()?;
+    let open = table.get("open")?.as_str()?.trim();
+    // A name, never a path out of `people/`.
+    let plain = !open.is_empty()
+        && Path::new(open).components().count() == 1
+        && matches!(
+            Path::new(open).components().next(),
+            Some(std::path::Component::Normal(_))
+        );
+    let place = folder.join("people").join(open);
+    (plain && place.is_dir()).then_some(place)
+}
+
+/// The home a process uses when `PEKO_HOME` is not set: the Peko folder
+/// (`pointer`, else `default`), or the open person's place inside it.
+/// `None` keeps the defaults (no pointer, no people in `~/.peko`).
+fn adopted_home(pointer: Option<PathBuf>, default: Option<PathBuf>) -> Option<PathBuf> {
+    let folder = pointer.clone().or(default)?;
+    open_person_place(&folder).or(pointer)
+}
+
+/// Make the Peko folder's open place this process's `PEKO_HOME`, when
+/// `PEKO_HOME` is not already set: the pointer file's folder, else
+/// `~/.peko`, and inside it the place of the person open there (ADR-151
+/// §7). `peko` and `peko-daemon` call it first thing, before any other
+/// thread starts, so every resolver below (config, data, cache, run dir,
+/// the socket) sees one home and the command line reaches the engine
+/// Peko Desktop runs.
 pub fn adopt_home_pointer() {
     if std::env::var_os(PEKO_HOME_ENV).is_some() {
         return;
     }
-    if let Some(home) = home_pointer_path().and_then(|p| read_home_pointer(&p)) {
+    let pointer = home_pointer_path().and_then(|p| read_home_pointer(&p));
+    let default = dirs::home_dir().map(|d| d.join(".peko"));
+    if let Some(home) = adopted_home(pointer, default) {
         // SAFETY: called at the top of `main`, before the process starts
         // another thread, so nothing reads the environment concurrently.
         unsafe { std::env::set_var(PEKO_HOME_ENV, home) };
@@ -1083,6 +1114,41 @@ mod tests {
         assert_eq!(read_home_pointer(&file), None, "malformed");
         std::fs::write(&file, "other = \"/x\"\n").unwrap();
         assert_eq!(read_home_pointer(&file), None, "no home key");
+    }
+
+    #[test]
+    fn the_open_person_place_is_inside_the_peko_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(".peko");
+        std::fs::create_dir_all(folder.join("people/local")).unwrap();
+        std::fs::create_dir_all(folder.join("people/acct-miz")).unwrap();
+        assert_eq!(
+            open_person_place(&folder),
+            None,
+            "no people.toml: one place"
+        );
+        assert_eq!(
+            adopted_home(None, Some(folder.clone())),
+            None,
+            "the default folder with no people keeps the defaults"
+        );
+        assert_eq!(
+            adopted_home(Some(folder.clone()), None),
+            Some(folder.clone()),
+            "a pointer to a folder that is one place"
+        );
+
+        std::fs::write(folder.join("people.toml"), "open = \"acct-miz\"\n").unwrap();
+        let miz = folder.join("people/acct-miz");
+        assert_eq!(open_person_place(&folder), Some(miz.clone()));
+        assert_eq!(adopted_home(None, Some(folder.clone())), Some(miz.clone()));
+        assert_eq!(adopted_home(Some(folder.clone()), None), Some(miz));
+
+        for bad in ["../x", "/etc", "", "gone", "people/local"] {
+            let quoted = toml::Value::String(bad.into());
+            std::fs::write(folder.join("people.toml"), format!("open = {quoted}\n")).unwrap();
+            assert_eq!(open_person_place(&folder), None, "{bad:?}");
+        }
     }
 
     #[test]

@@ -102,5 +102,11 @@
     "signedInAs": "Connecté en tant que @{{handle}}",
     "signedIn": "Connecté à PekoHub",
     "skipHint": "Vous pouvez vous connecter à tout moment depuis votre profil, en bas à gauche."
+  },
+  "signInScreen": {
+    "title": "Qui utilise Peko ?",
+    "body": "Chaque personne sur cet ordinateur a ses propres pekos, conversations et clés.",
+    "local": "Utiliser sans compte",
+    "localHint": "Les pekos restent sur cet ordinateur : pas de téléphone, pas d'autres personnes."
   }
 }

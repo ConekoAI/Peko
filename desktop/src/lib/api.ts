@@ -1497,7 +1497,8 @@ export async function pekoHomeDir(): Promise<string> {
 export interface AppSetupStatus {
   needed: boolean;
   /** `fresh`: no Peko folder yet. `missing`: the chosen one is not there. */
-  reason: "fresh" | "missing" | null;
+  /** `signIn`: nobody is logged in (runtime ADR-151 §7 A3). */
+  reason: "fresh" | "missing" | "signIn" | null;
   /** The folder Peko uses now, or the missing one. */
   home: string;
   /** `~/.peko`. */
@@ -1726,33 +1727,35 @@ export function accountSignInCancel(): Promise<void> {
   return invoke<void>("account_sign_in_cancel");
 }
 
-/** A person's Peko folder on this computer (runtime ADR-151 D6). */
-export interface FolderPerson {
+/**
+ * The place opened for an account that signs in (runtime ADR-151 §7 A2):
+ * every person who uses Peko on this computer has one in the Peko folder.
+ */
+export interface PlaceOpened {
   home: string;
-  /** The folder open now. */
-  open: boolean;
-  name: string | null;
-  /** Their PekoHub handle, when the folder is an account's. */
+  /** The engine started anew there: what was read before was another place's. */
+  switched: boolean;
   handle: string | null;
-  /** The folder belongs to a PekoHub account. */
-  account: boolean;
-  /** Its person signed out; their pekos are paused. */
-  signedOut: boolean;
 }
 
-/** The people with a Peko folder on this computer, the open one first. */
-export function peopleList(): Promise<FolderPerson[]> {
-  return invoke<FolderPerson[]>("people_list");
+/** Open the place of the account `token` signs in as (its own, else the no-account one, else a new one). */
+export function personPlaceFor(hub: string, token: string): Promise<PlaceOpened> {
+  return invoke<PlaceOpened>("person_place_for", { hub, token });
 }
 
-/** Switch to another person's folder; the engine starts again there. */
-export function personSwitch(home: string): Promise<void> {
-  return invoke<void>("person_switch", { home });
+/** D5's *Keep them here*: the account gets a new place of its own, opened. */
+export function personPlaceNew(hub: string, token: string): Promise<PlaceOpened> {
+  return invoke<PlaceOpened>("person_place_new", { hub, token });
 }
 
-/** Add a person: a new, empty folder, opened at once (`@miz` names it). */
-export function personAdd(name: string): Promise<string> {
-  return invoke<string>("person_add", { name });
+/** *Use without an account*: open the no-account person's place (A3). */
+export function personUseLocal(): Promise<string> {
+  return invoke<string>("person_use_local");
+}
+
+/** *Log out*: the engine stops and the app shows the sign-in screen (A3). */
+export function personLogOut(): Promise<void> {
+  return invoke<void>("person_log_out");
 }
 
 /** Sign out here: your pekos pause until you sign in again (ADR-151 D7). */

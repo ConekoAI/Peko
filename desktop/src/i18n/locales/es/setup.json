@@ -102,5 +102,11 @@
     "signedInAs": "Sesión iniciada como @{{handle}}",
     "signedIn": "Sesión iniciada en PekoHub",
     "skipHint": "Puedes iniciar sesión cuando quieras desde tu perfil, abajo a la izquierda."
+  },
+  "signInScreen": {
+    "title": "¿Quién usa Peko?",
+    "body": "Cada persona en este ordenador tiene sus propios pekos, conversaciones y claves.",
+    "local": "Usar sin cuenta",
+    "localHint": "Los pekos se quedan en este ordenador: sin teléfono ni otras personas."
   }
 }

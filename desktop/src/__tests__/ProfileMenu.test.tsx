@@ -7,6 +7,7 @@ import React from "react";
 // reassigns these to control the component's view of PekoHub state.
 const usePekohubBundleMock = vi.fn();
 const usePekohubLogoutMock = vi.fn();
+const useLogOutMock = vi.fn();
 const runOAuthFlowMock = vi.fn();
 const afterSignInMock = vi.fn();
 const useSettingsMock = vi.fn();
@@ -14,6 +15,7 @@ const useSettingsMock = vi.fn();
 vi.mock("../hooks/useRuntimes", () => ({
   usePekohubBundle: () => usePekohubBundleMock(),
   usePekohubLogout: () => usePekohubLogoutMock(),
+  useLogOut: () => useLogOutMock(),
   runOAuthFlow: (opts: unknown) => runOAuthFlowMock(opts),
   afterPekohubSignIn: (qc: unknown) => afterSignInMock(qc),
 }));
@@ -78,6 +80,7 @@ function signedInWith(state: string, extra: Record<string, unknown> = {}) {
     token: "tok",
     bundle: '{"access_token":"tok"}',
     state: { state, account: "acct", handle: "miz", ...extra },
+    switched: false,
   };
 }
 
@@ -91,6 +94,7 @@ beforeEach(() => {
     mutate: vi.fn(),
     isPending: false,
   });
+  useLogOutMock.mockReturnValue({ mutate: vi.fn(), isPending: false });
   runOAuthFlowMock.mockReset();
   afterSignInMock.mockReset();
   hubAccountMock.mockReset();
@@ -131,7 +135,8 @@ describe("ProfileMenu", () => {
     expect(screen.queryByTestId("pekohub-signin")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
     expect(screen.getByTestId("pekohub-signin")).toBeInTheDocument();
-    expect(screen.queryByTestId("pekohub-signout")).toBeNull();
+    // Runtime ADR-151 §7 A3: the no-account person logs out too.
+    expect(screen.getByTestId("log-out")).toBeInTheDocument();
     expect(screen.getByText("PekoHub · not signed in")).toBeInTheDocument();
   });
 
@@ -158,10 +163,10 @@ describe("ProfileMenu", () => {
     expect(afterSignInMock).toHaveBeenCalledTimes(1);
   });
 
-  // Runtime ADR-151 D1: a folder that is another account's says whose.
-  it("says whose folder this is when another account signs in", async () => {
+  // Runtime ADR-151 D1: the engine's refusal reaches the person as it is.
+  it("says why the engine refused a sign-in", async () => {
     runOAuthFlowMock.mockRejectedValue(
-      new Error("[other_account] This Peko folder belongs to @rlsn. Sign in as @rlsn here."),
+      new Error("[other_account] This place belongs to @rlsn. Sign in as @rlsn here."),
     );
     const wrapper = makeWrapper();
     render(<ProfileMenu />, { wrapper });
@@ -171,7 +176,7 @@ describe("ProfileMenu", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(await screen.findByText(/This Peko folder belongs to @rlsn/)).toBeInTheDocument();
+    expect(await screen.findByText(/This place belongs to @rlsn/)).toBeInTheDocument();
     expect(afterSignInMock).not.toHaveBeenCalled();
   });
 
@@ -406,7 +411,7 @@ describe("ProfileMenu", () => {
     expect(hubAccountMock).not.toHaveBeenCalled();
   });
 
-  it("signed-in: dropdown has pekohub-signout, no pekohub-signin", () => {
+  it("signed-in: dropdown has Log out, no pekohub-signin", () => {
     usePekohubBundleMock.mockReturnValue({
       isPending: false,
       data: { access_token: "abc" },
@@ -418,14 +423,16 @@ describe("ProfileMenu", () => {
     expect(btn).toHaveAttribute("title", "PekoHub · signed in");
 
     fireEvent.click(btn);
-    expect(screen.getByTestId("pekohub-signout")).toBeInTheDocument();
+    expect(screen.getByTestId("log-out")).toBeInTheDocument();
     expect(screen.queryByTestId("pekohub-signin")).toBeNull();
     expect(screen.getByText("PekoHub · signed in")).toBeInTheDocument();
   });
 
-  it("clicking Sign out calls usePekohubLogout mutation and closes the menu", () => {
+  // Runtime ADR-151 §7 A3: Log out signs the account out, then leaves for
+  // the sign-in screen.
+  it("clicking Log out logs the person out and closes the menu", () => {
     const mutate = vi.fn();
-    usePekohubLogoutMock.mockReturnValue({ mutate, isPending: false });
+    useLogOutMock.mockReturnValue({ mutate, isPending: false });
     usePekohubBundleMock.mockReturnValue({
       isPending: false,
       data: { access_token: "abc" },
@@ -434,10 +441,10 @@ describe("ProfileMenu", () => {
     render(<ProfileMenu />, { wrapper });
 
     fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
-    fireEvent.click(screen.getByTestId("pekohub-signout"));
+    fireEvent.click(screen.getByTestId("log-out"));
 
-    expect(mutate).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("pekohub-signout")).toBeNull();
+    expect(mutate).toHaveBeenCalledWith({ signedIn: true, baseUrl: "https://api.pekohub.ai" });
+    expect(screen.queryByTestId("log-out")).toBeNull();
   });
 
   it("outside click closes the dropdown", async () => {
