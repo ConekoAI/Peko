@@ -219,17 +219,6 @@ impl Observability {
         let audit = self.audit.read().await;
         audit.get_entries(limit).await
     }
-
-    /// Get metrics snapshot
-    pub async fn get_metrics(&self) -> serde_json::Value {
-        let metrics = self.metrics.read().await;
-        metrics.snapshot().await
-    }
-
-    /// Health check
-    pub async fn health_check(&self) -> HealthStatus {
-        HealthStatus::Healthy
-    }
 }
 
 /// Health status

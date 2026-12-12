@@ -8,8 +8,6 @@
 //! The private signing key is stored in the encrypted vault; only public
 //! identity metadata is kept in `identity.toml`.
 
-use std::sync::Arc;
-
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::{DateTime, Utc};
@@ -138,14 +136,6 @@ impl RuntimeIdentity {
         Ok(identity)
     }
 
-    /// Arc-convenience wrapper for callers holding `Arc<dyn IdentityVault>`.
-    pub fn generate_or_load_with(
-        paths: Arc<dyn RuntimePaths>,
-        vault: Arc<dyn IdentityVault>,
-    ) -> Result<Self> {
-        Self::generate_or_load(paths.as_ref(), vault.as_ref())
-    }
-
     fn try_reconstruct_from_vault(vault: &dyn IdentityVault) -> Result<Option<Self>> {
         for credential in vault.list_identity_credentials() {
             match Self::reconstruct_from_credential(&credential) {
@@ -207,11 +197,6 @@ impl RuntimeIdentity {
         Ok(vault
             .get_identity_private_key(&self.key_id)
             .map(|s| s.expose_secret().to_string()))
-    }
-
-    /// Arc-convenience wrapper.
-    pub fn load_private_key_with(&self, vault: Arc<dyn IdentityVault>) -> Result<Option<String>> {
-        self.load_private_key(vault.as_ref())
     }
 
     /// Get the runtime DID

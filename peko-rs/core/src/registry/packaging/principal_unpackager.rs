@@ -1199,7 +1199,6 @@ mod tests {
             permissions: Vec::new(),
             preferred_model_id: None,
             quota: None,
-            children: Default::default(),
             bootstrap: None,
         }
     }

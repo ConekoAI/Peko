@@ -73,19 +73,6 @@ impl DidResolver {
         anyhow::bail!("DID not found: {did}")
     }
 
-    /// Resolve multiple DIDs in parallel
-    pub async fn resolve_batch(&self, dids: &[String]) -> Vec<(String, Result<DIDDocument>)> {
-        let futures = dids.iter().map(|did| {
-            let did = did.clone();
-            async move {
-                let result = self.resolve(&did).await;
-                (did, result)
-            }
-        });
-
-        futures::future::join_all(futures).await
-    }
-
     /// Get a cached document if valid
     async fn get_cached(&self, did: &str) -> Option<DIDDocument> {
         let cache = self.cache.read().await;
@@ -154,11 +141,6 @@ impl DidResolver {
             .filter(|entry| entry.expires_at > Instant::now())
             .count();
         (valid, total)
-    }
-
-    /// Set cache TTL
-    pub fn set_cache_ttl(&mut self, ttl: Duration) {
-        self.cache_ttl = ttl;
     }
 }
 

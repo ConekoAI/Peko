@@ -39,13 +39,6 @@ pub const GENESIS_REQUEST_TIMEOUT: Duration = Duration::from_secs(320);
 #[cfg(unix)]
 static IPC_CLIENT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Every request packet includes this header
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct RequestHeader {
-    pub protocol_version: u16,
-    pub request_id: u64,
-}
-
 #[derive(Error, Debug)]
 pub enum IpcError {
     #[error("connection failed: {0}")]
@@ -306,17 +299,6 @@ pub enum StreamEvent {
 /// True when the daemon answered with an `error` packet.
 pub fn is_error_response(response: &serde_json::Value) -> bool {
     response.get("type").and_then(|v| v.as_str()) == Some("error")
-}
-
-/// Check if a response indicates a protocol version mismatch.
-/// Returns true if the daemon rejected the request due to version.
-pub fn is_version_mismatch(response: &serde_json::Value) -> bool {
-    response.get("type").and_then(|v| v.as_str()) == Some("error")
-        && response
-            .get("message")
-            .and_then(|v| v.as_str())
-            .map(|m| m.contains("protocol version") || m.contains("unsupported"))
-            .unwrap_or(false)
 }
 
 /// Convert a peer string from the desktop's Display form
@@ -636,29 +618,6 @@ impl IpcClient {
             "type": "system_status",
             "protocol_version": PROTOCOL_VERSION,
             "request_id": 1u64,
-        });
-        self.request_response(req).await
-    }
-
-    /// Run system doctor check
-    pub async fn system_doctor(&self) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "system_doctor",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-        });
-        self.request_response(req).await
-    }
-
-    /// Clean system cache
-    pub async fn system_clean(&self, scope: Option<&str>) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "system_clean",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "scope": scope,
         });
         self.request_response(req).await
     }
@@ -1124,30 +1083,6 @@ impl IpcClient {
                 }
             }
         }
-    }
-
-    /// Stop the run bound to a (principal, peer) thread. Mirror of
-    /// `RequestPacket::PrincipalStop`: the daemon fires the run's cancel
-    /// token (the loop exits at the next iteration boundary) and posts a
-    /// `⏹ stopped by user` marker to the DM channel. `peer: None` is the
-    /// owner's thread. Idempotent — with no running turn the daemon
-    /// answers `done { success: false, error: "no running turn…" }`,
-    /// which is returned as-is rather than as an error.
-    pub async fn principal_stop(
-        &self,
-        name: &str,
-        peer: Option<&str>,
-    ) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "principal_stop",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "name": name,
-            "peer": peer.map(peer_str_to_subject_value),
-            "main": false,
-        });
-        self.request_response(req).await
     }
 
     /// Send a Principal message via the non-streaming IPC path. The
@@ -1792,49 +1727,6 @@ impl IpcClient {
         });
         self.request_response_with_timeout(req, Duration::from_secs(30))
             .await
-    }
-
-    /// Mirror of `RequestPacket::PrincipalGrantPermission`: grant
-    /// `permission` (`chat` / `view_settings` / `manage_settings` /
-    /// `trusted`) on `name` to `subject`, given in Display form
-    /// (`user:<route>`, `principal:<route>`, `visitor:<route>`, or
-    /// `public`) and re-encoded as the runtime's `ActorRef`.
-    pub async fn principal_grant_permission(
-        &self,
-        name: &str,
-        subject: &str,
-        permission: &str,
-    ) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "principal_grant_permission",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "name": name,
-            "subject": peer_str_to_subject_value(subject),
-            "permission": permission,
-        });
-        self.request_response(req).await
-    }
-
-    /// Mirror of `RequestPacket::PrincipalRevokePermission`: a grant is
-    /// identified by its `(subject, permission)` pair.
-    pub async fn principal_revoke_permission(
-        &self,
-        name: &str,
-        subject: &str,
-        permission: &str,
-    ) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "principal_revoke_permission",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "name": name,
-            "subject": peer_str_to_subject_value(subject),
-            "permission": permission,
-        });
-        self.request_response(req).await
     }
 
     /// PR #3: mirror of `RequestPacket::PrincipalPermissions`. Returns

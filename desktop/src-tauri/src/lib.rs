@@ -4,7 +4,6 @@ pub mod clients;
 pub mod commands;
 pub mod computer;
 pub mod external_links;
-pub mod fs;
 pub mod home;
 pub mod ipc;
 pub mod sidecar;

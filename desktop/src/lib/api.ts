@@ -35,8 +35,7 @@ import type {
   ChannelMembers,
   ChannelSummary,
   CredentialDetail,
-  DaemonStatus,
-  LogResponse,
+  ChatLogPage,
   ModelAddArgs,
   DiscoveredModel,
   ModelLeft,
@@ -52,7 +51,6 @@ import type {
   PekoUsage,
   RuntimeConnection,
   Setting,
-  SystemStatus,
   UsageLimits,
   UsageQuery,
   UsageReport,
@@ -97,38 +95,17 @@ export async function runtimeRename(
 // while we migrate UI surfaces to `engine_*`. New code should use
 // the wrappers below this section instead.
 
-export async function daemonStart(): Promise<DaemonStatus> {
-  return invoke("daemon_start");
-}
-
-export async function daemonStop(): Promise<DaemonStatus> {
-  return invoke("daemon_stop");
-}
-
-export async function daemonRestart(): Promise<DaemonStatus> {
-  return invoke("daemon_restart");
-}
-
-export async function daemonStatus(): Promise<DaemonStatus> {
-  return invoke("daemon_status");
-}
-
 // ─── Engine (ADR-043) ────────────────────────────────────────────
 //
 // Engine commands talk to the sidecar supervisor directly. The
 // supervisor is the canonical owner of the bundled `peko` child
 // process — its `EngineState` is what the UI should drive the
-// header badge and version banners from. The legacy `daemon_*`
-// commands above are now thin proxies over this same supervisor.
+// header badge and version banners from.
 
-import type { EngineDiagnostics, EngineState } from "../types";
+import type { EngineState } from "../types";
 
 export async function engineStatus(): Promise<EngineState> {
   return invoke<EngineState>("engine_status");
-}
-
-export async function engineDiagnostics(): Promise<EngineDiagnostics> {
-  return invoke<EngineDiagnostics>("engine_diagnostics");
 }
 
 export async function engineRestart(): Promise<number> {
@@ -550,15 +527,6 @@ export async function principalImport(args: {
     rotateKeys: args.rotateKeys ?? false,
     runtimeId: null,
   });
-}
-
-/**
- * Reload the runtime's in-memory principal manager from disk.
- * Required by the runtime after any out-of-band change to
- * `~/.peko/principals/` (e.g. a `.peko` import).
- */
-export async function principalReload(): Promise<unknown> {
-  return invoke("principal_reload");
 }
 
 /**
@@ -1007,23 +975,6 @@ export async function attachmentOpen(path: string): Promise<void> {
 }
 
 /**
- * Stop the running turn in the caller's thread with `name`. `peer`
- * omitted means the owner's thread. Resolves even when nothing was
- * running (the envelope then has `success: false`).
- */
-export async function principalStop(
-  name: string,
-  peer?: string,
-  runtimeId?: RuntimeId,
-): Promise<{ success?: boolean; error?: string | null }> {
-  return invoke("principal_stop", {
-    name,
-    peer: peer ?? null,
-    runtimeId: runtimeId ?? null,
-  });
-}
-
-/**
  * Follow the caller's thread with `name` live. `onMessage` receives
  * each new DM row (raw `principal_log` message shape). Returns a
  * function that stops the watch.
@@ -1064,13 +1015,13 @@ function subjectToString(subject: WireSubject): string {
 }
 
 /** The page envelope as the engine sends it (snake_case). */
-type WireLogPage = LogResponse & {
+type WireLogPage = ChatLogPage & {
   next_cursor?: string | null;
   has_more?: boolean;
   run_failure?: { at: string; kind: string; message: string; next_attempt_at?: string | null };
 };
 
-function normalizePrincipalLog(response: LogResponse): LogResponse {
+function normalizePrincipalLog(response: ChatLogPage): ChatLogPage {
   // The engine names the paging fields `next_cursor` / `has_more`; read
   // as camelCase they were always undefined, so older pages were
   // unreachable.
@@ -1115,9 +1066,9 @@ export async function principalLog(params: {
   sinceSecs?: number;
   cursor?: string | null;
   runtimeId?: RuntimeId;
-}): Promise<LogResponse> {
+}): Promise<ChatLogPage> {
   return normalizePrincipalLog(
-    await invoke<LogResponse>("principal_log", {
+    await invoke<ChatLogPage>("principal_log", {
       name: params.name,
       peer: params.peer ?? null,
       limit: params.limit ?? null,
@@ -1174,49 +1125,6 @@ export interface PermissionGrant {
   permission: PekoPermission;
   granted_at: string;
   granted_by: { kind: string; id?: string };
-}
-
-/**
- * Grant `permission` on peko `name` to `subject`, an actor in Display
- * form: `user:<route>`, `principal:<route>`, `visitor:<route>`, or
- * `public`.
- */
-export async function principalGrantPermission(args: {
-  name: string;
-  subject: string;
-  permission: PekoPermission;
-  runtimeId?: RuntimeId;
-}): Promise<unknown> {
-  return invoke("principal_grant_permission", {
-    name: args.name,
-    subject: args.subject,
-    permission: args.permission,
-    runtimeId: args.runtimeId ?? null,
-  });
-}
-
-/** Revoke the grant named by its `(subject, permission)` pair. */
-export async function principalRevokePermission(args: {
-  name: string;
-  subject: string;
-  permission: PekoPermission;
-  runtimeId?: RuntimeId;
-}): Promise<unknown> {
-  return invoke("principal_revoke_permission", {
-    name: args.name,
-    subject: args.subject,
-    permission: args.permission,
-    runtimeId: args.runtimeId ?? null,
-  });
-}
-
-export async function principalPermissions(
-  args: { name: string; runtimeId?: RuntimeId },
-): Promise<{ permissions: PermissionGrant[] }> {
-  return invoke<{ permissions: PermissionGrant[] }>("principal_permissions", {
-    name: args.name,
-    runtimeId: args.runtimeId ?? null,
-  });
 }
 
 // ─── PR #11: invite-token mint / revoke ──────────────────────────
@@ -1419,21 +1327,6 @@ export async function modelList(): Promise<ModelSummary[]> {
   return invoke<ModelSummary[]>("model_list");
 }
 
-/** A model of the computer hosting a remote peko (runtime ADR-097). */
-export interface RemotePekoModel {
-  id: string;
-  displayName: string;
-}
-
-/**
- * The models one of your pekos on another computer can answer you with,
- * asked of the computer hosting it (runtime ADR-097). Empty when it
- * offers you none.
- */
-export async function remotePekoModels(name: string, runtimeId: string): Promise<RemotePekoModel[]> {
-  return invoke<RemotePekoModel[]>("remote_peko_models", { name, runtimeId });
-}
-
 /**
  * Add a configured model from its endpoint: base URL, API format, wire
  * model id, and a key or stored credential (ADR-068; no presets).
@@ -1523,10 +1416,6 @@ export async function modelReload(): Promise<{ modelsCount: number; keysCount: n
 
 // ─── System status ───────────────────────────────────────────────
 
-export async function systemStatus(runtimeId?: string): Promise<SystemStatus> {
-  return invoke<SystemStatus>("system_status", { runtimeId: runtimeId ?? null });
-}
-
 // ─── App updates ────────────────────────────────────────────────
 
 /** What the app knows about a newer version of itself. */
@@ -1557,10 +1446,6 @@ export function updateInstall(): Promise<void> {
 }
 
 // ─── Settings ───────────────────────────────────────────────────
-
-export async function settingsGet(key: string): Promise<string | null> {
-  return invoke("settings_get", { key });
-}
 
 export async function settingsSet(key: string, value: string): Promise<void> {
   return invoke("settings_set", { key, value });
@@ -1669,12 +1554,6 @@ export async function settingsList(): Promise<Setting[]> {
 
 // ─── Generic vault credentials ───────────────────────────────────
 
-export async function credentialGetById(
-  id: string,
-): Promise<CredentialDetail> {
-  return invoke("credential_get_by_id", { id });
-}
-
 export async function credentialGetMaterial(
   id: string,
   reason: string,
@@ -1753,22 +1632,6 @@ export async function hubOAuthRevoke(baseUrl: string, token: string): Promise<vo
 /** This computer's runtime DID, as its engine states it. */
 export async function runtimeDid(): Promise<string> {
   return invoke<string>("runtime_did");
-}
-
-/** This computer's runtime, registered with PekoHub. */
-export interface HubRegistration {
-  hub: string;
-  runtimeDid: string;
-  account: string;
-}
-
-/**
- * Register this computer's runtime with the hub under the signed-in
- * account (`token`, pekohub ADR-007). The daemon connects at once, so
- * this computer's pekos can go online.
- */
-export async function runtimeHubRegister(hub: string, token: string): Promise<HubRegistration> {
-  return invoke<HubRegistration>("runtime_hub_register", { hub, token });
 }
 
 /** What disconnecting this computer from PekoHub came to. */
@@ -2925,11 +2788,6 @@ export async function networkStatus(): Promise<NetworkStatus> {
 /** Change how this computer connects; the engine applies it at once. */
 export async function networkSettingsSet(change: NetworkChange): Promise<NetworkStatus> {
   return invoke<NetworkStatus>("network_settings_set", { change });
-}
-
-/** Dial the computers this one knows addresses for, now. */
-export async function networkLinkRetry(runtimeId?: string): Promise<void> {
-  return invoke<void>("network_link_retry", { runtimeId: runtimeId ?? null });
 }
 
 export async function accountDevices(): Promise<AccountDevices> {

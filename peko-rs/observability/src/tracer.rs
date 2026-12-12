@@ -73,23 +73,6 @@ impl Default for Tracer {
 }
 
 impl TraceSpan {
-    /// Set attribute
-    pub fn set_attr(&mut self, key: &str, value: impl Into<serde_json::Value>) {
-        self.attributes.insert(key.to_string(), value.into());
-    }
-
-    /// Get attribute
-    #[must_use]
-    pub fn get_attr(&self, key: &str) -> Option<&serde_json::Value> {
-        self.attributes.get(key)
-    }
-
-    /// Mark as error
-    pub fn set_error(&mut self, error: &str) {
-        self.attributes.insert("error".to_string(), error.into());
-        self.status = SpanStatus::Error;
-    }
-
     /// Check if active
     #[must_use]
     pub fn is_active(&self) -> bool {

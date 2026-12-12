@@ -151,11 +151,6 @@ impl<K, V> SimpleRegistry<K, V> {
     pub fn inner(&self) -> &HashMap<K, V> {
         &self.inner
     }
-
-    /// Expose the underlying `HashMap` mutably for advanced operations.
-    pub fn inner_mut(&mut self) -> &mut HashMap<K, V> {
-        &mut self.inner
-    }
 }
 
 // ============================================================================

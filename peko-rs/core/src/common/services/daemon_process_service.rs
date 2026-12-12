@@ -319,27 +319,6 @@ impl DaemonProcessService {
     // Spawn
     // ------------------------------------------------------------------
 
-    /// Spawn the engine as a background child process (default mode).
-    ///
-    /// Backwards-compatible wrapper around `spawn_daemon_with` with
-    /// `sidecar_mode = false`. The CLI / headless path uses this.
-    ///
-    /// The engine binary is invoked with `daemon start --foreground` (the alias every release understands) so it
-    /// blocks in the child process. Stdout/stderr are suppressed.
-    ///
-    /// # Errors
-    /// Returns error if the engine fails to spawn or does not become ready
-    /// within the timeout.
-    pub async fn spawn_daemon(&self, interval_secs: u64) -> anyhow::Result<Child> {
-        // Backwards-compatible wrapper: defaults to the runtime default cap.
-        self.spawn_daemon_with(
-            interval_secs,
-            crate::tunnel::DEFAULT_MAX_RECONNECT_ATTEMPTS,
-            false,
-        )
-        .await
-    }
-
     /// Spawn the engine as a background child process.
     ///
     /// Phase 11c: prefers the standalone `peko-daemon` binary artifact

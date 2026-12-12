@@ -285,15 +285,6 @@ export async function loadOAuthBundle(): Promise<StoredTokenBundle | null> {
 }
 
 /**
- * Check if the stored access token is expired (with 60s clock skew buffer).
- */
-export function isTokenExpired(bundle: StoredTokenBundle): boolean {
-  if (!bundle.expires_at) return false;
-  const expiry = new Date(bundle.expires_at).getTime();
-  return Date.now() >= expiry - 60_000;
-}
-
-/**
  * Refresh the stored access token if a refresh_token is available.
  * Updates the stored bundle on success.
  */

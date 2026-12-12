@@ -1180,22 +1180,6 @@ impl Vault {
             .collect()
     }
 
-    /// Cheap format check for a provider key.
-    pub fn test_provider_key(&self, provider: &str) -> Option<bool> {
-        let key = self.get_provider_key(provider)?;
-        let s = key.expose_secret();
-        let ok = match provider {
-            "openai" | "azure-openai" | "azure" | "openrouter" | "together" | "fireworks"
-            | "groq" | "deepseek" | "xai" | "grok" | "moonshot" | "kimi" => {
-                s.starts_with("sk-") || s.len() > 10
-            }
-            "anthropic" => s.starts_with("sk-ant-") || s.len() > 10,
-            "ollama" => true,
-            _ => s.len() > 4 && !s.trim().is_empty(),
-        };
-        Some(ok)
-    }
-
     // ------------------------------------------------------------------
     // Registry token (typed adapters)
     // ------------------------------------------------------------------
@@ -1776,22 +1760,6 @@ impl Vault {
         inner.file.legacy_entries.get(key).cloned()
     }
 
-    /// Remove an arbitrary legacy entry by key.
-    pub fn delete_entry(&self, key: &str) -> Result<bool> {
-        let removed = {
-            let mut inner = self
-                .inner
-                .write()
-                .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
-            self.merge_disk_state(&mut inner);
-            inner.file.legacy_entries.remove(key).is_some()
-        };
-        if removed {
-            self.save()?;
-        }
-        Ok(removed)
-    }
-
     /// Return all entry keys in the vault (legacy entries only).
     #[must_use]
     pub fn keys(&self) -> Vec<String> {
@@ -1816,28 +1784,6 @@ impl Vault {
             .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
         let salt = inner.salt.clone();
         Self::write_envelope(&self.path, &inner.dek, salt.as_deref(), &inner.file)
-    }
-
-    /// Rotate the DEK and re-encrypt the vault.
-    ///
-    /// Only supported for keychain-backed vaults.
-    pub fn rotate_key(&self) -> Result<()> {
-        if self.unlock_method != UnlockMethod::Keychain {
-            anyhow::bail!("key rotation is only supported for keychain-backed vaults");
-        }
-
-        let new_dek = Self::generate_dek();
-        {
-            let mut inner = self
-                .inner
-                .write()
-                .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
-            Self::store_dek_in_keychain(&new_dek)?;
-            inner.dek = new_dek;
-        }
-        self.save()?;
-        info!("Rotated vault DEK and re-encrypted {}", self.path.display());
-        Ok(())
     }
 
     /// Re-encrypt the vault under a different unlock mode.

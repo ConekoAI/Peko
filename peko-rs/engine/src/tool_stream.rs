@@ -155,12 +155,6 @@ impl StreamingToolCall {
         fixed
     }
 
-    /// Check if we have enough to show a preview
-    #[must_use]
-    pub fn has_preview(&self) -> bool {
-        self.name.is_some() || !self.arguments_json.is_empty()
-    }
-
     /// Get a preview of the tool call for display
     #[must_use]
     pub fn preview(&self) -> String {
@@ -294,20 +288,6 @@ impl ToolCallStreamParser {
     #[must_use]
     pub fn is_complete(&self) -> bool {
         self.calls.is_empty() && !self.completed.is_empty()
-    }
-
-    /// Take all completed calls (clears internal state)
-    pub fn take_completed(&mut self) -> Vec<StreamingToolCall> {
-        std::mem::take(&mut self.completed)
-    }
-
-    /// Finalize any remaining active calls
-    pub fn finalize_all(&mut self) -> Result<Vec<StreamingToolCall>, ToolCallParseError> {
-        let ids: Vec<String> = self.calls.keys().cloned().collect();
-        for id in ids {
-            self.finalize_call(&id)?;
-        }
-        Ok(self.take_completed())
     }
 }
 

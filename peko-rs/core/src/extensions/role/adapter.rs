@@ -44,9 +44,6 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 use tracing::{debug, warn};
 
-/// Role extension type identifier
-pub const ROLE_EXTENSION_TYPE: &str = "role";
-
 /// Default priority for role prompt injection
 pub const ROLE_HOOK_PRIORITY: i32 = 90;
 

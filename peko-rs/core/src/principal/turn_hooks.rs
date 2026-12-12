@@ -441,12 +441,6 @@ pub fn register(principal: &Arc<Principal>) {
         .insert(principal.id.0.clone(), Arc::downgrade(principal));
 }
 
-/// The registered peko `id`, if it is loaded.
-#[must_use]
-pub fn principal_for(id: &str) -> Option<Arc<Principal>> {
-    principal(id)
-}
-
 fn principal(id: &str) -> Option<Arc<Principal>> {
     principals()
         .lock()
@@ -1632,7 +1626,6 @@ binds = [
                 permissions: vec![],
                 preferred_model_id: None,
                 quota: None,
-                children: Default::default(),
                 bootstrap: None,
             })
             .await

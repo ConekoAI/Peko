@@ -180,7 +180,7 @@ DirectWith, DEFAULT_DIRECT_LISTEN}` and the new `NetworkConfig` fields;
 signing, policy, device_lists, path)` (`outbound`, `inbound` → `Inbound`,
 with `Inbound::MessageAnd` when a sender's device-list head is ahead of the
 one held) sits in `TunnelClient`'s write and read loops
-(`TunnelClient::with_sealer`); a `SealPolicy` tells it the local account
+(`TunnelClient::with_router`); a `SealPolicy` tells it the local account
 and phones' keys (`daemon::state::DaemonSealPolicy`), and copies to an
 account go to that account's listed computers (ADR-111 D5).
 
@@ -1122,12 +1122,6 @@ impl StatelessAgentService {
         path_resolver: PathResolver,
     ) -> Result<Self>
 
-    pub async fn new_with_resolver(
-        config_service: Arc<ConfigAuthorityImpl>,
-        path_resolver: PathResolver,
-        resolver: Option<Arc<LlmResolver>>,
-    ) -> Result<Self>
-
     pub async fn execute_message(&self, request: MessageRequest) -> Result<MessageResult>
     pub async fn execute(&self, request: ExecutionRequest) -> Result<ExecutionResult>
     pub fn resolver(&self) -> Option<&Arc<LlmResolver>>
@@ -1395,7 +1389,7 @@ oversized transcripts page in place. New/changed public items:
 | `SessionStorage::search_transcripts` / `TranscriptSearchHit` | `peko_session::jsonl` | ✅ New | Case-insensitive transcript substring search |
 | `RotationOutcome::Paged` / `page_numbers` / `page_path` | `peko_session::jsonl` | ✅ New | Stable-id transcript paging (`<id>.N.jsonl` pages, transparent read-path stitching) |
 | `SessionCore`/`SessionView::{peek_compact_request, clear_compact_request}` (defaulted) | `peko_session::session_core` | ❌ Removed (2026-09-05) | Forced-compaction flag port (plan D2) — replaced by the run-scoped `force_compact` flag |
-| `SessionIndex::get_uncached` | `peko_session::index` | ✅ New | Cache-bypassing entry read (was the mid-run flag peek; remaining callers are the peer-child provisioning tests) |
+| `SessionIndex::get_uncached` | `peko_session::index` | ❌ Removed (2026-12-12) | Cache-bypassing entry read; no callers were left |
 | `MetadataController::{set_archived}` | `peko_session::metadata_controller` | ✅ New | Flag writers (`set_compact_requested` / `peek_compact_requested` removed 2026-09-05) |
 | `SubagentExecutor::{resume_and_execute, resume_and_wait, compact_and_execute, validate_context_parent}` | `agents::subagent_executor` | ✅ New | Persistent subagents (`Agent` `action:"resume"`) + immediate compact-and-continue (`action:"compact"`; replaced `request_compaction` 2026-09-05) |
 | `SpawnRequest` (+`resume_session`, +`caller_session_key`) | `tools::builtin::messaging` | ✅ Extended | Agent tool port input |

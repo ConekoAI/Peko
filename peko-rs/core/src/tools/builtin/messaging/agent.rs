@@ -1194,14 +1194,6 @@ impl TestSubagentRuntime {
             .clone()
     }
 
-    /// Whether the runtime should succeed on `execute_and_wait`.
-    pub fn set_succeed_on_execute(&self, succeed: bool) {
-        self.inner
-            .lock()
-            .expect("TestSubagentRuntime mutex poisoned")
-            .succeed_on_execute = succeed;
-    }
-
     /// Every `compact_and_execute(target, prompt, agent, caller)` call
     /// seen (cloned).
     #[must_use]

@@ -40,16 +40,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.1"
-toml_edit = "0.25.12"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.23"
 secrecy = { version = "0.10", features = ["serde"] }
 uuid = { version = "1.7", features = ["v4", "v5", "serde"] }
-async-trait = "0.1"
-urlencoding = "2.1"
 rpassword = "7.3"
-cron = "0.17"
 # ADR-046: `peko principal diff` reads
 # `<data_dir>/runtime/principal-hashes.json` and walks the principals
 # dir; uses sha2 for peko.toml hashing, walkdir to mirror the

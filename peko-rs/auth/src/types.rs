@@ -2,7 +2,6 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 /// API key entry stored on disk
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,45 +75,6 @@ impl Default for ApiKeysFile {
             keys: Vec::new(),
         }
     }
-}
-
-/// Pekohub configuration stored on disk
-///
-/// Defined for forward compatibility. Used by the tunnel dispatcher
-/// when `enable_pekohub_jwt` is true (issue #17): the dispatcher reads
-/// `Authorization: Bearer <jwt>` from the bridge payload, validates
-/// against the runtime DID as audience and the configured trusted
-/// issuers, and uses the validated `sub` claim as the caller's
-/// identity.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PekohubConfig {
-    pub version: String,
-    pub runtime_did: String,
-    #[serde(flatten)]
-    pub credential: PekohubCredential,
-    pub pekohub: PekohubEndpoints,
-}
-
-/// Pekohub credential types
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "credential_type")]
-pub enum PekohubCredential {
-    #[serde(rename = "shared_secret")]
-    SharedSecret { secret: String },
-    #[serde(rename = "mtls")]
-    Mtls {
-        cert_path: PathBuf,
-        key_path: PathBuf,
-    },
-}
-
-/// Pekohub endpoint configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PekohubEndpoints {
-    pub issuer: String,
-    pub jwks_url: String,
-    pub token_endpoint: String,
 }
 
 /// On-disk format for auth_config.toml. Every field has a default, so a

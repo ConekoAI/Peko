@@ -27,7 +27,4 @@ impl Updater {
         Ok(false)
     }
 
-    pub async fn download_and_install(&self) -> Result<()> {
-        Ok(())
-    }
 }

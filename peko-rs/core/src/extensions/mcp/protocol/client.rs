@@ -5,12 +5,11 @@
 
 use crate::extensions::mcp::protocol::transport::{McpTransport, TransportError};
 use crate::extensions::mcp::protocol::types::{
-    CallToolRequest, CallToolResult, ClientCapabilities, GetPromptRequest, GetPromptResult,
-    Implementation, InitializeRequest, InitializeResult, JsonRpcError, JsonRpcErrorResponse,
-    JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, JsonRpcSuccess,
-    ListPromptsRequest, ListPromptsResult, ListResourcesRequest, ListResourcesResult,
-    ListToolsRequest, ListToolsResult, Prompt, ReadResourceRequest, ReadResourceResult, RequestId,
-    Resource, ResourceContents, ServerInfo, Tool, MCP_PROTOCOL_VERSION,
+    ClientCapabilities, GetPromptRequest, GetPromptResult, Implementation, InitializeRequest,
+    InitializeResult, JsonRpcError, JsonRpcErrorResponse, JsonRpcMessage, JsonRpcNotification,
+    JsonRpcRequest, JsonRpcResponse, JsonRpcSuccess, ListToolsRequest, ListToolsResult,
+    ReadResourceRequest, ReadResourceResult, RequestId, ResourceContents, ServerInfo, Tool,
+    MCP_PROTOCOL_VERSION,
 };
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -367,11 +366,6 @@ impl McpClient {
         Ok(self.server_info.as_ref().unwrap())
     }
 
-    /// Check if the client is initialized
-    pub fn is_initialized(&self) -> bool {
-        self.server_info.is_some()
-    }
-
     /// Get server information
     ///
     /// # Returns
@@ -420,58 +414,9 @@ impl McpClient {
         Ok(result.tools)
     }
 
-    /// Call a tool on the server
-    ///
-    /// # Arguments
-    /// * `name` - The tool name
-    /// * `arguments` - Tool arguments (must match tool's input schema)
-    ///
-    /// # Returns
-    /// Tool execution result
-    ///
-    /// # Errors
-    /// * `ClientError::NotInitialized` if not initialized
-    /// * `ClientError::UnsupportedCapability` if server doesn't support tools
-    /// * `ClientError::JsonRpc` if the tool execution failed
-    pub async fn call_tool(
-        &self,
-        name: &str,
-        arguments: serde_json::Value,
-    ) -> Result<CallToolResult> {
-        self.check_initialized()?;
-        self.check_capability("tools")?;
-
-        let request = CallToolRequest {
-            name: name.to_string(),
-            arguments,
-        };
-
-        let result: CallToolResult = self
-            .request("tools/call", Some(serde_json::to_value(request)?))
-            .await?;
-
-        Ok(result)
-    }
-
     // ==========================================================================
     // Resource Operations
     // ==========================================================================
-
-    /// List available resources from the server
-    ///
-    /// # Returns
-    /// List of resource definitions
-    pub async fn list_resources(&self) -> Result<Vec<Resource>> {
-        self.check_initialized()?;
-        self.check_capability("resources")?;
-
-        let request = ListResourcesRequest::default();
-        let result: ListResourcesResult = self
-            .request("resources/list", Some(serde_json::to_value(request)?))
-            .await?;
-
-        Ok(result.resources)
-    }
 
     /// Read a resource from the server
     ///
@@ -498,22 +443,6 @@ impl McpClient {
     // ==========================================================================
     // Prompt Operations
     // ==========================================================================
-
-    /// List available prompts from the server
-    ///
-    /// # Returns
-    /// List of prompt definitions
-    pub async fn list_prompts(&self) -> Result<Vec<Prompt>> {
-        self.check_initialized()?;
-        self.check_capability("prompts")?;
-
-        let request = ListPromptsRequest::default();
-        let result: ListPromptsResult = self
-            .request("prompts/list", Some(serde_json::to_value(request)?))
-            .await?;
-
-        Ok(result.prompts)
-    }
 
     /// Get a prompt from the server
     ///

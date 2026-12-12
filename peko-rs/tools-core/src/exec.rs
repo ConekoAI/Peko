@@ -360,20 +360,6 @@ impl ToolContext {
         self
     }
 
-    /// Set all identity fields at once for reserved parameter injection
-    #[must_use]
-    pub fn with_identity(
-        mut self,
-        agent_id: impl Into<String>,
-        session_id: impl Into<String>,
-        workspace: impl Into<String>,
-    ) -> Self {
-        self.agent_id = Some(agent_id.into());
-        self.session_id = Some(session_id.into());
-        self.workspace = Some(workspace.into());
-        self
-    }
-
     /// Set principal id for extension-scoped tool state resolution
     #[must_use]
     pub fn with_principal_id(mut self, principal_id: impl Into<String>) -> Self {

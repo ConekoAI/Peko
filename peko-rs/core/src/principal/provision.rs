@@ -70,7 +70,6 @@ pub fn default_config(
         permissions: Vec::new(),
         preferred_model_id: Some(model_id),
         quota: None,
-        children: Default::default(),
         bootstrap: None,
     }
 }

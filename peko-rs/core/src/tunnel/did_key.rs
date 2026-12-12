@@ -28,7 +28,6 @@
 //! forwarder that mishandles the envelope.
 
 use anyhow::{anyhow, Context, Result};
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ed25519_dalek::VerifyingKey;
 
 /// The `did:key` method name. Run-time assertions on the input.
@@ -111,15 +110,6 @@ pub fn verifying_key_to_did_key(key: &VerifyingKey) -> String {
         MULTIBASE_BASE58BTC,
         bs58::encode(payload).into_string()
     )
-}
-
-/// Public helper for tests / error message formatting — base64
-/// the pubkey bytes for log entries. Not used in production code
-/// (logs are `Display`-formatted elsewhere) but kept here for
-/// the test that pins the round-trip to the well-known format.
-#[allow(dead_code)]
-pub fn pubkey_to_base64(key: &VerifyingKey) -> String {
-    BASE64.encode(key.to_bytes())
 }
 
 #[cfg(test)]

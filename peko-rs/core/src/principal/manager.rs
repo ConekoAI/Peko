@@ -576,7 +576,6 @@ impl PrincipalManager {
         config: PrincipalConfig,
     ) -> Result<Arc<Principal>, PrincipalManagerError> {
         let name = config.name.clone();
-        config.warn_deprecated_children(&name);
         {
             let by_name = self.principals_by_name.read().await;
             if by_name.contains_key(&name) {
@@ -774,7 +773,6 @@ impl PrincipalManager {
             .map_err(|e| PrincipalManagerError::Config(e.to_string()))?;
 
         let name = config.name.clone();
-        config.warn_deprecated_children(&name);
         {
             let by_name = self.principals_by_name.read().await;
             if let Some(id) = by_name.get(&name) {
@@ -1887,23 +1885,6 @@ impl PrincipalManager {
         self.channel_port.clone()
     }
 
-    /// Borrow the shared `inbox_registry` and per-principal
-    /// `session_creation_lock` for callers (e.g. the streaming IPC
-    /// handler) that need to invoke the root router without
-    /// going through `receive()`. Identical semantics to the values
-    /// `receive()` uses internally, so the streaming and
-    /// non-streaming paths share back-pressure.
-    pub async fn streaming_primitives(
-        &self,
-        principal_id: &PrincipalId,
-    ) -> (
-        Arc<peko_session::InboxRegistry>,
-        Arc<tokio::sync::Mutex<()>>,
-    ) {
-        let lock = self.session_creation_lock(principal_id.clone()).await;
-        (Arc::clone(&self.inbox_registry), lock)
-    }
-
     /// Build the `RouterContext` for a message arriving at a Principal
     /// boundary. This is the single point of truth for permission checks,
     /// session recall, and the principal's per-message view of its
@@ -2822,7 +2803,6 @@ mod tests {
             }],
             preferred_model_id: Some("mock".to_string()),
             quota: None,
-            children: Default::default(),
             bootstrap: None,
         }
     }

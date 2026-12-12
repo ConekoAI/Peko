@@ -212,20 +212,6 @@ impl DaemonClient {
         self.request_response(packet).await
     }
 
-    /// Live-ping the model identified by `id` with its bound credential
-    /// material (or no material for local models like Ollama) and
-    /// return the structured outcome (ok, message, latency_ms,
-    /// http_status, model_used, tested_at). Powers
-    /// `peko model test <id>` and the desktop Test button's path.
-    pub async fn credential_test(&self, id: &str) -> anyhow::Result<ResponsePacket> {
-        let request_id = self.next_id();
-        let packet = RequestPacket::ModelTest {
-            request_id,
-            id: id.to_string(),
-        };
-        self.request_response(packet).await
-    }
-
     // ------------------------------------------------------------------
     // Cron management
     // ------------------------------------------------------------------

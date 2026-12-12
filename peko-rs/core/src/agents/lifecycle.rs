@@ -133,41 +133,10 @@ impl LifecycleManager {
         by_agent.contains_key(agent_name)
     }
 
-    /// Get active execution for an agent
-    pub async fn get_agent_execution(&self, agent_name: &str) -> Option<ExecutionRecord> {
-        // Resolve the execution id and drop the `by_agent` guard before
-        // touching `active`. Holding both at once here (by_agent → active)
-        // inverted the order used by `clear_all` (active → by_agent), which
-        // is a classic lock-order inversion that can deadlock under
-        // concurrency. Never hold both locks simultaneously.
-        let execution_id = {
-            let by_agent = self.by_agent.read().await;
-            by_agent.get(agent_name).cloned()
-        }?;
-
-        let active = self.active.read().await;
-        active.get(&execution_id).cloned()
-    }
-
-    /// List all active executions
-    pub async fn active_executions(&self) -> Vec<ExecutionRecord> {
-        let active = self.active.read().await;
-        active.values().cloned().collect()
-    }
-
     /// Get count of active executions
     pub async fn active_count(&self) -> usize {
         let active = self.active.read().await;
         active.len()
-    }
-
-    /// Get count of active executions for a specific agent
-    pub async fn agent_active_count(&self, agent_name: &str) -> usize {
-        let active = self.active.read().await;
-        active
-            .values()
-            .filter(|rec| rec.agent_name == agent_name)
-            .count()
     }
 
     /// Cancel an execution (for timeout/abort scenarios)
@@ -208,20 +177,6 @@ impl LifecycleManager {
             .filter(|rec| rec.started_at.elapsed() > threshold)
             .cloned()
             .collect()
-    }
-
-    /// Clear all tracking (emergency cleanup)
-    pub async fn clear_all(&self) {
-        let mut active = self.active.write().await;
-        let mut by_agent = self.by_agent.write().await;
-
-        let count = active.len();
-        active.clear();
-        by_agent.clear();
-
-        if count > 0 {
-            warn!("Cleared {} active executions (emergency)", count);
-        }
     }
 }
 

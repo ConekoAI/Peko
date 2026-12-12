@@ -2947,7 +2947,6 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "core-foundation 0.10.1",
- "cron",
  "curve25519-dalek",
  "dirs",
  "ed25519-dalek",
@@ -3073,7 +3072,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "toml",
  "tracing",
  "uuid",
 ]
@@ -3083,12 +3081,10 @@ name = "peko-cli"
 version = "0.14.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "base64 0.23.1",
  "chrono",
  "clap",
  "clap_complete",
- "cron",
  "ctor",
  "hex",
  "peko",
@@ -3102,7 +3098,6 @@ dependencies = [
  "peko-quota",
  "peko-subject",
  "qrcode",
- "reqwest 0.12.28",
  "rpassword",
  "secrecy",
  "serde",
@@ -3112,10 +3107,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
- "toml_edit 0.25.21+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
- "urlencoding",
  "uuid",
  "walkdir",
 ]
@@ -3148,7 +3141,6 @@ dependencies = [
  "peko",
  "tempfile",
  "tokio",
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -3268,8 +3260,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -3309,7 +3299,6 @@ dependencies = [
  "futures",
  "peko-message",
  "peko-provider-api",
- "peko-quota",
  "rand 0.8.8",
  "reqwest 0.12.28",
  "secrecy",
@@ -3389,7 +3378,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
- "tracing",
 ]
 
 [[package]]

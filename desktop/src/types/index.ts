@@ -351,52 +351,7 @@ export interface ApprovalRequest {
   group?: string | null;
 }
 
-/**
- * Legacy alias. The runtime no longer returns session-event arrays
- * over IPC; this name was kept so callers built before the
- * chat-session split (e.g. older Storybook stories) still typecheck.
- * The Chat page now consumes `ChatLogPage`
- * directly. New code should not reference `LogResponse`.
- *
- * @deprecated Use `ChatLogPage`.
- */
-export type LogResponse = ChatLogPage;
-
 // ─── System ───────────────────────────────────────────────────────
-
-export interface SystemStatus {
-  daemon: DaemonStatus;
-  platform: string;
-  arch: string;
-  memory: {
-    total: number;
-    used: number;
-    free: number;
-  };
-  cpu: {
-    cores: number;
-    usage: number;
-  };
-  disk: {
-    total: number;
-    used: number;
-    free: number;
-  };
-}
-
-export interface DoctorReport {
-  checks: DoctorCheck[];
-  passed: number;
-  failed: number;
-  warnings: number;
-}
-
-export interface DoctorCheck {
-  name: string;
-  status: "pass" | "fail" | "warn";
-  message: string;
-  suggestion?: string;
-}
 
 export interface StreamEvent {
   id?: string;

@@ -308,23 +308,6 @@ pub struct CredentialDetail {
 }
 
 #[tauri::command]
-pub async fn credential_get_by_id(id: String) -> Result<CredentialDetail, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = client
-        .credential_get(&id)
-        .await
-        .map_err(|e| e.to_string())?;
-    check_runtime_error(&resp)?;
-    let credential = resp
-        .get("credential")
-        .ok_or_else(|| "missing credential in response".to_string())?;
-    serde_json::from_value(credential.clone())
-        .map_err(|e| format!("failed to parse credential: {e}"))
-}
-
-#[tauri::command]
 pub async fn credential_get_material(id: String, reason: String) -> Result<String, String> {
     let client = crate::ipc::IpcClient::new()
         .await

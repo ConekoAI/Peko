@@ -61,13 +61,7 @@ pub struct RewriteStats {
     pub inspected_count: usize,
 }
 
-impl RewriteStats {
-    /// Convenience: did the rewriter change anything?
-    #[must_use]
-    pub fn did_rewrite(&self) -> bool {
-        self.rewritten_count > 0
-    }
-}
+impl RewriteStats {}
 
 /// Per-message overflow threshold, in tokens. A `ToolResult` body
 /// whose token estimate exceeds this is rewritten to the sentinel.

@@ -989,12 +989,6 @@ impl Registration {
             Self::Registered => "registered",
         }
     }
-
-    /// Whether the actor has a Hub route.
-    #[must_use]
-    pub fn is_registered(self) -> bool {
-        !matches!(self, Self::LocalOnly)
-    }
 }
 
 impl std::fmt::Display for Registration {

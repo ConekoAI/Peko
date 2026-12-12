@@ -13,12 +13,6 @@ pub enum AgentState {
 }
 
 impl AgentState {
-    /// Check if agent is busy
-    #[must_use]
-    pub fn is_busy(self) -> bool {
-        matches!(self, AgentState::Busy)
-    }
-
     /// Check if agent is idle
     #[must_use]
     pub fn is_idle(self) -> bool {

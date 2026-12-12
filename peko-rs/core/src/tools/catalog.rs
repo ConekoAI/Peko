@@ -206,16 +206,6 @@ impl ToolCatalog {
         None
     }
 
-    pub async fn get_tool_metadata(
-        &self,
-        tool_name: &str,
-        principal_id: &PrincipalId,
-    ) -> Option<ToolMetadata> {
-        self.get(tool_name, principal_id)
-            .await
-            .map(|(_, metadata)| metadata)
-    }
-
     /// All tool names visible to `principal_id` (union of system scope
     /// and the principal's own entries), sorted by name — the wire
     /// catalog must be byte-stable across agentic-loop iterations or
@@ -388,11 +378,6 @@ impl ToolCatalog {
             .definitions
             .retain(|definition| !refused.contains(&definition.name));
         snapshot
-    }
-
-    /// Number of tools visible to `principal_id`.
-    pub async fn tool_count(&self, principal_id: &PrincipalId) -> usize {
-        self.list_tool_names(principal_id).await.len()
     }
 
     /// Whether the named tool is parallelizable (F33 gate probe).

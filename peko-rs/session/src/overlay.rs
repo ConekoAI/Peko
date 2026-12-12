@@ -150,12 +150,6 @@ impl ChannelOverlay {
         self.state.contains_key(key)
     }
 
-    /// Get state as JSON object
-    #[must_use]
-    pub fn state_json(&self) -> Value {
-        serde_json::to_value(&self.state).unwrap_or_else(|_| Value::Object(Default::default()))
-    }
-
     /// Create from stored data (for deserialization)
     pub fn from_stored(
         base_session_key: impl Into<String>,

@@ -197,12 +197,6 @@ impl RetryPolicy {
         let ms = capped.max(0.0) as u64;
         Duration::from_millis(ms)
     }
-
-    /// Check if a status code should trigger a retry
-    #[must_use]
-    pub fn is_retryable_status(&self, status: u16) -> bool {
-        self.retryable_status_codes.contains(&status)
-    }
 }
 
 /// Re-export shim. Canonical home is

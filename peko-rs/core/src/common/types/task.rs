@@ -201,21 +201,6 @@ pub struct Artifact {
     pub size_bytes: Option<u64>,
 }
 
-/// Task statistics
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TaskStats {
-    /// Total tasks
-    pub total: usize,
-    /// Tasks by state
-    pub by_state: HashMap<String, usize>,
-    /// Tasks by priority
-    pub by_priority: HashMap<String, usize>,
-    /// Average execution time (ms)
-    pub avg_execution_time_ms: u64,
-    /// Success rate (0.0 - 1.0)
-    pub success_rate: f32,
-}
-
 /// Task query for searching/filtering
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TaskQuery {
@@ -286,24 +271,10 @@ impl Task {
         self
     }
 
-    /// Set parameters
-    #[must_use]
-    pub fn with_parameters(mut self, params: serde_json::Value) -> Self {
-        self.parameters = params;
-        self
-    }
-
     /// Set priority
     #[must_use]
     pub fn with_priority(mut self, priority: TaskPriority) -> Self {
         self.priority = priority;
-        self
-    }
-
-    /// Set assigned agent
-    #[must_use]
-    pub fn assign_to(mut self, agent_did: &str) -> Self {
-        self.assigned_to = Some(agent_did.to_string());
         self
     }
 
@@ -318,13 +289,6 @@ impl Task {
     #[must_use]
     pub fn with_parent(mut self, parent_id: &str) -> Self {
         self.parent_id = Some(parent_id.to_string());
-        self
-    }
-
-    /// Set tags
-    #[must_use]
-    pub fn with_tags(mut self, tags: Vec<String>) -> Self {
-        self.tags = tags;
         self
     }
 
@@ -373,16 +337,6 @@ impl Task {
         match self.deadline {
             Some(deadline) => !self.state.is_terminal() && Utc::now() > deadline,
             None => false,
-        }
-    }
-
-    /// Get execution duration (if started)
-    #[must_use]
-    pub fn execution_duration(&self) -> Option<chrono::Duration> {
-        match (self.started_at, self.completed_at) {
-            (Some(start), Some(end)) => Some(end - start),
-            (Some(start), None) => Some(Utc::now() - start),
-            _ => None,
         }
     }
 }

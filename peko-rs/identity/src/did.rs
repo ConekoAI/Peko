@@ -188,15 +188,6 @@ impl Identity {
         Ok(serde_json::to_string_pretty(&self.document)?)
     }
 
-    /// Resolve verification method by ID
-    #[must_use]
-    pub fn resolve_verification_method(&self, method_id: &str) -> Option<&VerificationMethod> {
-        self.document
-            .verification_method
-            .iter()
-            .find(|vm| vm.id == method_id)
-    }
-
     /// Create an identity from a DID document and keypair (for import)
     pub fn from_did_document_and_key(
         document: DIDDocument,

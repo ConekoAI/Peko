@@ -260,18 +260,6 @@ impl HttpClient {
         }
     }
 
-    /// F40a accessor: clone the most-recent rate-limit snapshot.
-    /// Returns `None` if no failed call has populated one. The
-    /// snapshot is cloned (not moved) so callers don't have to
-    /// worry about concurrent updates.
-    #[must_use]
-    pub fn last_rate_limit_snapshot(&self) -> Option<peko_provider_api::RateLimitSnapshot> {
-        self.last_snapshot
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-    }
-
     /// F40a: process a non-success `reqwest::Response` — pull the
     /// `Retry-After` header (seconds or HTTP-date), run the body
     /// through the body-delay extractor, capture a `RateLimitSnapshot`

@@ -131,19 +131,6 @@ impl SseParser {
 
         events
     }
-
-    /// Parse a single SSE event from a data string
-    /// Used by adapters to convert SSE data to provider-specific events
-    #[must_use]
-    pub fn parse_event(data: &str) -> Option<SseEvent> {
-        if data.is_empty() {
-            None
-        } else {
-            Some(SseEvent {
-                data: data.to_string(),
-            })
-        }
-    }
 }
 
 #[cfg(test)]

@@ -375,12 +375,6 @@ impl ActorRef {
         }
     }
 
-    /// Whether this is a local route (not Hub, not `public`).
-    #[must_use]
-    pub fn is_local_route(&self) -> bool {
-        self.route().is_some_and(|route| !route.is_hub())
-    }
-
     /// Whether this is a Hub route.
     #[must_use]
     pub fn is_hub_route(&self) -> bool {

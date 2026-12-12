@@ -49,10 +49,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, Utc};
-use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -360,21 +360,6 @@ fn permission_name(p: &Permission) -> String {
         Permission::ManageSettings => "ManageSettings".to_string(),
         Permission::Trusted => "Trusted".to_string(),
     }
-}
-
-/// Construct a `Signature` from a base64url-no-pad string. Reused by
-/// the dispatcher when it validates the token header in the
-/// bridge-payload path (kept here so the encoding rules live next to
-/// the rest of the token shape).
-#[allow(dead_code)]
-pub(crate) fn decode_signature(b64: &str) -> Result<Signature> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(b64)
-        .context("invite signature is not valid base64url-no-pad")?;
-    let arr: [u8; 64] = bytes.try_into().map_err(|v: Vec<u8>| {
-        anyhow!("invite signature length is {} bytes; expected 64", v.len())
-    })?;
-    Ok(Signature::from_bytes(&arr))
 }
 
 #[cfg(test)]

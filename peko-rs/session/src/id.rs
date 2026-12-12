@@ -50,12 +50,6 @@ impl SessionId {
         Self(Uuid::new_v4())
     }
 
-    /// Borrow the inner ` Uuid`.
-    #[must_use]
-    pub fn as_uuid(&self) -> Uuid {
-        self.0
-    }
-
     /// Render as a canonical hyphenated UUID string. Used for JSONL
     /// filenames (`<uuid>.jsonl`), audit-log fields, and IPC packets
     /// that carry session ids across the wire.

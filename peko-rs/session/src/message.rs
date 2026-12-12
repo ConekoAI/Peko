@@ -301,12 +301,6 @@ impl SessionMessage {
         }
         msg
     }
-
-    /// Deprecated: use `to_llm_message()` instead
-    #[must_use]
-    pub fn to_chat_message(&self) -> LlmMessage {
-        self.to_llm_message()
-    }
 }
 
 /// Generate a unique message ID

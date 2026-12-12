@@ -316,18 +316,7 @@ pub enum CompactionResponse {
     Failed(String),
 }
 
-impl CompactionResponse {
-    /// Convenience helper for the orchestrator's polling loop —
-    /// matches `Completed` and yields the inner result, otherwise
-    /// returns `None`.
-    #[must_use]
-    pub fn into_completed(self) -> Option<CompactionResult> {
-        match self {
-            CompactionResponse::Completed(r) => Some(r),
-            _ => None,
-        }
-    }
-}
+impl CompactionResponse {}
 
 // Re-export the result type alias so callers can name
 // `Result<CompactionResponse>` if they want without the anyhow path.

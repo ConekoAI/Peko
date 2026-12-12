@@ -53,35 +53,6 @@ impl PacketStream {
             }
         }
     }
-
-    /// Collect all text chunks into a single string
-    ///
-    /// # Errors
-    /// Returns error if the stream ends with an error or the daemon dies
-    pub async fn collect_text(mut self) -> anyhow::Result<String> {
-        let mut result = String::new();
-
-        while let Some(packet) = self.next().await {
-            match packet {
-                ResponsePacket::Text { chunk, .. } => result.push_str(&chunk),
-                ResponsePacket::Done { success, error, .. } => {
-                    if success {
-                        return Ok(result);
-                    }
-                    anyhow::bail!(error.unwrap_or_else(|| "Unknown error".to_string()));
-                }
-                ResponsePacket::Error { message, .. } => anyhow::bail!(message),
-                ResponsePacket::Heartbeat { .. } => {
-                    // Ignore heartbeats during collection
-                }
-                other => {
-                    warn!("Unexpected packet in text stream: {}", other.variant_name());
-                }
-            }
-        }
-
-        anyhow::bail!("Stream closed unexpectedly")
-    }
 }
 
 /// Background task that receives packets from the socket and feeds them

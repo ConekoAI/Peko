@@ -89,24 +89,6 @@ impl OverlayRef {
     pub fn is_none(&self) -> bool {
         matches!(self, OverlayRef::None)
     }
-
-    /// Get as channel overlay if applicable
-    #[must_use]
-    pub fn as_channel(&self) -> Option<Arc<RwLock<ChannelOverlay>>> {
-        match self {
-            OverlayRef::Channel(arc) => Some(arc.clone()),
-            _ => None,
-        }
-    }
-
-    /// Get as spawn overlay if applicable
-    #[must_use]
-    pub fn as_spawn(&self) -> Option<Arc<RwLock<SpawnOverlay>>> {
-        match self {
-            OverlayRef::Spawn(arc) => Some(arc.clone()),
-            _ => None,
-        }
-    }
 }
 
 /// Opaque handle to a managed session
@@ -156,12 +138,6 @@ impl SessionHandle {
     #[cfg(test)]
     pub(crate) fn overlay(&self) -> Option<&OverlayRef> {
         self.overlay.as_ref()
-    }
-
-    /// Check if this handle has an overlay
-    #[must_use]
-    pub fn has_overlay(&self) -> bool {
-        self.overlay.is_some()
     }
 
     /// Check if this handle has a channel overlay
@@ -219,55 +195,6 @@ impl SessionHandle {
         if let Some(OverlayRef::Spawn(spawn_arc)) = &self.overlay {
             let spawn = spawn_arc.read().await;
             spawn.isolated
-        } else {
-            false
-        }
-    }
-
-    /// Get channel-specific state (if channel overlay)
-    pub async fn get_channel_state(&self, key: &str) -> Option<serde_json::Value> {
-        if let Some(OverlayRef::Channel(channel_arc)) = &self.overlay {
-            let channel = channel_arc.read().await;
-            channel.get(key).cloned()
-        } else {
-            None
-        }
-    }
-
-    /// Set channel-specific state (if channel overlay)
-    pub async fn set_channel_state(
-        &self,
-        key: impl Into<String>,
-        value: serde_json::Value,
-    ) -> bool {
-        if let Some(OverlayRef::Channel(channel_arc)) = &self.overlay {
-            let mut channel = channel_arc.write().await;
-            channel.set(key, value);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Get spawn status (if spawn overlay)
-    pub async fn get_spawn_status(&self) -> Option<super::spawn::SpawnStatus> {
-        if let Some(OverlayRef::Spawn(spawn_arc)) = &self.overlay {
-            let spawn = spawn_arc.read().await;
-            Some(spawn.status)
-        } else {
-            None
-        }
-    }
-
-    /// Update spawn status (if spawn overlay)
-    pub async fn update_spawn_status<F>(&self, f: F) -> bool
-    where
-        F: FnOnce(&mut super::spawn::SpawnOverlay),
-    {
-        if let Some(OverlayRef::Spawn(spawn_arc)) = &self.overlay {
-            let mut spawn = spawn_arc.write().await;
-            f(&mut spawn);
-            true
         } else {
             false
         }
@@ -341,16 +268,6 @@ impl SessionHandle {
             Some(m) => Ok(m),
             None => Err(anyhow::anyhow!("Session {} not found", self.session_id)),
         }
-    }
-
-    /// Sync metadata from JSONL (source of truth) (via shared controller)
-    ///
-    /// This should be called at the end of an engine turn to update
-    /// the index with the actual message count from JSONL.
-    pub async fn sync_metadata(&self) -> Result<()> {
-        let mut controller = self.metadata.write().await;
-        controller.sync_from_jsonl(&self.session_id).await?;
-        Ok(())
     }
 
     /// Check if the session exists and is accessible
@@ -766,12 +683,6 @@ impl SessionManager {
     #[must_use]
     pub fn sessions_dir(&self) -> Option<&PathBuf> {
         self.sessions_dir.as_ref()
-    }
-
-    /// Check if index is initialized
-    #[must_use]
-    pub fn has_registry(&self) -> bool {
-        self.index.is_some()
     }
 
     // ====================================================================================
@@ -1292,13 +1203,6 @@ impl SessionManager {
             .await
     }
 
-    /// Reconcile all sessions (for maintenance)
-    pub async fn reconcile_all_sessions(
-        &mut self,
-    ) -> Result<Vec<super::metadata::ReconciliationResult>> {
-        self.metadata_controller.write().await.reconcile_all().await
-    }
-
     // ====================================================================================
     // Session Branching and Switching
     // ====================================================================================
@@ -1755,21 +1659,6 @@ impl SessionManager {
             .await
     }
 
-    /// Create a channel overlay on an existing base session
-    ///
-    /// This is used when a session has been explicitly opened by ID (e.g., for
-    /// session resumption), and we need to create a channel overlay on top of it.
-    pub async fn create_channel_overlay_on_base(
-        &mut self,
-        base: Arc<RwLock<Session>>,
-        peer: &ActorRef,
-        channel_type: ChannelType,
-        channel_id: &str,
-    ) -> Result<SessionHandle> {
-        self.create_channel_overlay_on_base_as_handle(base, peer, channel_type, channel_id)
-            .await
-    }
-
     /// Internal: create a channel overlay on base and return a SessionHandle
     async fn create_channel_overlay_on_base_as_handle(
         &mut self,
@@ -1817,12 +1706,6 @@ impl SessionManager {
             Some(OverlayRef::Channel(overlay_arc)),
             self.metadata_controller.clone(),
         ))
-    }
-
-    /// Get an existing channel overlay
-    #[must_use]
-    pub fn get_channel_overlay(&self, overlay_key: &str) -> Option<Arc<RwLock<ChannelOverlay>>> {
-        self.channel_overlays.get(overlay_key).cloned()
     }
 
     /// Stamp a freshly created spawn child session's index entry with
@@ -2067,14 +1950,6 @@ impl SessionManager {
             .await
     }
 
-    /// Remove a channel overlay
-    pub fn remove_channel_overlay(
-        &mut self,
-        overlay_key: &str,
-    ) -> Option<Arc<RwLock<ChannelOverlay>>> {
-        self.channel_overlays.remove(overlay_key)
-    }
-
     /// Remove a spawn overlay
     pub fn remove_spawn_overlay(&mut self, overlay_key: &str) -> Option<Arc<RwLock<SpawnOverlay>>> {
         self.spawn_overlays.remove(overlay_key)
@@ -2227,166 +2102,6 @@ impl SessionManager {
     // ============================================================
     // A2A Session Resolution (Phase 1 Migration)
     // ============================================================
-
-    /// Resolve an agent ID to a session key for A2A messaging
-    ///
-    /// This method:
-    /// 1. Checks if the agent has an active session
-    /// 2. Creates an ephemeral A2A session if needed
-    /// 3. Returns the session key for messaging
-    ///
-    /// # Arguments
-    /// * `agent_id` - The target agent ID
-    /// * `caller_session_key` - The session key of the calling agent (for context)
-    ///
-    /// # Returns
-    /// Session key for the target agent
-    pub async fn resolve_agent_session(
-        &self,
-        agent_id: &str,
-        caller_session_key: Option<&str>,
-    ) -> Result<String> {
-        // First, check if this agent already has a session we can use
-        // Look for existing base sessions for this agent
-        for ((session_agent, _), session) in &self.base_sessions {
-            if session_agent == agent_id {
-                // Found a session for this agent - access session_key field directly
-                let session_guard = session.read().await;
-                return Ok(session_guard.session_key.clone());
-            }
-        }
-
-        // No existing session found - create ephemeral A2A session
-        // Format: agent:{agent_id}:a2a:{caller_id}:{uuid}
-        let caller_id = caller_session_key
-            .and_then(|key| key.split(':').nth(1))
-            .unwrap_or("unknown");
-
-        let session_key = format!(
-            "agent:{}:a2a:{}:{}",
-            agent_id,
-            caller_id,
-            uuid::Uuid::new_v4().simple()
-        );
-
-        info!(
-            "Created ephemeral A2A session for agent {}: {}",
-            agent_id, session_key
-        );
-
-        Ok(session_key)
-    }
-
-    /// Ensure a session exists for A2A messaging
-    ///
-    /// Similar to `resolve_agent_session` but guarantees the session is created
-    /// and initialized in the session manager.
-    pub async fn ensure_agent_session(
-        &mut self,
-        agent_id: &str,
-        caller_session_key: Option<&str>,
-    ) -> Result<String> {
-        // Try to resolve first
-        match self
-            .resolve_agent_session(agent_id, caller_session_key)
-            .await
-        {
-            Ok(key) if !key.contains(":a2a:") => {
-                // Found existing non-ephemeral session
-                Ok(key)
-            }
-            Ok(key) => {
-                // Would create ephemeral session - for now just return the key
-                // In full implementation, would initialize the ephemeral session
-                Ok(key)
-            }
-            Err(e) => Err(e),
-        }
-    }
-
-    /// List all active sessions for an agent
-    #[must_use]
-    pub fn list_agent_sessions(&self, agent_id: &str) -> Vec<String> {
-        let mut sessions = Vec::new();
-
-        for ((session_agent, _), session) in &self.base_sessions {
-            if session_agent == agent_id {
-                // This is blocking, but we're just reading the key
-                // In production, might want to make this async
-                sessions.push(format!("agent:{agent_id}:base:{session:?}"));
-            }
-        }
-
-        sessions
-    }
-
-    /// Get or create an A2A session for messaging between agents
-    ///
-    /// This method ensures there's a session available for A2A communication.
-    /// If the target agent has an existing session, it returns that.
-    /// Otherwise, it creates an ephemeral A2A session.
-    ///
-    /// # Arguments
-    /// * `target_agent_id` - The agent to message
-    /// * `caller_agent_id` - The agent initiating the message
-    ///
-    /// # Returns
-    /// Session key for A2A messaging
-    pub async fn get_or_create_a2a_session(
-        &self,
-        target_agent_id: &str,
-        caller_agent_id: &str,
-    ) -> Result<String> {
-        // First check if target has any existing sessions
-        let existing = self.list_agent_sessions(target_agent_id);
-        if !existing.is_empty() {
-            // Return the first existing session
-            return Ok(existing.into_iter().next().unwrap());
-        }
-
-        // Create ephemeral A2A session
-        let session_key = format!(
-            "agent:{}:a2a:{}:{}",
-            target_agent_id,
-            caller_agent_id,
-            uuid::Uuid::new_v4().simple()
-        );
-
-        tracing::info!(
-            "Created ephemeral A2A session: {} -> {}",
-            caller_agent_id,
-            session_key
-        );
-
-        Ok(session_key)
-    }
-
-    /// Register a session for an agent
-    ///
-    /// This allows the runtime to track which sessions belong to which agents,
-    /// enabling proper session ownership and cleanup.
-    pub fn register_agent_session(&mut self, agent_id: &str, session_key: &str) {
-        tracing::debug!("Registered session {} for agent {}", session_key, agent_id);
-        // The session is already stored in base_sessions with agent_id as key
-        // This method exists for explicit registration if needed
-    }
-
-    /// Check if an agent has any active sessions
-    #[must_use]
-    pub fn agent_has_sessions(&self, agent_id: &str) -> bool {
-        self.base_sessions
-            .keys()
-            .any(|(session_agent, _)| session_agent == agent_id)
-    }
-
-    /// Get the number of active sessions for an agent
-    #[must_use]
-    pub fn agent_session_count(&self, agent_id: &str) -> usize {
-        self.base_sessions
-            .keys()
-            .filter(|(session_agent, _)| session_agent == agent_id)
-            .count()
-    }
 }
 
 impl Default for SessionManager {
@@ -2409,13 +2124,8 @@ pub struct SessionManagerRotationSink {
 }
 
 impl SessionManagerRotationSink {
-    /// Build a rotation sink bound to a manager. The `agent`/`peer`
-    /// parameters are accepted (and ignored) for source compatibility
-    /// with the pre-paging constructor — chapter rotation re-registered
-    /// peers and invalidated per-(agent, peer) caches; stable-id paging
-    /// needs neither.
-    pub fn new(manager: Arc<RwLock<SessionManager>>, agent: String, peer: ActorRef) -> Self {
-        let _ = (agent, peer);
+    /// Build a rotation sink bound to a manager.
+    pub fn new(manager: Arc<RwLock<SessionManager>>) -> Self {
         Self { manager }
     }
 }
@@ -3602,8 +3312,6 @@ mod tests {
             let mut session = handle.base().write().await;
             session.set_rotation_sink(Arc::new(super::SessionManagerRotationSink::new(
                 Arc::clone(&manager),
-                "test_agent".to_string(),
-                peer.clone(),
             )));
         }
 
