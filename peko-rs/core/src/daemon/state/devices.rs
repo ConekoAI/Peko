@@ -40,9 +40,10 @@ const UPLOAD_CHUNK_BYTES: usize = 96 * 1024;
 const UPLOAD_KEPT: Duration = Duration::from_hours(1);
 /// A notification waits this long; it is not sent if the person has read
 /// the post by then (ADR-108 D6).
-// In tests, long enough for a read to land inside it on a busy machine.
+// In tests, long enough for a read to land inside it on a busy machine
+// (300 ms was not, on a Windows runner: the post and the read took longer).
 const NOTIFY_HOLD: Duration = if cfg!(test) {
-    Duration::from_millis(300)
+    Duration::from_millis(1500)
 } else {
     Duration::from_secs(5)
 };
