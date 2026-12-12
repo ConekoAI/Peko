@@ -8103,6 +8103,24 @@ mod tests {
             std::iter::from_fn(|| self.outbound.try_recv().ok()).collect()
         }
 
+        /// Everything sent so far, waiting (up to 10 s) until one of it
+        /// is `wanted`: for a message a spawned task sends after the call
+        /// that started it has already returned.
+        async fn sent_until(
+            &mut self,
+            wanted: impl Fn(&TunnelMessage) -> bool,
+        ) -> Vec<TunnelMessage> {
+            let mut sent = self.sent();
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !sent.iter().any(&wanted) {
+                match tokio::time::timeout_at(deadline, self.outbound.recv()).await {
+                    Ok(Some(message)) => sent.push(message),
+                    _ => break,
+                }
+            }
+            sent
+        }
+
         async fn ipc(&self, request: RequestPacket) -> ResponsePacket {
             struct Sink(std::sync::Mutex<Vec<ResponsePacket>>);
             #[async_trait::async_trait]
@@ -9200,8 +9218,11 @@ mod tests {
         assert_eq!(hub.id, group_id);
         // The old report and the old "tell my other devices", for
         // runtimes and a PekoHub that do not know chains (ADR-150 D9);
-        // and the group's roster chain, handed to PekoHub (D7).
-        let sent = h.sent();
+        // and the group's roster chain, handed to PekoHub (D7) from a
+        // task of its own, which may send after `register_group` returns.
+        let sent = h
+            .sent_until(|m| matches!(m, TunnelMessage::GroupChainPublish { .. }))
+            .await;
         let old: Vec<&TunnelMessage> = sent
             .iter()
             .filter(|m| {
