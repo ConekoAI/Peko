@@ -18,7 +18,13 @@
     "signInFailed": "Sign-in failed. Check your browser and try again.",
     "disconnectFailed": "This computer couldn't disconnect: {{error}}",
     "useSignInPicture": "Use my sign-in picture",
-    "editProfile": "Edit profile"
+    "editProfile": "Edit profile",
+    "people": "People on this computer",
+    "addPerson": "Add a person on this computer",
+    "personLocal": "On this computer only",
+    "personSignedOut": "signed out",
+    "personUnnamed": "Someone",
+    "switchFailed": "Couldn't switch: {{error}}"
   },
   "profile": {
     "title": "Your profile",
@@ -48,5 +54,27 @@
     "justNow": "just now",
     "minutesAgo": "{{count}} min ago",
     "hoursAgo": "{{count}} h ago"
+  },
+  "signIn": {
+    "yourAccount": "your account",
+    "decideTitle": "Bring your pekos to {{who}}?",
+    "decideBody": "This Peko folder has pekos and conversations of its own. Signing in as {{who}} makes them yours on your account.",
+    "bring": "Bring them",
+    "keepHere": "Keep them here",
+    "codeTitle": "Add this computer to {{who}}",
+    "codeBody": "On a computer or phone you already use as {{who}}, choose Add a device and type the code it shows here. This computer is signed in once it is added.",
+    "add": "Add this computer",
+    "adding": "Adding…",
+    "useRecoveryKey": "No device at hand? Use your recovery key",
+    "useCode": "Use a code from a device instead",
+    "recoveryKeyLabel": "Recovery key",
+    "recoveryUseBody": "Type the recovery key you wrote down when you made it. It adds this computer to your devices, and your other devices are told.",
+    "recoveryOfferTitle": "Make a recovery key?",
+    "recoveryOfferBody": "If you ever lose every device you use Peko on, a recovery key adds a new computer to your account. It is shown once, to write down and keep away from your devices.",
+    "makeRecoveryKey": "Make a recovery key",
+    "notNow": "Not now",
+    "recoveryShownTitle": "Your recovery key",
+    "recoveryShownBody": "Write it down and keep it somewhere safe, away from your devices. It is shown only now, and whoever has it can add a computer to your account.",
+    "wroteItDown": "I've written it down"
   }
 }

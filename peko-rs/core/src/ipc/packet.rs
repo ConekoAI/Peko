@@ -651,6 +651,49 @@ pub enum RequestPacket {
         discard_unsent: bool,
     },
 
+    /// ADR-151 D2: sign this Peko folder in to PekoHub as the account
+    /// `token` belongs to. The folder must be local or already that
+    /// account's (D1); a local folder with pekos is answered
+    /// `needs_decision` until `bring` says they come along (D5). The
+    /// computer registers, then ends on the account's device list: as its
+    /// first device (`signed_in`), or waiting for a code from a device
+    /// already on it (`needs_code`, then `account_sign_in_code`). `bundle`
+    /// is the sign-in as the app got it (the JSON with `access_token`,
+    /// `refresh_token`, `expires_at`, `hub`); the engine keeps it in the
+    /// folder's vault once signed in. Local callers only. Answered with
+    /// `AccountSignInState`.
+    #[serde(rename = "account_sign_in")]
+    AccountSignIn {
+        request_id: u64,
+        /// The Hub API origin (`https://api.pekohub.ai`).
+        hub: String,
+        token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bundle: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bring: bool,
+    },
+    /// ADR-151 D2: finish a sign-in that waits for a code (ADR-111 D3).
+    /// Answered with `AccountSignInState`; a wrong code is an `Error` and
+    /// the sign-in still waits.
+    #[serde(rename = "account_sign_in_code")]
+    AccountSignInCode { request_id: u64, code: String },
+    /// ADR-151 D3: finish a sign-in that waits with the account's recovery
+    /// key instead of a code. Answered with `AccountSignInState`; a key
+    /// that is not the account's is an `Error` and the sign-in still waits.
+    #[serde(rename = "account_sign_in_recovery")]
+    AccountSignInRecovery { request_id: u64, key: String },
+    /// ADR-151 D2: stop a sign-in that waits for a code. A folder that was
+    /// local is local again: its registration is undone. Answered with
+    /// `Done`.
+    #[serde(rename = "account_sign_in_cancel")]
+    AccountSignInCancel { request_id: u64 },
+    /// ADR-151 D7: sign this folder's person out. The computer stays on
+    /// their device list and the folder stays theirs; its pekos pause and
+    /// the tunnel closes until they sign in again. Answered with `Done`.
+    #[serde(rename = "account_sign_out")]
+    AccountSignOut { request_id: u64 },
+
     /// Set what this computer's person is called (ADR-124): 1 to 64
     /// characters, without control characters. Signed in to PekoHub, the
     /// Hub takes it first (and may refuse it) and every conversation of
@@ -1746,6 +1789,12 @@ pub enum RequestPacket {
     #[serde(rename = "device_join")]
     DeviceJoin { request_id: u64, code: String },
 
+    /// ADR-151 D3: make this account's recovery key, replacing the one on
+    /// its list. Answered with `RecoveryKeyMade`: the key, shown once and
+    /// kept nowhere. Local callers only; this computer must be on the list.
+    #[serde(rename = "recovery_key_make")]
+    RecoveryKeyMake { request_id: u64 },
+
     /// ADR-111: this account's devices, whether this computer is on them,
     /// and what waits for the owner about the account (owner changes,
     /// pekos' new identities, contacts' devices that start over). Local
@@ -2011,6 +2060,11 @@ impl RequestPacket {
             | Self::TunnelStatus { request_id }
             | Self::RuntimeRegister { request_id, .. }
             | Self::RuntimeUnregister { request_id, .. }
+            | Self::AccountSignIn { request_id, .. }
+            | Self::AccountSignInCode { request_id, .. }
+            | Self::AccountSignInRecovery { request_id, .. }
+            | Self::AccountSignInCancel { request_id }
+            | Self::AccountSignOut { request_id }
             | Self::PersonNameSet { request_id, .. }
             | Self::PersonProfileSet { request_id, .. }
             | Self::PersonAvatarSet { request_id, .. }
@@ -2099,6 +2153,7 @@ impl RequestPacket {
             | Self::ChannelBoard { request_id, .. }
             | Self::ChannelUndelivered { request_id, .. }
             | Self::DeviceAdd { request_id }
+            | Self::RecoveryKeyMake { request_id }
             | Self::DeviceJoin { request_id, .. }
             | Self::DeviceList { request_id }
             | Self::NetworkStatus { request_id }
@@ -3025,6 +3080,11 @@ pub enum ResponsePacket {
         expires_at: String,
     },
 
+    /// Response to `RecoveryKeyMake` (ADR-151 D3): the new recovery key,
+    /// 13 groups of four. Shown once; nothing here keeps it.
+    #[serde(rename = "recovery_key_made")]
+    RecoveryKeyMade { request_id: u64, key: String },
+
     /// Response to `DeviceList` (ADR-111), oldest device first.
     #[serde(rename = "device_list_result")]
     DeviceListResult {
@@ -3525,6 +3585,27 @@ pub enum ResponsePacket {
         account: String,
     },
 
+    /// ADR-151 D2: where a sign-in stands. `state` is `signed_in`,
+    /// `needs_code` or `needs_decision` (with `pekos`).
+    #[serde(rename = "account_sign_in_state")]
+    AccountSignInState {
+        request_id: u64,
+        state: String,
+        /// The account signing in, its UUID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        /// Its handle.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handle: Option<String>,
+        /// `needs_decision`: how many pekos the folder has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pekos: Option<u32>,
+        /// The folder's pekos were paused: start the engine again so
+        /// everything paused with them starts too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        restart: bool,
+    },
+
     /// `SeedPublish` succeeded: the seed is on PekoHub as
     /// `<owner>/<name>@<version>`.
     #[serde(rename = "seed_published")]
@@ -3584,6 +3665,10 @@ pub enum ResponsePacket {
         /// `direct`). Absent from older daemons.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         connection: Option<crate::common::types::config::Connection>,
+        /// ADR-151 D7: the folder's person signed out; its pekos are
+        /// paused until they sign in again.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        signed_out: bool,
     },
 
     /// Comprehensive daemon status payload (issue #8). Includes tunnel
@@ -4979,6 +5064,7 @@ impl ResponsePacket {
             | Self::PrincipalRegistrationUpdated { request_id, .. }
             | Self::TunnelStatus { request_id, .. }
             | Self::RuntimeRegistered { request_id, .. }
+            | Self::AccountSignInState { request_id, .. }
             | Self::SeedPublished { request_id, .. }
             | Self::Status { request_id, .. }
             | Self::QuotaStatus { request_id, .. }
@@ -5020,6 +5106,7 @@ impl ResponsePacket {
             | Self::ChannelBoardResult { request_id, .. }
             | Self::ChannelUndeliveredResult { request_id, .. }
             | Self::DeviceCodeShown { request_id, .. }
+            | Self::RecoveryKeyMade { request_id, .. }
             | Self::DeviceListResult { request_id, .. }
             | Self::NetworkStatusResult { request_id, .. }
             | Self::LendingResult { request_id, .. }
@@ -5113,6 +5200,7 @@ impl ResponsePacket {
             Self::PrincipalPermissions { .. } => "PrincipalPermissions",
             Self::TunnelStatus { .. } => "TunnelStatus",
             Self::RuntimeRegistered { .. } => "RuntimeRegistered",
+            Self::AccountSignInState { .. } => "AccountSignInState",
             Self::SeedPublished { .. } => "SeedPublished",
             Self::Status { .. } => "Status",
             Self::QuotaStatus { .. } => "QuotaStatus",
@@ -5154,6 +5242,7 @@ impl ResponsePacket {
             Self::ChannelBoardResult { .. } => "ChannelBoardResult",
             Self::ChannelUndeliveredResult { .. } => "ChannelUndeliveredResult",
             Self::DeviceCodeShown { .. } => "DeviceCodeShown",
+            Self::RecoveryKeyMade { .. } => "RecoveryKeyMade",
             Self::DeviceListResult { .. } => "DeviceListResult",
             Self::NetworkStatusResult { .. } => "NetworkStatusResult",
             Self::LendingResult { .. } => "LendingResult",

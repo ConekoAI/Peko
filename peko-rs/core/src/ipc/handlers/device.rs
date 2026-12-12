@@ -30,6 +30,11 @@ pub(crate) trait DeviceHost: Send + Sync {
     /// Join this computer to its account's devices with a code.
     async fn join(&self, code: &str) -> Result<(), String>;
 
+    /// ADR-151 D3: make the account's recovery key; its text.
+    async fn make_recovery_key(&self) -> Result<String, String> {
+        Err("this engine makes no recovery key".into())
+    }
+
     /// The account's devices and what waits about the account.
     async fn devices(&self) -> DevicesView;
     /// ADR-112: `of`'s name and code, as this computer holds them.
@@ -79,6 +84,7 @@ impl RequestHandler for DeviceHandler {
             request,
             RequestPacket::DeviceAdd { .. }
                 | RequestPacket::DeviceJoin { .. }
+                | RequestPacket::RecoveryKeyMake { .. }
                 | RequestPacket::DeviceList { .. }
                 | RequestPacket::IdentityCode { .. }
                 | RequestPacket::DeviceRemove { .. }
@@ -124,6 +130,10 @@ impl RequestHandler for DeviceHandler {
                     success: true,
                     error: None,
                 },
+                Err(message) => error(message),
+            },
+            RequestPacket::RecoveryKeyMake { .. } => match self.host.make_recovery_key().await {
+                Ok(key) => ResponsePacket::RecoveryKeyMade { request_id, key },
                 Err(message) => error(message),
             },
             RequestPacket::DeviceList { .. } => ResponsePacket::DeviceListResult {

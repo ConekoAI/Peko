@@ -119,5 +119,9 @@
     "lentToMine": "借给这里 peko 的",
     "toMineLine": "{{computer}} 借给 {{peko}}：{{tools}}",
     "offline": "（离线）"
+  },
+  "signedOut": {
+    "body": "你已在这里退出登录。你的 peko 会暂停，直到你再次登录。",
+    "signIn": "登录"
   }
 }

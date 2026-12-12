@@ -121,5 +121,9 @@
     "lentToMine": "Emprestado aos pekos daqui",
     "toMineLine": "{{computer}} empresta {{tools}} a {{peko}}",
     "offline": "(offline)"
+  },
+  "signedOut": {
+    "body": "Você saiu aqui. Seus pekos ficam pausados até você entrar de novo.",
+    "signIn": "Entrar"
   }
 }

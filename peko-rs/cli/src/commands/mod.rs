@@ -29,6 +29,7 @@ pub mod quota;
 pub mod runtime;
 pub mod secret;
 pub mod send;
+pub mod signin;
 pub mod stop;
 pub mod system;
 pub mod tunnel;
@@ -128,6 +129,23 @@ pub enum Commands {
     /// `user:hub:<account>`, a group as `group:<slug>`, or any DM or group
     /// by its channel id. Reading never wakes a peko.
     Log(log::LogCommand),
+
+    /// Sign this Peko folder in to your PekoHub account
+    ///
+    /// Signing in adds this computer to your devices on the spot: as your
+    /// first one, or with a code from a device you already use (or your
+    /// recovery key). A folder belongs to one account; one with pekos of
+    /// its own asks first whether they come along.
+    ///
+    /// Examples:
+    ///   peko signin
+    ///   peko signin --code K7DX-KQ7R-MTPZ
+    Signin(signin::SigninArgs),
+
+    /// Sign out here: your pekos pause until you sign in again
+    ///
+    /// The folder stays yours and this computer stays on your devices.
+    Signout,
 
     /// Sign in to PekoHub (`peko auth login`) and see who you are
     #[command(subcommand)]

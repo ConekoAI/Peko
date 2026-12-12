@@ -132,7 +132,14 @@
       "relay": "透過 PekoHub",
       "waiting": "等待同一網路",
       "offline": "離線"
-    }
+    },
+    "recoveryUsed": "你的復原金鑰新增了一台裝置",
+    "keepIt": "保留",
+    "recoveryTitle": "復原金鑰",
+    "recoveryNone": "還沒有。如果你遺失所有裝置，復原金鑰可以把一台新電腦加到你的帳戶。",
+    "recoveryHave": "產生於{{when}}。產生新的會取代它。",
+    "recoveryReplace": "產生新的復原金鑰",
+    "recoveryWarning": "現在就記下：它不會再顯示。舊的金鑰不再有效。"
   },
   "privacy": {
     "title": "隱私",

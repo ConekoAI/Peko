@@ -6,6 +6,27 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Signing in adds this computer to your devices, in one step (ADR-151).**
+  Signing in used to register the computer first and leave joining your
+  device list for later, so a computer could be signed in, show your pekos,
+  and reach none of them. Now the engine signs a Peko folder in as one flow
+  (`account_sign_in`, `account_sign_in_code`, `account_sign_in_cancel`):
+  the account is checked against the folder, the computer joins your device
+  list on the spot (as your first device, or with a code from one already
+  on it), and only then is it signed in. A sign-in that stops at the code is
+  undone. The engine keeps the PekoHub sign-in itself, and only once it is
+  done; Peko Desktop no longer stores one of its own. No peko goes online
+  from a computer that is not on your list.
+- **A Peko folder belongs to one person.** A folder signed in as one
+  account refuses another (`[other_account]`), naming whose it is. Signing
+  in on a folder that has pekos asks first whether they come along; *Keep
+  them here* signs the account in on a folder of its own.
+- **Signing out pauses your pekos.** `account_sign_out` keeps the folder
+  yours and this computer on your list, and pauses its pekos until you sign
+  in again: no turn starts, no schedule fires, and no tunnel or door opens.
+  `tunnel_status` reports `signed_out`; Peko Desktop shows a banner with a
+  way to sign in. Posts that arrive meanwhile wait, and the pekos answer
+  them once you sign in. *Disconnect this computer* still removes it.
 - **Peko Desktop: chat and group menus are words only, in a messenger's
   order.** Right-clicking a chat no longer offers *Open Chat* (a click
   opens it). A chat with a person offers *Mark as read*, *Profile*,
@@ -14,6 +35,51 @@ All notable changes to Peko.
   offers *Mark as read*, *Invite people*, *Group profile*, *Group
   settings*, *Leave group* and *Copy group ID*. *Mark as read* is greyed
   out when nothing is unread.
+
+### Added
+
+- **People on this computer (Peko Desktop).** Each person has a Peko folder
+  of their own, listed in the pointer file (`folders`). The profile menu
+  switches between them and adds a person (`~/.peko-<name>`); switching
+  starts the engine in the other folder, and the pekos of the one left
+  pause.
+- **A recovery key (ADR-151 D3).** Settings → Devices (or `peko device
+  recovery-key`) makes your account's recovery key: 52 letters and digits,
+  shown once, kept on no device. On a new computer with none of your
+  devices at hand, sign-in takes it in place of a code. It sits on your
+  device list as a `recovery` entry that can only add a computer or a
+  phone; your other computers ask whether to keep each device it added.
+  The app offers to make one once, after you sign in. A list with a
+  recovery key needs this release on every computer and phone of the
+  account.
+- **`peko signin` and `peko signout`.** Sign this folder in from the
+  command line, with the same steps as the app (`--bring`, `--code`,
+  `--recovery-key`, or asked on a terminal), and sign out.
+- **PekoHub unregisters a computer taken off your device list**, its pekos
+  with it.
+- **PekoHub lists only pekos on computers on your device list**
+  (`/v1/me/accessible-pekos`), so a computer that signed in but never joined
+  the list shows none of its pekos as yours.
+
+### Fixed
+
+- **Signing in as an account this computer isn't linked to.** PekoHub
+  refuses to link a computer another account has, and the app said only
+  *HTTP 403 Forbidden*. The engine now names the account the computer is
+  on and says what to do: *This computer is connected to another PekoHub
+  account, @rlsn. Disconnect it from @rlsn first …* (`peko runtime
+  register` says the same). Peko Desktop also stopped listing the
+  signed-in account's pekos as yours while this computer is linked to
+  another account, or to none, and takes out those it saved: your chats
+  with them would have gone out as the computer's account. The app reads
+  the signed-in account's ID from PekoHub (`hub_account` now carries
+  `id`).
+- **Peko Desktop hides your pekos on a computer not on your device list.**
+  PekoHub lists a peko under your account once its computer signs in, but
+  until that computer joins your device list (ADR-111) nothing is sealed to
+  it and nothing it says as you is acted on, so a chat with its pekos went
+  nowhere. They now stay out of Chats until it joins, and come back on
+  their own once it does.
 
 ## [0.14.0] - 2026-12-11
 

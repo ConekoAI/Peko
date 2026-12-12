@@ -46,6 +46,10 @@ const MAX_NAME_CHARS: usize = 64;
 pub enum DeviceKind {
     Computer,
     Phone,
+    /// ADR-151 D3: the account's recovery key. It is no device: it lives
+    /// on paper, signs nothing but the `add` of a computer or phone, and
+    /// nothing is sealed to it or believed from it.
+    Recovery,
 }
 
 /// A device as the list records it.
@@ -164,6 +168,8 @@ pub struct DeviceList {
     /// Computers that were on the list and are not now: when each was
     /// removed (the removing link's `iat`).
     removed: BTreeMap<String, i64>,
+    /// Every recovery key the chain ever added (ADR-151 D3).
+    recoveries: std::collections::BTreeSet<String>,
 }
 
 /// Whether a computer is on a person's device list (ADR-150 D2: what a
@@ -194,6 +200,7 @@ impl DeviceList {
             hashes: Vec::new(),
             members: BTreeMap::new(),
             removed: BTreeMap::new(),
+            recoveries: std::collections::BTreeSet::new(),
         };
         for link in links {
             list.apply(link)?;
@@ -256,8 +263,26 @@ impl DeviceList {
             if device.id != link.by {
                 return Err(invalid(seq, "the first device must sign its own link"));
             }
+            if device.kind == DeviceKind::Recovery {
+                return Err(invalid(
+                    seq,
+                    "the first device must be a computer or a phone",
+                ));
+            }
         } else if !self.members.contains_key(&link.by) {
             return Err(invalid(seq, "signed by a device not on the list"));
+        }
+        // ADR-151 D3: a recovery key only adds a computer or a phone.
+        if self.members.get(&link.by).map(|m| m.device.kind) == Some(DeviceKind::Recovery) {
+            match &payload.change {
+                Change::Add { device } if device.kind != DeviceKind::Recovery => {}
+                _ => {
+                    return Err(invalid(
+                        seq,
+                        "a recovery key only adds a computer or a phone",
+                    ))
+                }
+            }
         }
 
         match &payload.change {
@@ -265,6 +290,20 @@ impl DeviceList {
                 check_device(seq, device)?;
                 if self.members.contains_key(&device.id) {
                     return Err(invalid(seq, "adds a device already on the list"));
+                }
+                if device.kind == DeviceKind::Recovery
+                    && self
+                        .members
+                        .values()
+                        .any(|m| m.device.kind == DeviceKind::Recovery)
+                {
+                    return Err(invalid(
+                        seq,
+                        "an account has one recovery key; remove the old one first",
+                    ));
+                }
+                if device.kind == DeviceKind::Recovery {
+                    self.recoveries.insert(device.id.clone());
                 }
                 if self.members.len() >= MAX_DEVICES {
                     return Err(invalid(
@@ -348,10 +387,29 @@ impl DeviceList {
         &self.links
     }
 
-    /// Whether `device` is on the list, and as what.
+    /// Whether `device` is on the list, and as what. A recovery key is
+    /// no device that speaks or is spoken to (ADR-151 D3): `None`.
     #[must_use]
     pub fn device_of(&self, device: &str) -> Option<DeviceKind> {
-        self.members.get(device).map(|m| m.device.kind)
+        self.members
+            .get(device)
+            .map(|m| m.device.kind)
+            .filter(|k| *k != DeviceKind::Recovery)
+    }
+
+    /// The recovery key on the list now, if any (ADR-151 D3).
+    #[must_use]
+    pub fn recovery(&self) -> Option<&Member> {
+        self.members
+            .values()
+            .find(|m| m.device.kind == DeviceKind::Recovery)
+    }
+
+    /// The devices on the list that a recovery key added (ADR-151 D3).
+    pub fn added_by_recovery(&self) -> impl Iterator<Item = &Member> {
+        self.members
+            .values()
+            .filter(|m| self.recoveries.contains(&m.added_by))
     }
 
     /// Whether `device` is a computer on the list, was one, or never was.
@@ -547,6 +605,9 @@ struct ListsFile {
     /// Accounts whose per-computer files were moved onto the list (D7).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     upgraded: std::collections::BTreeSet<String>,
+    /// Devices a recovery key added that the owner has seen (ADR-151 D3).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    recovery_seen: std::collections::BTreeSet<String>,
 }
 
 type ChangeHook = std::sync::Arc<dyn Fn(&str, &Accepted) + Send + Sync>;
@@ -557,6 +618,7 @@ pub struct DeviceLists {
     lists: Mutex<HashMap<String, DeviceList>>,
     resets: Mutex<Vec<PendingReset>>,
     upgraded: Mutex<std::collections::BTreeSet<String>>,
+    recovery_seen: Mutex<std::collections::BTreeSet<String>>,
     /// This computer's own account's latest list while it is not on it.
     unanchored: Mutex<Option<DeviceList>>,
     on_change: Mutex<Option<ChangeHook>>,
@@ -594,6 +656,7 @@ impl DeviceLists {
             lists: Mutex::new(lists),
             resets: Mutex::new(file.resets),
             upgraded: Mutex::new(file.upgraded),
+            recovery_seen: Mutex::new(file.recovery_seen),
             unanchored: Mutex::new(None),
             on_change: Mutex::new(None),
         }
@@ -623,6 +686,7 @@ impl DeviceLists {
                 .collect(),
             resets: self.resets.lock().unwrap().clone(),
             upgraded: self.upgraded.lock().unwrap().clone(),
+            recovery_seen: self.recovery_seen.lock().unwrap().clone(),
         };
         let bytes = serde_json::to_vec_pretty(&file).expect("device lists serialize");
         if let Err(e) = crate::security::computers::write_private(path, &bytes) {
@@ -803,6 +867,12 @@ impl DeviceLists {
         self.unanchored.lock().unwrap().clone()
     }
 
+    /// Forget the own account's list held while not on it: a sign-in
+    /// starting waits for PekoHub's current one (ADR-151 D2).
+    pub fn forget_unanchored(&self) {
+        *self.unanchored.lock().unwrap() = None;
+    }
+
     /// Whether this computer already moved its per-computer files onto
     /// `account`'s list (D7).
     #[must_use]
@@ -814,6 +884,30 @@ impl DeviceLists {
     /// a device the owner removes later is not added back.
     pub fn mark_upgraded(&self, account: &str) {
         self.upgraded.lock().unwrap().insert(account.to_string());
+        self.save(&self.lists.lock().unwrap());
+    }
+
+    /// ADR-151 D3: devices a recovery key added to `account`'s list that
+    /// the owner has not seen yet, other than `me` (the one that used it).
+    #[must_use]
+    pub fn unseen_recovery_adds(&self, account: &str, me: &str) -> Vec<Member> {
+        let seen = self.recovery_seen.lock().unwrap().clone();
+        self.list(account)
+            .map(|l| {
+                l.added_by_recovery()
+                    .filter(|m| m.device.id != me && !seen.contains(&m.device.id))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The owner saw that a recovery key added `device`.
+    pub fn mark_recovery_seen(&self, device: &str) {
+        self.recovery_seen
+            .lock()
+            .unwrap()
+            .insert(device.to_string());
         self.save(&self.lists.lock().unwrap());
     }
 
@@ -978,6 +1072,72 @@ mod tests {
             ListError::Invalid { reason, .. } => reason,
             other => panic!("expected an invalid link, got {other:?}"),
         }
+    }
+
+    /// ADR-151 D3: the recovery key adds a computer or a phone, and does
+    /// nothing else; it is not a device that speaks.
+    #[test]
+    fn a_recovery_key_only_adds_a_computer_or_a_phone() {
+        let (desktop, recovery, laptop, other) = (key(), key(), key(), key());
+        let list = first(&desktop);
+        let list = list
+            .extended(vec![add(&list, &desktop, &recovery, DeviceKind::Recovery)])
+            .unwrap();
+        assert_eq!(
+            list.recovery().map(|m| m.device.id.clone()),
+            Some(did_of(&recovery))
+        );
+        assert_eq!(
+            list.device_of(&did_of(&recovery)),
+            None,
+            "no device that speaks"
+        );
+        assert!(list.computers().all(|d| d.id != did_of(&recovery)));
+
+        // A second recovery key waits for the first to go.
+        let err = list
+            .extended(vec![add(&list, &desktop, &other, DeviceKind::Recovery)])
+            .unwrap_err();
+        assert!(reason(err).contains("one recovery key"));
+
+        // It adds a laptop, which signs its own entry.
+        let with_laptop = list
+            .extended(vec![add(&list, &recovery, &laptop, DeviceKind::Computer)])
+            .unwrap();
+        assert_eq!(
+            with_laptop.device_of(&did_of(&laptop)),
+            Some(DeviceKind::Computer)
+        );
+        assert!(with_laptop.member(&did_of(&laptop)).unwrap().cosigned);
+        let added: Vec<_> = with_laptop
+            .added_by_recovery()
+            .map(|m| m.device.id.clone())
+            .collect();
+        assert_eq!(added, vec![did_of(&laptop)]);
+
+        // It removes nothing, and adds no other key.
+        let err = list
+            .extended(vec![remove(&list, &recovery, &desktop)])
+            .unwrap_err();
+        assert!(reason(err).contains("only adds"));
+        let err = list
+            .extended(vec![add(&list, &recovery, &other, DeviceKind::Recovery)])
+            .unwrap_err();
+        assert!(reason(err).contains("only adds"));
+
+        // It is never a list's first device.
+        let err = DeviceList::verify(
+            ACCOUNT,
+            vec![genesis(
+                &recovery,
+                ACCOUNT,
+                DeviceKind::Recovery,
+                None,
+                &agreement(),
+            )],
+        )
+        .unwrap_err();
+        assert!(reason(err).contains("computer or a phone"));
     }
 
     #[test]

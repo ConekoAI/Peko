@@ -36,6 +36,13 @@ pub enum DeviceCommands {
     /// List your account's devices, and what waits for you about it
     List,
 
+    /// Make your account's recovery key, replacing the one you had
+    ///
+    /// Write it down and keep it away from your devices. On a new computer
+    /// with none of your devices at hand, `peko signin` takes it in place of
+    /// a code. It is shown once and kept nowhere.
+    RecoveryKey,
+
     /// Remove a device from your account
     ///
     /// No computer of yours acts on it afterwards. It can join again with a
@@ -186,6 +193,25 @@ pub async fn handle_device(
             }
             Ok(())
         }
+        DeviceCommands::RecoveryKey => match client
+            .request_response(peko_core::ipc::RequestPacket::RecoveryKeyMake { request_id: 0 })
+            .await?
+        {
+            ResponsePacket::RecoveryKeyMade { key, .. } => {
+                if json {
+                    println!("{}", serde_json::json!({ "recovery_key": key }));
+                } else {
+                    println!("Your recovery key:");
+                    println!();
+                    println!("  {key}");
+                    println!();
+                    println!("Write it down and keep it away from your devices. It is shown once.");
+                    println!("Whoever has it can add a computer to your account; any old key no longer works.");
+                }
+                Ok(())
+            }
+            other => Err(unexpected(other)),
+        },
         DeviceCommands::Remove { device_id } => match client.device_remove(&device_id).await? {
             ResponsePacket::Done { success: true, .. } => {
                 if json {

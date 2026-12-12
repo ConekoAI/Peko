@@ -1376,6 +1376,8 @@ impl PeerChildTurns {
         override_model: Option<String>,
         acting_for: peko_tools_core::ActingFor,
     ) -> Result<StreamingResumeOutcome> {
+        // ADR-151 D7: nothing runs while the folder's person is signed out.
+        crate::principal::paused::check()?;
         let conversation_channel = self.conversation_channel(session_id).await;
         let reviewed_channel = conversation_channel
             .as_deref()

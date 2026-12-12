@@ -284,6 +284,7 @@ mod tests {
             person_avatar_chosen: false,
             person_bio: None,
             connection: None,
+            signed_out: false,
         };
         let bytes = resp.to_bytes().unwrap();
         let decoded = ResponsePacket::from_bytes(&bytes).unwrap();
@@ -341,6 +342,7 @@ mod tests {
             person_avatar_chosen: false,
             person_bio: None,
             connection: None,
+            signed_out: false,
         };
         assert_eq!(resp.request_id(), 3);
     }

@@ -52,6 +52,20 @@ vi.mock("../hooks/usePrincipals", () => ({
     isLoading: false,
   }),
   isGenesisPending: () => false,
+  useLocalUserAccount: () => linkedMock(),
+}));
+
+// The account the app is signed in as, and the one this computer is
+// linked to: the same unless a test says otherwise.
+const hubAccountMock = vi.fn(() => ({ data: { id: "acct-a", handle: "tester" } as unknown }));
+const linkedMock = vi.fn(() => ({ data: { id: "acct-a", name: "Tester" } as unknown }));
+// Your account's device list (runtime ADR-111), as this computer holds it.
+const devicesMock = vi.fn(() => ({ data: undefined as unknown }));
+vi.mock("../hooks/useAccountDevices", () => ({
+  useAccountDevices: () => devicesMock(),
+}));
+vi.mock("../hooks/useYourProfile", () => ({
+  useHubAccount: () => hubAccountMock(),
 }));
 
 const bundleMock = vi.fn(() => ({ data: null as { access_token: string } | null }));
@@ -96,6 +110,10 @@ vi.mock("../hooks/useRemotePrincipals", async (importOriginal) => ({
     .ownPekosToAdopt,
   ownPekosToForget: (await importOriginal<typeof import("../hooks/useRemotePrincipals")>())
     .ownPekosToForget,
+  signedInHere: (await importOriginal<typeof import("../hooks/useRemotePrincipals")>())
+    .signedInHere,
+  pekosOnUnlistedComputers: (await importOriginal<typeof import("../hooks/useRemotePrincipals")>())
+    .pekosOnUnlistedComputers,
   useAdoptPekoDms: () => ({ data: 0 }),
   useThisRuntimeDid: () => ({ data: undefined }),
   useRemotePrincipalRemove: () => ({ mutate: removeMock, isPending: false }),
@@ -106,7 +124,9 @@ vi.mock("../hooks/useRemotePrincipals", async (importOriginal) => ({
     identity: { name, avatar: "🦊", initials: "R", accent: "sky" },
     description: null,
   }),
-  useAccessiblePrincipals: () => accessibleMock(),
+  // Asked for no hub (not signed in, or not yours here): nothing listed.
+  useAccessiblePrincipals: (hubUrl?: string) =>
+    hubUrl ? accessibleMock() : { data: undefined, isSuccess: false },
   useRemotePrincipalAdopt: () => ({ mutate: adoptMock, isPending: false }),
 }));
 
@@ -167,6 +187,9 @@ describe("PrincipalSidebar", () => {
     copyTextMock.mockReset().mockResolvedValue(true);
     bundleMock.mockReset().mockReturnValue({ data: null });
     accessibleMock.mockReset().mockReturnValue({ data: undefined, isSuccess: false });
+    hubAccountMock.mockReset().mockReturnValue({ data: { id: "acct-a", handle: "tester" } });
+    linkedMock.mockReset().mockReturnValue({ data: { id: "acct-a", name: "Tester" } });
+    devicesMock.mockReset().mockReturnValue({ data: undefined });
     remoteList.data = [REMY];
     answeringState.list = [];
     adoptMock.mockReset();
@@ -205,6 +228,40 @@ describe("PrincipalSidebar", () => {
     expect(screen.queryByText(/accessible pekos/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /^connect$/i })).toBeNull();
     // remy is someone else's peko (not from your account): it stays.
+    expect(removeMock).not.toHaveBeenCalled();
+  });
+
+  // 2026-12-11: signed in as @miz on a computer @rlsn has, the list
+  // showed @miz's pekos as yours.
+  it("lists no account's pekos as yours when this computer is linked to another", () => {
+    bundleMock.mockReturnValue({ data: { access_token: "tok" } });
+    hubAccountMock.mockReturnValue({ data: { id: "acct-miz", handle: "miz" } });
+    const nova = { ...REMY, owner: "miz", principalName: "nova", hubId: "hub-nova", fromAccount: true };
+    remoteList.data = [REMY, nova];
+    accessibleMock.mockReturnValue({ isSuccess: true, data: [own("kit", "hub-kit", "prin_kit")] });
+    render(<PrincipalSidebar />);
+    expect(adoptMock).not.toHaveBeenCalled();
+  });
+
+  it("hides your pekos on a computer not yet on your device list", () => {
+    bundleMock.mockReturnValue({ data: { access_token: "tok" } });
+    devicesMock.mockReturnValue({
+      data: { onList: true, devices: [{ id: "did:key:zMac", kind: "computer" }] },
+    });
+    const nova = { ...REMY, owner: "alice", principalName: "nova", hubId: "hub-nova", fromAccount: true };
+    remoteList.data = [REMY, nova];
+    accessibleMock.mockReturnValue({
+      isSuccess: true,
+      data: [
+        { ...own("nova", "hub-nova", "prin_nova"), runtimeId: "did:key:zYumo" },
+        { ...own("kit", "hub-kit", "prin_kit"), runtimeId: "did:key:zYumo" },
+      ],
+    });
+    render(<PrincipalSidebar />);
+    expect(screen.queryByRole("button", { name: /nova/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /remy/ })).toBeInTheDocument();
+    // Not saved while hidden, and the saved one is kept for when it joins.
+    expect(adoptMock).not.toHaveBeenCalled();
     expect(removeMock).not.toHaveBeenCalled();
   });
 
@@ -253,6 +310,7 @@ describe("PrincipalSidebar", () => {
       runtimeId: "hub:http://localhost:3000",
     };
     remoteList.data = [REMY, kit];
+    bundleMock.mockReturnValue({ data: { access_token: "tok" } });
     accessibleMock.mockReturnValue({
       data: [
         {

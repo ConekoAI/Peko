@@ -18,7 +18,13 @@
     "signInFailed": "로그인에 실패했습니다. 브라우저를 확인하고 다시 시도하세요.",
     "disconnectFailed": "이 컴퓨터의 연결을 해제하지 못했습니다: {{error}}",
     "useSignInPicture": "로그인 사진 사용",
-    "editProfile": "프로필 편집"
+    "editProfile": "프로필 편집",
+    "people": "이 컴퓨터의 사람들",
+    "addPerson": "이 컴퓨터에 사람 추가",
+    "personLocal": "이 컴퓨터에서만",
+    "personSignedOut": "로그아웃됨",
+    "personUnnamed": "누군가",
+    "switchFailed": "전환하지 못했습니다: {{error}}"
   },
   "profile": {
     "title": "내 프로필",
@@ -48,5 +54,27 @@
     "justNow": "방금",
     "minutesAgo": "{{count}}분 전",
     "hoursAgo": "{{count}}시간 전"
+  },
+  "signIn": {
+    "yourAccount": "내 계정",
+    "decideTitle": "peko를 {{who}}(으)로 가져갈까요?",
+    "decideBody": "이 Peko 폴더에는 자체 peko와 대화가 있습니다. {{who}}(으)로 로그인하면 이들이 내 계정의 것이 됩니다.",
+    "bring": "가져가기",
+    "keepHere": "여기에 두기",
+    "codeTitle": "이 컴퓨터를 {{who}}에 추가",
+    "codeBody": "{{who}}(으)로 이미 쓰는 컴퓨터나 휴대폰에서 기기 추가를 누르고, 표시된 코드를 여기에 입력하세요. 추가되면 이 컴퓨터가 로그인됩니다.",
+    "add": "이 컴퓨터 추가",
+    "adding": "추가하는 중…",
+    "useRecoveryKey": "기기가 없나요? 복구 키 사용",
+    "useCode": "기기의 코드 사용",
+    "recoveryKeyLabel": "복구 키",
+    "recoveryUseBody": "복구 키를 만들 때 적어 둔 내용을 입력하세요. 이 컴퓨터가 내 기기에 추가되고, 다른 기기에도 알려집니다.",
+    "recoveryOfferTitle": "복구 키를 만들까요?",
+    "recoveryOfferBody": "Peko를 쓰는 기기를 모두 잃어도 복구 키로 새 컴퓨터를 계정에 추가할 수 있습니다. 한 번만 표시되니 적어서 기기와 따로 보관하세요.",
+    "makeRecoveryKey": "복구 키 만들기",
+    "notNow": "나중에",
+    "recoveryShownTitle": "내 복구 키",
+    "recoveryShownBody": "적어서 기기와 떨어진 안전한 곳에 보관하세요. 지금만 표시되며, 이 키를 가진 사람은 누구나 계정에 컴퓨터를 추가할 수 있습니다.",
+    "wroteItDown": "적어 두었습니다"
   }
 }

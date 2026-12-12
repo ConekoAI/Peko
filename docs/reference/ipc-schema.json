@@ -1828,6 +1828,127 @@
           "type": "object"
         },
         {
+          "description": "ADR-151 D2: sign this Peko folder in to PekoHub as the account\n`token` belongs to. The folder must be local or already that\naccount's (D1); a local folder with pekos is answered\n`needs_decision` until `bring` says they come along (D5). The\ncomputer registers, then ends on the account's device list: as its\nfirst device (`signed_in`), or waiting for a code from a device\nalready on it (`needs_code`, then `account_sign_in_code`). `bundle`\nis the sign-in as the app got it (the JSON with `access_token`,\n`refresh_token`, `expires_at`, `hub`); the engine keeps it in the\nfolder's vault once signed in. Local callers only. Answered with\n`AccountSignInState`.",
+          "properties": {
+            "bring": {
+              "type": "boolean"
+            },
+            "bundle": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hub": {
+              "description": "The Hub API origin (`https://api.pekohub.ai`).",
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "token": {
+              "type": "string"
+            },
+            "type": {
+              "const": "account_sign_in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "hub",
+            "token"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-151 D2: finish a sign-in that waits for a code (ADR-111 D3).\nAnswered with `AccountSignInState`; a wrong code is an `Error` and\nthe sign-in still waits.",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_code",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-151 D3: finish a sign-in that waits with the account's recovery\nkey instead of a code. Answered with `AccountSignInState`; a key\nthat is not the account's is an `Error` and the sign-in still waits.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_recovery",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-151 D2: stop a sign-in that waits for a code. A folder that was\nlocal is local again: its registration is undone. Answered with\n`Done`.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_cancel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-151 D7: sign this folder's person out. The computer stays on\ntheir device list and the folder stays theirs; its pekos pause and\nthe tunnel closes until they sign in again. Answered with `Done`.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_out",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Set what this computer's person is called (ADR-124): 1 to 64\ncharacters, without control characters. Signed in to PekoHub, the\nHub takes it first (and may refuse it) and every conversation of\ntheirs follows; signed out, it stays on this computer until they\nsign in. Local callers only. Answered with `Done`; `tunnel_status`\nthen reports it as `person_name`.",
           "properties": {
             "name": {
@@ -4545,6 +4666,25 @@
             "type",
             "request_id",
             "code"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-151 D3: make this account's recovery key, replacing the one on\nits list. Answered with `RecoveryKeyMade`: the key, shown once and\nkept nowhere. Local callers only; this computer must be on the list.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "recovery_key_make",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
           ],
           "type": "object"
         },
@@ -9431,6 +9571,132 @@
           "x-stability": "internal"
         },
         {
+          "description": "ADR-151 D2: sign this Peko folder in to PekoHub as the account\n`token` belongs to. The folder must be local or already that\naccount's (D1); a local folder with pekos is answered\n`needs_decision` until `bring` says they come along (D5). The\ncomputer registers, then ends on the account's device list: as its\nfirst device (`signed_in`), or waiting for a code from a device\nalready on it (`needs_code`, then `account_sign_in_code`). `bundle`\nis the sign-in as the app got it (the JSON with `access_token`,\n`refresh_token`, `expires_at`, `hub`); the engine keeps it in the\nfolder's vault once signed in. Local callers only. Answered with\n`AccountSignInState`.",
+          "properties": {
+            "bring": {
+              "type": "boolean"
+            },
+            "bundle": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hub": {
+              "description": "The Hub API origin (`https://api.pekohub.ai`).",
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "token": {
+              "type": "string"
+            },
+            "type": {
+              "const": "account_sign_in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "hub",
+            "token"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-151 D2: finish a sign-in that waits for a code (ADR-111 D3).\nAnswered with `AccountSignInState`; a wrong code is an `Error` and\nthe sign-in still waits.",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_code",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "code"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-151 D3: finish a sign-in that waits with the account's recovery\nkey instead of a code. Answered with `AccountSignInState`; a key\nthat is not the account's is an `Error` and the sign-in still waits.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_recovery",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "key"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-151 D2: stop a sign-in that waits for a code. A folder that was\nlocal is local again: its registration is undone. Answered with\n`Done`.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_cancel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-151 D7: sign this folder's person out. The computer stays on\ntheir device list and the folder stays theirs; its pekos pause and\nthe tunnel closes until they sign in again. Answered with `Done`.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_out",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "Set what this computer's person is called (ADR-124): 1 to 64\ncharacters, without control characters. Signed in to PekoHub, the\nHub takes it first (and may refuse it) and every conversation of\ntheirs follows; signed out, it stays on this computer until they\nsign in. Local callers only. Answered with `Done`; `tunnel_status`\nthen reports it as `person_name`.",
           "properties": {
             "name": {
@@ -12243,6 +12509,26 @@
           "x-stability": "stable"
         },
         {
+          "description": "ADR-151 D3: make this account's recovery key, replacing the one on\nits list. Answered with `RecoveryKeyMade`: the key, shown once and\nkept nowhere. Local callers only; this computer must be on the list.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "recovery_key_make",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "ADR-111: this account's devices, whether this computer is on them,\nand what waits for the owner about the account (owner changes,\npekos' new identities, contacts' devices that start over). Local\ncallers only. Answered with `DeviceListResult`.",
           "properties": {
             "request_id": {
@@ -14070,6 +14356,30 @@
           "x-stability": "stable"
         },
         {
+          "description": "Response to `RecoveryKeyMake` (ADR-151 D3): the new recovery key,\n13 groups of four. Shown once; nothing here keeps it.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "recovery_key_made",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "key"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "Response to `DeviceList` (ADR-111), oldest device first.",
           "properties": {
             "account": {
@@ -15596,6 +15906,57 @@
           "x-stability": "stable"
         },
         {
+          "description": "ADR-151 D2: where a sign-in stands. `state` is `signed_in`,\n`needs_code` or `needs_decision` (with `pekos`).",
+          "properties": {
+            "account": {
+              "description": "The account signing in, its UUID.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "handle": {
+              "description": "Its handle.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pekos": {
+              "description": "`needs_decision`: how many pekos the folder has.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "restart": {
+              "description": "The folder's pekos were paused: start the engine again so\neverything paused with them starts too.",
+              "type": "boolean"
+            },
+            "state": {
+              "type": "string"
+            },
+            "type": {
+              "const": "account_sign_in_state",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "state"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "`SeedPublish` succeeded: the seed is on PekoHub as\n`<owner>/<name>@<version>`.",
           "properties": {
             "digest": {
@@ -15717,6 +16078,10 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "signed_out": {
+              "description": "ADR-151 D7: the folder's person signed out; its pekos are\npaused until they sign in again.",
+              "type": "boolean"
             },
             "type": {
               "const": "tunnel_status",

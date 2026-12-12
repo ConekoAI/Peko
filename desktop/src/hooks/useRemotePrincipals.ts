@@ -346,6 +346,42 @@ export function longAway(
 }
 
 /**
+ * Hub IDs of your account's pekos whose computer is not on your device
+ * list (runtime ADR-111). PekoHub lists a peko under your account because
+ * its computer registered there, but nothing is sealed to that computer
+ * and nothing it says as you is acted on until it joins the list, so its
+ * pekos are hidden until then. Nothing is hidden until this computer holds
+ * the list and is on it, nor a peko whose computer PekoHub doesn't name.
+ */
+export function pekosOnUnlistedComputers(
+  own: AccessiblePrincipal[] | undefined,
+  devices: { onList: boolean; devices: { id: string; kind: string }[] } | undefined,
+): Set<string> {
+  if (!own || !devices?.onList) return new Set();
+  const listed = new Set(devices.devices.filter((d) => d.kind === "computer").map((d) => d.id));
+  return new Set(
+    own.filter((p) => p.hubId && p.runtimeId && !listed.has(p.runtimeId)).map((p) => p.hubId),
+  );
+}
+
+/**
+ * Whether this computer is linked to the account the app is signed in
+ * as, so that account's pekos are yours here: `undefined` while either is
+ * unknown, `false` when it is linked to another account or to none. Signed
+ * in as one account on a computer another has (PekoHub refuses to link
+ * it), the app listed the signed-in account's pekos as yours, and its
+ * chats with them went out as the computer's account (2026-12-11).
+ */
+export function signedInHere(
+  account: { id?: string | null } | null | undefined,
+  linked: { id: string } | null | undefined,
+): boolean | undefined {
+  if (account === null || linked === null) return false;
+  if (!account?.id || !linked) return undefined;
+  return account.id === linked.id;
+}
+
+/**
  * Saved pekos of yours (`fromAccount`) that your account no longer
  * lists — deleted, made local-only, or given to someone else on their
  * computer — so they leave this computer's list too. So does one your

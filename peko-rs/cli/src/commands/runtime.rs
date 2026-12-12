@@ -54,7 +54,7 @@ pub enum RuntimeCommands {
 
 /// Sign the CLI in to the Hub: show a code, wait for the user to approve
 /// it on the website, and return an access token for their account.
-async fn sign_in(hub: &str, json: bool) -> anyhow::Result<String> {
+pub(crate) async fn sign_in(hub: &str, json: bool) -> anyhow::Result<String> {
     use peko_core::tunnel::registration::{finish_device_sign_in, start_device_sign_in};
     let pending = start_device_sign_in(hub).await?;
     let link = pending

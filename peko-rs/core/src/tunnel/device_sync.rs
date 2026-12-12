@@ -394,6 +394,25 @@ impl DeviceSync {
 
     /// Send `link` and wait for PekoHub to take it, then take it here.
     async fn append_link(&self, own: &str, link: Link, genesis: bool) -> Result<u64, String> {
+        let seq = self.send_append(own, link.clone()).await?;
+        let lists = self.lists();
+        let taken = if genesis {
+            let approved = self.approved_before(own);
+            lists.accept_own(own, vec![link], &self.me, &approved)
+        } else {
+            lists.accept_after(own, vec![link])
+        };
+        match taken {
+            // A push of the same link may have arrived first.
+            Ok(_) | Err(ListError::Invalid { .. }) => {}
+            Err(e) => return Err(err_text(&e)),
+        }
+        self.refresh_phones_for(Some(own));
+        Ok(seq)
+    }
+
+    /// Send `link` and wait for PekoHub to take it.
+    async fn send_append(&self, own: &str, link: Link) -> Result<u64, String> {
         let request_id = format!("append_{}", uuid::Uuid::new_v4().simple());
         let (tx, rx) = oneshot::channel();
         self.state
@@ -412,27 +431,13 @@ impl DeviceSync {
             self.state.lock().unwrap().appends.remove(&request_id);
             return Err("not connected to PekoHub".into());
         }
-        let seq = match tokio::time::timeout(APPEND_WAIT, rx).await {
-            Ok(Ok(answer)) => answer?,
+        match tokio::time::timeout(APPEND_WAIT, rx).await {
+            Ok(Ok(answer)) => answer,
             _ => {
                 self.state.lock().unwrap().appends.remove(&request_id);
-                return Err("PekoHub did not answer".into());
+                Err("PekoHub did not answer".into())
             }
-        };
-        let lists = self.lists();
-        let taken = if genesis {
-            let approved = self.approved_before(own);
-            lists.accept_own(own, vec![link], &self.me, &approved)
-        } else {
-            lists.accept_after(own, vec![link])
-        };
-        match taken {
-            // A push of the same link may have arrived first.
-            Ok(_) | Err(ListError::Invalid { .. }) => {}
-            Err(e) => return Err(err_text(&e)),
         }
-        self.refresh_phones_for(Some(own));
-        Ok(seq)
     }
 
     /// Append `change` to the owner's list, as this computer.
@@ -688,6 +693,112 @@ impl DeviceSync {
         outcome
     }
 
+    /// ADR-151 D3: make the account's recovery key, replacing the one on
+    /// the list. Returns its text, shown once and kept nowhere here.
+    ///
+    /// # Errors
+    ///
+    /// This computer is not on its account's list, or PekoHub did not take
+    /// the change.
+    pub async fn make_recovery_key(&self) -> Result<String, String> {
+        let own = self
+            .own()
+            .await
+            .ok_or("[not_registered] Sign this computer in to PekoHub first")?;
+        let old = self
+            .lists()
+            .list(&own)
+            .filter(|l| l.member(&self.me).is_some())
+            .ok_or("[not_on_list] This computer is not on your account's devices yet")?
+            .recovery()
+            .map(|m| m.device.id.clone());
+        if let Some(device_id) = old {
+            self.append(Change::Remove { device_id }, None).await?;
+        }
+        let key = crate::security::recovery_key::RecoveryKey::generate();
+        let _guard = self.append_lock.lock().await;
+        let list = self
+            .lists()
+            .list(&own)
+            .ok_or("This computer holds no device list for your account")?;
+        let payload = list.next_payload(Change::Add {
+            device: key.device(),
+        });
+        let bytes = device_list::payload_bytes(&payload);
+        let link = Link {
+            by: self.me.clone(),
+            signed: device_list::sign_payload_bytes(&self.signing, &bytes),
+            joiner: Some(device_list::sign_payload_bytes(key.signing(), &bytes)),
+        };
+        self.append_link(&own, link, false).await?;
+        Ok(key.text())
+    }
+
+    /// ADR-151 D3: add this computer to its account's list with the
+    /// account's recovery key, when no device of theirs is at hand.
+    ///
+    /// # Errors
+    ///
+    /// Not registered, already on the list, no list from PekoHub yet, a
+    /// key that is not the account's, or PekoHub did not take the change.
+    pub async fn join_with_recovery_key(&self, typed: &str) -> Result<(), String> {
+        let own = self
+            .own()
+            .await
+            .ok_or("[not_registered] Sign this computer in to PekoHub first")?;
+        if self.lists().device_of(&own, &self.me).is_some() {
+            return Err("This computer is already on your account's devices".into());
+        }
+        let key =
+            crate::security::recovery_key::RecoveryKey::parse(typed).map_err(|e| e.to_string())?;
+        let _guard = self.append_lock.lock().await;
+        let list = self
+            .lists()
+            .unanchored()
+            .filter(|l| l.account() == own)
+            .ok_or("PekoHub has not sent your account's devices yet. Try again in a moment.")?;
+        if list.recovery().map(|m| m.device.id.as_str()) != Some(key.id().as_str()) {
+            return Err(
+                "That is not your account's recovery key. Check it, or use a code from one of \
+                 your devices."
+                    .into(),
+            );
+        }
+        let payload = list.next_payload(Change::Add {
+            device: Device {
+                id: self.me.clone(),
+                kind: DeviceKind::Computer,
+                name: Some(self.name.clone()),
+                agreement_key: self.agreement.clone(),
+                hub_device_id: None,
+            },
+        });
+        let bytes = device_list::payload_bytes(&payload);
+        let link = Link {
+            by: key.id(),
+            signed: device_list::sign_payload_bytes(key.signing(), &bytes),
+            joiner: Some(device_list::sign_payload_bytes(&self.signing, &bytes)),
+        };
+        self.send_append(&own, link.clone()).await?;
+        // The whole chain, now with this computer on it, which signed its
+        // own entry: it anchors here as a computer that joined by a code.
+        let mut links = list.links().to_vec();
+        links.push(link);
+        let approved = self.approved_before(&own);
+        match self.lists().accept_own(&own, links, &self.me, &approved) {
+            Ok(_) | Err(ListError::Invalid { .. }) => {}
+            Err(e) => return Err(err_text(&e)),
+        }
+        self.refresh_phones_for(Some(&own));
+        if self.lists().device_of(&own, &self.me).is_none() {
+            return Err(
+                "PekoHub took the change, but this computer does not hold the list yet. Try again."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     /// Remove a device from the owner's list (D4), by its id or, for a
     /// phone, its Hub id.
     ///
@@ -886,6 +997,8 @@ impl DeviceSync {
                 .hub_device_id
                 .as_deref()
                 .is_some_and(|id| from == format!("device:{id}")),
+            // ADR-151 D3: a recovery key never joins by a code.
+            DeviceKind::Recovery => false,
         };
         if !names_sender {
             return Err("The device is not the one that asked.".into());

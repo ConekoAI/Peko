@@ -42,19 +42,27 @@ export interface YourProfile {
   avatarChosen: boolean;
 }
 
-/** Your profile, once the app knows enough to show it. */
-export function useYourProfile(): { profile: YourProfile | null; signedIn: boolean; loading: boolean } {
-  const { data: settings } = useSettings();
-  const hub = configuredHubUrl(settings);
-  const { data: bundle, isPending } = usePekohubBundle();
-  const signedIn = bundle !== null && bundle !== undefined && !isPending;
-  const { data: account } = useQuery({
+/**
+ * The account the app is signed in to at `hub` (`null` when PekoHub no
+ * longer takes the sign-in), read while `signedIn`.
+ */
+export function useHubAccount(hub: string, signedIn: boolean) {
+  return useQuery({
     queryKey: ["hub-account", hub],
     queryFn: () => hubAccount(hub),
     enabled: signedIn,
     staleTime: 10 * 60_000,
     retry: false,
   });
+}
+
+/** Your profile, once the app knows enough to show it. */
+export function useYourProfile(): { profile: YourProfile | null; signedIn: boolean; loading: boolean } {
+  const { data: settings } = useSettings();
+  const hub = configuredHubUrl(settings);
+  const { data: bundle, isPending } = usePekohubBundle();
+  const signedIn = bundle !== null && bundle !== undefined && !isPending;
+  const { data: account } = useHubAccount(hub, signedIn);
   const { data: person } = useLocalPerson();
   const profile = account && signedIn
     ? hubProfile(hub, account, person)

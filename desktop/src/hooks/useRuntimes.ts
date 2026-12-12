@@ -7,7 +7,9 @@ import {
   runtimeRename,
   oauthTokenExchange,
   oauthTokenRefresh,
-  runtimeHubRegister,
+  accountSignIn,
+  accountSignOut,
+  type SignInState,
   hubOAuthRevoke,
   DEFAULT_HUB_URL,
   credentialSetRaw,
@@ -134,14 +136,18 @@ export interface OAuthConnectInput {
 }
 
 /**
- * Signing in registers this computer's runtime with the account, so its
- * pekos can go online. `registered: false` means sign-in worked but the
- * registration didn't; `error` says why.
+ * A sign-in after the browser (runtime ADR-151 D2): the engine has the
+ * token, and `state` says what it waits for. Until it is `signedIn`
+ * nothing is kept: the app holds the sign-in in memory only, to answer
+ * the engine's question or finish with a code.
  */
 export interface OAuthConnectResult {
-  registered: boolean;
-  account?: string;
-  error?: string;
+  /** The Hub API origin signed in to. */
+  hub: string;
+  token: string;
+  /** The sign-in as JSON, for the engine to keep once signed in. */
+  bundle: string;
+  state: SignInState;
 }
 
 /**
@@ -342,25 +348,17 @@ export async function exchangeOAuthCode(
     throw new Error(t("errors.oauthNoAccessToken"));
   }
 
-  // Store full token bundle (access + refresh + expiry) in OS keychain
-  const bundle = buildTokenBundle(tokenResp, baseUrl);
-  await storeOAuthBundle(bundle);
-
-  // Register this computer's runtime under the account (pekohub ADR-007),
-  // so its pekos can go online. Sign-in stands even if this fails.
-  let result: OAuthConnectResult;
-  try {
-    const registration = await runtimeHubRegister(baseUrl, accessToken);
-    result = { registered: true, account: registration.account };
-  } catch (e) {
-    result = { registered: false, error: e instanceof Error ? e.message : String(e) };
-  }
-
   // Clear the persisted flow now that we've successfully exchanged.
   // Leaving it would let a stale verifier be replayed against a
   // future OAuth flow (low impact, but unnecessary surface).
   writeActiveFlow(null);
-  return result;
+
+  // Runtime ADR-151 D2: the engine signs this folder in, adding this
+  // computer to the account's devices, and keeps the sign-in only once
+  // it is on the list. Nothing is stored here.
+  const bundle = JSON.stringify(buildTokenBundle(tokenResp, baseUrl));
+  const signIn = await accountSignIn(baseUrl, accessToken, bundle, false);
+  return { hub: baseUrl, token: accessToken, bundle, state: signIn };
 }
 
 /**
@@ -421,10 +419,14 @@ export function usePekohubLogout() {
           () => undefined,
         );
       }
-      await pekohubLogout();
+      // Runtime ADR-151 D7: the engine signs this folder's person out and
+      // pauses their pekos. A folder that never signed in only drops the
+      // sign-in the app had kept.
+      await accountSignOut().catch(() => pekohubLogout());
     },
     onSuccess: () => {
       writeActiveFlow(null);
+      qc.invalidateQueries({ queryKey: ["local-user-account"] });
       qc.invalidateQueries({ queryKey: ["runtimes"] });
       qc.invalidateQueries({ queryKey: ["credentials", "pekohub"] });
       qc.invalidateQueries({ queryKey: ["pekohub-bundle"] });

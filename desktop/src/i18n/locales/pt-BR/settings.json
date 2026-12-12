@@ -132,7 +132,14 @@
       "relay": "Pelo PekoHub",
       "waiting": "Esperando a mesma rede",
       "offline": "Offline"
-    }
+    },
+    "recoveryUsed": "Sua chave de recuperação adicionou um dispositivo",
+    "keepIt": "Manter",
+    "recoveryTitle": "Chave de recuperação",
+    "recoveryNone": "Nenhuma ainda. Se você perder todos os dispositivos, uma chave de recuperação adiciona um computador novo à sua conta.",
+    "recoveryHave": "Criada {{when}}. Criar uma nova a substitui.",
+    "recoveryReplace": "Criar uma chave nova",
+    "recoveryWarning": "Anote agora: ela não aparece de novo. A chave antiga deixa de funcionar."
   },
   "privacy": {
     "title": "Privacidade",

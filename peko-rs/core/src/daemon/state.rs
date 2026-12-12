@@ -255,6 +255,10 @@ pub(crate) struct AppState {
     /// `TunnelHealth::Degraded` (issue #8).
     tunnel_degraded: Arc<RwLock<bool>>,
 
+    /// ADR-151 D2: a sign-in waiting for a code from a device already on
+    /// the account's list.
+    pending_sign_in: Arc<tokio::sync::Mutex<Option<sign_in::PendingSignIn>>>,
+
     /// ADR-125: the router that chooses each frame's path (a direct link
     /// or PekoHub). `None` until the tunnel starts.
     link_router: Arc<RwLock<Option<crate::tunnel::link::Router>>>,
@@ -295,6 +299,7 @@ pub(crate) struct StreamingRunHandle {
 }
 
 mod devices;
+mod sign_in;
 
 impl std::fmt::Debug for AppState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1115,6 +1120,7 @@ impl AppState {
             tunnel_attempts: Arc::new(RwLock::new(0)),
             tunnel_last_error: Arc::new(RwLock::new(None)),
             tunnel_degraded: Arc::new(RwLock::new(false)),
+            pending_sign_in: Arc::new(tokio::sync::Mutex::new(None)),
             link_router: Arc::new(RwLock::new(None)),
             // Issue #29: outbound tunnel handle slot. Starts as
             // `None` and is filled by the dispatcher's
@@ -3447,6 +3453,42 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
         .await
     }
 
+    fn signed_out(&self) -> bool {
+        crate::principal::paused::is()
+    }
+
+    async fn account_sign_in(
+        &self,
+        hub: &str,
+        token: &str,
+        bundle: Option<String>,
+        bring: bool,
+    ) -> anyhow::Result<crate::tunnel::sign_in::SignInAnswer> {
+        self.sign_in(hub, token, bundle, bring).await
+    }
+
+    async fn account_sign_in_code(
+        &self,
+        code: &str,
+    ) -> anyhow::Result<crate::tunnel::sign_in::SignInAnswer> {
+        self.sign_in_with_code(code).await
+    }
+
+    async fn account_sign_in_recovery(
+        &self,
+        key: &str,
+    ) -> anyhow::Result<crate::tunnel::sign_in::SignInAnswer> {
+        self.sign_in_with_recovery_key(key).await
+    }
+
+    async fn account_sign_in_cancel(&self) -> anyhow::Result<()> {
+        self.cancel_sign_in().await
+    }
+
+    async fn account_sign_out(&self) -> anyhow::Result<()> {
+        self.sign_out().await
+    }
+
     async fn connection(&self) -> crate::common::types::config::Connection {
         match self.link_router().await {
             Some(router) => router.connection(),
@@ -3455,6 +3497,11 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
     }
 
     async fn unregister_runtime(&self, token: &str, discard_unsent: bool) -> anyhow::Result<()> {
+        // Close the tunnel first: PekoHub closes it when the computer
+        // leaves, and a client still running would only reconnect, and hold
+        // the place of the next connection (ADR-151: a sign-in stopped and
+        // started again at once).
+        AppState::stop_tunnel(self).await;
         crate::tunnel::registration::unregister_runtime(
             &self.path_resolver,
             Arc::clone(&self.vault),
@@ -3462,7 +3509,6 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
             discard_unsent,
         )
         .await?;
-        AppState::stop_tunnel(self).await;
         // ADR-095 D7: back to the local key.
         if let Err(e) =
             crate::principal::dm_rekey::reconcile_local_user_dms(&self.principal_manager).await

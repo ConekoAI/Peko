@@ -18,7 +18,13 @@
     "signInFailed": "Anmeldung fehlgeschlagen. Prüfe deinen Browser und versuch es erneut.",
     "disconnectFailed": "Dieser Computer konnte nicht getrennt werden: {{error}}",
     "useSignInPicture": "Mein Anmeldebild verwenden",
-    "editProfile": "Profil bearbeiten"
+    "editProfile": "Profil bearbeiten",
+    "people": "Personen auf diesem Computer",
+    "addPerson": "Eine Person auf diesem Computer hinzufügen",
+    "personLocal": "Nur auf diesem Computer",
+    "personSignedOut": "abgemeldet",
+    "personUnnamed": "Jemand",
+    "switchFailed": "Wechsel nicht möglich: {{error}}"
   },
   "profile": {
     "title": "Dein Profil",
@@ -48,5 +54,27 @@
     "justNow": "gerade eben",
     "minutesAgo": "vor {{count}} Min.",
     "hoursAgo": "vor {{count}} Std."
+  },
+  "signIn": {
+    "yourAccount": "dein Konto",
+    "decideTitle": "Deine Pekos zu {{who}} mitnehmen?",
+    "decideBody": "Dieser Peko-Ordner hat eigene Pekos und Unterhaltungen. Meldest du dich als {{who}} an, gehören sie dir in deinem Konto.",
+    "bring": "Mitnehmen",
+    "keepHere": "Hier lassen",
+    "codeTitle": "Diesen Computer zu {{who}} hinzufügen",
+    "codeBody": "Wähle auf einem Computer oder Telefon, das du schon als {{who}} nutzt, „Gerät hinzufügen“ und gib den angezeigten Code hier ein. Dieser Computer ist angemeldet, sobald er hinzugefügt ist.",
+    "add": "Diesen Computer hinzufügen",
+    "adding": "Wird hinzugefügt…",
+    "useRecoveryKey": "Kein Gerät zur Hand? Wiederherstellungsschlüssel verwenden",
+    "useCode": "Stattdessen einen Code von einem Gerät verwenden",
+    "recoveryKeyLabel": "Wiederherstellungsschlüssel",
+    "recoveryUseBody": "Gib den Wiederherstellungsschlüssel ein, den du beim Erstellen notiert hast. Er fügt diesen Computer deinen Geräten hinzu, und deine anderen Geräte erfahren es.",
+    "recoveryOfferTitle": "Wiederherstellungsschlüssel erstellen?",
+    "recoveryOfferBody": "Verlierst du einmal alle Geräte mit Peko, fügt ein Wiederherstellungsschlüssel einen neuen Computer zu deinem Konto hinzu. Er wird nur einmal angezeigt: Schreib ihn auf und bewahre ihn getrennt von deinen Geräten auf.",
+    "makeRecoveryKey": "Wiederherstellungsschlüssel erstellen",
+    "notNow": "Später",
+    "recoveryShownTitle": "Dein Wiederherstellungsschlüssel",
+    "recoveryShownBody": "Schreib ihn auf und bewahre ihn sicher auf, getrennt von deinen Geräten. Er wird nur jetzt angezeigt, und wer ihn hat, kann deinem Konto einen Computer hinzufügen.",
+    "wroteItDown": "Ich habe ihn notiert"
   }
 }

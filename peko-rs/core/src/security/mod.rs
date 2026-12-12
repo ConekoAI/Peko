@@ -30,6 +30,7 @@ pub mod owners;
 pub mod peko_keys;
 pub mod policy;
 pub mod proposals;
+pub mod recovery_key;
 pub mod stamps;
 
 pub use stamps::{

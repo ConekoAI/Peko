@@ -18,7 +18,13 @@
     "signInFailed": "サインインに失敗しました。ブラウザーを確認して、もう一度お試しください。",
     "disconnectFailed": "このコンピューターの接続を解除できませんでした: {{error}}",
     "useSignInPicture": "サインイン時の画像を使う",
-    "editProfile": "プロフィールを編集"
+    "editProfile": "プロフィールを編集",
+    "people": "このコンピューターの利用者",
+    "addPerson": "このコンピューターに人を追加",
+    "personLocal": "このコンピューターのみ",
+    "personSignedOut": "サインアウト中",
+    "personUnnamed": "だれか",
+    "switchFailed": "切り替えられませんでした: {{error}}"
   },
   "profile": {
     "title": "あなたのプロフィール",
@@ -48,5 +54,27 @@
     "justNow": "たった今",
     "minutesAgo": "{{count}} 分前",
     "hoursAgo": "{{count}} 時間前"
+  },
+  "signIn": {
+    "yourAccount": "あなたのアカウント",
+    "decideTitle": "peko を {{who}} に移しますか？",
+    "decideBody": "この Peko フォルダーには独自の peko と会話があります。{{who}} としてサインインすると、それらはあなたのアカウントのものになります。",
+    "bring": "移す",
+    "keepHere": "ここに残す",
+    "codeTitle": "このコンピューターを {{who}} に追加",
+    "codeBody": "{{who}} で使っているコンピューターかスマートフォンで「デバイスを追加」を選び、表示されたコードをここに入力してください。追加されるとこのコンピューターはサインイン済みになります。",
+    "add": "このコンピューターを追加",
+    "adding": "追加しています…",
+    "useRecoveryKey": "手元にデバイスがない場合は復旧キーを使う",
+    "useCode": "デバイスのコードを使う",
+    "recoveryKeyLabel": "復旧キー",
+    "recoveryUseBody": "作成時に書き留めた復旧キーを入力してください。このコンピューターがあなたのデバイスに追加され、ほかのデバイスに通知されます。",
+    "recoveryOfferTitle": "復旧キーを作成しますか？",
+    "recoveryOfferBody": "Peko を使うデバイスをすべて失っても、復旧キーがあれば新しいコンピューターをアカウントに追加できます。表示は一度だけです。書き留めて、デバイスとは別に保管してください。",
+    "makeRecoveryKey": "復旧キーを作成",
+    "notNow": "今はしない",
+    "recoveryShownTitle": "あなたの復旧キー",
+    "recoveryShownBody": "書き留めて、デバイスから離れた安全な場所に保管してください。表示されるのは今だけで、持っている人はだれでもアカウントにコンピューターを追加できます。",
+    "wroteItDown": "書き留めました"
   }
 }

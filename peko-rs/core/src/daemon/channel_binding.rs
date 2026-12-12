@@ -2276,7 +2276,9 @@ impl ChannelBindingSupervisor {
             Arc::clone(&self.meter),
             cursors,
             SubscriptionConfig::default(),
-        );
+        )
+        // ADR-151 D7: a signed-out folder's posts wait for its person.
+        .with_hold(Arc::new(crate::principal::paused::is));
         let handle = sub.spawn();
         self.running
             .lock()

@@ -132,7 +132,14 @@
       "relay": "通过 PekoHub",
       "waiting": "等待同一网络",
       "offline": "离线"
-    }
+    },
+    "recoveryUsed": "你的恢复密钥添加了一台设备",
+    "keepIt": "保留",
+    "recoveryTitle": "恢复密钥",
+    "recoveryNone": "还没有。如果你丢失了所有设备，恢复密钥可以把一台新电脑加到你的账户。",
+    "recoveryHave": "生成于{{when}}。生成新的会替换它。",
+    "recoveryReplace": "生成新的恢复密钥",
+    "recoveryWarning": "现在就记下：它不会再显示。旧的密钥不再有效。"
   },
   "privacy": {
     "title": "隐私",

@@ -247,6 +247,13 @@ impl Daemon {
         // errors internally (logs and continues; only `NotFound` /
         // `NotMember` end the loop, which is the correct signal for
         // "channel deleted out from under us").
+        // ADR-151 D7: a folder whose person signed out keeps its pekos
+        // paused until they sign in again.
+        let signed_out = crate::tunnel::sign_in::is_signed_out(&app_state.path_resolver);
+        crate::principal::paused::set(signed_out);
+        if signed_out {
+            info!("⏸️  This folder's person is signed out: its pekos are paused");
+        }
         let channel_handles = spawn_channel_subscribers(&app_state).await;
         info!(
             "channel subscribers: spawned {} poll task(s)",
@@ -318,11 +325,15 @@ impl Daemon {
         app_state.set_ready(true).await;
         info!("✅ Daemon ready to accept requests");
 
-        // Start PekoHub tunnel if credentials exist (ADR-035)
-        match app_state
-            .start_tunnel(self.config.max_reconnect_attempts)
-            .await
-        {
+        // Start PekoHub tunnel if credentials exist (ADR-035), unless the
+        // folder's person signed out (ADR-151 D7).
+        match if signed_out {
+            Ok(false)
+        } else {
+            app_state
+                .start_tunnel(self.config.max_reconnect_attempts)
+                .await
+        } {
             Ok(true) => info!(
                 "🌐 PekoHub tunnel started in background (max_reconnect_attempts={})",
                 self.config.max_reconnect_attempts
@@ -346,6 +357,12 @@ impl Daemon {
             }
         });
         // ADR-121: the HTTP door, when `[network] http` turns it on.
+        // ADR-151 D7: no door opens for a signed-out folder.
+        let (http_door, visitor_door) = if signed_out {
+            (None, None)
+        } else {
+            (http_door, visitor_door)
+        };
         let _http_door = crate::ipc::http::start_for(&app_state, http_door).await?;
         // ADR-146: the visitor door, when `[network] visitors` turns it on.
         let _visitor_door = crate::ipc::http::visitors::start_for(
@@ -459,7 +476,8 @@ impl Daemon {
         loop {
             tokio::select! {
                 // Periodic cron check (time-based jobs)
-                _ = poll_tick.tick() => {
+                // ADR-151 D7: a signed-out folder's schedules wait.
+                _ = poll_tick.tick(), if !crate::principal::paused::is() => {
                     let engine = self.cron_engine.as_ref()
                         .expect("cron_engine initialized earlier in run()");
                     if let Err(e) = engine.check_and_run().await {
@@ -473,7 +491,7 @@ impl Daemon {
                 }
 
                 // Periodic idle check (idle-triggered jobs)
-                _ = idle_check_tick.tick() => {
+                _ = idle_check_tick.tick(), if !crate::principal::paused::is() => {
                     let engine = self.cron_engine.as_ref()
                         .expect("cron_engine initialized earlier in run()");
                     if let Err(e) = engine.check_idle().await {

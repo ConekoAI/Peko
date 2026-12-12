@@ -894,6 +894,18 @@ impl TunnelDispatcher {
         if port.actor_info(&local_user).await.hub_id.is_none() {
             return;
         }
+        // ADR-151 D2: a computer not on its person's device list puts no
+        // peko online; the list arrives just after the tunnel is ready.
+        if let Some(sync) = self.host.device_sync() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !sync.status().await.on_list {
+                if std::time::Instant::now() >= deadline {
+                    debug!("not on the account's device list yet; no peko goes online");
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
         for principal in self.host.principal_manager().list_all().await {
             let (name, exposure, owner) = {
                 let config = principal.config.read().await;
@@ -6355,13 +6367,33 @@ mod tests {
         dispatcher.register_pending_principals().await;
         assert!(rx.try_recv().is_err());
 
-        // Signed in: the one peko is announced; PekoHub answers.
+        // Signed in, and (ADR-151 D2) on the account's device list: the one
+        // peko is announced; PekoHub answers.
+        let account = uuid::Uuid::new_v4().to_string();
         app_state
             .tunnel_channel_port()
             .local()
-            .link_local_user(&app_state.runtime_did(), &uuid::Uuid::new_v4().to_string())
+            .link_local_user(&app_state.runtime_did(), &account)
             .await
             .unwrap();
+        {
+            use crate::security::device_list::{test_chain, test_computer};
+            let key = Arc::clone(&app_state.runtime_signing_key);
+            let links = test_chain(
+                &format!("user:hub:{account}"),
+                &[(key.as_ref(), test_computer(&key))],
+            );
+            app_state
+                .principal_manager()
+                .device_lists()
+                .accept_own(
+                    &format!("user:hub:{account}"),
+                    links,
+                    &app_state.runtime_did(),
+                    &std::collections::HashSet::new(),
+                )
+                .unwrap();
+        }
         let pending = dispatcher.clone();
         let registering = tokio::spawn(async move { pending.register_pending_principals().await });
         let announced = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())

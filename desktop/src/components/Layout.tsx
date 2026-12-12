@@ -10,6 +10,8 @@ import TitleBar from "./TitleBar";
 import EngineFailureCard from "./EngineFailureCard";
 import VersionMismatchBanner from "./VersionMismatchBanner";
 import DeviceListBanner from "./DeviceListBanner";
+import SignedOutBanner from "./SignedOutBanner";
+import { useDropForeignSignIn } from "../hooks/useDropForeignSignIn";
 import FirstRunWalkthrough from "./FirstRunWalkthrough";
 import CreatePrincipalModal from "./modals/CreatePrincipalModal";
 import AddRemotePrincipalModal from "./modals/AddRemotePrincipalModal";
@@ -25,6 +27,8 @@ import { useTranslation } from "react-i18next";
 import { traySetLabels } from "../lib/api";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
+  // Runtime ADR-151 D9: a sign-in left for an account this folder is not.
+  useDropForeignSignIn();
   // Engine state is invisible on the happy path (ADR-043 §adoption).
   // We still poll `useEngineStatus` so the failure card can surface
   // when the engine is in `Failed` (and so the layout reacts to the
@@ -238,6 +242,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             )}
             {/* This computer signed in but not on its account's devices. */}
             <div className="shrink-0 px-6 pt-4 empty:hidden">
+              <SignedOutBanner />
               <DeviceListBanner />
             </div>
             {/* Chats and groups manage their own scrolling; full pages

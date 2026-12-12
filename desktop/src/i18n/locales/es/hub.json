@@ -18,7 +18,13 @@
     "signInFailed": "No se pudo iniciar sesión. Revisa el navegador e inténtalo de nuevo.",
     "disconnectFailed": "Este ordenador no pudo desconectarse: {{error}}",
     "useSignInPicture": "Usar mi imagen de inicio de sesión",
-    "editProfile": "Editar perfil"
+    "editProfile": "Editar perfil",
+    "people": "Personas en este ordenador",
+    "addPerson": "Añadir una persona en este ordenador",
+    "personLocal": "Solo en este ordenador",
+    "personSignedOut": "sesión cerrada",
+    "personUnnamed": "Alguien",
+    "switchFailed": "No se pudo cambiar: {{error}}"
   },
   "profile": {
     "title": "Tu perfil",
@@ -48,5 +54,27 @@
     "justNow": "ahora mismo",
     "minutesAgo": "hace {{count}} min",
     "hoursAgo": "hace {{count}} h"
+  },
+  "signIn": {
+    "yourAccount": "tu cuenta",
+    "decideTitle": "¿Llevar tus pekos a {{who}}?",
+    "decideBody": "Esta carpeta de Peko tiene sus propios pekos y conversaciones. Al iniciar sesión como {{who}}, pasan a ser tuyos en tu cuenta.",
+    "bring": "Llevarlos",
+    "keepHere": "Dejarlos aquí",
+    "codeTitle": "Añade este ordenador a {{who}}",
+    "codeBody": "En un ordenador o teléfono que ya uses como {{who}}, elige Añadir un dispositivo y escribe aquí el código que muestra. Este ordenador queda conectado cuando se añade.",
+    "add": "Añadir este ordenador",
+    "adding": "Añadiendo…",
+    "useRecoveryKey": "¿No tienes un dispositivo a mano? Usa tu clave de recuperación",
+    "useCode": "Usar el código de un dispositivo",
+    "recoveryKeyLabel": "Clave de recuperación",
+    "recoveryUseBody": "Escribe la clave de recuperación que anotaste al crearla. Añade este ordenador a tus dispositivos, y se avisa a los demás.",
+    "recoveryOfferTitle": "¿Crear una clave de recuperación?",
+    "recoveryOfferBody": "Si algún día pierdes todos los dispositivos con Peko, una clave de recuperación añade un ordenador nuevo a tu cuenta. Se muestra una sola vez: anótala y guárdala lejos de tus dispositivos.",
+    "makeRecoveryKey": "Crear una clave de recuperación",
+    "notNow": "Ahora no",
+    "recoveryShownTitle": "Tu clave de recuperación",
+    "recoveryShownBody": "Anótala y guárdala en un lugar seguro, lejos de tus dispositivos. Solo se muestra ahora, y quien la tenga puede añadir un ordenador a tu cuenta.",
+    "wroteItDown": "Ya la anoté"
   }
 }

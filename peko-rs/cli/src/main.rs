@@ -66,8 +66,8 @@ mod release_version_tests {
 
 use crate::commands::{
     audit, auth, browser, channel, code, computer, config, credential, daemon, device, from_cli,
-    init_logging, log, model, network, principal, quota, runtime, secret, send, stop, system,
-    tunnel, undo, update, usage, vault, version, Cli, Commands, GlobalPaths,
+    init_logging, log, model, network, principal, quota, runtime, secret, send, signin, stop,
+    system, tunnel, undo, update, usage, vault, version, Cli, Commands, GlobalPaths,
 };
 
 // `peko-rs/cli/` is a binary-only crate (no `src/lib.rs`), so the
@@ -165,6 +165,8 @@ async fn run_command(command: Commands, paths: &GlobalPaths, json: bool) -> anyh
         Commands::Send(args) => send::handle_send(args, paths).await,
         Commands::Stop(args) => stop::handle_stop(args, paths).await,
         Commands::Log(cmd) => log::handle_log(cmd, paths, json).await,
+        Commands::Signin(args) => signin::handle_signin(args, paths, json).await,
+        Commands::Signout => signin::handle_signout(paths, json).await,
         Commands::Auth(cmd) => auth::handle_auth(cmd, paths, json).await,
         Commands::Credential(cmd) => credential::execute(cmd, paths).await,
         Commands::Vault(cmd) => vault::execute(cmd, paths).await,
