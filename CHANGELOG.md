@@ -63,6 +63,12 @@ All notable changes to Peko.
 
 ### Security
 
+- **Connections between computers use post-quantum key exchange.** The
+  engine's TLS (its PekoHub tunnel and direct links between computers)
+  moves from `ring` to `aws-lc-rs`, which offers the hybrid X25519MLKEM768
+  first, so traffic recorded today can't be decrypted later by a quantum
+  computer. PekoHub already agrees on it. A computer still on 0.14 or
+  earlier links as before, on a classic group.
 - **Dependencies brought up to date.** `jsonwebtoken` 12 moves `rsa` to
   0.10, which fixes the Marvin timing side channel (GHSA-c38w-74pg-36hr;
   the engine only verifies RS256 tokens, so it was barely exposed), and
