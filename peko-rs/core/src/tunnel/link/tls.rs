@@ -52,7 +52,14 @@ impl LinkIdentity {
     ///
     /// rustls refused the key.
     pub fn server_config(&self) -> Result<Arc<rustls::ServerConfig>, String> {
-        let config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+        self.server_config_with(crypto_provider())
+    }
+
+    fn server_config_with(
+        &self,
+        provider: Arc<rustls::crypto::CryptoProvider>,
+    ) -> Result<Arc<rustls::ServerConfig>, String> {
+        let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(|e| e.to_string())?
             .with_no_client_auth()
@@ -72,7 +79,12 @@ impl LinkIdentity {
 ///
 /// rustls refused the protocol versions (it does not).
 pub fn client_config() -> Result<Arc<rustls::ClientConfig>, String> {
-    let provider = crypto_provider();
+    client_config_with(crypto_provider())
+}
+
+fn client_config_with(
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> Result<Arc<rustls::ClientConfig>, String> {
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| e.to_string())?
@@ -193,5 +205,77 @@ mod tests {
         let server_bindings = server.await.unwrap();
         assert_eq!(client_bindings, server_bindings);
         assert_ne!(client_bindings[0], client_bindings[1]);
+    }
+
+    /// What a computer still on 0.14 (or earlier) builds: rustls with `ring`.
+    #[allow(deprecated)]
+    fn ring() -> Arc<rustls::crypto::CryptoProvider> {
+        Arc::new(rustls::crypto::ring::default_provider())
+    }
+
+    /// One handshake between a dialer and a listener built with the given
+    /// providers: the key exchange the dialer saw, and both ends' bindings.
+    async fn link(
+        dialer: Arc<rustls::crypto::CryptoProvider>,
+        listener_provider: Arc<rustls::crypto::CryptoProvider>,
+    ) -> (rustls::NamedGroup, [u8; 32], [u8; 32]) {
+        let identity = LinkIdentity::generate().unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(
+            identity.server_config_with(listener_provider).unwrap(),
+        );
+        let connector = tokio_rustls::TlsConnector::from(client_config_with(dialer).unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut tls = acceptor.accept(tcp).await.unwrap();
+            let binding = export_binding(tls.get_ref().1).unwrap();
+            let mut byte = [0u8; 1];
+            tls.read_exact(&mut byte).await.unwrap();
+            binding
+        });
+        let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut tls = connector.connect(server_name(), tcp).await.unwrap();
+        let conn = tls.get_ref().1;
+        assert_eq!(
+            conn.protocol_version(),
+            Some(rustls::ProtocolVersion::TLSv1_3)
+        );
+        let group = conn
+            .negotiated_key_exchange_group()
+            .expect("a finished handshake has a key exchange group")
+            .name();
+        let binding = export_binding(conn).unwrap();
+        tls.write_all(b"x").await.unwrap();
+        tls.flush().await.unwrap();
+        (group, binding, server.await.unwrap())
+    }
+
+    /// Two computers on this version agree on the hybrid post-quantum key
+    /// exchange.
+    #[tokio::test]
+    async fn two_engines_agree_on_post_quantum_key_exchange() {
+        let (group, dialer, listener) = link(crypto_provider(), crypto_provider()).await;
+        assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
+        assert_eq!(dialer, listener);
+    }
+
+    /// A computer still on `ring` links with one on this version, whichever
+    /// of them dials, on a classic group, and both ends export one binding.
+    #[tokio::test]
+    async fn an_engine_on_ring_still_links_either_way() {
+        for (dialer, listener) in [(crypto_provider(), ring()), (ring(), crypto_provider())] {
+            let (group, at_dialer, at_listener) = link(dialer, listener).await;
+            assert!(
+                [
+                    rustls::NamedGroup::secp384r1,
+                    rustls::NamedGroup::X25519,
+                    rustls::NamedGroup::secp256r1,
+                ]
+                .contains(&group),
+                "a classic group, the only kind `ring` has: {group:?}"
+            );
+            assert_eq!(at_dialer, at_listener);
+        }
     }
 }
