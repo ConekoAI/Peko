@@ -23,14 +23,17 @@ export default function SignInScreen({ onDone }: { onDone: () => void }) {
   const started = useRef(false);
   const finished = useRef(false);
 
+  const finish = () => {
+    if (finished.current) return;
+    finished.current = true;
+    onDone();
+  };
+
   // Signed in, and anything shown after it (the recovery key) closed.
   const signedIn = flow.state?.state === "signedIn" && flow.step === "idle" && !flow.busy;
   useEffect(() => {
-    if (signedIn && !finished.current) {
-      finished.current = true;
-      onDone();
-    }
-  }, [signedIn, onDone]);
+    if (signedIn) finish();
+  });
 
   // A sign-in that failed after its place opened: nobody is logged in.
   const failedAt = flow.step === "idle" ? flow.error : null;
@@ -43,12 +46,16 @@ export default function SignInScreen({ onDone }: { onDone: () => void }) {
     void flow.signIn();
   };
 
-  // Stopping the steps after the browser leaves nobody logged in too.
+  // Closing the steps after the browser: once signed in, that only closes
+  // what came after it (the recovery key offer), and the person goes on;
+  // before, the sign-in stopped, and nobody is logged in.
   const steps = {
     ...flow,
     cancel: async () => {
+      const done = flow.state?.state === "signedIn";
       await flow.cancel();
-      await personLogOut().catch(() => undefined);
+      if (done) finish();
+      else await personLogOut().catch(() => undefined);
     },
   };
 
@@ -57,8 +64,7 @@ export default function SignInScreen({ onDone }: { onDone: () => void }) {
     setLocalError(null);
     try {
       await personUseLocal();
-      finished.current = true;
-      onDone();
+      finish();
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {

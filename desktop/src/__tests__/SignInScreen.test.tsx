@@ -11,12 +11,13 @@ vi.mock("../hooks/useRuntimes", () => ({
 }));
 
 const personUseLocalMock = vi.fn();
+const accountDevicesMock = vi.fn();
 const personLogOutMock = vi.fn();
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   personUseLocal: () => personUseLocalMock(),
   personLogOut: () => personLogOutMock(),
-  accountDevices: async () => null,
+  accountDevices: () => accountDevicesMock(),
   hubAccount: async () => null,
   localPerson: async () => null,
 }));
@@ -41,6 +42,8 @@ beforeEach(() => {
   runOAuthFlowMock.mockReset();
   personUseLocalMock.mockReset().mockResolvedValue("/u/.peko/people/local");
   personLogOutMock.mockReset().mockResolvedValue(undefined);
+  accountDevicesMock.mockReset().mockResolvedValue(null);
+  localStorage.clear();
 });
 
 describe("SignInScreen", () => {
@@ -78,5 +81,29 @@ describe("SignInScreen", () => {
     expect(await screen.findByText(/did not take the sign-in/)).toBeInTheDocument();
     await waitFor(() => expect(personLogOutMock).toHaveBeenCalledTimes(1));
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  // A first sign-in is offered a recovery key; "Not now" closes the offer
+  // and opens the app, the person still signed in.
+  it("opens the app when the recovery key offer is put off", async () => {
+    accountDevicesMock.mockResolvedValue({ onList: true, account: "acct", devices: [] });
+    runOAuthFlowMock.mockResolvedValue({
+      hub: "https://api.pekohub.ai",
+      token: "tok",
+      bundle: "{}",
+      state: { state: "signedIn", account: "acct", handle: "miz" },
+      switched: true,
+    });
+    const onDone = show();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("sign-in-screen-sign-in"));
+    });
+    const notNow = await screen.findByRole("button", { name: "Not now" });
+    expect(onDone).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(notNow);
+    });
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(personLogOutMock).not.toHaveBeenCalled();
   });
 });
