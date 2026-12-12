@@ -246,6 +246,20 @@ jobs:
           shared-key: peko-runtime-rust
       - name: Run unit tests
         run: cargo test --lib
+      # Unit tests keep to temp folders: on a developer's machine the home
+      # folder's Peko folders are their real ones. The runner starts with
+      # none, so any left behind came from a test.
+      - name: Check the tests left the home folder alone
+        run: |
+          left=0
+          for d in "$HOME/.peko" "$HOME/.local/share/peko"; do
+            if [ -e "$d" ]; then
+              echo "::error::a unit test wrote into $d"
+              find "$d" | head -20
+              left=1
+            fi
+          done
+          exit $left
       # ADR-121 D6: docs/reference/ipc-schema.json is generated from the wire
       # types behind the `schema` feature; this fails when it is stale and
       # validates real packets against it.
