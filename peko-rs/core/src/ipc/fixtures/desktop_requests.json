@@ -32,7 +32,7 @@
   {"type": "principal_create", "protocol_version": 1, "request_id": 1, "name": "ada", "description": null, "model_id": "anthropic/claude-sonnet-5-5", "seed": "name = \"ada\"\n[intent]\nsetup = [\"Install ripgrep\"]\n", "accept_setup": true},
   {"type": "channel_open_remote_dm", "protocol_version": 1, "request_id": 1, "hub_id": "6f1c2a52-58b6-4b8e-9d1c-6a3f0b6f1a01", "token": "access-token"},
   {"type": "runtime_register", "protocol_version": 1, "request_id": 1, "hub": "https://api.pekohub.ai", "token": "access-token"},
-  {"type": "runtime_unregister", "protocol_version": 1, "request_id": 1, "token": "access-token", "discard_unsent": false},
+  {"type": "computer_remove", "protocol_version": 1, "request_id": 1, "token": "access-token", "discard_unsent": false},
   {"type": "account_sign_in", "protocol_version": 1, "request_id": 1, "hub": "https://api.pekohub.ai", "token": "access-token", "bundle": "{\"access_token\":\"access-token\"}", "bring": true},
   {"type": "account_sign_in_code", "protocol_version": 1, "request_id": 1, "code": "ABCD-EFGH-JKMN"},
   {"type": "account_sign_in_recovery", "protocol_version": 1, "request_id": 1, "key": "0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000"},

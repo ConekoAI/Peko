@@ -170,6 +170,38 @@ describe("AccountDevices", () => {
     await waitFor(() => expect(securityDecideMock).toHaveBeenCalledWith(item.id, false));
   });
 
+  // Runtime ADR-152 D4: a device removed on PekoHub's website is removed
+  // from the list here too, or kept.
+  it("asks whether to remove a device PekoHub's website removed", async () => {
+    const item = {
+      id: "apr_removal0123",
+      kind: "device_removal",
+      summary: "Laptop was removed on PekoHub. Remove it from your devices too?",
+      reason: "",
+      createdAt: new Date().toISOString(),
+    };
+    accountDevicesMock.mockResolvedValue(view({ security: [item] }));
+    securityDecideMock.mockResolvedValue("Removed Laptop from your devices.");
+    renderCard();
+    const card = await screen.findByTestId(`security-${item.id}`);
+    expect(card).toHaveTextContent("Removed on PekoHub's website");
+    expect(card).toHaveTextContent("Laptop was removed on PekoHub");
+    expect(screen.getByTestId(`security-approve-${item.id}`)).toHaveTextContent("Remove");
+    expect(screen.getByTestId(`security-deny-${item.id}`)).toHaveTextContent("Keep it");
+    fireEvent.click(screen.getByTestId(`security-approve-${item.id}`));
+    await waitFor(() => expect(securityDecideMock).toHaveBeenCalledWith(item.id, true));
+  });
+
+  // Runtime ADR-152 D5: a device not seen for 30 days says so.
+  it("notes a device not seen for 30 days", async () => {
+    const quiet = { ...phone, id: "did:key:zOld", name: "Old laptop", kind: "computer" as const, lastSeen: new Date(Date.now() - 40 * 86_400_000).toISOString() };
+    accountDevicesMock.mockResolvedValue(view({ devices: [desk, phone, quiet] }));
+    renderCard();
+    expect(await screen.findByTestId(`device-quiet-${quiet.id}`)).toHaveTextContent(/Not seen since/);
+    expect(screen.queryByTestId(`device-quiet-${phone.id}`)).toBeNull();
+    expect(screen.queryByTestId(`device-quiet-${desk.id}`)).toBeNull();
+  });
+
   it("shows the account's code, and the codes a change asks you to compare (runtime ADR-112)", async () => {
     const item = {
       id: "apr_keychange0123",

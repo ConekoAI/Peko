@@ -189,7 +189,7 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         runtime::account_sign_in_cancel,
         runtime::account_sign_out,
         runtime::runtime_did,
-        runtime::runtime_hub_disconnect,
+        runtime::computer_remove,
         runtime::local_user_account,
         runtime::local_person,
         runtime::person_name_set,

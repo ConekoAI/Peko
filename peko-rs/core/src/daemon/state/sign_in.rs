@@ -43,6 +43,28 @@ enum ListState {
 }
 
 impl AppState {
+    /// ADR-152 D8: PekoHub refused this computer as unknown: it was
+    /// removed on PekoHub's website, or another device took it off the
+    /// list. Mark it, once, for the owner to decide here (sign in again,
+    /// or remove it from this computer), and stop knocking.
+    pub(crate) async fn forgotten_by_hub(&self) {
+        if rules::removed(&self.path_resolver).is_some() {
+            return;
+        }
+        let how = if self.device_sync().status().await.on_list {
+            "forgotten"
+        } else {
+            "off_list"
+        };
+        if let Err(e) = rules::mark_removed(&self.path_resolver, how) {
+            tracing::warn!("could not mark this computer as removed: {e}");
+            return;
+        }
+        tracing::warn!(how, "PekoHub no longer knows this computer");
+        let state = self.clone();
+        tokio::spawn(async move { AppState::stop_tunnel(&state).await });
+    }
+
     /// D2: sign this folder in as the account `token` belongs to.
     pub(super) async fn sign_in(
         &self,
@@ -213,6 +235,8 @@ impl AppState {
             .await?;
         }
         rules::clear_signed_out(&self.path_resolver)?;
+        // ADR-152 D8: signed in again, PekoHub knows this computer again.
+        rules::clear_removed(&self.path_resolver)?;
         paused::set(false);
         let audit = self.observability();
         let local = ActorRef::User("local".into());
@@ -262,7 +286,7 @@ impl AppState {
     }
 
     /// Delete the folder's PekoHub sign-in from its vault.
-    fn forget_sign_in_token(&self) {
+    pub(crate) fn forget_sign_in_token(&self) {
         let found = self
             .vault
             .list_credentials(&crate::common::vault::CredentialFilter {

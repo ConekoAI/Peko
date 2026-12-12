@@ -795,6 +795,8 @@ impl TunnelClient {
             | TunnelMessage::TunnelDeviceNotify { .. }
             | TunnelMessage::DeviceList { .. }
             | TunnelMessage::DeviceListAppended { .. }
+            | TunnelMessage::DeviceStatus { .. }
+            | TunnelMessage::DeviceRemovalKept { .. }
             | TunnelMessage::DeviceJoin { .. }
             | TunnelMessage::TunnelReadMark { .. }
             | TunnelMessage::GroupRegistered { .. }
@@ -819,7 +821,9 @@ impl TunnelClient {
             | TunnelMessage::RuntimeKeysRequest { .. }
             | TunnelMessage::RuntimeKeys { .. }
             | TunnelMessage::DeviceListRequest { .. }
-            | TunnelMessage::DeviceListAppend { .. } => {
+            | TunnelMessage::DeviceListAppend { .. }
+            | TunnelMessage::DeviceStatusRequest { .. }
+            | TunnelMessage::DeviceRemovalKeep { .. } => {
                 warn!("Unexpected control message received after auth");
             }
             TunnelMessage::TunnelReady { .. } => {

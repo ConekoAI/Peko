@@ -11,13 +11,10 @@
     "signInWith": "Iniciar sesión con PekoHub",
     "signOut": "Cerrar sesión",
     "logOut": "Cerrar sesión",
-    "disconnect": "Desconectar este ordenador…",
-    "relink": "Volver a vincular la cuenta de PekoHub",
     "waiting": "Esperando a que PekoHub te redirija de vuelta… completa el inicio de sesión en el navegador para continuar. Si la página no se abrió, empieza de nuevo.",
     "connectFailed": "Has iniciado sesión, pero este ordenador no pudo conectarse a PekoHub: {{error}}",
     "unknownError": "error desconocido",
     "signInFailed": "No se pudo iniciar sesión. Revisa el navegador e inténtalo de nuevo.",
-    "disconnectFailed": "Este ordenador no pudo desconectarse: {{error}}",
     "useSignInPicture": "Usar mi imagen de inicio de sesión",
     "editProfile": "Editar perfil"
   },
@@ -32,13 +29,7 @@
     "notOnHub": "No está en PekoHub"
   },
   "disconnect": {
-    "title": "¿Desconectar este ordenador?",
-    "message": "Tus pekos de este ordenador pasan a ser solo locales, así que nadie podrá contactarlos a través de PekoHub, y se cerrará tu sesión. Se eliminan las copias que este ordenador guarda de tus chats con pekos de otros ordenadores; esos ordenadores las conservan y volverán cuando inicies sesión de nuevo.",
-    "confirm": "Desconectar",
-    "confirming": "Desconectando…",
     "unsentTitle": "Algunos mensajes no se han entregado",
-    "unsentMessage": "Mensajes para pekos de otros ordenadores que aún no les han llegado porque esos ordenadores están sin conexión: {{count}}. Si desconectas ahora, se pierden. Espera a que se entreguen o desconecta de todos modos.",
-    "anyway": "Desconectar de todos modos",
     "wait": "Esperar"
   },
   "notifications": {

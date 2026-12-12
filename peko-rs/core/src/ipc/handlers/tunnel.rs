@@ -53,6 +53,13 @@ pub(crate) trait TunnelHost: Send + Sync {
 
     /// Remove the Hub registration and close the tunnel.
     async fn unregister_runtime(&self, token: &str, discard_unsent: bool) -> anyhow::Result<()>;
+    /// ADR-152 D3/D8: remove this computer from its person's account, in
+    /// one action; the pekos that went local-only.
+    async fn remove_computer(
+        &self,
+        token: Option<&str>,
+        discard_unsent: bool,
+    ) -> anyhow::Result<Vec<String>>;
 
     /// The Hub account the local user is linked to, `None` when
     /// unregistered (ADR-081 D3).
@@ -182,6 +189,7 @@ impl RequestHandler for TunnelHandler {
                 | RequestPacket::TunnelStatus { .. }
                 | RequestPacket::RuntimeRegister { .. }
                 | RequestPacket::RuntimeUnregister { .. }
+                | RequestPacket::ComputerRemove { .. }
                 | RequestPacket::AccountSignIn { .. }
                 | RequestPacket::AccountSignInCode { .. }
                 | RequestPacket::AccountSignInRecovery { .. }
@@ -240,6 +248,7 @@ impl RequestHandler for TunnelHandler {
             // account: the local user's decision only (ADR-081 D3).
             RequestPacket::RuntimeRegister { request_id, .. }
             | RequestPacket::RuntimeUnregister { request_id, .. }
+            | RequestPacket::ComputerRemove { request_id, .. }
             | RequestPacket::AccountSignIn { request_id, .. }
             | RequestPacket::AccountSignInCode { request_id, .. }
             | RequestPacket::AccountSignInRecovery { request_id, .. }
@@ -361,6 +370,29 @@ impl RequestHandler for TunnelHandler {
                         request_id,
                         success: true,
                         error: None,
+                    },
+                    Err(e) => ResponsePacket::Error {
+                        request_id,
+                        message: format!("{e:#}"),
+                    },
+                };
+                send_response(sink, response).await?;
+            }
+
+            // ADR-152 D3/D8: remove this computer, in one action.
+            RequestPacket::ComputerRemove {
+                request_id,
+                token,
+                discard_unsent,
+            } => {
+                let response = match self
+                    .host
+                    .remove_computer(token.as_deref(), discard_unsent)
+                    .await
+                {
+                    Ok(local_only) => ResponsePacket::ComputerRemoved {
+                        request_id,
+                        local_only,
                     },
                     Err(e) => ResponsePacket::Error {
                         request_id,
@@ -524,6 +556,13 @@ mod tests {
             _discard_unsent: bool,
         ) -> anyhow::Result<()> {
             Ok(())
+        }
+        async fn remove_computer(
+            &self,
+            _token: Option<&str>,
+            _discard_unsent: bool,
+        ) -> anyhow::Result<Vec<String>> {
+            Ok(Vec::new())
         }
         async fn linked_account(&self) -> Option<crate::tunnel::registration::LinkedAccount> {
             self.linked.lock().unwrap().clone()

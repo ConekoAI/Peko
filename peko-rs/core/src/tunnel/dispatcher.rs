@@ -2148,6 +2148,19 @@ impl TunnelDispatcher {
                     sync.on_appended(&request_id, ok, error, seq);
                 }
             }
+            TunnelMessage::DeviceStatus {
+                request_id,
+                devices,
+            } => {
+                if let Some(sync) = self.host.device_sync() {
+                    sync.on_status(&request_id, devices);
+                }
+            }
+            TunnelMessage::DeviceRemovalKept { request_id, ok } => {
+                if let Some(sync) = self.host.device_sync() {
+                    sync.on_kept(&request_id, ok);
+                }
+            }
             TunnelMessage::DeviceJoin {
                 account,
                 nameplate,

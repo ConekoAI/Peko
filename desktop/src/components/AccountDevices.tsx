@@ -309,12 +309,17 @@ function DeviceRow({
             </span>
           )}
         </div>
+        {!device.this && quietSince(device.lastSeen) && (
+          // Runtime ADR-152 D5: gone quiet; the owner may remove it.
+          <div className="text-xs text-warn" data-testid={`device-quiet-${device.id}`}>
+            {t("settings.devices.quiet", { when: quietSince(device.lastSeen) })}
+          </div>
+        )}
       </div>
-      {!onList ? null : confirming ? (
+      {/* Runtime ADR-152 D3: this computer is removed in the danger zone, in one action. */}
+      {!onList || device.this ? null : confirming ? (
         <div className="flex shrink-0 items-center gap-1.5">
-          <span className="text-2xs text-fg-muted">
-            {device.this ? t("settings.devices.removeThisConfirm") : t("settings.devices.removeConfirm")}
-          </span>
+          <span className="text-2xs text-fg-muted">{t("settings.devices.removeConfirm")}</span>
           <button
             type="button"
             onClick={onRemove}
@@ -343,6 +348,20 @@ function DeviceRow({
   );
 }
 
+/** Runtime ADR-152 D5: a device is quiet once not seen for this long. */
+export const QUIET_DAYS = 30;
+
+/**
+ * When a device last seen at `lastSeen` was last seen, as a date, if that
+ * is `QUIET_DAYS` or more ago; else `null`.
+ */
+export function quietSince(lastSeen: string | null | undefined, now = Date.now()): string | null {
+  if (!lastSeen) return null;
+  const at = new Date(lastSeen);
+  if (Number.isNaN(at.getTime()) || now - at.getTime() < QUIET_DAYS * 24 * 60 * 60_000) return null;
+  return at.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+}
+
 /** What waits for you about your account, each once. */
 function SecurityList({ items }: { items: SecurityItem[] }) {
   const { t } = useTranslation();
@@ -364,12 +383,17 @@ function SecurityList({ items }: { items: SecurityItem[] }) {
           ? t("settings.devices.devicesReset")
           : item.kind === "recovery_used"
             ? t("settings.devices.recoveryUsed")
-            : item.summary;
+            : item.kind === "device_removal"
+              ? t("settings.devices.removedOnHub")
+              : item.summary;
   // Runtime ADR-151 D3: a device the recovery key added is kept or removed.
   const label = (item: SecurityItem, approve: boolean) =>
     item.kind === "recovery_used"
       ? t(approve ? "settings.devices.keepIt" : "settings.devices.remove")
-      : t(approve ? "settings.devices.approve" : "settings.devices.deny");
+      : item.kind === "device_removal"
+        ? // Runtime ADR-152 D4: approving removes it from the list too.
+          t(approve ? "settings.devices.remove" : "settings.devices.keepIt")
+        : t(approve ? "settings.devices.approve" : "settings.devices.deny");
   return (
     <div className="mt-3" data-testid="account-security">
       <h4 className="flex items-center gap-1.5 text-sm font-medium text-fg">

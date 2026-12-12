@@ -75,6 +75,71 @@ pub fn clear_signed_out(resolver: &PathResolver) -> Result<()> {
     }
 }
 
+// ── A computer PekoHub forgot (ADR-152 D8) ─────────────────────────────
+
+/// The mark of a computer PekoHub no longer knows.
+fn removed_path(resolver: &PathResolver) -> PathBuf {
+    resolver.runtime_dir().join("removed.json")
+}
+
+/// How this computer learned PekoHub forgot it (ADR-152 D8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Removed {
+    /// `forgotten`: removed on PekoHub's website, still one of the
+    /// person's devices (signing in again needs only the browser).
+    /// `off_list`: another device took it off the list (signing in again
+    /// needs a code).
+    pub how: String,
+    /// RFC 3339.
+    pub at: String,
+}
+
+/// What the mark says, when there is one.
+#[must_use]
+pub fn removed(resolver: &PathResolver) -> Option<Removed> {
+    let text = std::fs::read_to_string(removed_path(resolver)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Mark this computer as forgotten by PekoHub, once.
+///
+/// # Errors
+///
+/// The mark could not be written.
+pub fn mark_removed(resolver: &PathResolver, how: &str) -> Result<()> {
+    if removed(resolver).is_some() {
+        return Ok(());
+    }
+    let path = removed_path(resolver);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mark = Removed {
+        how: how.to_string(),
+        at: chrono::Utc::now().to_rfc3339(),
+    };
+    std::fs::write(&path, serde_json::to_vec_pretty(&mark)?)
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// Clear the mark: the computer signed in again, or was removed here.
+///
+/// # Errors
+///
+/// The mark exists and could not be removed.
+pub fn clear_removed(resolver: &PathResolver) -> Result<()> {
+    match std::fs::remove_file(removed_path(resolver)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a tunnel error is PekoHub refusing this computer as unknown.
+#[must_use]
+pub fn is_unknown_runtime(error: &str) -> bool {
+    error.contains("unknown runtime")
+}
+
 /// The account a PekoHub token signs in as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HubAccount {
@@ -205,6 +270,33 @@ mod tests {
             id: "acct-miz".into(),
             handle: Some("miz".into()),
         }
+    }
+
+    #[test]
+    fn a_forgotten_computer_is_marked_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let resolver = PathResolver::with_dirs(
+            dir.path().to_path_buf(),
+            dir.path().join("data"),
+            dir.path().join("cache"),
+        );
+        assert_eq!(removed(&resolver), None);
+        mark_removed(&resolver, "forgotten").unwrap();
+        mark_removed(&resolver, "off_list").unwrap();
+        assert_eq!(
+            removed(&resolver).unwrap().how,
+            "forgotten",
+            "the first word stands"
+        );
+        clear_removed(&resolver).unwrap();
+        clear_removed(&resolver).unwrap();
+        assert_eq!(removed(&resolver), None);
+        assert!(is_unknown_runtime(
+            "PekoHub rejected connection: unknown runtime"
+        ));
+        assert!(!is_unknown_runtime(
+            "PekoHub rejected connection: account suspended"
+        ));
     }
 
     #[test]

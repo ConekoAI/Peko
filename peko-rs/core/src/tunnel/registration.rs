@@ -480,6 +480,44 @@ pub async fn unregister_runtime(
     api_key: &str,
     discard_unsent: bool,
 ) -> Result<()> {
+    unregister_preflight(resolver, discard_unsent).await?;
+    unregister_after_preflight(resolver, vault, api_key).await
+}
+
+/// What must hold before this computer leaves PekoHub: no undelivered
+/// messages (unless the owner lets them go), and no peko still registered.
+/// Checked before anything changes (ADR-152 D3: a computer takes itself
+/// off its account's list first, and only when it will leave).
+///
+/// # Errors
+///
+/// One of them does not hold; the error says which.
+pub async fn unregister_preflight(resolver: &PathResolver, discard_unsent: bool) -> Result<()> {
+    use peko_channel::ChannelPort;
+    check_unsent(resolver, discard_unsent).await?;
+    let registered: Vec<String> = actor_store(resolver)
+        .known_actors()
+        .await?
+        .into_iter()
+        .filter(|a| a.kind == "principal" && a.local_id.is_some() && a.hub_id.is_some())
+        .map(|a| a.name.unwrap_or(a.address))
+        .collect();
+    anyhow::ensure!(
+        registered.is_empty(),
+        "Unregister these pekos first (peko unregister <name>): {}",
+        registered.join(", ")
+    );
+    Ok(())
+}
+
+/// No message to a peko on another computer is still undelivered, unless
+/// the owner lets them go: leaving PekoHub deletes this computer's copies
+/// of those conversations.
+///
+/// # Errors
+///
+/// Some are undelivered; the error says how many.
+pub async fn check_unsent(resolver: &PathResolver, discard_unsent: bool) -> Result<()> {
     use peko_channel::ChannelPort;
     let store = actor_store(resolver);
     if let Some(account) = store
@@ -498,18 +536,29 @@ pub async fn unregister_runtime(
              delivered, or unregister with --discard-unsent."
         );
     }
-    let registered: Vec<String> = actor_store(resolver)
-        .known_actors()
-        .await?
-        .into_iter()
-        .filter(|a| a.kind == "principal" && a.local_id.is_some() && a.hub_id.is_some())
-        .map(|a| a.name.unwrap_or(a.address))
-        .collect();
-    anyhow::ensure!(
-        registered.is_empty(),
-        "Unregister these pekos first (peko unregister <name>): {}",
-        registered.join(", ")
-    );
+    Ok(())
+}
+
+async fn unregister_after_preflight(
+    resolver: &PathResolver,
+    vault: Arc<Vault>,
+    api_key: &str,
+) -> Result<()> {
+    delete_on_hub(resolver, vault, api_key).await?;
+    forget_registration(resolver).await
+}
+
+/// Ask PekoHub to unregister this computer (`DELETE /v1/runtimes/:did`).
+/// One PekoHub no longer knows counts as done.
+///
+/// # Errors
+///
+/// PekoHub could not be reached, or refused.
+pub async fn delete_on_hub(
+    resolver: &PathResolver,
+    vault: Arc<Vault>,
+    api_key: &str,
+) -> Result<()> {
     let path = resolver.pekohub_config();
     let credential = PekoHubCredential::from_file(&path)?;
     let origin = crate::tunnel::hub_origin(&credential.url)
@@ -529,13 +578,31 @@ pub async fn unregister_runtime(
         status.is_success() || status == reqwest::StatusCode::NOT_FOUND,
         "PekoHub refused to unregister the runtime: HTTP {status}"
     );
+    Ok(())
+}
+
+/// Forget, here, that this computer was on PekoHub: the local user is no
+/// longer the account, the person's conversations with pekos on other
+/// computers go (their hosts keep them), and the registration file goes.
+/// Nothing is asked of PekoHub (ADR-152 D8: it may have forgotten this
+/// computer already).
+///
+/// # Errors
+///
+/// A local store could not be written.
+pub async fn forget_registration(resolver: &PathResolver) -> Result<()> {
+    let store = actor_store(resolver);
+    let path = resolver.pekohub_config();
     store.unlink_local_user().await?;
     // ADR-124: signed out, the person keeps the name they had (as their
     // chosen one) and goes without a handle.
     store.set_person_display_name(None).await?;
     store.set_person_handle(None).await?;
     forget_remote_dms(resolver, &store, None).await?;
-    std::fs::remove_file(&path)?;
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
     Ok(())
 }
 

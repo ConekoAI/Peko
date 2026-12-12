@@ -2299,6 +2299,19 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
 
     async fn devices(&self) -> crate::ipc::packet::DevicesView {
         let status = self.device_sync().status().await;
+        // ADR-152 D4/D5: PekoHub's word on when each device was last seen
+        // and which its website asked to remove (shown, never acted on).
+        let hub: HashMap<String, crate::tunnel::protocol::DeviceStatusEntry> = if status.on_list {
+            self.device_sync()
+                .hub_status()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| (d.id.clone(), d))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let last_seen: HashMap<String, Option<String>> = self
             .devices
             .gate
@@ -2338,7 +2351,12 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
                     .device
                     .hub_device_id
                     .as_ref()
-                    .and_then(|id| last_seen.get(id).cloned().flatten()),
+                    .and_then(|id| last_seen.get(id).cloned().flatten())
+                    .or_else(|| {
+                        (m.device.id != status.me)
+                            .then(|| hub.get(&m.device.id).and_then(|d| d.last_seen_at.clone()))
+                            .flatten()
+                    }),
             })
             .collect();
         let mut security: Vec<crate::ipc::packet::SecurityInfo> =
@@ -2384,7 +2402,48 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
                 });
             }
         }
+        // ADR-152 D4: a device removed on the website, for the owner to
+        // remove from the list too, or keep.
+        for m in &status.devices {
+            let Some(asked) = hub
+                .get(&m.device.id)
+                .and_then(|d| d.removal_asked_at.clone())
+            else {
+                continue;
+            };
+            if m.device.kind == crate::security::device_list::DeviceKind::Recovery
+                || m.device.id == status.me
+            {
+                continue;
+            }
+            let name = m.device.name.clone().unwrap_or_else(|| {
+                match m.device.kind {
+                    crate::security::device_list::DeviceKind::Phone => "A phone",
+                    _ => "A computer",
+                }
+                .into()
+            });
+            security.push(crate::ipc::packet::SecurityInfo {
+                id: removal_request_id(&m.device.id),
+                kind: "device_removal".into(),
+                summary: format!("{name} was removed on PekoHub. Remove it from your devices too?"),
+                reason: "Remove it if it is gone: it leaves your devices, and nothing more \
+                         reaches it. Keep it if you still use it: it stays one of your devices, \
+                         and signing in on it again puts it back on PekoHub."
+                    .into(),
+                peko: None,
+                created_at: asked,
+                code: None,
+                pinned_code: None,
+            });
+        }
         crate::ipc::packet::DevicesView {
+            removed: crate::tunnel::sign_in::removed(&self.path_resolver).map(|r| {
+                crate::ipc::packet::RemovedInfo {
+                    how: r.how,
+                    at: r.at,
+                }
+            }),
             code: status.code,
             account: status.account,
             runtime: status.me,
@@ -2399,6 +2458,27 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
     }
 
     async fn decide_security(&self, id: &str, approve: bool) -> Result<String, String> {
+        // ADR-152 D4: a device removed on the website: remove it from the
+        // list too, or keep it.
+        if id.starts_with(REMOVAL_ID_PREFIX) {
+            let status = self.device_sync().status().await;
+            let device = status
+                .devices
+                .iter()
+                .find(|m| removal_request_id(&m.device.id) == id)
+                .ok_or("[not_found] Nothing waits with that id")?;
+            let name = device
+                .device
+                .name
+                .clone()
+                .unwrap_or_else(|| "The device".into());
+            if approve {
+                self.device_remove(&device.device.id, "owner").await?;
+                return Ok(format!("Removed {name} from your devices."));
+            }
+            self.device_sync().keep(&device.device.id).await?;
+            return Ok(format!("Kept {name} on your devices."));
+        }
         // ADR-151 D3: a device the recovery key added.
         if id.starts_with(RECOVERY_ID_PREFIX) {
             let own = self
@@ -2562,6 +2642,15 @@ fn with_reactions(ev: &ChannelEvent, reactions: &peko_channel::Reactions) -> Val
 
 /// ADR-151 D3: ids of the Security list's "your recovery key added …".
 const RECOVERY_ID_PREFIX: &str = "apr_recovery";
+/// ADR-152 D4: the ids a website removal request is decided by.
+const REMOVAL_ID_PREFIX: &str = "apr_removal";
+
+/// The id the owner decides a website removal request by.
+fn removal_request_id(device: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(device.as_bytes());
+    format!("{REMOVAL_ID_PREFIX}{}", hex::encode(&hash[..8]))
+}
 
 /// The id the owner decides a recovery key's add by.
 fn recovery_request_id(device: &str) -> String {
@@ -2593,6 +2682,10 @@ mod tests {
         runtime: String,
         /// What `ask` saw go out besides its own answer.
         seen: Vec<TunnelMessage>,
+        /// ADR-152: what the fake PekoHub says about the account's devices.
+        hub_status: Arc<Mutex<Vec<crate::tunnel::protocol::DeviceStatusEntry>>>,
+        /// ADR-152 D4: the devices it was told to keep.
+        kept: Arc<Mutex<Vec<String>>>,
     }
 
     impl Rig {
@@ -2618,11 +2711,31 @@ mod tests {
             let (tx, mut wire) = mpsc::channel::<TunnelMessage>(256);
             let (seen_tx, outbound) = mpsc::channel(256);
             *app.tunnel_handle_slot().write().await = Some(TunnelHandle::new(tx));
+            let hub_status: Arc<Mutex<Vec<crate::tunnel::protocol::DeviceStatusEntry>>> =
+                Arc::default();
+            let kept: Arc<Mutex<Vec<String>>> = Arc::default();
             {
                 let app = app.clone();
+                let hub_status = Arc::clone(&hub_status);
+                let kept = Arc::clone(&kept);
                 tokio::spawn(async move {
                     while let Some(message) = wire.recv().await {
                         match message {
+                            TunnelMessage::DeviceStatusRequest { request_id } => {
+                                let devices = hub_status.lock().unwrap().clone();
+                                app.device_sync().on_status(&request_id, devices);
+                            }
+                            TunnelMessage::DeviceRemovalKeep {
+                                request_id,
+                                device_id,
+                            } => {
+                                let mut status = hub_status.lock().unwrap();
+                                let asked = status.iter_mut().find(|d| d.id == device_id);
+                                let ok = asked.is_some_and(|d| d.removal_asked_at.take().is_some());
+                                drop(status);
+                                kept.lock().unwrap().push(device_id);
+                                app.device_sync().on_kept(&request_id, ok);
+                            }
                             TunnelMessage::DeviceListAppend {
                                 request_id, link, ..
                             } => {
@@ -2661,6 +2774,8 @@ mod tests {
                 phone: TestDevice::new(),
                 runtime,
                 seen: Vec::new(),
+                hub_status,
+                kept,
             };
             // ADR-111: the phone is on the person's device list.
             let key = Arc::clone(&rig.app.runtime_signing_key);
@@ -4389,6 +4504,150 @@ mod tests {
         assert!(rig.app.devices.gate.device(&rig.phone.device_id).is_none());
         let refused = rig.ask("conversations", json!({})).await.unwrap_err();
         assert!(refused.starts_with("[unpaired]"), "{refused}");
+    }
+
+    /// ADR-152 D4/D5: a device removed on PekoHub's website waits on the
+    /// owner's devices with when it was last seen; Keep tells PekoHub, and
+    /// Remove takes it off the list.
+    #[tokio::test]
+    async fn a_device_removed_on_the_website_is_kept_or_removed_here() {
+        use crate::ipc::handlers::RequestDispatcher;
+        let rig = Rig::new().await;
+        let peer = crate::ipc::server::PeerAddr::Ip(([127, 0, 0, 1], 0).into());
+        let ask = |request: RequestPacket| {
+            let app = rig.app.clone();
+            let peer = peer.clone();
+            async move {
+                let sink = Collect(Mutex::new(Vec::new()));
+                RequestDispatcher::dispatch(app, request, &CallerContext::local(), &sink, &peer)
+                    .await
+                    .unwrap();
+                sink.0.into_inner().unwrap().pop().unwrap()
+            }
+        };
+        let phone_id = rig.phone.list_device().id;
+        let view = || async {
+            match ask(RequestPacket::DeviceList { request_id: 1 }).await {
+                ResponsePacket::DeviceListResult { view, .. } => view,
+                other => panic!("{other:?}"),
+            }
+        };
+
+        // Nothing asked: nothing waits.
+        assert!(view().await.security.is_empty());
+
+        *rig.hub_status.lock().unwrap() = vec![crate::tunnel::protocol::DeviceStatusEntry {
+            id: phone_id.clone(),
+            last_seen_at: Some("2026-11-01T08:00:00Z".into()),
+            removal_asked_at: Some("2026-12-12T10:00:00Z".into()),
+        }];
+        let seen = view().await;
+        let item = seen
+            .security
+            .iter()
+            .find(|s| s.kind == "device_removal")
+            .expect("the removal waits")
+            .clone();
+        assert!(
+            item.summary.contains("removed on PekoHub"),
+            "{}",
+            item.summary
+        );
+        assert_eq!(item.created_at, "2026-12-12T10:00:00Z");
+        let phone = seen.devices.iter().find(|d| d.id == phone_id).unwrap();
+        assert!(phone.last_seen.is_some());
+
+        // Keep: PekoHub is told, and the request is gone.
+        match ask(RequestPacket::SecurityDecide {
+            request_id: 2,
+            id: item.id.clone(),
+            approve: false,
+        })
+        .await
+        {
+            ResponsePacket::ApprovalDecided { message, .. } => {
+                assert!(message.starts_with("Kept"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(*rig.kept.lock().unwrap(), vec![phone_id.clone()]);
+        assert!(view().await.security.is_empty());
+        assert!(rig.app.devices.gate.device(&rig.phone.device_id).is_some());
+
+        // Asked again, and removed this time: off the list.
+        rig.hub_status.lock().unwrap()[0].removal_asked_at = Some("2026-12-12T11:00:00Z".into());
+        let item = view().await.security.remove(0);
+        match ask(RequestPacket::SecurityDecide {
+            request_id: 3,
+            id: item.id,
+            approve: true,
+        })
+        .await
+        {
+            ResponsePacket::ApprovalDecided { message, .. } => {
+                assert!(message.starts_with("Removed"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(rig.app.devices.gate.device(&rig.phone.device_id).is_none());
+    }
+
+    /// ADR-152 D3: a computer taking itself off its list; the list's last
+    /// device stays, so the account keeps a list.
+    #[tokio::test]
+    async fn a_computer_takes_itself_off_its_list_unless_it_is_the_last() {
+        let rig = Rig::new().await;
+        let lists = rig.app.principal_manager.device_lists();
+        let own = format!("user:hub:{ACCOUNT}");
+        assert_eq!(rig.app.device_sync().remove_self().await, Ok(true));
+        let list = lists.list(&own).unwrap();
+        assert!(list.member(&rig.runtime).is_none());
+        // Off the list now: nothing more to take off.
+        assert_eq!(rig.app.device_sync().remove_self().await, Ok(false));
+    }
+
+    /// ADR-152 D8: PekoHub refused this computer as unknown; the owner
+    /// sees it, and removes it from this computer without PekoHub.
+    #[tokio::test]
+    async fn a_computer_pekohub_forgot_is_removed_here() {
+        use crate::ipc::handlers::tunnel::TunnelHost as _;
+        use crate::ipc::handlers::RequestDispatcher;
+        let rig = Rig::new().await;
+        let peer = crate::ipc::server::PeerAddr::Ip(([127, 0, 0, 1], 0).into());
+        let view = || async {
+            let sink = Collect(Mutex::new(Vec::new()));
+            RequestDispatcher::dispatch(
+                rig.app.clone(),
+                RequestPacket::DeviceList { request_id: 1 },
+                &CallerContext::local(),
+                &sink,
+                &peer,
+            )
+            .await
+            .unwrap();
+            match sink.0.into_inner().unwrap().pop().unwrap() {
+                ResponsePacket::DeviceListResult { view, .. } => view,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(view().await.removed.is_none());
+        rig.app.forgotten_by_hub().await;
+        let removed = view().await.removed.expect("the owner is told");
+        assert_eq!(removed.how, "forgotten", "still on its list");
+        assert!(
+            crate::tunnel::registration::linked_account(&rig.app.path_resolver)
+                .await
+                .is_some()
+        );
+
+        // Removed here: no PekoHub asked, the folder no longer the account's.
+        rig.app.remove_computer(None, false).await.unwrap();
+        assert!(view().await.removed.is_none());
+        assert!(
+            crate::tunnel::registration::linked_account(&rig.app.path_resolver)
+                .await
+                .is_none()
+        );
     }
 
     /// ADR-134 D11: the owner reads and changes a peko's access matrix

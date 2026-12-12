@@ -105,9 +105,9 @@
     "thisComputer": "dieser Computer",
     "addedAt": "hinzugefügt {{when}}",
     "lastSeen": "zuletzt benutzt {{when}}",
+    "quiet": "Seit {{when}} nicht gesehen. Wenn es weg ist, entferne es.",
     "remove": "Entfernen",
     "removeConfirm": "Entfernen? Es kann nicht mehr als du handeln.",
-    "removeThisConfirm": "Diesen Computer entfernen? Er handelt nicht mehr als du, bis er wieder beitritt.",
     "add": "Gerät hinzufügen",
     "scanOrType": "Scanne das mit Peko auf deinem Telefon oder gib den Code auf deinem anderen Computer ein.",
     "warning": "Wer ihn benutzt, handelt als du. Zeige ihn nur deinem eigenen Gerät.",
@@ -134,6 +134,7 @@
       "offline": "Offline"
     },
     "recoveryUsed": "Dein Wiederherstellungsschlüssel hat ein Gerät hinzugefügt",
+    "removedOnHub": "Auf der PekoHub-Website entfernt",
     "keepIt": "Behalten",
     "recoveryTitle": "Wiederherstellungsschlüssel",
     "recoveryNone": "Noch keiner. Verlierst du alle Geräte, fügt ein Wiederherstellungsschlüssel einen neuen Computer zu deinem Konto hinzu.",
@@ -270,5 +271,16 @@
       "save": "Budget speichern",
       "needsConfirm": "Diese Änderung muss im Chat des Pekos bestätigt werden."
     }
+  },
+  "removeComputer": {
+    "title": "Gefahrenbereich",
+    "button": "Diesen Computer entfernen…",
+    "hint": "Nimmt diesen Computer aus deinem Konto: aus deinen Geräten und von PekoHub. Deine Pekos bleiben hier, nur lokal, und du wirst abgemeldet.",
+    "confirmTitle": "Diesen Computer entfernen?",
+    "confirmMessage": "Er verlässt deine Geräte und PekoHub, und du wirst hier abgemeldet. Deine Pekos bleiben auf diesem Computer, nur lokal: Niemand erreicht sie über PekoHub. Die Kopien deiner Chats mit Pekos auf anderen Computern werden hier gelöscht; jene Computer behalten sie.",
+    "confirm": "Entfernen",
+    "removing": "Wird entfernt…",
+    "unsentMessage": "{{count}} Nachricht(en) an Pekos auf anderen Computern sind noch nicht angekommen, weil diese Computer offline sind. Wenn du diesen Computer jetzt entfernst, gehen sie verloren. Warte, bis sie zugestellt sind, oder entferne ihn trotzdem.",
+    "anyway": "Trotzdem entfernen"
   }
 }

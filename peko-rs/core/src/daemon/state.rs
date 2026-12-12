@@ -1608,6 +1608,9 @@ impl AppState {
                         attempts,
                         last_error,
                     } => {
+                        if crate::tunnel::sign_in::is_unknown_runtime(&last_error) {
+                            state.forgotten_by_hub().await;
+                        }
                         if let Ok(mut g) = connected_flag.try_write() {
                             *g = false;
                         }
@@ -1622,6 +1625,9 @@ impl AppState {
                         attempts,
                         last_error,
                     } => {
+                        if crate::tunnel::sign_in::is_unknown_runtime(&last_error) {
+                            state.forgotten_by_hub().await;
+                        }
                         if let Ok(mut g) = connected_flag.try_write() {
                             *g = false;
                         }
@@ -3496,7 +3502,76 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
         }
     }
 
+    async fn remove_computer(
+        &self,
+        token: Option<&str>,
+        discard_unsent: bool,
+    ) -> anyhow::Result<Vec<String>> {
+        use crate::tunnel::sign_in as rules;
+        crate::tunnel::registration::check_unsent(&self.path_resolver, discard_unsent).await?;
+        let forgotten = rules::removed(&self.path_resolver).is_some();
+        if !forgotten {
+            // Off the list first, signed while the tunnel is up: PekoHub
+            // then unregisters this computer and its pekos (ADR-151 D8).
+            let off_list = match self.device_sync().remove_self().await {
+                Ok(off) => off,
+                Err(e) => {
+                    tracing::warn!("could not take this computer off its device list: {e}");
+                    false
+                }
+            };
+            AppState::stop_tunnel(self).await;
+            if !off_list && self.path_resolver.pekohub_config().exists() {
+                // The list's last device, or not on a list: ask PekoHub.
+                let token = token
+                    .ok_or_else(|| anyhow::anyhow!("[not_signed_in] Sign in to PekoHub first"))?;
+                crate::tunnel::registration::delete_on_hub(
+                    &self.path_resolver,
+                    Arc::clone(&self.vault),
+                    token,
+                )
+                .await?;
+            }
+        } else {
+            // ADR-152 D8: PekoHub already forgot this computer.
+            AppState::stop_tunnel(self).await;
+        }
+        let local_only = self.pekos_local_only().await?;
+        crate::tunnel::registration::forget_registration(&self.path_resolver).await?;
+        self.forget_sign_in_token();
+        rules::clear_removed(&self.path_resolver)?;
+        rules::clear_signed_out(&self.path_resolver)?;
+        crate::principal::paused::set(false);
+        // ADR-095 D7: back to the local key.
+        if let Err(e) =
+            crate::principal::dm_rekey::reconcile_local_user_dms(&self.principal_manager).await
+        {
+            tracing::warn!("Could not rekey the local user's DMs: {e}");
+        }
+        let _ = self
+            .observability()
+            .audit_security_with_caller(
+                Some(&peko_subject::ActorRef::User("local".into())),
+                "computer.removed",
+                None,
+                serde_json::json!({ "forgotten_by_hub": forgotten, "local_only": local_only }),
+            )
+            .await;
+        Ok(local_only)
+    }
+
     async fn unregister_runtime(&self, token: &str, discard_unsent: bool) -> anyhow::Result<()> {
+        crate::tunnel::registration::unregister_preflight(&self.path_resolver, discard_unsent)
+            .await?;
+        // ADR-152 D3: leaving PekoHub, this computer leaves its account's
+        // device list too (unless it is the last device, which keeps the
+        // list). Signed while the tunnel is still up. If PekoHub does not
+        // take it, PekoHub asks the owner's other devices instead.
+        match self.device_sync().remove_self().await {
+            Ok(true) => tracing::info!("took this computer off its account's device list"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("could not take this computer off its device list: {e}"),
+        }
         // Close the tunnel first: PekoHub closes it when the computer
         // leaves, and a client still running would only reconnect, and hold
         // the place of the next connection (ADR-151: a sign-in stopped and
@@ -3516,6 +3591,47 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
             tracing::warn!("Could not rekey the local user's DMs: {e}");
         }
         Ok(())
+    }
+}
+
+impl AppState {
+    /// ADR-152 D3/D8: every peko of this computer goes local-only, here
+    /// only: PekoHub drops a computer's pekos when it drops the computer.
+    /// The names of those that were on PekoHub.
+    async fn pekos_local_only(&self) -> anyhow::Result<Vec<String>> {
+        use peko_channel::ChannelPort as _;
+        let port = Arc::clone(&self.tunnel_channel_port);
+        let mut changed = Vec::new();
+        for principal in self.principal_manager.list_all().await {
+            let actor = peko_subject::ActorRef::from(&principal.id);
+            let (name, did, key, exposure) = {
+                let config = principal.config.read().await;
+                (
+                    config.name.clone(),
+                    config.did.as_ref().map(|d| d.0.clone()),
+                    config.actor_key.clone(),
+                    config.exposure,
+                )
+            };
+            let on_hub = port.actor_info(&actor).await.hub_id.is_some();
+            if !on_hub && exposure == peko_auth::Exposure::LocalOnly {
+                continue;
+            }
+            port.register_actor(
+                &actor,
+                None,
+                did.as_deref(),
+                key.as_deref(),
+                Some(&name),
+                peko_channel::Registration::LocalOnly,
+            )
+            .await?;
+            self.principal_manager
+                .update_config(&name, |c| c.exposure = peko_auth::Exposure::LocalOnly)
+                .await?;
+            changed.push(name);
+        }
+        Ok(changed)
     }
 }
 

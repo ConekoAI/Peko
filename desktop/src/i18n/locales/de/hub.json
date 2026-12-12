@@ -11,13 +11,10 @@
     "signInWith": "Mit PekoHub anmelden",
     "signOut": "Abmelden",
     "logOut": "Abmelden",
-    "disconnect": "Diesen Computer trennen…",
-    "relink": "PekoHub-Konto neu verknüpfen",
     "waiting": "Warten auf die Rückleitung von PekoHub… schließe die Anmeldung im Browser ab, um fortzufahren. Falls sich die Seite nicht geöffnet hat, starte neu.",
     "connectFailed": "Angemeldet, aber dieser Computer konnte sich nicht mit PekoHub verbinden: {{error}}",
     "unknownError": "unbekannter Fehler",
     "signInFailed": "Anmeldung fehlgeschlagen. Prüfe deinen Browser und versuch es erneut.",
-    "disconnectFailed": "Dieser Computer konnte nicht getrennt werden: {{error}}",
     "useSignInPicture": "Mein Anmeldebild verwenden",
     "editProfile": "Profil bearbeiten"
   },
@@ -32,13 +29,7 @@
     "notOnHub": "Nicht auf PekoHub"
   },
   "disconnect": {
-    "title": "Diesen Computer trennen?",
-    "message": "Deine Pekos auf diesem Computer werden rein lokal, sodass niemand sie mehr über PekoHub erreichen kann, und du wirst abgemeldet. Die Kopien deiner Chats mit Pekos auf anderen Computern werden auf diesem Computer gelöscht; jene Computer behalten sie, und sie kommen zurück, wenn du dich wieder anmeldest.",
-    "confirm": "Trennen",
-    "confirming": "Wird getrennt…",
     "unsentTitle": "Einige Nachrichten wurden noch nicht zugestellt",
-    "unsentMessage": "Nachrichten an Pekos auf anderen Computern, die noch nicht angekommen sind, weil diese Computer offline sind: {{count}}. Wenn du jetzt trennst, gehen sie verloren. Warte, bis sie zugestellt sind, oder trenne trotzdem.",
-    "anyway": "Trotzdem trennen",
     "wait": "Warten"
   },
   "notifications": {

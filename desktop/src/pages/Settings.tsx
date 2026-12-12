@@ -35,6 +35,7 @@ import ComputerSetting from "../components/ComputerSetting";
 import LendingSetting from "../components/LendingSetting";
 import PrivacySettings from "../components/PrivacySettings";
 import AccountDevices from "../components/AccountDevices";
+import RemoveThisComputer from "../components/RemoveThisComputer";
 import NetworkSetting from "../components/NetworkSetting";
 import UsageSection from "../components/usage/UsageSection";
 import {
@@ -669,7 +670,12 @@ export default function Settings({
       testId="settings-modal"
     >
       {active === "account" && <AccountSection />}
-      {active === "devices" && <AccountDevices className={CARD} />}
+      {active === "devices" && (
+        <>
+          <AccountDevices className={CARD} />
+          <RemoveThisComputer className={CARD} />
+        </>
+      )}
       {active === "privacy" && <PrivacySettings className={CARD} />}
       {active === "appearance" && <AppearanceSection />}
       {active === "models" && <ModelsSection />}
