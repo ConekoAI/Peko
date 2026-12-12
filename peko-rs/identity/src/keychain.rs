@@ -102,7 +102,7 @@ impl KeychainStorage {
         let entry = keyring::Entry::new(&self.service_name, account)
             .with_context(|| format!("Failed to create keychain entry for account: {account}"))?;
 
-        entry.delete_password().with_context(|| {
+        entry.delete_credential().with_context(|| {
             format!("Failed to delete key from keychain for account: {account}")
         })?;
 
@@ -138,7 +138,7 @@ impl KeychainStorage {
 
         let read = entry.get_password();
         // Clean up before judging: a probe must not leave entries behind.
-        if let Err(e) = entry.delete_password() {
+        if let Err(e) = entry.delete_credential() {
             // We could write; some backends don't support deletion.
             warn!("Keychain probe: failed to delete password: {e}");
         }

@@ -61,6 +61,18 @@ All notable changes to Peko.
   (`/v1/me/accessible-pekos`), so a computer that signed in but never joined
   the list shows none of its pekos as yours.
 
+### Security
+
+- **Dependencies brought up to date.** `jsonwebtoken` 12 moves `rsa` to
+  0.10, which fixes the Marvin timing side channel (GHSA-c38w-74pg-36hr;
+  the engine only verifies RS256 tokens, so it was barely exposed), and
+  brings `ed25519-dalek` 3. `keyring` 3 keeps every key where version 2
+  stored it (the same login keychain item on macOS, the same credential
+  name on Windows, the same Secret Service attributes on Linux), with
+  its OS backends now named explicitly. Also `rmcp` 3.12.1 (with
+  `process-wrap` 11), `walkdir` 3, `jsonschema` 0.49, `rustls`,
+  `hyper`, `serde`, and Peko Desktop's frontend and Tauri packages.
+
 ### Removed
 
 - **Code nothing used.** About 3,000 lines across the runtime and Peko

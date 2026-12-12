@@ -32,7 +32,7 @@ pub fn generate_jwt(user_id: &str, namespace: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(PEKOHUB_JWT_SECRET.as_bytes()),
+        &EncodingKey::from_secret(PEKOHUB_JWT_SECRET.as_bytes()).unwrap(),
     )
     .unwrap()
 }
