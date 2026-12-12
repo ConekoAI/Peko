@@ -21,7 +21,12 @@ use sha2::Digest;
 /// `ring` and `aws-lc-rs` are compiled into the dependency tree, so
 /// rustls cannot choose one on its own and `ClientConfig::builder()`
 /// would panic unless something had installed a default first.
+///
+/// rustls 0.23.48 deprecated `ring`'s provider for lacking post-quantum
+/// key exchange. Moving every tunnel and direct link to `aws-lc-rs` is a
+/// change of its own; until then `ring` stays, named here and below.
 #[must_use]
+#[allow(deprecated)]
 pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
@@ -32,7 +37,7 @@ pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
 /// config without naming a provider gets the same one the tunnel uses.
 /// Safe to call repeatedly; a provider installed earlier is left alone.
 pub fn install_default_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = Arc::unwrap_or_clone(crypto_provider()).install_default();
 }
 
 /// Read every certificate from a PEM buffer.

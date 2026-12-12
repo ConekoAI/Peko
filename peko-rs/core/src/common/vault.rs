@@ -2311,7 +2311,7 @@ impl Vault {
     /// be gone.
     fn delete_dek_from_keychain() -> Result<()> {
         let entry = Self::keychain_entry()?;
-        match entry.delete_password() {
+        match entry.delete_credential() {
             Ok(()) => Ok(()),
             Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(anyhow::anyhow!(e)

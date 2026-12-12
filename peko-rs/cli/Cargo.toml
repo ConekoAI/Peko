@@ -49,7 +49,7 @@ rpassword = "7.3"
 # `<data_dir>/runtime/principal-hashes.json` and walks the principals
 # dir; uses sha2 for peko.toml hashing, walkdir to mirror the
 # daemon-side drift detector, and hex to format the digest.
-walkdir = "2"
+walkdir = "3"
 sha2 = "0.11"
 # ADR-108: `peko device pair` shows the pairing code in the terminal.
 qrcode = { version = "0.14", default-features = false }
