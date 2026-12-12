@@ -204,7 +204,7 @@ curve25519-dalek = "4.1"
 # (ADR-046): walks `{config_dir}/pekos/*/peko.toml` at
 # daemon startup to hash each principal's shared-tier config and
 # compare against the previous-boot baseline.
-walkdir = "2"
+walkdir = "3"
 
 # Logging
 tracing = "0.1"
