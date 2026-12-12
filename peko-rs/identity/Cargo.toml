@@ -22,7 +22,7 @@ aes-gcm = "0.10"
 argon2 = "0.6"
 
 # OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service)
-keyring = "2.3"
+keyring = "3.6"
 uuid = { version = "1.10", features = ["v4"] }
 
 # Serialization

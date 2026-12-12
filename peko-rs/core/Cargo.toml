@@ -257,7 +257,7 @@ argon2 = "0.6"
 hex = "0.4"
 
 # Secret manager dependencies
-keyring = "2.3"
+keyring = "3.6"
 secrecy = { version = "0.10", features = ["serde"] }
 
 # WebSocket tunnel (ADR-035)
