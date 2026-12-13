@@ -6,6 +6,13 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A stalled connection to PekoHub no longer cuts a computer off.** When a
+  reconnect opened a socket that PekoHub never answered, the engine waited on
+  it for good: it looked connected, but nothing it sent left, so your
+  messages, invites and history requests never reached your other computers
+  and a peko's chat on one computer stayed empty on another. Opening the
+  connection and each handshake step now give up after 20 seconds and try
+  again.
 - **Tests stay out of your own Peko folders.** Four agent tests and a
   subagent test made their identities and sessions in the developer's real
   `~/Library/Application Support/peko/identities` and `~/.peko/data`, and the

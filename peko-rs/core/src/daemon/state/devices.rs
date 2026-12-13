@@ -4329,10 +4329,10 @@ mod tests {
         dispatcher
             .handle_message(mark(ACCOUNT, &other), handle)
             .await;
-        for _ in 0..50 {
-            if unread().await == 0 {
-                break;
-            }
+        // Applied off the dispatcher's task: a loaded CI runner took over
+        // the second this once allowed (Windows, 2026-12-13).
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while unread().await != 0 && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(unread().await, 0);

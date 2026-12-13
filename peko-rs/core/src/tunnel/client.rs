@@ -38,6 +38,8 @@ pub enum TunnelError {
     InvalidMessage(String),
     #[error("Heartbeat timeout")]
     HeartbeatTimeout,
+    #[error("PekoHub did not answer within {0:?} while {1}")]
+    Timeout(Duration, &'static str),
     #[error("Serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
     #[error("I/O error: {0}")]
@@ -53,6 +55,14 @@ pub const TUNNEL_OUTBOUND_BUFFER_SIZE: usize = 1024;
 /// acknowledgement before the tunnel treats the connection as dead.
 /// Timeout = (max_missed + 1) * heartbeat_interval.
 pub const DEFAULT_MAX_MISSED_HEARTBEATS: u32 = 3;
+
+/// How long one step of connecting may take before the attempt is given
+/// up and tried again: opening the WebSocket (TCP, TLS, the upgrade) and
+/// each handshake frame sent. Without it a connection that opens and then
+/// goes silent held the reconnect loop for good: the engine kept a socket
+/// to PekoHub that never became a tunnel, its router said PekoHub was
+/// down, and nothing it sent to the person's other computers left.
+pub const HANDSHAKE_STEP_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Length of a Hub challenge nonce: 32 random bytes in base64url without
 /// padding (PekoHub `CHALLENGE_NONCE_BYTES`).
@@ -203,6 +213,8 @@ pub struct TunnelClient {
     /// Maximum consecutive heartbeats that may go unacknowledged before the
     /// connection is treated as dead.
     max_missed_heartbeats: u32,
+    /// How long one step of connecting may take ([`HANDSHAKE_STEP_TIMEOUT`]).
+    handshake_timeout: Duration,
     /// Optional callback for receiving per-iteration status updates
     /// (`Connected` / `Disconnected` / `Degraded`). Used by `AppState::start_tunnel`
     /// to keep the daemon's view of tunnel health in sync and to mark the
@@ -284,6 +296,7 @@ impl TunnelClient {
             })),
             max_reconnect_attempts,
             max_missed_heartbeats: DEFAULT_MAX_MISSED_HEARTBEATS,
+            handshake_timeout: HANDSHAKE_STEP_TIMEOUT,
             on_status: None,
             router,
             hub_rx: Arc::new(tokio::sync::Mutex::new(hub_rx)),
@@ -465,8 +478,13 @@ impl TunnelClient {
             .clone()
             .into_client_request()
             .map_err(|e| TunnelError::AuthFailed(format!("Invalid hub URL: {e}")))?;
-        let (ws_stream, response) =
-            connect_async_tls_with_config(req, None, false, Some(connector)).await?;
+        let step = self.handshake_timeout;
+        let (ws_stream, response) = timeout(
+            step,
+            connect_async_tls_with_config(req, None, false, Some(connector)),
+        )
+        .await
+        .map_err(|_| TunnelError::Timeout(step, "opening the connection"))??;
         info!("WebSocket connected, status: {:?}", response.status());
 
         let (mut write, mut read) = ws_stream.split();
@@ -476,9 +494,9 @@ impl TunnelClient {
         let hello_bytes = hello
             .to_bytes()
             .map_err(|e| TunnelError::AuthFailed(format!("Failed to serialize hello: {e}")))?;
-        write
-            .send(Message::Binary(hello_bytes.into()))
+        timeout(step, write.send(Message::Binary(hello_bytes.into())))
             .await
+            .map_err(|_| TunnelError::Timeout(step, "sending its hello"))?
             .map_err(TunnelError::WebSocket)?;
         debug!("Sent RuntimeHello");
 
@@ -523,9 +541,9 @@ impl TunnelClient {
         let ack_bytes = ack
             .to_bytes()
             .map_err(|e| TunnelError::AuthFailed(format!("Failed to serialize ack: {e}")))?;
-        write
-            .send(Message::Binary(ack_bytes.into()))
+        timeout(step, write.send(Message::Binary(ack_bytes.into())))
             .await
+            .map_err(|_| TunnelError::Timeout(step, "answering its challenge"))?
             .map_err(TunnelError::WebSocket)?;
         debug!("Sent TunnelChallengeAck");
 
@@ -1131,6 +1149,43 @@ mod tests {
             "expected at least one Disconnected{{attempts:1,..}} in {:?}",
             updates
         );
+    }
+
+    /// A PekoHub that takes the connection and never answers: the attempt
+    /// ends, and the loop tries again, instead of waiting on it for good
+    /// (found 2026-12-13: a computer kept such a socket for half an hour
+    /// and nothing it sent left).
+    #[tokio::test]
+    async fn a_connection_that_never_answers_is_given_up() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let held = tokio::spawn(async move {
+            let mut sockets = Vec::new();
+            loop {
+                let (socket, _) = silent.accept().await.unwrap();
+                sockets.push(socket);
+            }
+        });
+        let cred = PekoHubCredential {
+            url: format!("ws://127.0.0.1:{port}/v1/tunnel"),
+            runtime_id: "did:key:z6MkTest".to_string(),
+            tls: None,
+        };
+        let mut client = TunnelClient::new(cred, test_key());
+        client.handshake_timeout = Duration::from_millis(200);
+
+        let attempt = timeout(Duration::from_secs(5), client.connect_and_serve())
+            .await
+            .expect("the attempt waited on a silent PekoHub");
+        held.abort();
+        assert!(
+            matches!(
+                attempt,
+                Err(TunnelError::Timeout(_, "opening the connection"))
+            ),
+            "{attempt:?}"
+        );
+        assert!(!client.router.hub_up());
     }
 
     fn challenge_client() -> TunnelClient {
