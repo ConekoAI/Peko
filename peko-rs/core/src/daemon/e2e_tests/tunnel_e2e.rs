@@ -382,6 +382,9 @@ async fn test_e2e_tunnel_chat_with_llm() {
     create_test_workspace(workspace_path, principal_name, &chat_user_id)
         .await
         .expect("Failed to create test workspace");
+    // Whatever resolves the default folders (agent identities, sessions)
+    // lands in this workspace, never the runner's or developer's home.
+    std::env::set_var("PEKO_HOME", workspace_path);
 
     // 4. Prepare the credential vault before building AppState so that both
     //    AppState::with_data_dir() and start_tunnel() load the same vault with

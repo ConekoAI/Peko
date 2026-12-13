@@ -390,6 +390,35 @@ pub fn default_data_dir() -> PathBuf {
     dirs::data_dir().map_or_else(default_config_dir, |d| d.join("peko"))
 }
 
+/// Test builds never resolve a path in the developer's own home: one that
+/// does is a test that forgot to isolate itself (a temp folder, or
+/// `PEKO_HOME` set to one), and would write into their real Peko folder.
+/// Paths under the system temp folder pass (on Windows it is inside the
+/// home). Production builds check nothing.
+///
+/// # Panics
+///
+/// In test builds, when `path` is in the home folder and not in the temp
+/// folder.
+#[cfg(test)]
+pub(crate) fn refuse_real_home_in_tests(path: &Path) {
+    let Some(home) = dirs::home_dir() else { return };
+    let temp = std::env::temp_dir();
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let in_temp = path.starts_with(&temp) || path.starts_with(real(&temp));
+    assert!(
+        in_temp || !path.starts_with(&home),
+        "a test resolved {} in the real home folder: give it a temp folder \
+         (or set PEKO_HOME to one)",
+        path.display()
+    );
+}
+
+/// Production builds check nothing (see the test build's version).
+#[cfg(not(test))]
+#[inline]
+pub(crate) fn refuse_real_home_in_tests(_path: &Path) {}
+
 /// Get the default cache directory
 ///
 /// Checks `PEKO_HOME` environment variable first, then falls back to
@@ -1007,6 +1036,19 @@ impl crate::extensions::framework::paths::PathResolver for PathResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "in the real home folder")]
+    fn a_test_path_in_the_real_home_is_refused() {
+        let home = dirs::home_dir().expect("a home folder");
+        refuse_real_home_in_tests(&home.join(".peko").join("data"));
+    }
+
+    #[test]
+    fn a_test_path_in_the_temp_folder_passes() {
+        let temp = tempfile::tempdir().unwrap();
+        refuse_real_home_in_tests(&temp.path().join("data").join("identities"));
+    }
 
     #[test]
     fn a_legacy_principals_folder_moves_to_pekos() {

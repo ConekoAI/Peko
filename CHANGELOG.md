@@ -4,6 +4,15 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Tests stay out of your own Peko folders.** Four agent tests and a
+  subagent test made their identities and sessions in the developer's real
+  `~/Library/Application Support/peko/identities` and `~/.peko/data`, and the
+  `Write`/`Edit` file locks of test runs landed in the real data folder. They
+  use temp folders now, and a test build that resolves a path in the home
+  folder (outside the temp folder) fails, naming it.
+
 ## [0.16.0] - 2026-12-13
 
 ### Changed

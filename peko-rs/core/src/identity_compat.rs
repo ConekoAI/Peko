@@ -163,9 +163,9 @@ pub fn identity_key_storage(base_path: std::path::PathBuf) -> anyhow::Result<Key
 /// Identity key storage in the platform default data directory (see
 /// [`identity_key_storage`]).
 pub fn default_identity_key_storage() -> anyhow::Result<KeyStorage> {
-    identity_key_storage(peko_identity::identities_dir(
-        &default_identity_data_dir().default_data_dir(),
-    ))
+    let dir = peko_identity::identities_dir(&default_identity_data_dir().default_data_dir());
+    crate::common::paths::refuse_real_home_in_tests(&dir);
+    identity_key_storage(dir)
 }
 
 /// Build an `Arc<dyn RuntimePaths>` for the supplied resolver. The

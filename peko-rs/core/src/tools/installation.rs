@@ -97,6 +97,19 @@ async fn install_defaults(
     Ok(())
 }
 
+/// Where `Write` and `Edit` keep their per-file locks: the machine's data
+/// folder, so every engine on it shares them (ADR-065).
+#[cfg(not(test))]
+fn tool_lock_dir() -> std::path::PathBuf {
+    peko_tools_core::default_data_dir().join("locks")
+}
+
+/// Test builds keep the locks in the temp folder, never the developer's own.
+#[cfg(test)]
+fn tool_lock_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("peko-test-locks-{}", std::process::id()))
+}
+
 pub async fn install_runtime(
     catalog: &ToolCatalog,
     path_resolver: &PathResolver,
@@ -126,14 +139,14 @@ pub async fn install_runtime(
         Arc::new(
             WriteTool::new()
                 .with_workspace(workspace.clone())
-                .with_lock_dir(peko_tools_core::default_data_dir().join("locks")),
+                .with_lock_dir(tool_lock_dir()),
         ),
         Arc::new(GlobTool::new().with_workspace(workspace.clone())),
         Arc::new(GrepTool::new().with_workspace(workspace.clone())),
         Arc::new(
             EditTool::new()
                 .with_workspace(workspace.clone())
-                .with_lock_dir(peko_tools_core::default_data_dir().join("locks")),
+                .with_lock_dir(tool_lock_dir()),
         ),
         Arc::new(CronTool::new()),
         // PR-4a — channel reading as a tool. The principal's

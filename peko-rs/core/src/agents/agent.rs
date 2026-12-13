@@ -191,8 +191,7 @@ impl Agent {
     /// Create a new agent with the given configuration
     pub async fn new(config: AgentConfig, tooling: Arc<ToolingRuntime>) -> Result<Self> {
         // Initialize session manager with path resolver
-        let path_resolver: Arc<dyn peko_subject::PathResolverLike> =
-            Arc::new(peko_session::DefaultPathResolver::new());
+        let path_resolver = default_session_paths();
         let session_manager = SessionManager::new()
             .with_path_resolver(path_resolver, &config.name)
             .await?;
@@ -876,8 +875,7 @@ impl Agent {
         // route through `run_with_resume` directly. Mirrors the
         // 9b.N.5b.9c convention where callers explicitly construct
         // their `BackgroundCompactorFactory` + `CompactionConfig`.
-        let path_resolver: Arc<dyn peko_subject::PathResolverLike> =
-            Arc::new(peko_session::DefaultPathResolver::new());
+        let path_resolver = default_session_paths();
         let mut session_manager = SessionManager::new()
             .with_path_resolver(path_resolver, self.name())
             .await?;
@@ -1605,6 +1603,16 @@ impl peko_engine::AgentView for Agent {
     }
 }
 
+/// Session storage in the default data dir (`$PEKO_HOME/data`, else
+/// `~/.peko/data`). A test that reaches here without `PEKO_HOME` set to a
+/// temporary folder fails instead of writing into the developer's home.
+fn default_session_paths() -> Arc<dyn peko_subject::PathResolverLike> {
+    use peko_subject::PathResolverLike as _;
+    let resolver = peko_session::DefaultPathResolver::new();
+    crate::common::paths::refuse_real_home_in_tests(&resolver.sessions_root());
+    Arc::new(resolver)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1648,7 +1656,10 @@ mod tests {
             ..Default::default()
         };
 
-        let agent = Agent::new(config, tooling).await.unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let agent = Agent::new_for_test(config, temp.path(), tooling)
+            .await
+            .unwrap();
 
         // Agent should have a session manager
         let manager = agent.session_manager();
@@ -1673,7 +1684,10 @@ mod tests {
             ..Default::default()
         };
 
-        let agent = Agent::new(config, tooling).await.unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let agent = Agent::new_for_test(config, temp.path(), tooling)
+            .await
+            .unwrap();
 
         // Session manager should be able to route to sessions
         let peer = ActorRef::User("test_user".into());
@@ -1703,7 +1717,10 @@ mod tests {
             ..Default::default()
         };
 
-        let agent = Agent::new(config, tooling).await.unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let agent = Agent::new_for_test(config, temp.path(), tooling)
+            .await
+            .unwrap();
         let peer = ActorRef::User("alice".into());
 
         let resolved = agent
@@ -1731,7 +1748,10 @@ mod tests {
             ..Default::default()
         };
 
-        let agent = Agent::new(config, tooling).await.unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let agent = Agent::new_for_test(config, temp.path(), tooling)
+            .await
+            .unwrap();
         let peer = ActorRef::User("bob".into());
 
         // Create a parent session first
