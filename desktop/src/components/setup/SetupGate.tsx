@@ -29,6 +29,7 @@ export default function SetupGate({ children }: { children: React.ReactNode }) {
     // Runtime ADR-151 §7 A3: nobody is logged in.
     return (
       <SignInScreen
+        because={status.because ?? null}
         onDone={() => {
           qc.setQueryData(KEY, { ...status, needed: false, reason: null });
           // The engine runs in the place just opened: read it all anew.

@@ -107,6 +107,11 @@
     "title": "Qui utilise Peko ?",
     "body": "Chaque personne sur cet ordinateur a ses propres pekos, conversations et clés.",
     "local": "Utiliser sans compte",
-    "localHint": "Les pekos restent sur cet ordinateur : pas de téléphone, pas d'autres personnes."
+    "localHint": "Les pekos restent sur cet ordinateur : pas de téléphone, pas d'autres personnes.",
+    "because": {
+      "not_on_list": "Vous avez été déconnecté : cet ordinateur ne fait pas partie des appareils de votre compte. Connectez-vous pour l'ajouter.",
+      "forgotten": "Vous avez été déconnecté : cet ordinateur a été retiré de votre compte sur PekoHub. Connectez-vous pour l'ajouter à nouveau.",
+      "off_list": "Vous avez été déconnecté : un autre de vos appareils a retiré cet ordinateur. Connectez-vous pour l'ajouter à nouveau."
+    }
   }
 }

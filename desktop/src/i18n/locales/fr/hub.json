@@ -68,7 +68,14 @@
     "numberLabel": "Nombre à saisir sur votre autre appareil",
     "waitingForApproval": "En attente d'approbation…",
     "askAgain": "Redemander",
-    "noRequest": "Utiliser plutôt un code ou votre clé de récupération"
+    "noRequest": "Utiliser plutôt un code ou votre clé de récupération",
+    "noDevices": "Je n'ai plus aucun de ces appareils",
+    "startOverTitle": "Repartir de zéro sur cet ordinateur ?",
+    "startOverBody": "Vos appareils repartent de zéro dans 7 jours, avec cet ordinateur comme premier. D'ici là, vous n'êtes pas connecté ici, et vos pekos sur cet ordinateur attendent. Chaque appareil que vous avez encore est prévenu et peut l'arrêter. Ensuite, vos contacts sont prévenus une fois que vos appareils ont été réinitialisés, et votre code d'identité change.",
+    "startOver": "Repartir de zéro",
+    "startingOverTitle": "Vos appareils repartent de zéro le {{date}}",
+    "startingOverBody": "Cet ordinateur devient alors le premier de vos appareils : reconnectez-vous après cette date. D'ici là, vous n'êtes pas connecté ici. Chaque appareil que vous avez encore est prévenu et peut l'arrêter.",
+    "dontStartOver": "Ne pas repartir de zéro"
   },
   "join": {
     "notifyTitle": "Demande de connexion",

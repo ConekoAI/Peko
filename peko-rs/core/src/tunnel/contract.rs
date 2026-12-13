@@ -134,6 +134,10 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::DeviceStatus { .. } => "device_status",
         TunnelMessage::DeviceRemovalKeep { .. } => "device_removal_keep",
         TunnelMessage::DeviceRemovalKept { .. } => "device_removal_kept",
+        TunnelMessage::DeviceListResetRequest { .. } => "device_list_reset_request",
+        TunnelMessage::DeviceListResetStop { .. } => "device_list_reset_stop",
+        TunnelMessage::DeviceListResetAnswer { .. } => "device_list_reset_answer",
+        TunnelMessage::DeviceListReset { .. } => "device_list_reset",
     }
 }
 
@@ -234,6 +238,10 @@ const ALL_VARIANTS: &[&str] = &[
     "device_status",
     "device_removal_keep",
     "device_removal_kept",
+    "device_list_reset_request",
+    "device_list_reset_stop",
+    "device_list_reset_answer",
+    "device_list_reset",
 ];
 
 const RUNTIME_A: &str = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
@@ -1103,6 +1111,29 @@ fn samples() -> Vec<TunnelMessage> {
         TunnelMessage::DeviceRemovalKept {
             request_id: "keep-1".into(),
             ok: true,
+        },
+        TunnelMessage::DeviceListResetRequest {
+            request_id: "reset-1".into(),
+            account: format!("user:hub:{ACCOUNT}"),
+            link: device_link(),
+        },
+        TunnelMessage::DeviceListResetStop {
+            request_id: "reset-2".into(),
+        },
+        TunnelMessage::DeviceListResetAnswer {
+            request_id: "reset-1".into(),
+            ok: false,
+            error: Some("a reset is already waiting".into()),
+            due_at: Some("2026-12-19T10:00:00Z".into()),
+        },
+        TunnelMessage::DeviceListReset {
+            account: format!("user:hub:{ACCOUNT}"),
+            reset: Some(super::protocol::DeviceListResetInfo {
+                requested_by: RUNTIME_B.into(),
+                name: Some("Laptop".into()),
+                requested_at: "2026-12-12T10:00:00Z".into(),
+                due_at: "2026-12-19T10:00:00Z".into(),
+            }),
         },
     ]
 }

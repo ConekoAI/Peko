@@ -95,11 +95,7 @@
     "title": "裝置",
     "hint": "你 PekoHub 帳戶中的電腦和手機。清單上的裝置可以以你的身分讀取和行事；沒有已在清單上的裝置所顯示的代碼，任何裝置都無法加入。",
     "notSignedIn": "請先登入 PekoHub。你的裝置透過 PekoHub 互相找到。",
-    "notOnList": "這台電腦還不在你帳戶的裝置中。",
-    "joinHow": "在已加入你帳戶的電腦或手機上選擇「新增裝置」，然後在這裡輸入它顯示的代碼。",
     "codeLabel": "代碼",
-    "join": "加入",
-    "joining": "正在加入…",
     "computer": "電腦",
     "phone": "手機",
     "thisComputer": "這台電腦",
@@ -137,10 +133,11 @@
     "removedOnHub": "已在 PekoHub 網站上移除",
     "keepIt": "保留",
     "recoveryTitle": "復原金鑰",
-    "recoveryNone": "還沒有。如果你遺失所有裝置，復原金鑰可以把一台新電腦加到你的帳戶。",
+    "recoveryNone": "可選。如果遺失所有裝置，復原金鑰可以加入新裝置並保留你的身分碼。沒有它，你仍然可以重新開始。",
     "recoveryHave": "產生於{{when}}。產生新的會取代它。",
     "recoveryReplace": "產生新的復原金鑰",
-    "recoveryWarning": "現在就記下：它不會再顯示。舊的金鑰不再有效。"
+    "recoveryWarning": "現在就記下：它不會再顯示。舊的金鑰不再有效。",
+    "onlyDevice": "這是你唯一的裝置。如果遺失，就沒有裝置能核准新裝置：請加入你的手機，或建立復原金鑰。"
   },
   "privacy": {
     "title": "隱私",

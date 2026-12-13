@@ -28,6 +28,8 @@ const accountSignInCancelMock = vi.fn();
 const personPlaceBackMock = vi.fn();
 const accountSignInRecoveryMock = vi.fn();
 const accountSignInWaitMock = vi.fn();
+const accountSignInStartOverMock = vi.fn();
+const deviceResetStopMock = vi.fn();
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   accountSignInRecovery: (key: string) => accountSignInRecoveryMock(key),
@@ -35,6 +37,8 @@ vi.mock("../lib/api", async (importOriginal) => ({
   accountSignInCode: (code: string) => accountSignInCodeMock(code),
   accountSignInCancel: () => accountSignInCancelMock(),
   accountSignInWait: (again: boolean) => accountSignInWaitMock(again),
+  accountSignInStartOver: () => accountSignInStartOverMock(),
+  deviceResetStop: () => deviceResetStopMock(),
   personPlaceBack: (before: unknown, created: string[]) => personPlaceBackMock(before, created),
   hubAccount: (hub: string) => hubAccountMock(hub),
   localPerson: () => localPersonMock(),
@@ -283,6 +287,56 @@ describe("ProfileMenu", () => {
     });
     await waitFor(() => expect(afterSignInMock).toHaveBeenCalled());
     expect(accountSignInWaitMock).toHaveBeenCalledWith(false);
+  });
+
+  // Runtime ADR-151 §8 R2: none of the devices is left.
+  it("starts over after saying what happens, and ends signed out", async () => {
+    runOAuthFlowMock.mockResolvedValue(signedInWith("needsApproval", { number: "47" }));
+    accountSignInWaitMock.mockReset().mockReturnValue(new Promise(() => {}));
+    accountSignInCancelMock.mockReset().mockResolvedValue(undefined);
+    accountSignInStartOverMock.mockReset().mockResolvedValue({ state: "startingOver", dueAt: "2026-12-19T10:00:00Z" });
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pekohub-signin"));
+    });
+    fireEvent.click(await screen.findByTestId("sign-in-no-devices"));
+    expect(screen.getByText(/your contacts are told once/)).toBeInTheDocument();
+    expect(screen.getByText(/not signed in here/)).toBeInTheDocument();
+    expect(accountSignInStartOverMock).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("sign-in-start-over-go"));
+    });
+    expect(accountSignInStartOverMock).toHaveBeenCalledTimes(1);
+    // ADR-151 §8 R2: the date, and the sign-in ends: nothing in between.
+    expect(await screen.findByTestId("sign-in-starting-over")).toBeInTheDocument();
+    expect(screen.getByText(/start over on/)).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("sign-in-starting-over-done"));
+    });
+    expect(accountSignInCancelMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("sign-in-starting-over")).toBeNull();
+    expect(afterSignInMock).not.toHaveBeenCalled();
+  });
+
+  it("does not start over after all, and asks the devices again", async () => {
+    runOAuthFlowMock.mockResolvedValue(signedInWith("startingOver", { dueAt: "2026-12-19T10:00:00Z" }));
+    deviceResetStopMock.mockReset().mockResolvedValue(undefined);
+    accountSignInWaitMock
+      .mockReset()
+      .mockResolvedValueOnce({ state: "needsApproval", number: "31" })
+      .mockReturnValue(new Promise(() => {}));
+    render(<ProfileMenu />, { wrapper: makeWrapper() });
+    fireEvent.click(screen.getByRole("button", { name: /PekoHub account menu/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pekohub-signin"));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByTestId("sign-in-starting-over-stop"));
+    });
+    expect(deviceResetStopMock).toHaveBeenCalledTimes(1);
+    expect(accountSignInWaitMock).toHaveBeenCalledWith(true);
+    expect(await screen.findByTestId("sign-in-number")).toHaveTextContent("31");
   });
 
   it("an ask that ended offers to ask again", async () => {

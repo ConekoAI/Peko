@@ -68,12 +68,8 @@
     "title": "What's new in Peko {{version}}"
   },
   "deviceList": {
-    "notOn": "This computer isn't on your account's devices yet, so what it sends as you waits.",
-    "join": "Add it",
-    "forgotten": "PekoHub removed this computer from your account. Sign in again to put it back, or remove it from this computer.",
-    "offList": "Another of your devices removed this computer. Sign in again with a code from one of them, or remove it from this computer.",
-    "signInAgain": "Sign in again",
-    "removeHere": "Remove from this computer"
+    "resetOther": "Your devices are being started over from {{name}} on {{date}}, and this one would stop acting as you. If this wasn't you, stop it and change your PekoHub password.",
+    "resetStop": "Stop it"
   },
   "computer": {
     "strip": {
@@ -124,9 +120,5 @@
     "lentToMine": "Lent to the pekos here",
     "toMineLine": "{{computer}} lends {{peko}} {{tools}}",
     "offline": "(offline)"
-  },
-  "signedOut": {
-    "body": "You're signed out here. Your pekos are paused until you sign in again.",
-    "signIn": "Sign in"
   }
 }

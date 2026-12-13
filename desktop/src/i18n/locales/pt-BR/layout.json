@@ -69,12 +69,8 @@
     "title": "Novidades do Peko {{version}}"
   },
   "deviceList": {
-    "notOn": "Este computador ainda não está entre os dispositivos da sua conta, então o que ele envia em seu nome está aguardando.",
-    "join": "Adicionar",
-    "forgotten": "O PekoHub removeu este computador da sua conta. Entre de novo para trazê-lo de volta, ou remova-o deste computador.",
-    "offList": "Outro dispositivo seu removeu este computador. Entre de novo com um código de um deles, ou remova-o deste computador.",
-    "signInAgain": "Entrar de novo",
-    "removeHere": "Remover deste computador"
+    "resetOther": "Seus dispositivos estão sendo redefinidos a partir de {{name}} em {{date}}, e este deixaria de agir como você. Se não foi você, impeça e troque sua senha do PekoHub.",
+    "resetStop": "Impedir"
   },
   "computer": {
     "strip": {
@@ -125,9 +121,5 @@
     "lentToMine": "Emprestado aos pekos daqui",
     "toMineLine": "{{computer}} empresta {{tools}} a {{peko}}",
     "offline": "(offline)"
-  },
-  "signedOut": {
-    "body": "Você saiu aqui. Seus pekos ficam pausados até você entrar de novo.",
-    "signIn": "Entrar"
   }
 }

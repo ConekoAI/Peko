@@ -68,7 +68,14 @@
     "numberLabel": "Zahl für dein anderes Gerät",
     "waitingForApproval": "Warte auf Bestätigung…",
     "askAgain": "Erneut anfragen",
-    "noRequest": "Stattdessen einen Code oder deinen Wiederherstellungsschlüssel verwenden"
+    "noRequest": "Stattdessen einen Code oder deinen Wiederherstellungsschlüssel verwenden",
+    "noDevices": "Ich habe keines dieser Geräte mehr",
+    "startOverTitle": "Auf diesem Computer neu anfangen?",
+    "startOverBody": "Deine Geräte fangen in 7 Tagen neu an, mit diesem Computer als erstem. Bis dahin bist du hier nicht angemeldet, und deine Pekos auf diesem Computer warten. Jedes Gerät, das du noch hast, wird informiert und kann es stoppen. Danach erfahren deine Kontakte einmal, dass deine Geräte zurückgesetzt wurden, und dein Identitätscode ändert sich.",
+    "startOver": "Neu anfangen",
+    "startingOverTitle": "Deine Geräte fangen am {{date}} neu an",
+    "startingOverBody": "Dieser Computer wird dann dein erstes Gerät: Melde dich nach diesem Datum wieder an. Bis dahin bist du hier nicht angemeldet. Jedes Gerät, das du noch hast, wird informiert und kann es stoppen.",
+    "dontStartOver": "Nicht neu anfangen"
   },
   "join": {
     "notifyTitle": "Anmeldeanfrage",

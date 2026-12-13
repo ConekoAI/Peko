@@ -68,7 +68,14 @@
     "numberLabel": "Número para digitar no outro dispositivo",
     "waitingForApproval": "Aguardando aprovação…",
     "askAgain": "Pedir de novo",
-    "noRequest": "Usar um código ou sua chave de recuperação"
+    "noRequest": "Usar um código ou sua chave de recuperação",
+    "noDevices": "Não tenho mais nenhum destes dispositivos",
+    "startOverTitle": "Recomeçar neste computador?",
+    "startOverBody": "Seus dispositivos recomeçam em 7 dias, com este computador como o primeiro. Até lá você não está conectado aqui, e seus pekos neste computador esperam. Cada dispositivo que você ainda tem é avisado e pode impedir. Depois, seus contatos são avisados uma vez de que seus dispositivos foram redefinidos, e seu código de identidade muda.",
+    "startOver": "Recomeçar",
+    "startingOverTitle": "Seus dispositivos recomeçam em {{date}}",
+    "startingOverBody": "Este computador passa a ser o primeiro dos seus dispositivos nessa data: entre de novo depois dela. Até lá você não está conectado aqui. Cada dispositivo que você ainda tem é avisado e pode impedir.",
+    "dontStartOver": "Não recomeçar"
   },
   "join": {
     "notifyTitle": "Solicitação de login",

@@ -4,7 +4,6 @@ import { KeyRound, Laptop, Loader2, ShieldAlert, Smartphone, Trash2 } from "luci
 import { useTranslation } from "react-i18next";
 import {
   deviceAdd,
-  deviceJoin,
   deviceRemove,
   recoveryKeyMake,
   securityDecide,
@@ -37,7 +36,6 @@ export default function AccountDevices({ className }: { className?: string }) {
   const [expired, setExpired] = useState(false);
   const [joined, setJoined] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [typed, setTyped] = useState("");
   /** The devices on the list when the code was shown. */
   const known = useRef<Set<string>>(new Set());
 
@@ -58,14 +56,6 @@ export default function AccountDevices({ className }: { className?: string }) {
     onSuccess: (next) => {
       known.current = new Set((data?.devices ?? []).map((d) => d.id));
       setShown(next);
-    },
-  });
-
-  const join = useMutation({
-    mutationFn: (code: string) => deviceJoin(code),
-    onSuccess: (now) => {
-      qc.setQueryData(KEY, now);
-      setTyped("");
     },
   });
 
@@ -127,46 +117,6 @@ export default function AccountDevices({ className }: { className?: string }) {
       ) : (
         <>
           {(data?.security ?? []).length > 0 && <SecurityList items={data!.security} />}
-
-          {data && !data.onList && (
-            <form
-              className="mt-3 space-y-2 rounded-md border border-warn/30 bg-warn-soft p-3"
-              data-testid="account-devices-join"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (typed.trim()) join.mutate(typed.trim());
-              }}
-            >
-              <p className="text-sm text-fg">{t("settings.devices.notOnList")}</p>
-              <p className="text-xs text-fg-muted">{t("settings.devices.joinHow")}</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  value={typed}
-                  onChange={(e) => setTyped(e.target.value)}
-                  placeholder={t("settings.devices.codePlaceholder")}
-                  aria-label={t("settings.devices.codeLabel")}
-                  className="input input-sm w-48 font-mono uppercase"
-                  autoCapitalize="characters"
-                  spellCheck={false}
-                  data-testid="account-devices-code"
-                />
-                <button
-                  type="submit"
-                  disabled={!typed.trim() || join.isPending}
-                  className="btn-primary btn-sm"
-                  data-testid="account-devices-join-go"
-                >
-                  {join.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {join.isPending ? t("settings.devices.joining") : t("settings.devices.join")}
-                </button>
-              </div>
-              {join.error && (
-                <p className="text-xs text-danger" role="alert">
-                  {messageOf(join.error)}
-                </p>
-              )}
-            </form>
-          )}
 
           <ul className="rows mt-3">
             {(data?.devices ?? []).filter((d) => d.kind !== "recovery").map((device) => (
@@ -248,6 +198,15 @@ export default function AccountDevices({ className }: { className?: string }) {
               {messageOf(remove.error)}
             </p>
           )}
+
+          {data?.onList &&
+            !data.devices.some((d) => d.kind === "recovery") &&
+            data.devices.filter((d) => d.kind !== "recovery").length === 1 && (
+              // Runtime ADR-151 §8 R1: the nudge, where devices are managed.
+              <p className="mt-4 rounded-lg bg-warn-soft px-3 py-2 text-xs text-fg" data-testid="only-device">
+                {t("settings.devices.onlyDevice")}
+              </p>
+            )}
 
           {data?.onList && (
             <RecoveryKeySection made={data.devices.find((d) => d.kind === "recovery")?.addedAt ?? null} />

@@ -107,6 +107,11 @@
     "title": "¿Quién usa Peko?",
     "body": "Cada persona en este ordenador tiene sus propios pekos, conversaciones y claves.",
     "local": "Usar sin cuenta",
-    "localHint": "Los pekos se quedan en este ordenador: sin teléfono ni otras personas."
+    "localHint": "Los pekos se quedan en este ordenador: sin teléfono ni otras personas.",
+    "because": {
+      "not_on_list": "Se cerró tu sesión: este ordenador no está entre los dispositivos de tu cuenta. Inicia sesión para añadirlo.",
+      "forgotten": "Se cerró tu sesión: este ordenador se quitó de tu cuenta en PekoHub. Inicia sesión para añadirlo de nuevo.",
+      "off_list": "Se cerró tu sesión: otro de tus dispositivos quitó este ordenador. Inicia sesión para añadirlo de nuevo."
+    }
   }
 }

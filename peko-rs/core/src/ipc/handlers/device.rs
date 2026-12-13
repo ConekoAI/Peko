@@ -46,6 +46,11 @@ pub(crate) trait DeviceHost: Send + Sync {
         Err("this engine adds no devices".into())
     }
 
+    /// ADR-151 §8: stop the account's reset.
+    async fn stop_reset(&self) -> Result<(), String> {
+        Err("this engine has no devices".into())
+    }
+
     /// ADR-151 D3: make the account's recovery key; its text.
     async fn make_recovery_key(&self) -> Result<String, String> {
         Err("this engine makes no recovery key".into())
@@ -102,6 +107,7 @@ impl RequestHandler for DeviceHandler {
                 | RequestPacket::DeviceJoin { .. }
                 | RequestPacket::DeviceJoinRequests { .. }
                 | RequestPacket::DeviceJoinAnswer { .. }
+                | RequestPacket::DeviceResetStop { .. }
                 | RequestPacket::RecoveryKeyMake { .. }
                 | RequestPacket::DeviceList { .. }
                 | RequestPacket::IdentityCode { .. }
@@ -170,6 +176,14 @@ impl RequestHandler for DeviceHandler {
                 request, number, ..
             } => match self.host.answer_ask(&request, number.as_deref()).await {
                 Ok(joined) => ResponsePacket::DeviceJoinAnswered { request_id, joined },
+                Err(message) => error(message),
+            },
+            RequestPacket::DeviceResetStop { .. } => match self.host.stop_reset().await {
+                Ok(()) => ResponsePacket::Done {
+                    request_id,
+                    success: true,
+                    error: None,
+                },
                 Err(message) => error(message),
             },
             RequestPacket::RecoveryKeyMake { .. } => match self.host.make_recovery_key().await {

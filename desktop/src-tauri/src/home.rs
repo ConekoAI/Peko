@@ -159,6 +159,10 @@ pub struct SetupStatus {
     pub default_home: String,
     /// `macos`, `windows` or `linux`.
     pub platform: &'static str,
+    /// Runtime ADR-151 §9: why the open place's person was signed out when
+    /// it was not their doing (`not_on_list`, `forgotten`, `off_list`), for
+    /// the sign-in screen to say.
+    pub because: Option<String>,
 }
 
 fn platform() -> &'static str {
@@ -211,7 +215,19 @@ fn status() -> SetupStatus {
         home: show(peko_home()),
         default_home: show(default),
         platform: platform(),
+        because: (held && reason == "signIn")
+            .then(|| peko_folder().and_then(|f| signed_out_because(&f)))
+            .flatten(),
     }
+}
+
+/// What the engine noted when it signed the open place's person out on its
+/// own (`runtime/removed.json`, cleared when they sign in again).
+fn signed_out_because(folder: &Path) -> Option<String> {
+    let place = crate::people::open_place(folder)?;
+    let text = std::fs::read_to_string(place.join("runtime").join("removed.json")).ok()?;
+    let mark: serde_json::Value = serde_json::from_str(&text).ok()?;
+    mark.get("how")?.as_str().map(str::to_owned)
 }
 
 /// Called once at start, before the supervisor's first spawn: moves an

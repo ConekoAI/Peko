@@ -88,7 +88,8 @@ pub struct Removed {
     /// `forgotten`: removed on PekoHub's website, still one of the
     /// person's devices (signing in again needs only the browser).
     /// `off_list`: another device took it off the list (signing in again
-    /// needs a code).
+    /// asks the devices). `not_on_list` (ADR-151 §9): signed in, it found
+    /// itself not on the account's devices. Each signs the folder out.
     pub how: String,
     /// RFC 3339.
     pub at: String,
@@ -198,6 +199,10 @@ pub enum SignInState {
     SignedIn,
     /// Registered, waiting for a code from a device already on the list.
     NeedsCode,
+    /// ADR-151 §8 R2: the account's devices start over with this computer
+    /// as the first, on `due_at` (RFC 3339), unless one of them stops it.
+    /// The computer is not signed in until then.
+    StartingOver { due_at: String },
     /// ADR-153: registered, waiting for a device already on the list to
     /// approve this computer by the number it shows.
     NeedsApproval {

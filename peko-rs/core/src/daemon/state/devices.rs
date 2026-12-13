@@ -1855,7 +1855,7 @@ impl AppState {
         let (asks, _) = self.device_sync().asks().await;
         let fresh: Vec<_> = {
             let mut pushed = self.devices.asks_pushed.lock().expect("asks pushed");
-            pushed.retain(|r| asks.iter().any(|a| a.request == *r));
+            pushed.retain(|r| r.starts_with("reset:") || asks.iter().any(|a| a.request == *r));
             asks.into_iter()
                 .filter(|a| pushed.insert(a.request.clone()))
                 .collect()
@@ -1873,6 +1873,34 @@ impl AppState {
             self.notify_devices(&format!("join:{}", ask.request), notification)
                 .await;
         }
+    }
+
+    /// ADR-151 §8: tell the phones once that the account's devices are
+    /// being started over from another device.
+    async fn push_reset(&self) {
+        let Some((reset, false)) = self.device_sync().reset_view() else {
+            return;
+        };
+        let key = format!("reset:{}", reset.requested_at);
+        if !self
+            .devices
+            .asks_pushed
+            .lock()
+            .expect("asks pushed")
+            .insert(key.clone())
+        {
+            return;
+        }
+        let notification = self.notification(
+            "Peko".into(),
+            format!(
+                "Your devices are being started over from {} on {}. If this wasn't you, open Peko and stop it.",
+                reset.name.as_deref().unwrap_or("another device"),
+                reset.due_at.get(..10).unwrap_or(&reset.due_at)
+            ),
+            "",
+        );
+        self.notify_devices(&key, notification).await;
     }
 
     /// Seal `notification` to each paired device and hand it to PekoHub.
@@ -2076,6 +2104,7 @@ impl AppState {
         }
         self.poll_requests(requests).await;
         self.push_join_asks().await;
+        self.push_reset().await;
         let now: HashMap<String, Value> = self
             .local_approvals()
             .await
@@ -2300,7 +2329,11 @@ impl AppState {
                         }
                         Err(RecvError::Closed) => break,
                     },
-                    _ = tick.tick() => state.poll_for_devices(&mut working, &mut pending, &mut requests).await,
+                    _ = tick.tick() => {
+                        // ADR-151 §9: signed in only while on the account's devices.
+                        state.sign_out_if_off_list().await;
+                        state.poll_for_devices(&mut working, &mut pending, &mut requests).await;
+                    }
                     _ = shutdown.recv() => break,
                 }
             }
@@ -2317,6 +2350,10 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
 
     async fn join(&self, code: &str) -> Result<(), String> {
         self.device_sync().join(code).await
+    }
+
+    async fn stop_reset(&self) -> Result<(), String> {
+        self.stop_start_over().await.map_err(|e| format!("{e:#}"))
     }
 
     async fn join_asks(&self) -> (Vec<crate::tunnel::device_sync::AskShown>, Option<u64>) {
@@ -2482,7 +2519,17 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
                 pinned_code: None,
             });
         }
+        let reset =
+            self.device_sync()
+                .reset_view()
+                .map(|(reset, mine)| crate::ipc::packet::ResetInfo {
+                    name: reset.name,
+                    requested_at: reset.requested_at,
+                    due_at: reset.due_at,
+                    mine,
+                });
         crate::ipc::packet::DevicesView {
+            reset,
             removed: crate::tunnel::sign_in::removed(&self.path_resolver).map(|r| {
                 crate::ipc::packet::RemovedInfo {
                     how: r.how,
@@ -4651,6 +4698,38 @@ mod tests {
         assert_eq!(rig.app.device_sync().remove_self().await, Ok(false));
     }
 
+    /// ADR-151 §9: a computer is signed in only while it is on its
+    /// account's devices. Off them, over a live connection, it signs out.
+    #[tokio::test]
+    async fn a_computer_off_its_list_signs_out() {
+        let rig = Rig::new().await;
+        let signed_out = || crate::tunnel::sign_in::is_signed_out(&rig.app.path_resolver);
+        // On the list, or not connected: nothing happens.
+        *rig.app.tunnel_connected.write().await = true;
+        rig.app.sign_out_if_off_list().await;
+        assert!(!signed_out());
+        assert_eq!(rig.app.device_sync().remove_self().await, Ok(true));
+        *rig.app.tunnel_connected.write().await = false;
+        rig.app.sign_out_if_off_list().await;
+        assert!(
+            !signed_out(),
+            "a list not heard over a connection says nothing"
+        );
+
+        *rig.app.tunnel_connected.write().await = true;
+        rig.app.sign_out_if_off_list().await;
+        assert!(signed_out());
+        assert!(crate::principal::paused::is());
+        let why = crate::tunnel::sign_in::removed(&rig.app.path_resolver).unwrap();
+        assert_eq!(why.how, "not_on_list", "the sign-in screen says why");
+        assert!(
+            crate::tunnel::registration::linked_account(&rig.app.path_resolver)
+                .await
+                .is_some(),
+            "the folder stays the account's"
+        );
+    }
+
     /// ADR-152 D8: PekoHub refused this computer as unknown; the owner
     /// sees it, and removes it from this computer without PekoHub.
     #[tokio::test]
@@ -4679,6 +4758,16 @@ mod tests {
         rig.app.forgotten_by_hub().await;
         let removed = view().await.removed.expect("the owner is told");
         assert_eq!(removed.how, "forgotten", "still on its list");
+        // ADR-151 §9: signed in only while PekoHub knows it: signed out.
+        let signed_out = || crate::tunnel::sign_in::is_signed_out(&rig.app.path_resolver);
+        for _ in 0..100 {
+            if signed_out() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(signed_out(), "the folder signs out");
+        assert!(crate::principal::paused::is(), "its pekos wait");
         assert!(
             crate::tunnel::registration::linked_account(&rig.app.path_resolver)
                 .await

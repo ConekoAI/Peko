@@ -95,11 +95,7 @@
     "title": "设备",
     "hint": "你 PekoHub 账户中的电脑和手机。列表中的设备可以以你的身份读取和行事；没有已在列表中的设备所显示的代码，任何设备都无法加入。",
     "notSignedIn": "请先登录 PekoHub。你的设备通过 PekoHub 互相找到。",
-    "notOnList": "这台电脑还不在你账户的设备中。",
-    "joinHow": "在已加入你账户的电脑或手机上选择“添加设备”，然后在此输入它显示的代码。",
     "codeLabel": "代码",
-    "join": "加入",
-    "joining": "正在加入…",
     "computer": "电脑",
     "phone": "手机",
     "thisComputer": "这台电脑",
@@ -137,10 +133,11 @@
     "removedOnHub": "已在 PekoHub 网站上移除",
     "keepIt": "保留",
     "recoveryTitle": "恢复密钥",
-    "recoveryNone": "还没有。如果你丢失了所有设备，恢复密钥可以把一台新电脑加到你的账户。",
+    "recoveryNone": "可选。如果丢失所有设备，恢复密钥可以添加新设备并保留你的身份码。没有它，你仍然可以重新开始。",
     "recoveryHave": "生成于{{when}}。生成新的会替换它。",
     "recoveryReplace": "生成新的恢复密钥",
-    "recoveryWarning": "现在就记下：它不会再显示。旧的密钥不再有效。"
+    "recoveryWarning": "现在就记下：它不会再显示。旧的密钥不再有效。",
+    "onlyDevice": "这是你唯一的设备。如果丢失，就没有设备能批准新设备：请添加你的手机，或创建恢复密钥。"
   },
   "privacy": {
     "title": "隐私",

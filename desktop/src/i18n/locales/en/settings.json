@@ -95,11 +95,7 @@
     "title": "Devices",
     "hint": "Your computers and phones on your PekoHub account. A device on this list reads and acts as you; nothing joins it without a code shown on a device already on it.",
     "notSignedIn": "Sign in to PekoHub first. Your devices find each other through PekoHub.",
-    "notOnList": "This computer is not on your account's devices yet.",
-    "joinHow": "On a computer or phone already on your account, choose Add a device, then type the code it shows here.",
     "codeLabel": "Code",
-    "join": "Join",
-    "joining": "Joining…",
     "computer": "Computer",
     "phone": "Phone",
     "thisComputer": "this computer",
@@ -137,10 +133,11 @@
     "removedOnHub": "Removed on PekoHub's website",
     "keepIt": "Keep it",
     "recoveryTitle": "Recovery key",
-    "recoveryNone": "None yet. If you lose every device, a recovery key adds a new computer to your account.",
+    "recoveryNone": "Optional. If you lose every device, a recovery key adds a new one and keeps your identity code. Without one you can still start over.",
     "recoveryHave": "Made {{when}}. Making a new one replaces it.",
     "recoveryReplace": "Make a new recovery key",
-    "recoveryWarning": "Write it down now: it is not shown again. The old key no longer works."
+    "recoveryWarning": "Write it down now: it is not shown again. The old key no longer works.",
+    "onlyDevice": "This is your only device. If you lose it, nothing can approve a new one: add your phone, or make a recovery key."
   },
   "privacy": {
     "title": "Privacy",
