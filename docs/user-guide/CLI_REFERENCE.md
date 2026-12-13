@@ -1940,7 +1940,7 @@ Arguments:
 ```text
 Your pekos using this computer: its screen, mouse and keyboard
 
-A peko can see the screen and click and type in apps for you. On macOS it needs Screen Recording and Accessibility; moving the mouse or typing pauses it.
+A peko can see the screen and click and type in apps for you. On macOS it needs Screen Recording and Accessibility; pressing Escape pauses it.
 
 Examples: peko computer status peko computer setup peko computer continue peko computer stop
 
@@ -1949,7 +1949,7 @@ Usage: peko computer [OPTIONS] <COMMAND>
 Commands:
   status    Whether pekos can use this computer, the permissions it needs, and which peko is using it now
   setup     Ask for the permissions pekos need to see the screen and use it (macOS: Screen Recording and Accessibility)
-  continue  Let a peko your mouse or keyboard paused go on
+  continue  Let a peko you paused with Escape go on
   stop      Stop the peko using the screen
   lend      Lend tools on this computer to one of your pekos on another of your computers. A peko with `Bash` can run anything you can here, not only in the folders you lend
   lent      What this computer lends, calls waiting for you, and what your other computers lend the pekos here
@@ -1980,7 +1980,7 @@ Usage: peko computer setup [OPTIONS]
 ### `peko computer continue`
 
 ```text
-Let a peko your mouse or keyboard paused go on
+Let a peko you paused with Escape go on
 
 Usage: peko computer continue [OPTIONS]
 

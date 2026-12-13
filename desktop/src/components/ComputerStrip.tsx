@@ -15,10 +15,10 @@ export interface ComputerStripState {
 
 /**
  * The strip a peko's use of this computer shows (runtime ADR-123 D5):
- * which peko, what it is doing, **Stop**, and when your mouse or keyboard
- * paused it, **Let it continue**. A peko working in a window by its
- * controls (runtime ADR-135) is shown as working in the background: your
- * mouse and keyboard stay yours. Its window is left out of screenshots,
+ * which peko, what it is doing, **Stop**, and when you paused it with
+ * Escape, **Let it continue**. A peko working in a window by its
+ * controls (runtime ADR-135) is shown as working in the background: Escape
+ * does not pause it. Its window is left out of screenshots,
  * so the peko never sees it.
  */
 export default function ComputerStrip({ initial }: { initial?: ComputerStripState }) {

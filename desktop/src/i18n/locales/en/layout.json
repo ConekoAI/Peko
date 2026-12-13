@@ -79,14 +79,14 @@
     "strip": {
       "using": "{{peko}} is using this computer",
       "background": "{{peko}} is working in the background",
-      "paused": "{{peko}} is paused: you used the computer",
+      "paused": "{{peko}} is paused: you pressed Esc",
       "stop": "Stop",
       "continue": "Let it continue",
       "somePeko": "A peko"
     },
     "setting": {
       "title": "Let pekos use this computer",
-      "hint": "A peko working for you can see the screen and click and type in apps, to do what no other tool can. Moving the mouse or typing pauses it; {{shortcut}} stops it from any app.",
+      "hint": "A peko working for you can see the screen and click and type in apps, to do what no other tool can. Your mouse and keyboard stay yours; Esc pauses it, and {{shortcut}} stops it from any app.",
       "permissions": "Permissions for {{app}}",
       "permissionsPlain": "Permissions",
       "screenRecording": "Screen Recording",

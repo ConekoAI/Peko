@@ -4562,7 +4562,7 @@ mod tests {
         // The display is held awake from the first action on.
         let used = desk.keeping_awake();
         let view = desk.state_view();
-        fake.owner_touches();
+        fake.owner_presses_escape();
         let paused = desk.paused().is_some();
         crate::computer::install_for_test(None);
         response.unwrap();
@@ -4611,7 +4611,7 @@ mod tests {
             desk.screenshot(&run, &ShotRequest::default()).unwrap(),
             Outcome::Done(_)
         ));
-        fake.owner_touches();
+        fake.owner_presses_escape();
         assert_eq!(crate::computer::paused_session(), Some(child.clone()));
 
         adapter.queue_text("hi friend".to_string());

@@ -157,8 +157,8 @@ impl FakePlatform {
         }
     }
 
-    /// The owner touches the mouse.
-    pub fn owner_touches(&self) {
+    /// The owner presses Escape.
+    pub fn owner_presses_escape(&self) {
         let cb = self.state().owner_input.clone();
         if let Some(cb) = cb {
             cb();

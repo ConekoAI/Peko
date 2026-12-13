@@ -6,6 +6,12 @@ All notable changes to Peko.
 
 ### Changed
 
+- **Only Escape pauses a peko using the screen (ADR-123 D2).** Moving the
+  mouse or typing no longer pauses it, so you can keep working beside it;
+  press Esc to pause it, and *Let it continue* (or `peko computer continue`,
+  or a message) lets it go on. Escape still reaches the app in front. On
+  macOS, watching for Escape needs Input Monitoring; without it nothing
+  pauses the peko, and the stop shortcut still stops it.
 - **One list of your devices (ADR-152).** Your computers and phones are
   one list, the signed device list, and PekoHub follows it: a phone, like a
   computer, leaves PekoHub when it leaves your list. *Settings → Devices*

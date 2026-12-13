@@ -80,14 +80,14 @@
     "strip": {
       "using": "{{peko}} está usando este ordenador",
       "background": "{{peko}} trabaja en segundo plano",
-      "paused": "{{peko}} está en pausa: usaste el ordenador",
+      "paused": "{{peko}} está en pausa: pulsaste Esc",
       "stop": "Detener",
       "continue": "Dejar que continúe",
       "somePeko": "Un peko"
     },
     "setting": {
       "title": "Permitir que los pekos usen este ordenador",
-      "hint": "Un peko que trabaja para ti puede ver la pantalla y hacer clic y escribir en las apps, para lo que ninguna otra herramienta puede hacer. Si mueves el ratón o escribes, se pausa; {{shortcut}} lo detiene desde cualquier app.",
+      "hint": "Un peko que trabaja para ti puede ver la pantalla y hacer clic y escribir en las apps, para lo que ninguna otra herramienta puede hacer. El ratón y el teclado siguen siendo tuyos; Esc lo pausa, y {{shortcut}} lo detiene desde cualquier app.",
       "permissions": "Permisos para {{app}}",
       "permissionsPlain": "Permisos",
       "screenRecording": "Grabación de pantalla",

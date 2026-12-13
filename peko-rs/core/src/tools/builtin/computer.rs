@@ -86,7 +86,7 @@ By a window's controls. Nothing comes to the front and your owner keeps working:
 - `steps` takes `window`, `steps`: up to {MAX_STEPS} of those in one call.
 - `wait` takes `window` with `text` or `enabled`, or `title` with optional `app`; optional `timeout_ms` (default {wait_default} s, at most {wait_max} s). It only reads.
 
-On the screen, when controls are not enough. It takes the screen from your owner, and a touch of their mouse or keyboard pauses you:
+On the screen, when controls are not enough. It takes the screen; your owner may still use their mouse and keyboard beside you, and pressing Escape pauses you:
 - `screenshot` takes optional `screen` or `window`, `region`, `after_ms` (up to {MAX_AFTER_MS}): a numbered `frame`.
 - `click` takes `frame`, `x`, `y`, `window`, optional `button`, `count`. `drag` takes `frame`, `from`, `to`, `window`. `move` takes `frame`, `x`, `y`. `scroll` takes `frame`, `x`, `y`, `window`, and `dy` and/or `dx`.
 - `type` takes `window`, and `text` or `secret`: types into whatever has the keyboard there. `key` takes `window`, `keys`: {keys}, a character, with modifiers cmd, ctrl, alt, shift{win} (`cmd+a`).

@@ -14,8 +14,10 @@
 //! - Bringing a window forward: a synthetic Alt press, then
 //!   `SetForegroundWindow` (Windows lets the process that sent the last
 //!   input set the foreground); `ShowWindow(SW_RESTORE)` when minimized.
-//! - The owner's hand: low-level mouse and keyboard hooks on their own
-//!   thread; events flagged injected are ignored.
+//! - The owner's hand: a low-level keyboard hook on its own thread
+//!   signals when Escape goes down; keys flagged injected are ignored.
+//!   Mouse and other keys are left alone, so the owner can work beside
+//!   a peko without pausing it.
 //! - Locked / secure desktop: `OpenInputDesktop` fails or names another
 //!   desktop than `Default`.
 //! - A service (session 0) has no desktop: the tool is unavailable there.
@@ -101,9 +103,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, SetWindowsHookExW,
     ShowWindow, SystemParametersInfoW, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, KBDLLHOOKSTRUCT,
-    LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETSCREENSAVERRUNNING, SW_RESTORE,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WH_KEYBOARD_LL, WH_MOUSE_LL, WS_EX_TOOLWINDOW,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+    WS_EX_TOOLWINDOW,
 };
 
 use super::keys::{Chord, Key};
@@ -1104,23 +1107,23 @@ fn signal() {
     }
 }
 
-unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        if info.flags & LLMHF_INJECTED == 0 {
-            signal();
-        }
-    }
-    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+/// Whether a low-level keyboard event is the owner pressing Escape: a
+/// key going down (Alt held makes it a system key), not one we sent.
+fn owner_escape(message: u32, vk: u32, flags: KBDLLHOOKSTRUCT_FLAGS) -> bool {
+    (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)
+        && vk == u32::from(VK_ESCAPE.0)
+        && flags.0 & LLKHF_INJECTED.0 == 0
 }
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        if info.flags.0 & LLKHF_INJECTED.0 == 0 {
+        #[allow(clippy::cast_possible_truncation)]
+        if owner_escape(wparam.0 as u32, info.vkCode, info.flags) {
             signal();
         }
     }
+    // Listen only: Escape still reaches the app in front.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
@@ -1139,9 +1142,8 @@ fn hook_thread(started: &mpsc::Sender<Result<(), String>>) {
         .ok();
     let module = unsafe { GetModuleHandleW(None) }.ok();
     let hinstance = module.map(|m| windows::Win32::Foundation::HINSTANCE(m.0));
-    let mouse = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), hinstance, 0) };
     let keyboard = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), hinstance, 0) };
-    if mouse.is_err() && keyboard.is_err() {
+    if keyboard.is_err() {
         let _ = started.send(Err("Windows refused to watch for input".into()));
         return;
     }
@@ -1158,6 +1160,25 @@ mod tests {
     /// The real-screen tests share one pointer, keyboard and foreground:
     /// one at a time.
     static SCREEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn only_the_owners_escape_going_down_pauses() {
+        use windows::Win32::UI::WindowsAndMessaging::WM_KEYUP;
+
+        let esc = u32::from(VK_ESCAPE.0);
+        let none = KBDLLHOOKSTRUCT_FLAGS(0);
+        assert!(owner_escape(WM_KEYDOWN, esc, none));
+        assert!(owner_escape(WM_SYSKEYDOWN, esc, none), "Alt+Escape too");
+        assert!(!owner_escape(WM_KEYUP, esc, none), "only going down");
+        assert!(
+            !owner_escape(WM_KEYDOWN, u32::from(b'A'), none),
+            "other keys are the owner's"
+        );
+        assert!(
+            !owner_escape(WM_KEYDOWN, esc, LLKHF_INJECTED),
+            "Escape a peko sent"
+        );
+    }
 
     #[test]
     fn keys_map_to_windows_codes_not_mac_ones() {
