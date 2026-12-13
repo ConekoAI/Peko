@@ -3842,9 +3842,11 @@ mod tests {
     async fn test_session_cleanup_delete_policy() {
         use peko_auth::ActorRef;
 
-        // Create a session manager with path resolver
-        let path_resolver: Arc<dyn peko_subject::PathResolverLike> =
-            Arc::new(peko_session::DefaultPathResolver::new());
+        // Create a session manager with path resolver, in a temp folder
+        let temp = tempfile::tempdir().unwrap();
+        let path_resolver: Arc<dyn peko_subject::PathResolverLike> = Arc::new(
+            peko_session::DefaultPathResolver::with_data_dir(temp.path().join("data")),
+        );
         let manager = SessionManager::new()
             .with_path_resolver(path_resolver, "test_agent")
             .await
