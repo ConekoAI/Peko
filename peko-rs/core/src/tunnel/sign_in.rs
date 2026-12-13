@@ -198,6 +198,16 @@ pub enum SignInState {
     SignedIn,
     /// Registered, waiting for a code from a device already on the list.
     NeedsCode,
+    /// ADR-153: registered, waiting for a device already on the list to
+    /// approve this computer by the number it shows.
+    NeedsApproval {
+        /// The number to enter on another device; `None` once `ended`.
+        number: Option<String>,
+        /// The account's devices that can approve: name and kind.
+        devices: Vec<(String, String)>,
+        /// The ask is over, and why.
+        ended: Option<String>,
+    },
     /// The folder is local and has pekos: the person decides first
     /// whether they come along (D5).
     NeedsDecision {

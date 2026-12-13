@@ -111,8 +111,21 @@ impl AppState {
         match self.wait_for_list().await {
             ListState::OnIt => self.finish_sign_in(pending).await,
             ListState::NotOnIt => {
+                // ADR-153 D1: ask the account's devices; a code still works
+                // for one release (D5).
+                let number = match self.device_sync().ask().await {
+                    Ok(number) => number,
+                    Err(e) => {
+                        self.undo_sign_in(&pending).await;
+                        anyhow::bail!(e);
+                    }
+                };
                 let answer = SignInAnswer {
-                    state: SignInState::NeedsCode,
+                    state: SignInState::NeedsApproval {
+                        number: Some(number),
+                        devices: self.approving_devices().await,
+                        ended: None,
+                    },
                     account: pending.account.clone(),
                     restart: false,
                 };
@@ -129,12 +142,101 @@ impl AppState {
         }
     }
 
+    /// ADR-153: the account's devices that can approve this computer.
+    async fn approving_devices(&self) -> Vec<(String, String)> {
+        use crate::security::device_list::DeviceKind;
+        self.device_sync()
+            .status()
+            .await
+            .devices
+            .into_iter()
+            .filter_map(|m| {
+                let kind = match m.device.kind {
+                    DeviceKind::Computer => "computer",
+                    DeviceKind::Phone => "phone",
+                    DeviceKind::Recovery => return None,
+                };
+                Some((
+                    m.device.name.unwrap_or_else(|| kind.to_string()),
+                    kind.into(),
+                ))
+            })
+            .fold(Vec::new(), |mut seen: Vec<(String, String)>, device| {
+                // Two computers of the same name are one to the person reading.
+                if !seen.contains(&device) {
+                    seen.push(device);
+                }
+                seen
+            })
+    }
+
+    /// ADR-153: wait for a device already on the list to approve this
+    /// computer: up to `ASK_WAIT`, then say where the ask stands. `again`
+    /// asks anew.
+    pub(super) async fn sign_in_wait(&self, again: bool) -> anyhow::Result<SignInAnswer> {
+        const ASK_WAIT: Duration = Duration::from_secs(20);
+        let account = match self.pending_sign_in.lock().await.as_ref() {
+            Some(pending) => pending.account.clone(),
+            None => anyhow::bail!("[no_sign_in] No sign-in is waiting. Sign in again."),
+        };
+        let sync = self.device_sync();
+        if again || sync.ask_view().is_none() {
+            sync.ask().await.map_err(|e| anyhow::anyhow!(e))?;
+        }
+        let deadline = Instant::now() + ASK_WAIT;
+        let view = loop {
+            let view = sync.ask_view();
+            let over = view.as_ref().is_none_or(|v| v.outcome.is_some());
+            if over || Instant::now() >= deadline {
+                break view;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        };
+        let ended = match view {
+            Some(view) => match view.outcome {
+                Some(Ok(())) => {
+                    sync.close_ask().await;
+                    let pending = self.pending_sign_in.lock().await.take().ok_or_else(|| {
+                        anyhow::anyhow!("[no_sign_in] The sign-in was stopped meanwhile")
+                    })?;
+                    return self.finish_sign_in(pending).await;
+                }
+                Some(Err(why)) => {
+                    sync.close_ask().await;
+                    Some(why)
+                }
+                None => {
+                    return Ok(SignInAnswer {
+                        state: SignInState::NeedsApproval {
+                            number: Some(view.number),
+                            devices: self.approving_devices().await,
+                            ended: None,
+                        },
+                        account,
+                        restart: false,
+                    })
+                }
+            },
+            None => Some("The request ended. Ask again.".to_string()),
+        };
+        Ok(SignInAnswer {
+            state: SignInState::NeedsApproval {
+                number: None,
+                devices: self.approving_devices().await,
+                ended,
+            },
+            account,
+            restart: false,
+        })
+    }
+
     /// D2: finish a sign-in that waits, with a code from a device already
     /// on the list. A wrong code leaves it waiting.
     pub(super) async fn sign_in_with_code(&self, code: &str) -> anyhow::Result<SignInAnswer> {
         if self.pending_sign_in.lock().await.is_none() {
             anyhow::bail!("[no_sign_in] No sign-in is waiting for a code. Sign in again.");
         }
+        self.device_sync().close_ask().await;
         self.device_sync()
             .join(code)
             .await
@@ -156,6 +258,7 @@ impl AppState {
         if self.pending_sign_in.lock().await.is_none() {
             anyhow::bail!("[no_sign_in] No sign-in is waiting. Sign in again.");
         }
+        self.device_sync().close_ask().await;
         self.device_sync()
             .join_with_recovery_key(key)
             .await
@@ -171,6 +274,7 @@ impl AppState {
 
     /// D2: stop a sign-in that waits for a code.
     pub(super) async fn cancel_sign_in(&self) -> anyhow::Result<()> {
+        self.device_sync().close_ask().await;
         if let Some(pending) = self.pending_sign_in.lock().await.take() {
             self.undo_sign_in(&pending).await;
         }

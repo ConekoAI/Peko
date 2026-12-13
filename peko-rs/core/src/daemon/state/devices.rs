@@ -82,6 +82,8 @@ pub(crate) struct DeviceRuntime {
     /// ADR-133 §5: per peko, when its last grouped card was pushed and
     /// how many came since without a push of their own.
     grouped: Mutex<HashMap<String, (std::time::Instant, usize)>>,
+    /// ADR-153: asks the phones were told about.
+    asks_pushed: Mutex<HashSet<String>>,
     pump_started: AtomicBool,
 }
 
@@ -92,6 +94,7 @@ impl DeviceRuntime {
             sync: std::sync::OnceLock::new(),
             notified: Mutex::new(HashSet::new()),
             grouped: Mutex::new(HashMap::new()),
+            asks_pushed: Mutex::new(HashSet::new()),
             pump_started: AtomicBool::new(false),
         }
     }
@@ -1845,6 +1848,33 @@ impl AppState {
         }
     }
 
+    /// ADR-153 D1: tell the phones about each new device asking to join.
+    /// Every computer that sees the ask does; the phone keeps one, by its
+    /// collapse key.
+    async fn push_join_asks(&self) {
+        let (asks, _) = self.device_sync().asks().await;
+        let fresh: Vec<_> = {
+            let mut pushed = self.devices.asks_pushed.lock().expect("asks pushed");
+            pushed.retain(|r| asks.iter().any(|a| a.request == *r));
+            asks.into_iter()
+                .filter(|a| pushed.insert(a.request.clone()))
+                .collect()
+        };
+        for ask in fresh {
+            let mut notification = self.notification(
+                "Peko".into(),
+                format!(
+                    "{} wants to sign in as you. Open Peko to approve it.",
+                    ask.name
+                ),
+                "",
+            );
+            notification.join = Some(ask.request.clone());
+            self.notify_devices(&format!("join:{}", ask.request), notification)
+                .await;
+        }
+    }
+
     /// Seal `notification` to each paired device and hand it to PekoHub.
     async fn notify_devices(&self, collapse_key: &str, mut notification: DeviceNotifyPayload) {
         let gate = &self.devices.gate;
@@ -1888,6 +1918,7 @@ impl AppState {
             msg_id: None,
             approval: None,
             peko: None,
+            join: None,
             iat: chrono::Utc::now().timestamp(),
         }
     }
@@ -2044,6 +2075,7 @@ impl AppState {
             return;
         }
         self.poll_requests(requests).await;
+        self.push_join_asks().await;
         let now: HashMap<String, Value> = self
             .local_approvals()
             .await
@@ -2285,6 +2317,18 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
 
     async fn join(&self, code: &str) -> Result<(), String> {
         self.device_sync().join(code).await
+    }
+
+    async fn join_asks(&self) -> (Vec<crate::tunnel::device_sync::AskShown>, Option<u64>) {
+        self.device_sync().asks().await
+    }
+
+    async fn answer_ask(
+        &self,
+        request: &str,
+        number: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        self.device_sync().answer_ask(request, number).await
     }
 
     async fn make_recovery_key(&self) -> Result<String, String> {

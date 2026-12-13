@@ -61,6 +61,29 @@
     "notNow": "以後再說",
     "recoveryShownTitle": "你的復原金鑰",
     "recoveryShownBody": "請記下它，並與裝置分開妥善保存。它只顯示這一次，拿到它的人可以把電腦加到你的帳戶。",
-    "wroteItDown": "我已記下"
+    "wroteItDown": "我已記下",
+    "approveTitle": "在你使用的裝置上核准這台電腦",
+    "approveBody": "在你已經以 {{who}} 使用的電腦或手機上打開請求，輸入這個數字。",
+    "approveBodyOn": "在 {{devices}} 上打開 Peko 的請求，輸入這個數字。",
+    "numberLabel": "要在另一台裝置上輸入的數字",
+    "waitingForApproval": "正在等待核准…",
+    "askAgain": "重新請求",
+    "noRequest": "改用代碼或復原金鑰"
+  },
+  "join": {
+    "notifyTitle": "登入請求",
+    "title": "{{name}} 想以你的身分登入",
+    "bodyComputer": "如果你正在 {{name}} 上登入，請輸入它顯示的數字。如果不是你，請選擇「不是我」。",
+    "bodyPhone": "如果你正在 {{name}} 上登入，請輸入手機上顯示的數字。如果不是你，請選擇「不是我」。",
+    "numberLabel": "另一台裝置上的數字",
+    "approve": "核准",
+    "notMe": "不是我",
+    "joined": "{{name}} 已加入你的裝置",
+    "joinedBody": "它現在已以你的身分登入。你可以隨時在 設定 → 裝置 中移除它。",
+    "declined": "已拒絕",
+    "declinedBody": "已告知該裝置，沒有加入任何東西。如果不是你在登入，請變更 PekoHub 密碼。",
+    "mismatch": "這個數字和 {{name}} 上的不一致，所以沒有加入它。如果不是你在登入，可能有人知道你的 PekoHub 密碼。",
+    "paused": "今天這裡已三次輸入不一致的數字。請求會在一小時後再次顯示。",
+    "gone": "這個請求已經結束。請在新裝置上重新請求。"
   }
 }

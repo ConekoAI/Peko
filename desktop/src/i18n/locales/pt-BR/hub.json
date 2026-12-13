@@ -61,6 +61,29 @@
     "notNow": "Agora não",
     "recoveryShownTitle": "Sua chave de recuperação",
     "recoveryShownBody": "Anote e guarde em um lugar seguro, longe dos seus dispositivos. Ela só aparece agora, e quem a tiver pode adicionar um computador à sua conta.",
-    "wroteItDown": "Já anotei"
+    "wroteItDown": "Já anotei",
+    "approveTitle": "Aprove este computador em um dispositivo que você usa",
+    "approveBody": "Em um computador ou celular que você já usa como {{who}}, abra a solicitação e digite este número.",
+    "approveBodyOn": "Em {{devices}}, abra a solicitação do Peko e digite este número.",
+    "numberLabel": "Número para digitar no outro dispositivo",
+    "waitingForApproval": "Aguardando aprovação…",
+    "askAgain": "Pedir de novo",
+    "noRequest": "Usar um código ou sua chave de recuperação"
+  },
+  "join": {
+    "notifyTitle": "Solicitação de login",
+    "title": "{{name}} quer entrar como você",
+    "bodyComputer": "Se você está entrando em {{name}}, digite o número que ele mostra. Se não, escolha Não fui eu.",
+    "bodyPhone": "Se você está entrando em {{name}}, digite o número que o celular mostra. Se não, escolha Não fui eu.",
+    "numberLabel": "O número no outro dispositivo",
+    "approve": "Aprovar",
+    "notMe": "Não fui eu",
+    "joined": "{{name}} está entre seus dispositivos",
+    "joinedBody": "Ele entrou como você. Você pode removê-lo quando quiser em Configurações → Dispositivos.",
+    "declined": "Recusado",
+    "declinedBody": "O dispositivo foi avisado e nada foi adicionado. Se não foi você, troque sua senha do PekoHub.",
+    "mismatch": "Esse número não confere com o de {{name}}, então ele não foi adicionado. Se não foi você, alguém pode ter sua senha do PekoHub.",
+    "paused": "Números que não conferiam foram digitados aqui três vezes hoje. As solicitações voltam a aparecer em uma hora.",
+    "gone": "Essa solicitação terminou. Peça de novo pelo dispositivo novo."
   }
 }

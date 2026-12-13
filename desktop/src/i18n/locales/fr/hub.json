@@ -61,6 +61,29 @@
     "notNow": "Plus tard",
     "recoveryShownTitle": "Votre clé de récupération",
     "recoveryShownBody": "Notez-la et gardez-la en lieu sûr, loin de vos appareils. Elle n’est affichée que maintenant, et qui la détient peut ajouter un ordinateur à votre compte.",
-    "wroteItDown": "Je l’ai notée"
+    "wroteItDown": "Je l’ai notée",
+    "approveTitle": "Approuvez cet ordinateur sur un de vos appareils",
+    "approveBody": "Sur un ordinateur ou un téléphone que vous utilisez déjà en tant que {{who}}, ouvrez la demande et saisissez ce nombre.",
+    "approveBodyOn": "Sur {{devices}}, ouvrez la demande de Peko et saisissez ce nombre.",
+    "numberLabel": "Nombre à saisir sur votre autre appareil",
+    "waitingForApproval": "En attente d'approbation…",
+    "askAgain": "Redemander",
+    "noRequest": "Utiliser plutôt un code ou votre clé de récupération"
+  },
+  "join": {
+    "notifyTitle": "Demande de connexion",
+    "title": "{{name}} veut se connecter en tant que vous",
+    "bodyComputer": "Si vous vous connectez sur {{name}}, saisissez le nombre qu'il affiche. Sinon, choisissez Ce n'est pas moi.",
+    "bodyPhone": "Si vous vous connectez sur {{name}}, saisissez le nombre affiché par le téléphone. Sinon, choisissez Ce n'est pas moi.",
+    "numberLabel": "Le nombre sur l'autre appareil",
+    "approve": "Approuver",
+    "notMe": "Ce n'est pas moi",
+    "joined": "{{name}} fait partie de vos appareils",
+    "joinedBody": "Il est maintenant connecté en tant que vous. Vous pouvez le retirer à tout moment dans Réglages → Appareils.",
+    "declined": "Refusé",
+    "declinedBody": "L'appareil a été prévenu et rien n'a été ajouté. Si ce n'était pas vous, changez votre mot de passe PekoHub.",
+    "mismatch": "Ce nombre ne correspond pas à celui de {{name}}, il n'a donc pas été ajouté. Si ce n'était pas vous, quelqu'un a peut-être votre mot de passe PekoHub.",
+    "paused": "Des nombres erronés ont été saisis ici trois fois aujourd'hui. Les demandes réapparaîtront dans une heure.",
+    "gone": "Cette demande est terminée. Redemandez depuis le nouvel appareil."
   }
 }

@@ -30,6 +30,22 @@ pub(crate) trait DeviceHost: Send + Sync {
     /// Join this computer to its account's devices with a code.
     async fn join(&self, code: &str) -> Result<(), String>;
 
+    /// ADR-153 D3: new devices asking to join, and the pause after
+    /// numbers that didn't match (seconds).
+    async fn join_asks(&self) -> (Vec<crate::tunnel::device_sync::AskShown>, Option<u64>) {
+        (Vec::new(), None)
+    }
+
+    /// ADR-153 D2: the person's answer to an ask: the number, or `None`
+    /// for *Not me*. The name of the device that joined.
+    async fn answer_ask(
+        &self,
+        _request: &str,
+        _number: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        Err("this engine adds no devices".into())
+    }
+
     /// ADR-151 D3: make the account's recovery key; its text.
     async fn make_recovery_key(&self) -> Result<String, String> {
         Err("this engine makes no recovery key".into())
@@ -84,6 +100,8 @@ impl RequestHandler for DeviceHandler {
             request,
             RequestPacket::DeviceAdd { .. }
                 | RequestPacket::DeviceJoin { .. }
+                | RequestPacket::DeviceJoinRequests { .. }
+                | RequestPacket::DeviceJoinAnswer { .. }
                 | RequestPacket::RecoveryKeyMake { .. }
                 | RequestPacket::DeviceList { .. }
                 | RequestPacket::IdentityCode { .. }
@@ -130,6 +148,28 @@ impl RequestHandler for DeviceHandler {
                     success: true,
                     error: None,
                 },
+                Err(message) => error(message),
+            },
+            RequestPacket::DeviceJoinRequests { .. } => {
+                let (asks, paused_secs) = self.host.join_asks().await;
+                ResponsePacket::DeviceJoinRequestsResult {
+                    request_id,
+                    requests: asks
+                        .into_iter()
+                        .map(|a| crate::ipc::packet::DeviceJoinAskInfo {
+                            request: a.request,
+                            name: a.name,
+                            kind: a.kind,
+                            asked_at: a.asked_at,
+                        })
+                        .collect(),
+                    paused_secs,
+                }
+            }
+            RequestPacket::DeviceJoinAnswer {
+                request, number, ..
+            } => match self.host.answer_ask(&request, number.as_deref()).await {
+                Ok(joined) => ResponsePacket::DeviceJoinAnswered { request_id, joined },
                 Err(message) => error(message),
             },
             RequestPacket::RecoveryKeyMake { .. } => match self.host.make_recovery_key().await {

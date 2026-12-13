@@ -22,6 +22,14 @@
 //! steps (peko-mobile `src/core/join.ts`), and
 //! `tests::write_mobile_fixture` pins them byte for byte.
 //!
+//! ADR-153: a new device can instead **ask**. It makes a code whose
+//! nameplate is four characters and whose password is a two-digit
+//! number, shows the number, and sends its CPace share with the ask to
+//! every device of the account. The person types the number on one of
+//! them, which takes the holder's part from there; the steps after are
+//! the same. A request allows one exchange: a wrong number ends it, so
+//! PekoHub gets one guess in a hundred per request in either direction.
+//!
 //! Every length-prefixed input below is `lp(x)`: a 4-byte big-endian
 //! length, then `x`.
 
@@ -43,6 +51,12 @@ const PASSWORD_CHARS: usize = 10;
 pub const CODE_LIFETIME_SECS: i64 = 600;
 /// Wrong answers that end a code.
 pub const MAX_STRIKES: u32 = 3;
+/// ADR-153: an ask's nameplate is longer than a code's, so the two never
+/// meet, and its password is a number of this many digits.
+const ASK_NAMEPLATE_CHARS: usize = 4;
+pub const ASK_DIGITS: usize = 2;
+/// How long an ask stays open.
+pub const ASK_LIFETIME_SECS: u64 = 600;
 
 /// A join code: a public nameplate and a secret password.
 #[derive(Clone, PartialEq, Eq)]
@@ -77,6 +91,40 @@ impl JoinCode {
             nameplate: pick(NAMEPLATE_CHARS),
             password: pick(PASSWORD_CHARS),
         }
+    }
+
+    /// ADR-153: a fresh ask: a four-character nameplate and a two-digit
+    /// number.
+    #[must_use]
+    pub fn ask() -> Self {
+        let nameplate = (0..ASK_NAMEPLATE_CHARS)
+            .map(|_| ALPHABET[usize::from(rand::random::<u8>() & 31)] as char)
+            .collect();
+        let number = rand::Rng::gen_range(&mut rand::thread_rng(), 0..100u32);
+        Self {
+            nameplate,
+            password: format!("{number:0width$}", width = ASK_DIGITS),
+        }
+    }
+
+    /// ADR-153: the code of an ask named `nameplate`, with the number a
+    /// person typed. `None` when either is not one.
+    #[must_use]
+    pub fn answer(nameplate: &str, typed: &str) -> Option<Self> {
+        let number: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
+        (is_ask(nameplate)
+            && number.len() == ASK_DIGITS
+            && number.chars().all(|c| c.is_ascii_digit()))
+        .then(|| Self {
+            nameplate: nameplate.to_string(),
+            password: number,
+        })
+    }
+
+    /// ADR-153: the number an ask shows; `None` for a code.
+    #[must_use]
+    pub fn number(&self) -> Option<&str> {
+        is_ask(&self.nameplate).then_some(self.password.as_str())
     }
 
     /// Read what a person typed: any case, with or without spaces and
@@ -155,6 +203,12 @@ fn labelled(label: &str, parts: &[&[u8]]) -> Vec<u8> {
         lp(&mut out, part);
     }
     out
+}
+
+/// ADR-153: whether `nameplate` names an ask rather than a code.
+#[must_use]
+pub fn is_ask(nameplate: &str) -> bool {
+    nameplate.len() == ASK_NAMEPLATE_CHARS && nameplate.bytes().all(|b| ALPHABET.contains(&b))
 }
 
 /// The session id: the version, the account and the nameplate.
@@ -309,6 +363,16 @@ impl JoinKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum JoinStep {
+    /// ADR-153: a new device asks every device of the account, with its
+    /// share and how it names itself.
+    Ask {
+        share: String,
+        name: String,
+        kind: String,
+    },
+    /// ADR-153: the ask is over (joined, declined, cancelled, expired):
+    /// devices showing it stop.
+    Closed {},
     /// Each side's CPace share; the joiner sends first.
     Hello { share: String },
     /// The joiner's device description (a JSON string, MAC'd as sent).
@@ -382,6 +446,30 @@ mod tests {
         let hk = holder.finish(&j_share).unwrap();
         let jk = joiner.finish(&h_share).unwrap();
         assert!(hk.check("device", b"x", &jk.mac("device", b"x")).is_err());
+    }
+
+    #[test]
+    fn an_ask_agrees_on_a_key_only_with_its_number() {
+        let ask = JoinCode::ask();
+        let number = ask.number().unwrap().to_string();
+        assert_eq!(number.len(), 2);
+        assert!(is_ask(ask.nameplate()));
+        assert!(JoinCode::generate().number().is_none());
+        let (joiner, share) = Cpace::start(Role::Joiner, &ask, ACCOUNT);
+        let typed = JoinCode::answer(ask.nameplate(), &format!(" {number} ")).unwrap();
+        let (holder, theirs) = Cpace::start(Role::Holder, &typed, ACCOUNT);
+        let a = joiner.finish(&theirs).unwrap();
+        let b = holder.finish(&share).unwrap();
+        a.check("device", b"d", &b.mac("device", b"d")).unwrap();
+        let other = if number == "00" { "01" } else { "00" };
+        let wrong = JoinCode::answer(ask.nameplate(), other).unwrap();
+        let (joiner, share) = Cpace::start(Role::Joiner, &ask, ACCOUNT);
+        let (holder, theirs) = Cpace::start(Role::Holder, &wrong, ACCOUNT);
+        let a = joiner.finish(&theirs).unwrap();
+        let b = holder.finish(&share).unwrap();
+        assert!(a.check("device", b"d", &b.mac("device", b"d")).is_err());
+        assert!(JoinCode::answer(ask.nameplate(), "4").is_none());
+        assert!(JoinCode::answer("AB", "47").is_none());
     }
 
     #[test]

@@ -1619,6 +1619,9 @@ Commands:
   add           Show a code that adds a device to your account
   join          Join this computer to your account with a code from another device
   list          List your account's devices, and what waits for you about it
+  requests      List new devices asking to join your account
+  allow         Add a device that asks to join, with the number it shows
+  decline       Turn down a device asking to join: it wasn't you
   recovery-key  Make your account's recovery key, replacing the one you had
   remove        Remove a device from your account
   approve       Approve something that waits about your account (from `peko device list`)
@@ -1659,6 +1662,45 @@ Arguments:
 List your account's devices, and what waits for you about it
 
 Usage: peko device list [OPTIONS]
+
+```
+
+### `peko device requests`
+
+```text
+List new devices asking to join your account
+
+Usage: peko device requests [OPTIONS]
+
+```
+
+### `peko device allow`
+
+```text
+Add a device that asks to join, with the number it shows
+
+The new device shows two digits. Type them here; a number that doesn't match ends its request.
+
+Usage: peko device allow [OPTIONS] [REQUEST]
+
+Arguments:
+  [REQUEST]
+          The request, from `peko device requests` (the only one if left out)
+
+Options:
+      --number <NUMBER>
+          The number the new device shows (asked otherwise)
+```
+
+### `peko device decline`
+
+```text
+Turn down a device asking to join: it wasn't you
+
+Usage: peko device decline [OPTIONS] [REQUEST]
+
+Arguments:
+  [REQUEST]  The request, from `peko device requests` (the only one if left out)
 
 ```
 

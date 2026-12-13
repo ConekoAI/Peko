@@ -6,6 +6,19 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A new device is approved on one you already use, by the number on its
+  screen (ADR-153).** Signing in on a computer or phone that isn't on your
+  devices yet asks them, and shows two digits; your phone gets a
+  notification, your other computers a dialog, and you type the number
+  there (or choose *Not me*). PekoHub still can't add a device: the number
+  keys the same CPace exchange a code did, one try per request, and three
+  wrong numbers in a day pause requests on that device for an hour. The
+  browser page says *Finish in Peko*, and the app comes to the front.
+  `peko signin` shows the number and waits; `peko device requests` /
+  `allow` / `decline` answer from the command line. IPC
+  `account_sign_in_wait`, `device_join_requests`, `device_join_answer`;
+  `account_sign_in` answers `needs_approval`. Codes from an older device
+  still work for one release.
 - **One list of your devices (ADR-152).** Your computers and phones are
   one list, the signed device list, and PekoHub follows it: a phone, like a
   computer, leaves PekoHub when it leaves your list. *Settings → Devices*

@@ -2,18 +2,20 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
-import { afterPekohubSignIn, runOAuthFlow, type OAuthConnectResult } from "./useRuntimes";
+import { afterPekohubSignIn, runOAuthFlow, type CameFrom, type OAuthConnectResult } from "./useRuntimes";
 import { useSettings } from "./useSettings";
 import {
   accountSignIn,
   accountSignInCancel,
   accountSignInCode,
   accountSignInRecovery,
+  accountSignInWait,
   accountDevices,
   configuredHubUrl,
   recoveryKeyMake,
   hubAccount,
   localPerson,
+  personPlaceBack,
   personPlaceNew,
   type SignInState,
 } from "../lib/api";
@@ -25,7 +27,14 @@ import { carryProfileToHub } from "./useYourProfile";
  * along (D5), `code` waits for a code from a device already on the
  * account's list.
  */
-export type SignInStep = "idle" | "browser" | "decide" | "code" | "recoveryOffer" | "recoveryShown";
+export type SignInStep =
+  | "idle"
+  | "browser"
+  | "decide"
+  | "approve"
+  | "code"
+  | "recoveryOffer"
+  | "recoveryShown";
 
 /**
  * Signing in to PekoHub, wherever it is offered: the profile menu and the
@@ -51,7 +60,12 @@ export function usePekohubSignIn() {
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
   // The sign-in the engine still waits on: in memory only.
   const pending = useRef<OAuthConnectResult | null>(null);
+  // Runtime ADR-151 §7 A2: where a sign-in that switched places came from,
+  // to go back to if it stops.
+  const cameFrom = useRef<CameFrom | null>(null);
   const attempt = useRef(0);
+  // ADR-153: a wait for approval is under way.
+  const waiting = useRef(false);
 
   const baseUrl = configuredHubUrl(settings);
   const scope = settings?.find((s) => s.key === "pekohub.oauth_scope")?.value ?? "runtimes:read";
@@ -85,6 +99,7 @@ export function usePekohubSignIn() {
     setState(answer);
     if (answer.state === "signedIn") {
       pending.current = null;
+      cameFrom.current = null;
       setStep("idle");
       await afterPekohubSignIn(queryClient);
       void queryClient.invalidateQueries({ queryKey: ["account-devices"] });
@@ -93,7 +108,57 @@ export function usePekohubSignIn() {
       await offerRecoveryKey();
       return;
     }
+    if (answer.state === "needsApproval") {
+      setStep("approve");
+      if (!answer.ended) void waitForApproval(attempt.current);
+      return;
+    }
     setStep(answer.state === "needsCode" ? "code" : "decide");
+  }
+
+  /**
+   * Runtime ADR-153: wait while a device already on the account approves
+   * this one. The engine answers every twenty seconds or so; this goes on
+   * until it is signed in, the ask ends, or the sign-in stops.
+   */
+  async function waitForApproval(mine: number) {
+    if (waiting.current) return;
+    waiting.current = true;
+    try {
+      while (mine === attempt.current) {
+        const answer = await accountSignInWait(false);
+        if (mine !== attempt.current) return;
+        if (answer.state !== "needsApproval" || answer.ended) {
+          waiting.current = false;
+          await follow(answer);
+          return;
+        }
+        setState(answer);
+      }
+    } catch (err) {
+      if (mine === attempt.current) failed(err, t("hub.menu.signInFailed"));
+    } finally {
+      waiting.current = false;
+    }
+  }
+
+  /** ADR-153: ask again, with a new number, after an ask ended. */
+  async function askAgain() {
+    setError(null);
+    setBusy(true);
+    try {
+      await follow(await accountSignInWait(true));
+    } catch (err) {
+      failed(err, t("hub.menu.signInFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** ADR-153 D5: for one release, a code from an older device still works. */
+  function switchToCode() {
+    setError(null);
+    setStep("code");
   }
 
   /**
@@ -152,6 +217,7 @@ export function usePekohubSignIn() {
       if (mine !== attempt.current) return;
       // Everything read so far was another place's.
       if (result.switched) await resetOtherPlace();
+      cameFrom.current ??= result.cameFrom;
       pending.current = result;
       await follow(result.state);
     } catch (err) {
@@ -188,10 +254,13 @@ export function usePekohubSignIn() {
     setError(null);
     setBusy(true);
     try {
-      await personPlaceNew(signIn.hub, signIn.token);
+      const opened = await personPlaceNew(signIn.hub, signIn.token);
+      if (!cameFrom.current && opened.before) cameFrom.current = { before: opened.before, created: [] };
+      if (opened.created) cameFrom.current?.created.push(opened.created);
       await resetOtherPlace();
       await follow(await accountSignIn(signIn.hub, signIn.token, signIn.bundle, false));
     } catch (err) {
+      await goBack();
       failed(err, t("hub.menu.signInFailed"));
     } finally {
       setBusy(false);
@@ -211,9 +280,21 @@ export function usePekohubSignIn() {
     }
   }
 
-  /** Stop: nothing of this sign-in is kept. */
+  /**
+   * A sign-in that switched places and stopped goes back to the place it
+   * came from, as it was; a place made for it goes while it is empty.
+   */
+  async function goBack() {
+    const from = cameFrom.current;
+    cameFrom.current = null;
+    if (!from) return;
+    await personPlaceBack(from.before, from.created).catch(() => undefined);
+    await resetOtherPlace();
+  }
+
+  /** Stop: nothing of this sign-in is kept, and you are where you were. */
   async function cancel() {
-    const waiting = step === "code";
+    const engineWaits = step === "code" || step === "approve";
     ++attempt.current;
     pending.current = null;
     setStep("idle");
@@ -221,7 +302,8 @@ export function usePekohubSignIn() {
     setRecoveryKey(null);
     setError(null);
     setBusy(false);
-    if (waiting) await accountSignInCancel().catch(() => undefined);
+    if (engineWaits) await accountSignInCancel().catch(() => undefined);
+    await goBack();
   }
 
   return {
@@ -229,6 +311,8 @@ export function usePekohubSignIn() {
     bring,
     keepHere,
     submitCode,
+    askAgain,
+    switchToCode,
     submitRecoveryKey,
     makeRecoveryKey,
     recoveryKey,
