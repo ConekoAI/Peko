@@ -185,6 +185,8 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         hub_http::hub_oauth_revoke,
         runtime::account_sign_in,
         runtime::account_sign_in_wait,
+        runtime::account_sign_in_start_over,
+        runtime::device_reset_stop,
         runtime::device_join_requests,
         runtime::device_join_answer,
         runtime::account_sign_in_code,

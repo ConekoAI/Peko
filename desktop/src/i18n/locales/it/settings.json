@@ -95,11 +95,7 @@
     "title": "Dispositivi",
     "hint": "I tuoi computer e telefoni del tuo account PekoHub. Un dispositivo di questo elenco legge e agisce come te; niente vi entra senza un codice mostrato da un dispositivo che ne fa già parte.",
     "notSignedIn": "Accedi prima a PekoHub. I tuoi dispositivi si trovano tramite PekoHub.",
-    "notOnList": "Questo computer non è ancora tra i dispositivi del tuo account.",
-    "joinHow": "Su un computer o telefono già nel tuo account, scegli Aggiungi un dispositivo e scrivi qui il codice mostrato.",
     "codeLabel": "Codice",
-    "join": "Unisciti",
-    "joining": "Ingresso in corso…",
     "computer": "Computer",
     "phone": "Telefono",
     "thisComputer": "questo computer",
@@ -137,10 +133,11 @@
     "removedOnHub": "Rimosso sul sito di PekoHub",
     "keepIt": "Tienilo",
     "recoveryTitle": "Chiave di recupero",
-    "recoveryNone": "Ancora nessuna. Se perdi tutti i dispositivi, una chiave di recupero aggiunge un nuovo computer al tuo account.",
+    "recoveryNone": "Facoltativa. Se perdi tutti i dispositivi, una chiave di recupero ne aggiunge uno nuovo e mantiene il tuo codice di identità. Senza, puoi comunque ricominciare.",
     "recoveryHave": "Creata {{when}}. Crearne una nuova la sostituisce.",
     "recoveryReplace": "Crea una nuova chiave",
-    "recoveryWarning": "Annotala ora: non verrà mostrata di nuovo. La vecchia chiave non funziona più."
+    "recoveryWarning": "Annotala ora: non verrà mostrata di nuovo. La vecchia chiave non funziona più.",
+    "onlyDevice": "Questo è il tuo unico dispositivo. Se lo perdi, niente potrà approvarne uno nuovo: aggiungi il telefono o crea una chiave di recupero."
   },
   "privacy": {
     "title": "Privacy",

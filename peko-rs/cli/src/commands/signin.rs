@@ -30,6 +30,10 @@ pub struct SigninArgs {
     /// Your account's recovery key, when no device of yours is at hand
     #[arg(long, env = "PEKO_RECOVERY_KEY")]
     pub recovery_key: Option<String>,
+    /// You no longer have any of your devices: start over with this
+    /// computer as the first, in a week, unless one of them stops it
+    #[arg(long, conflicts_with_all = ["code", "recovery_key"])]
+    pub start_over: bool,
 }
 
 /// Where the engine says a sign-in stands.
@@ -47,6 +51,9 @@ enum Standing {
         devices: Vec<String>,
         ended: Option<String>,
     },
+    StartingOver {
+        due_at: String,
+    },
     NeedsDecision {
         handle: Option<String>,
         pekos: u32,
@@ -62,9 +69,13 @@ fn standing(packet: ResponsePacket) -> anyhow::Result<Standing> {
             number,
             devices,
             ended,
+            due_at,
             ..
         } => match state.as_str() {
             "signed_in" => Ok(Standing::SignedIn { handle }),
+            "starting_over" => Ok(Standing::StartingOver {
+                due_at: due_at.unwrap_or_default(),
+            }),
             "needs_approval" => Ok(Standing::NeedsApproval {
                 handle,
                 number,
@@ -143,6 +154,49 @@ pub async fn handle_signin(
                 "This folder has {pekos} peko(s). Run again with --bring to bring them to {who}."
             ),
         }
+    }
+
+    // ADR-151 §8: no device of theirs left, the person starts over.
+    if args.start_over
+        && matches!(
+            state,
+            Standing::NeedsApproval { .. } | Standing::NeedsCode { .. }
+        )
+    {
+        match client
+            .request_response(RequestPacket::AccountSignInStartOver { request_id: 0 })
+            .await
+            .and_then(standing)
+        {
+            Ok(next) => state = next,
+            Err(e) => {
+                // Nothing of the sign-in is kept when PekoHub refuses.
+                client
+                    .request_response(RequestPacket::AccountSignInCancel { request_id: 0 })
+                    .await?;
+                return Err(e.context("Not signed in: nothing was kept"));
+            }
+        }
+    }
+    if let Standing::StartingOver { due_at } = &state {
+        // The wait is the account's, on PekoHub: this folder stays its,
+        // signed out, until then.
+        client
+            .request_response(RequestPacket::AccountSignInCancel { request_id: 0 })
+            .await?;
+        if json {
+            println!(
+                "{}",
+                serde_json::json!({ "starting_over": true, "due_at": due_at, "signed_in": false })
+            );
+        } else {
+            println!(
+                "Your devices start over with this computer on {due_at}. Each device you still \
+                 have is told and can stop it. Until then you are not signed in here and this \
+                 folder's pekos wait; run `peko signin` again after that date."
+            );
+        }
+        return Ok(());
     }
 
     // ADR-153: a device already on the list approves this one by its

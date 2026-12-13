@@ -31,6 +31,8 @@ export default function SignInSteps({
   if (
     step !== "decide" &&
     step !== "approve" &&
+    step !== "startOver" &&
+    step !== "startingOver" &&
     step !== "code" &&
     step !== "recoveryOffer" &&
     step !== "recoveryShown"
@@ -40,11 +42,16 @@ export default function SignInSteps({
   const who = state?.handle ? `@${state.handle}` : t("hub.signIn.yourAccount");
   const recovery = step === "recoveryOffer" || step === "recoveryShown";
   const devices = (state?.devices ?? []).map((d) => d.name);
+  const dueDate = state?.dueAt ? new Date(state.dueAt).toLocaleDateString() : "";
   const title =
     step === "decide"
       ? t("hub.signIn.decideTitle", { who })
       : step === "approve"
         ? t("hub.signIn.approveTitle")
+        : step === "startOver"
+          ? t("hub.signIn.startOverTitle")
+        : step === "startingOver"
+          ? t("hub.signIn.startingOverTitle", { date: dueDate })
         : step === "code"
         ? t("hub.signIn.codeTitle", { who })
         : step === "recoveryOffer"
@@ -53,7 +60,11 @@ export default function SignInSteps({
   const body =
     step === "decide"
       ? t("hub.signIn.decideBody", { who })
-      : step === "approve"
+      : step === "startOver"
+        ? t("hub.signIn.startOverBody")
+        : step === "startingOver"
+          ? t("hub.signIn.startingOverBody")
+        : step === "approve"
         ? devices.length > 0
           ? t("hub.signIn.approveBodyOn", { devices: devices.join(", "), who })
           : t("hub.signIn.approveBody", { who })
@@ -134,16 +145,82 @@ export default function SignInSteps({
               </p>
             )}
             <div className="mt-5 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => signIn.switchToCode()}
-                className="text-xs text-brand-text hover:underline"
-                data-testid="sign-in-use-code"
-              >
-                {t("hub.signIn.noRequest")}
-              </button>
+              <div className="flex flex-col items-start gap-1">
+                <button
+                  type="button"
+                  onClick={() => signIn.switchToCode()}
+                  className="text-xs text-brand-text hover:underline"
+                  data-testid="sign-in-use-code"
+                >
+                  {t("hub.signIn.noRequest")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => signIn.confirmStartOver()}
+                  className="text-xs text-fg-muted hover:underline"
+                  data-testid="sign-in-no-devices"
+                >
+                  {t("hub.signIn.noDevices")}
+                </button>
+              </div>
               <button type="button" onClick={() => void signIn.cancel()} className="btn-secondary">
                 {t("common.cancel")}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === "startOver" && (
+          <div className="mt-6" data-testid="sign-in-start-over">
+            {error && (
+              <p className="mb-2 text-xs text-danger" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => signIn.backToApproval()} className="btn-secondary">
+                {t("common.back")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void signIn.startOver()}
+                disabled={busy}
+                className="btn-danger"
+                data-testid="sign-in-start-over-go"
+              >
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                {t("hub.signIn.startOver")}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === "startingOver" && (
+          <div className="mt-6" data-testid="sign-in-starting-over">
+            {error && (
+              <p className="mb-2 text-xs text-danger" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => void signIn.stopStartOver()}
+                disabled={busy}
+                className="btn-secondary"
+                data-testid="sign-in-starting-over-stop"
+              >
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                {t("hub.signIn.dontStartOver")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void signIn.cancel()}
+                disabled={busy}
+                className="btn-primary"
+                data-testid="sign-in-starting-over-done"
+              >
+                {t("common.done")}
               </button>
             </div>
           </div>

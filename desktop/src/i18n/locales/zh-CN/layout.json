@@ -67,12 +67,8 @@
     "title": "Peko {{version}} 新功能"
   },
   "deviceList": {
-    "notOn": "这台电脑还不在你账户的设备中，所以它以你的身份发送的内容会先等待。",
-    "join": "添加",
-    "forgotten": "PekoHub 已把这台电脑移出你的账号。重新登录即可放回，或从这台电脑上移除。",
-    "offList": "你的另一台设备移除了这台电脑。用其中一台设备上的代码重新登录，或从这台电脑上移除。",
-    "signInAgain": "重新登录",
-    "removeHere": "从这台电脑上移除"
+    "resetOther": "你的设备将在 {{date}} 从 {{name}} 重新开始，这台设备将不再以你的身份运行。如果不是你，请阻止并修改 PekoHub 密码。",
+    "resetStop": "阻止"
   },
   "computer": {
     "strip": {
@@ -123,9 +119,5 @@
     "lentToMine": "借给这里 peko 的",
     "toMineLine": "{{computer}} 借给 {{peko}}：{{tools}}",
     "offline": "（离线）"
-  },
-  "signedOut": {
-    "body": "你已在这里退出登录。你的 peko 会暂停，直到你再次登录。",
-    "signIn": "登录"
   }
 }

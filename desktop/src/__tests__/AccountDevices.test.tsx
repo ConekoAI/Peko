@@ -93,17 +93,6 @@ describe("AccountDevices", () => {
     expect(screen.queryByTestId("account-devices-code-shown")).toBeNull();
   });
 
-  it("joins this computer with a code when it is not on the list yet", async () => {
-    accountDevicesMock.mockResolvedValue(view({ onList: false }));
-    deviceJoinMock.mockResolvedValue(view({ devices: [desk, phone] }));
-    renderCard();
-    const box = await screen.findByTestId("account-devices-code");
-    expect(screen.queryByTestId("account-devices-add")).toBeNull();
-    fireEvent.change(box, { target: { value: "k7dx-kq7r-mtpz" } });
-    fireEvent.click(screen.getByTestId("account-devices-join-go"));
-    await waitFor(() => expect(deviceJoinMock).toHaveBeenCalledWith("k7dx-kq7r-mtpz"));
-  });
-
   it("removes a device after asking", async () => {
     accountDevicesMock.mockResolvedValue(view({ devices: [desk, phone] }));
     deviceRemoveMock.mockResolvedValue(view());
@@ -228,8 +217,10 @@ describe("AccountDevices", () => {
   it("shows no account code while this computer is not on the list", async () => {
     accountDevicesMock.mockResolvedValue(view({ onList: false, code: "12345 12345 12345 12345 12345 12345" }));
     renderCard();
-    await screen.findByTestId("account-devices-code");
+    await waitFor(() => expect(accountDevicesMock).toHaveBeenCalled());
     expect(screen.queryByTestId("account-code")).toBeNull();
+    // ADR-151 §9: no way to join from here; signing in is how.
+    expect(screen.queryByTestId("account-devices-join")).toBeNull();
   });
 
   it("says to sign in first", async () => {

@@ -790,5 +790,36 @@
     "ok": true,
     "requestId": "keep-1",
     "type": "device_removal_kept"
+  },
+  {
+    "account": "user:hub:0b6c7a4e-1d2f-4a3b-8c9d-0e1f2a3b4c5d",
+    "link": {
+      "by": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+      "joiner": "new-device-signature",
+      "signed": "adding-device-signature"
+    },
+    "requestId": "reset-1",
+    "type": "device_list_reset_request"
+  },
+  {
+    "requestId": "reset-2",
+    "type": "device_list_reset_stop"
+  },
+  {
+    "dueAt": "2026-12-19T10:00:00Z",
+    "error": "a reset is already waiting",
+    "ok": false,
+    "requestId": "reset-1",
+    "type": "device_list_reset_answer"
+  },
+  {
+    "account": "user:hub:0b6c7a4e-1d2f-4a3b-8c9d-0e1f2a3b4c5d",
+    "reset": {
+      "dueAt": "2026-12-19T10:00:00Z",
+      "name": "Laptop",
+      "requestedAt": "2026-12-12T10:00:00Z",
+      "requestedBy": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH"
+    },
+    "type": "device_list_reset"
   }
 ]

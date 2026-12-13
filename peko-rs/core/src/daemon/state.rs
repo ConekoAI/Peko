@@ -3498,6 +3498,12 @@ impl crate::ipc::handlers::tunnel::TunnelHost for AppState {
         self.sign_in_wait(again).await
     }
 
+    async fn account_sign_in_start_over(
+        &self,
+    ) -> anyhow::Result<crate::tunnel::sign_in::SignInAnswer> {
+        self.sign_in_start_over().await
+    }
+
     async fn account_sign_out(&self) -> anyhow::Result<()> {
         self.sign_out().await
     }

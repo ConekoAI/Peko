@@ -6,9 +6,18 @@
 //! the daemon sets it at boot from the folder (`tunnel::sign_in`) and
 //! clears it when its person signs in.
 
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(test))]
 static PAUSED: AtomicBool = AtomicBool::new(false);
+
+// Tests run many engines in one process, each on its own thread: one
+// signing out must not pause the others.
+#[cfg(test)]
+thread_local! {
+    static PAUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// What a turn asked for while paused is told.
 pub const REFUSAL: &str =
@@ -16,13 +25,19 @@ pub const REFUSAL: &str =
 
 /// Pause (or resume) this folder's pekos.
 pub fn set(paused: bool) {
+    #[cfg(not(test))]
     PAUSED.store(paused, Ordering::SeqCst);
+    #[cfg(test)]
+    PAUSED.with(|p| p.set(paused));
 }
 
 /// Whether this folder's pekos are paused.
 #[must_use]
 pub fn is() -> bool {
-    PAUSED.load(Ordering::SeqCst)
+    #[cfg(not(test))]
+    return PAUSED.load(Ordering::SeqCst);
+    #[cfg(test)]
+    PAUSED.with(std::cell::Cell::get)
 }
 
 /// Refuse to start a turn while paused.

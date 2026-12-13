@@ -148,6 +148,10 @@ struct SyncState {
     status_cache: Option<(Instant, Option<Vec<DeviceStatusEntry>>)>,
     offers: HashMap<String, Offer>,
     joining: Option<Joining>,
+    /// ADR-151 §8: reset requests and stops waiting for PekoHub's answer.
+    resets: HashMap<String, oneshot::Sender<(bool, Option<String>, Option<String>)>>,
+    /// ADR-151 §8: the own account's reset, as PekoHub last told it.
+    reset: Option<super::protocol::DeviceListResetInfo>,
     /// ADR-153: asks from new devices, by nameplate.
     asks: HashMap<String, SeenAsk>,
     /// ADR-153 D2: when numbers did not match here, and the pause after.
@@ -1123,6 +1127,125 @@ impl DeviceSync {
         {
             let _ = tx.send(outcome);
         }
+    }
+
+    // ── Starting over (ADR-151 §8 R2) ───────────────────────────────────
+
+    /// Ask PekoHub to start this computer's account's devices over with
+    /// this computer as the first, after the wait. Returns when it is due.
+    ///
+    /// # Errors
+    ///
+    /// Not registered, already on the list, not connected, or PekoHub
+    /// refused (a reset already waits, or one was stopped within a day).
+    pub async fn start_over(&self) -> Result<String, String> {
+        let own = self
+            .own()
+            .await
+            .ok_or("[not_registered] Sign this computer in to PekoHub first")?;
+        if self.lists().device_of(&own, &self.me).is_some() {
+            return Err("This computer is already on your account's devices".into());
+        }
+        self.close_ask().await;
+        let link = device_list::genesis(
+            &self.signing,
+            &own,
+            DeviceKind::Computer,
+            Some(&self.name),
+            &self.agreement,
+        );
+        let request_id = format!("reset_{}", uuid::Uuid::new_v4().simple());
+        let (ok, error, due_at) = self
+            .reset_exchange(
+                &request_id,
+                TunnelMessage::DeviceListResetRequest {
+                    request_id: request_id.clone(),
+                    account: own,
+                    link,
+                },
+            )
+            .await?;
+        if !ok {
+            return Err(error.unwrap_or_else(|| "PekoHub did not take the request".into()));
+        }
+        due_at.ok_or_else(|| "PekoHub did not say when".into())
+    }
+
+    /// Stop the account's reset (ADR-151 §8 R2).
+    ///
+    /// # Errors
+    ///
+    /// Not connected, or PekoHub refused.
+    pub async fn stop_reset(&self) -> Result<(), String> {
+        let request_id = format!("reset_{}", uuid::Uuid::new_v4().simple());
+        let (ok, error, _) = self
+            .reset_exchange(
+                &request_id,
+                TunnelMessage::DeviceListResetStop {
+                    request_id: request_id.clone(),
+                },
+            )
+            .await?;
+        if ok {
+            self.state.lock().unwrap().reset = None;
+            Ok(())
+        } else {
+            Err(error.unwrap_or_else(|| "PekoHub did not stop it".into()))
+        }
+    }
+
+    async fn reset_exchange(
+        &self,
+        request_id: &str,
+        msg: TunnelMessage,
+    ) -> Result<(bool, Option<String>, Option<String>), String> {
+        let (tx, rx) = oneshot::channel();
+        self.state
+            .lock()
+            .unwrap()
+            .resets
+            .insert(request_id.to_string(), tx);
+        if !self.send(msg).await {
+            self.state.lock().unwrap().resets.remove(request_id);
+            return Err("[offline] Not connected to PekoHub".into());
+        }
+        let answer = tokio::time::timeout(Duration::from_secs(20), rx).await;
+        self.state.lock().unwrap().resets.remove(request_id);
+        match answer {
+            Ok(Ok(answer)) => Ok(answer),
+            _ => Err("PekoHub did not answer".into()),
+        }
+    }
+
+    /// PekoHub's answer to a reset request or stop.
+    pub fn on_reset_answer(
+        &self,
+        request_id: &str,
+        ok: bool,
+        error: Option<String>,
+        due_at: Option<String>,
+    ) {
+        if let Some(tx) = self.state.lock().unwrap().resets.remove(request_id) {
+            let _ = tx.send((ok, error, due_at));
+        }
+    }
+
+    /// Where the account's reset stands, as PekoHub tells it.
+    pub async fn on_reset(
+        &self,
+        account: &str,
+        reset: Option<super::protocol::DeviceListResetInfo>,
+    ) {
+        if self.own().await.as_deref() == Some(account) {
+            self.state.lock().unwrap().reset = reset;
+        }
+    }
+
+    /// The account's reset, and whether this computer asked for it.
+    pub fn reset_view(&self) -> Option<(super::protocol::DeviceListResetInfo, bool)> {
+        let reset = self.state.lock().unwrap().reset.clone()?;
+        let mine = reset.requested_by == self.me;
+        Some((reset, mine))
     }
 
     /// ADR-151 D3: make the account's recovery key, replacing the one on

@@ -710,6 +710,12 @@ pub enum RequestPacket {
     /// on the list, else `needs_approval` again (with `ended` when the ask
     /// is over: declined, a number that didn't match, expired). `again`
     /// asks anew, with a new number.
+    /// ADR-151 §8 R2: a sign-in that waits for approval starts the
+    /// account's devices over instead, with this computer as the first, a
+    /// week from now unless one of them stops it. Answered with
+    /// `AccountSignInState` `starting_over` (with `due_at`).
+    #[serde(rename = "account_sign_in_start_over")]
+    AccountSignInStartOver { request_id: u64 },
     #[serde(rename = "account_sign_in_wait")]
     AccountSignInWait {
         request_id: u64,
@@ -1822,6 +1828,12 @@ pub enum RequestPacket {
     #[serde(rename = "device_join_requests")]
     DeviceJoinRequests { request_id: u64 },
 
+    /// ADR-151 §8 R2: stop the account's reset (`DevicesView.reset`). On
+    /// the computer that asked for it, its sign-in is undone too. Answered
+    /// with `Done`. Local callers only.
+    #[serde(rename = "device_reset_stop")]
+    DeviceResetStop { request_id: u64 },
+
     /// ADR-153 D2: the person's answer to a device asking to join: the
     /// number it shows, or none for *Not me*. Answered with
     /// `DeviceJoinAnswered` once the device is on the list; a number that
@@ -2112,6 +2124,7 @@ impl RequestPacket {
             | Self::AccountSignInRecovery { request_id, .. }
             | Self::AccountSignInCancel { request_id }
             | Self::AccountSignInWait { request_id, .. }
+            | Self::AccountSignInStartOver { request_id }
             | Self::AccountSignOut { request_id }
             | Self::PersonNameSet { request_id, .. }
             | Self::PersonProfileSet { request_id, .. }
@@ -2202,6 +2215,7 @@ impl RequestPacket {
             | Self::ChannelUndelivered { request_id, .. }
             | Self::DeviceAdd { request_id }
             | Self::DeviceJoinRequests { request_id }
+            | Self::DeviceResetStop { request_id }
             | Self::DeviceJoinAnswer { request_id, .. }
             | Self::RecoveryKeyMake { request_id }
             | Self::DeviceJoin { request_id, .. }
@@ -2709,6 +2723,25 @@ pub struct DevicesView {
     /// decides here: sign in again, or remove it from this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<RemovedInfo>,
+    /// ADR-151 §8 R2: the account's devices start over, from the device
+    /// that asked, on `due_at`, unless one of them stops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<ResetInfo>,
+}
+
+/// An account's reset, as its devices show it (ADR-151 §8 R2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ResetInfo {
+    /// The device that asked, as PekoHub names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// RFC 3339.
+    pub requested_at: String,
+    /// When the list is replaced (RFC 3339).
+    pub due_at: String,
+    /// This computer asked for it.
+    pub mine: bool,
 }
 
 /// How this computer learned PekoHub forgot it (ADR-152 D8).
@@ -3707,8 +3740,9 @@ pub enum ResponsePacket {
     },
 
     /// ADR-151 D2: where a sign-in stands. `state` is `signed_in`,
-    /// `needs_code`, `needs_decision` (with `pekos`) or, ADR-153,
-    /// `needs_approval` (with `number` and `devices`, or `ended`).
+    /// `needs_code`, `needs_decision` (with `pekos`), ADR-153
+    /// `needs_approval` (with `number` and `devices`, or `ended`), or
+    /// ADR-151 §8 `starting_over` (with `due_at`).
     #[serde(rename = "account_sign_in_state")]
     AccountSignInState {
         request_id: u64,
@@ -3722,6 +3756,9 @@ pub enum ResponsePacket {
         /// `needs_decision`: how many pekos the folder has.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pekos: Option<u32>,
+        /// ADR-151 §8 `starting_over`: when the list is replaced (RFC 3339).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due_at: Option<String>,
         /// ADR-153 `needs_approval`: the number to enter on another device.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         number: Option<String>,

@@ -1959,7 +1959,25 @@
           "type": "object"
         },
         {
-          "description": "ADR-153: a sign-in answered `needs_approval` waits here for a device\nalready on the list to add this computer. Answers within about\ntwenty seconds with `AccountSignInState`: `signed_in` once it is\non the list, else `needs_approval` again (with `ended` when the ask\nis over: declined, a number that didn't match, expired). `again`\nasks anew, with a new number.",
+          "description": "ADR-153: a sign-in answered `needs_approval` waits here for a device\nalready on the list to add this computer. Answers within about\ntwenty seconds with `AccountSignInState`: `signed_in` once it is\non the list, else `needs_approval` again (with `ended` when the ask\nis over: declined, a number that didn't match, expired). `again`\nasks anew, with a new number.\nADR-151 §8 R2: a sign-in that waits for approval starts the\naccount's devices over instead, with this computer as the first, a\nweek from now unless one of them stops it. Answered with\n`AccountSignInState` `starting_over` (with `due_at`).",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_start_over",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "again": {
               "type": "boolean"
@@ -4730,6 +4748,25 @@
             },
             "type": {
               "const": "device_join_requests",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-151 §8 R2: stop the account's reset (`DevicesView.reset`). On\nthe computer that asked for it, its sign-in is undone too. Answered\nwith `Done`. Local callers only.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "device_reset_stop",
               "type": "string"
             }
           },
@@ -9852,7 +9889,26 @@
           "x-stability": "internal"
         },
         {
-          "description": "ADR-153: a sign-in answered `needs_approval` waits here for a device\nalready on the list to add this computer. Answers within about\ntwenty seconds with `AccountSignInState`: `signed_in` once it is\non the list, else `needs_approval` again (with `ended` when the ask\nis over: declined, a number that didn't match, expired). `again`\nasks anew, with a new number.",
+          "description": "ADR-153: a sign-in answered `needs_approval` waits here for a device\nalready on the list to add this computer. Answers within about\ntwenty seconds with `AccountSignInState`: `signed_in` once it is\non the list, else `needs_approval` again (with `ended` when the ask\nis over: declined, a number that didn't match, expired). `again`\nasks anew, with a new number.\nADR-151 §8 R2: a sign-in that waits for approval starts the\naccount's devices over instead, with this computer as the first, a\nweek from now unless one of them stops it. Answered with\n`AccountSignInState` `starting_over` (with `due_at`).",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "account_sign_in_start_over",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "properties": {
             "again": {
               "type": "boolean"
@@ -12727,6 +12783,26 @@
           "x-stability": "internal"
         },
         {
+          "description": "ADR-151 §8 R2: stop the account's reset (`DevicesView.reset`). On\nthe computer that asked for it, its sign-in is undone too. Answered\nwith `Done`. Local callers only.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "device_reset_stop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "ADR-153 D2: the person's answer to a device asking to join: the\nnumber it shows, or none for *Not me*. Answered with\n`DeviceJoinAnswered` once the device is on the list; a number that\ndoes not match is an `Error` starting `[mismatch]`, and the ask is\nover. Local callers only.",
           "properties": {
             "number": {
@@ -13372,6 +13448,36 @@
           "x-stability": "internal"
         }
       ]
+    },
+    "ResetInfo": {
+      "description": "An account's reset, as its devices show it (ADR-151 §8 R2).",
+      "properties": {
+        "due_at": {
+          "description": "When the list is replaced (RFC 3339).",
+          "type": "string"
+        },
+        "mine": {
+          "description": "This computer asked for it.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The device that asked, as PekoHub names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested_at": {
+          "description": "RFC 3339.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requested_at",
+        "due_at",
+        "mine"
+      ],
+      "type": "object"
     },
     "ResponsePacket": {
       "oneOf": [
@@ -14731,6 +14837,17 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "reset": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResetInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ADR-151 §8 R2: the account's devices start over, from the device\nthat asked, on `due_at`, unless one of them stops it."
             },
             "runtime": {
               "description": "This computer's runtime id.",
@@ -16254,7 +16371,7 @@
           "x-stability": "internal"
         },
         {
-          "description": "ADR-151 D2: where a sign-in stands. `state` is `signed_in`,\n`needs_code`, `needs_decision` (with `pekos`) or, ADR-153,\n`needs_approval` (with `number` and `devices`, or `ended`).",
+          "description": "ADR-151 D2: where a sign-in stands. `state` is `signed_in`,\n`needs_code`, `needs_decision` (with `pekos`), ADR-153\n`needs_approval` (with `number` and `devices`, or `ended`), or\nADR-151 §8 `starting_over` (with `due_at`).",
           "properties": {
             "account": {
               "description": "The account signing in, its UUID.",
@@ -16269,6 +16386,13 @@
                 "$ref": "#/$defs/SignInDevice"
               },
               "type": "array"
+            },
+            "due_at": {
+              "description": "ADR-151 §8 `starting_over`: when the list is replaced (RFC 3339).",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "ended": {
               "description": "ADR-153 `needs_approval`: the ask is over, and why.",

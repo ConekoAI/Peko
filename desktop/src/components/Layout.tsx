@@ -10,7 +10,7 @@ import TitleBar from "./TitleBar";
 import EngineFailureCard from "./EngineFailureCard";
 import VersionMismatchBanner from "./VersionMismatchBanner";
 import DeviceListBanner from "./DeviceListBanner";
-import SignedOutBanner from "./SignedOutBanner";
+import SignedOutWatch from "./SignedOutWatch";
 import { useDropForeignSignIn } from "../hooks/useDropForeignSignIn";
 import FirstRunWalkthrough from "./FirstRunWalkthrough";
 import JoinRequestDialog from "./JoinRequestDialog";
@@ -241,9 +241,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 />
               </div>
             )}
-            {/* This computer signed in but not on its account's devices. */}
+            {/* The account's devices are being started over from elsewhere. */}
+            <SignedOutWatch />
             <div className="shrink-0 px-6 pt-4 empty:hidden">
-              <SignedOutBanner />
               <DeviceListBanner />
             </div>
             {/* Chats and groups manage their own scrolling; full pages

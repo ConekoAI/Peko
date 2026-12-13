@@ -226,6 +226,17 @@ pub struct TunnelClient {
     sealer: Option<Arc<Sealer>>,
 }
 
+/// Aborts its tasks when dropped.
+struct AbortOnDrop(Vec<tokio::task::AbortHandle>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
+}
+
 impl TunnelClient {
     /// Create a new tunnel client with the default reconnect cap.
     /// `signing_key` must be the key behind `credential.runtime_id`.
@@ -666,6 +677,17 @@ impl TunnelClient {
             }
         });
 
+        // The tasks hold the socket's halves: when this connection ends,
+        // or the client is cancelled (signing out drops this future), they
+        // stop with it, and the socket closes. Left running they kept it
+        // open, and PekoHub refused the next connection as `runtime already
+        // connected` until it timed out.
+        let _tasks = AbortOnDrop(vec![
+            heartbeat_handle.abort_handle(),
+            read_handle.abort_handle(),
+            write_handle.abort_handle(),
+        ]);
+
         // Wait for any task to finish (indicates disconnect)
         tokio::select! {
             _ = heartbeat_handle => {},
@@ -797,6 +819,8 @@ impl TunnelClient {
             | TunnelMessage::DeviceListAppended { .. }
             | TunnelMessage::DeviceStatus { .. }
             | TunnelMessage::DeviceRemovalKept { .. }
+            | TunnelMessage::DeviceListResetAnswer { .. }
+            | TunnelMessage::DeviceListReset { .. }
             | TunnelMessage::DeviceJoin { .. }
             | TunnelMessage::TunnelReadMark { .. }
             | TunnelMessage::GroupRegistered { .. }
@@ -823,7 +847,9 @@ impl TunnelClient {
             | TunnelMessage::DeviceListRequest { .. }
             | TunnelMessage::DeviceListAppend { .. }
             | TunnelMessage::DeviceStatusRequest { .. }
-            | TunnelMessage::DeviceRemovalKeep { .. } => {
+            | TunnelMessage::DeviceRemovalKeep { .. }
+            | TunnelMessage::DeviceListResetRequest { .. }
+            | TunnelMessage::DeviceListResetStop { .. } => {
                 warn!("Unexpected control message received after auth");
             }
             TunnelMessage::TunnelReady { .. } => {

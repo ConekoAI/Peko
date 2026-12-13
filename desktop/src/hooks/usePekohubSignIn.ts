@@ -9,9 +9,10 @@ import {
   accountSignInCancel,
   accountSignInCode,
   accountSignInRecovery,
+  accountSignInStartOver,
   accountSignInWait,
-  accountDevices,
   configuredHubUrl,
+  deviceResetStop,
   recoveryKeyMake,
   hubAccount,
   localPerson,
@@ -32,6 +33,8 @@ export type SignInStep =
   | "browser"
   | "decide"
   | "approve"
+  | "startOver"
+  | "startingOver"
   | "code"
   | "recoveryOffer"
   | "recoveryShown";
@@ -105,7 +108,13 @@ export function usePekohubSignIn() {
       void queryClient.invalidateQueries({ queryKey: ["account-devices"] });
       void queryClient.invalidateQueries({ queryKey: ["principals"] });
       void carryProfile();
-      await offerRecoveryKey();
+      // Runtime ADR-151 §8 R1: the recovery key is offered in Settings, not here.
+      return;
+    }
+    if (answer.state === "startingOver") {
+      // Runtime ADR-151 §8 R2: the wait is the account's, on PekoHub. The
+      // person reads the date; closing ends the sign-in, signed out.
+      setStep("startingOver");
       return;
     }
     if (answer.state === "needsApproval") {
@@ -155,24 +164,51 @@ export function usePekohubSignIn() {
     }
   }
 
+  /** Runtime ADR-151 §8 R2: none of the devices is left; ask before starting over. */
+  function confirmStartOver() {
+    setError(null);
+    setStep("startOver");
+  }
+
+  /** Back from the start-over question to the number. */
+  function backToApproval() {
+    setError(null);
+    setStep("approve");
+    void waitForApproval(attempt.current);
+  }
+
+  /** Runtime ADR-151 §8 R2: start the devices over with this computer as the first. */
+  async function startOver() {
+    setError(null);
+    setBusy(true);
+    try {
+      ++attempt.current; // the approval wait stops
+      await follow(await accountSignInStartOver());
+    } catch (err) {
+      failed(err, t("hub.menu.signInFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** R2: *Don't start over*: the reset stops, and the devices are asked again. */
+  async function stopStartOver() {
+    setError(null);
+    setBusy(true);
+    try {
+      await deviceResetStop();
+      await follow(await accountSignInWait(true));
+    } catch (err) {
+      failed(err, t("hub.menu.signInFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /** ADR-153 D5: for one release, a code from an older device still works. */
   function switchToCode() {
     setError(null);
     setStep("code");
-  }
-
-  /**
-   * D3: an account with no recovery key is offered one once, right after
-   * signing in on a computer that is on its list.
-   */
-  async function offerRecoveryKey() {
-    const devices = await accountDevices().catch(() => null);
-    if (!devices?.onList || !devices.account) return;
-    if (devices.devices.some((d) => d.kind === "recovery")) return;
-    const asked = `peko:recovery-offered:${devices.account}`;
-    if (localStorage.getItem(asked)) return;
-    localStorage.setItem(asked, "1");
-    setStep("recoveryOffer");
   }
 
   /** D3: make the recovery key, and show it once. */
@@ -294,7 +330,8 @@ export function usePekohubSignIn() {
 
   /** Stop: nothing of this sign-in is kept, and you are where you were. */
   async function cancel() {
-    const engineWaits = step === "code" || step === "approve";
+    const engineWaits =
+      step === "code" || step === "approve" || step === "startOver" || step === "startingOver";
     ++attempt.current;
     pending.current = null;
     setStep("idle");
@@ -313,6 +350,10 @@ export function usePekohubSignIn() {
     submitCode,
     askAgain,
     switchToCode,
+    confirmStartOver,
+    backToApproval,
+    startOver,
+    stopStartOver,
     submitRecoveryKey,
     makeRecoveryKey,
     recoveryKey,

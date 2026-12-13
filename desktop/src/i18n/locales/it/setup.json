@@ -107,6 +107,11 @@
     "title": "Chi usa Peko?",
     "body": "Ogni persona su questo computer ha i propri peko, conversazioni e chiavi.",
     "local": "Usa senza account",
-    "localHint": "I peko restano su questo computer: niente telefono, niente altre persone."
+    "localHint": "I peko restano su questo computer: niente telefono, niente altre persone.",
+    "because": {
+      "not_on_list": "Sei stato disconnesso: questo computer non è tra i dispositivi del tuo account. Accedi per aggiungerlo.",
+      "forgotten": "Sei stato disconnesso: questo computer è stato rimosso dal tuo account su PekoHub. Accedi per aggiungerlo di nuovo.",
+      "off_list": "Sei stato disconnesso: un altro dei tuoi dispositivi ha rimosso questo computer. Accedi per aggiungerlo di nuovo."
+    }
   }
 }

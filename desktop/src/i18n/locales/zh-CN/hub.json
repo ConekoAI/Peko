@@ -68,7 +68,14 @@
     "numberLabel": "要在另一台设备上输入的数字",
     "waitingForApproval": "正在等待批准…",
     "askAgain": "重新请求",
-    "noRequest": "改用代码或恢复密钥"
+    "noRequest": "改用代码或恢复密钥",
+    "noDevices": "这些设备我都没有了",
+    "startOverTitle": "在这台电脑上重新开始？",
+    "startOverBody": "7 天后，你的设备将重新开始，这台电脑成为第一台设备。在那之前，你在这里处于未登录状态，这台电脑上你的 peko 会等待。你仍有的每台设备都会收到通知，并可以阻止。之后，你的联系人会收到一次你的设备已重置的通知，你的身份码也会改变。",
+    "startOver": "重新开始",
+    "startingOverTitle": "你的设备将于 {{date}} 重新开始",
+    "startingOverBody": "届时这台电脑将成为你的第一台设备：请在那之后重新登录。在那之前，你在这里处于未登录状态。你仍有的每台设备都会收到通知，并可以阻止。",
+    "dontStartOver": "不要重新开始"
   },
   "join": {
     "notifyTitle": "登录请求",

@@ -696,6 +696,9 @@ Options:
           Your account's recovery key, when no device of yours is at hand
           
           [env: PEKO_RECOVERY_KEY=]
+
+      --start-over
+          You no longer have any of your devices: start over with this computer as the first, in a week, unless one of them stops it
 ```
 
 ## `peko signout`
@@ -1621,6 +1624,7 @@ Commands:
   list          List your account's devices, and what waits for you about it
   requests      List new devices asking to join your account
   allow         Add a device that asks to join, with the number it shows
+  stop-reset    Stop your account's devices from starting over
   decline       Turn down a device asking to join: it wasn't you
   recovery-key  Make your account's recovery key, replacing the one you had
   remove        Remove a device from your account
@@ -1690,6 +1694,17 @@ Arguments:
 Options:
       --number <NUMBER>
           The number the new device shows (asked otherwise)
+```
+
+### `peko device stop-reset`
+
+```text
+Stop your account's devices from starting over
+
+Someone signed in on a new computer and chose to start over: in a week it becomes your only device. Stop it here if that wasn't you.
+
+Usage: peko device stop-reset [OPTIONS]
+
 ```
 
 ### `peko device decline`

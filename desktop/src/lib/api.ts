@@ -1504,6 +1504,11 @@ export interface AppSetupStatus {
   /** `~/.peko`. */
   defaultHome: string;
   platform: "macos" | "windows" | "linux";
+  /**
+   * Runtime ADR-151 §9: why the person was signed out when it was not
+   * their doing: `not_on_list`, `forgotten`, `off_list`.
+   */
+  because?: string | null;
 }
 
 /** What choosing a folder would do. */
@@ -1681,7 +1686,7 @@ export interface SignInState {
    * device already on the account's list. `needsDecision`: this folder has
    * pekos, and you decide first whether they come along.
    */
-  state: "signedIn" | "needsCode" | "needsDecision" | "needsApproval";
+  state: "signedIn" | "needsCode" | "needsDecision" | "needsApproval" | "startingOver";
   /** The account signing in, its UUID. */
   account?: string | null;
   /** Its handle. */
@@ -1695,6 +1700,21 @@ export interface SignInState {
   number?: string | null;
   devices?: { name: string; kind: string }[];
   ended?: string | null;
+  /** Runtime ADR-151 §8 `startingOver`: when this computer becomes the first device. */
+  dueAt?: string | null;
+}
+
+/**
+ * Runtime ADR-151 §8 R2: none of the account's devices is left; start them over
+ * with this computer as the first, a week from now unless one of them stops it.
+ */
+export function accountSignInStartOver(): Promise<SignInState> {
+  return invoke<SignInState>("account_sign_in_start_over");
+}
+
+/** Stop the account's reset; on the computer that asked, its sign-in is undone too. */
+export function deviceResetStop(): Promise<void> {
+  return invoke<void>("device_reset_stop");
 }
 
 /**
@@ -2681,6 +2701,11 @@ export interface AccountDevices {
    * `off_list`: another device removed it (signing in again needs a code).
    */
   removed?: { how: "forgotten" | "off_list"; at: string } | null;
+  /**
+   * Runtime ADR-151 §8: the account's devices start over on `dueAt`, from the
+   * device that asked (`mine`: this computer), unless one of them stops it.
+   */
+  reset?: { name?: string | null; requestedAt: string; dueAt: string; mine: boolean } | null;
 }
 
 /** An identity's code (runtime ADR-112), as this computer holds it. */

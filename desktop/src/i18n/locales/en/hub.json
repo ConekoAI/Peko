@@ -68,7 +68,14 @@
     "numberLabel": "Number to enter on your other device",
     "waitingForApproval": "Waiting for approval…",
     "askAgain": "Ask again",
-    "noRequest": "Use a code or your recovery key instead"
+    "noRequest": "Use a code or your recovery key instead",
+    "noDevices": "I no longer have any of these devices",
+    "startOverTitle": "Start over on this computer?",
+    "startOverBody": "Your devices start over in 7 days, with this computer as the first. Until then you're not signed in here, and your pekos on this computer wait. Each device you still have is told and can stop it. Afterwards your contacts are told once that your devices were reset, and your identity code changes.",
+    "startOver": "Start over",
+    "startingOverTitle": "Your devices start over on {{date}}",
+    "startingOverBody": "This computer becomes the first of your devices then: sign in again after that date. Until then you're not signed in here. Each device you still have is told and can stop it.",
+    "dontStartOver": "Don't start over"
   },
   "join": {
     "notifyTitle": "Sign-in request",

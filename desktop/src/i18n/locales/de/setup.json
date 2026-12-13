@@ -106,6 +106,11 @@
     "title": "Wer nutzt Peko?",
     "body": "Jede Person auf diesem Computer hat eigene Pekos, Gespräche und Schlüssel.",
     "local": "Ohne Konto verwenden",
-    "localHint": "Pekos bleiben auf diesem Computer: kein Handy, keine anderen Personen."
+    "localHint": "Pekos bleiben auf diesem Computer: kein Handy, keine anderen Personen.",
+    "because": {
+      "not_on_list": "Du wurdest abgemeldet: Dieser Computer gehört nicht zu den Geräten deines Kontos. Melde dich an, um ihn hinzuzufügen.",
+      "forgotten": "Du wurdest abgemeldet: Dieser Computer wurde auf PekoHub aus deinem Konto entfernt. Melde dich an, um ihn wieder hinzuzufügen.",
+      "off_list": "Du wurdest abgemeldet: Ein anderes deiner Geräte hat diesen Computer entfernt. Melde dich an, um ihn wieder hinzuzufügen."
+    }
   }
 }

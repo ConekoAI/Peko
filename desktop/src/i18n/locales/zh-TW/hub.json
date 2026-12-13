@@ -68,7 +68,14 @@
     "numberLabel": "要在另一台裝置上輸入的數字",
     "waitingForApproval": "正在等待核准…",
     "askAgain": "重新請求",
-    "noRequest": "改用代碼或復原金鑰"
+    "noRequest": "改用代碼或復原金鑰",
+    "noDevices": "這些裝置我都沒有了",
+    "startOverTitle": "在這台電腦上重新開始？",
+    "startOverBody": "7 天後，你的裝置將重新開始，這台電腦成為第一台裝置。在那之前，你在這裡處於未登入狀態，這台電腦上你的 peko 會等待。你仍有的每台裝置都會收到通知，並可以阻止。之後，你的聯絡人會收到一次你的裝置已重設的通知，你的身分碼也會改變。",
+    "startOver": "重新開始",
+    "startingOverTitle": "你的裝置將於 {{date}} 重新開始",
+    "startingOverBody": "屆時這台電腦將成為你的第一台裝置：請在那之後重新登入。在那之前，你在這裡處於未登入狀態。你仍有的每台裝置都會收到通知，並可以阻止。",
+    "dontStartOver": "不要重新開始"
   },
   "join": {
     "notifyTitle": "登入請求",

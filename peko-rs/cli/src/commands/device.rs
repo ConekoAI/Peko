@@ -55,6 +55,12 @@ pub enum DeviceCommands {
         number: Option<String>,
     },
 
+    /// Stop your account's devices from starting over
+    ///
+    /// Someone signed in on a new computer and chose to start over: in a
+    /// week it becomes your only device. Stop it here if that wasn't you.
+    StopReset,
+
     /// Turn down a device asking to join: it wasn't you
     Decline {
         /// The request, from `peko device requests` (the only one if left out)
@@ -117,6 +123,20 @@ pub async fn handle_device(
         .await
         .map_err(|_| anyhow::anyhow!("Peko is not running. Start it with `peko engine start`."))?;
     match cmd {
+        DeviceCommands::StopReset => match client
+            .request_response(RequestPacket::DeviceResetStop { request_id: 0 })
+            .await?
+        {
+            ResponsePacket::Done { success: true, .. } => {
+                if json {
+                    println!("{}", serde_json::json!({ "stopped": true }));
+                } else {
+                    println!("Stopped. Your devices stay as they are.");
+                }
+                Ok(())
+            }
+            other => Err(unexpected(other)),
+        },
         DeviceCommands::Requests => {
             let (asks, paused) = join_asks(&client).await?;
             if json {
@@ -222,9 +242,19 @@ pub async fn handle_device(
             if let Some(code) = &view.code {
                 println!("  Your account's code: {code}");
             }
-            if !view.on_list {
-                println!("  This computer is not on them yet: on a device you already use, choose");
-                println!("  Add a device (or run `peko device add`), then `peko device join <code>` here.");
+            if let Some(reset) = &view.reset {
+                if reset.mine {
+                    println!("  Your devices start over with this computer on {}, unless one of them stops it.", reset.due_at);
+                } else {
+                    println!(
+                        "  Your devices are being started over from {} on {}. If this wasn't you: `peko device stop-reset`.",
+                        reset.name.as_deref().unwrap_or("another device"),
+                        reset.due_at
+                    );
+                }
+            }
+            if !view.on_list && view.reset.as_ref().is_none_or(|r| !r.mine) {
+                println!("  This computer is not on them yet: sign in (`peko signin`) and approve it on a device you use.");
             }
             for device in &view.devices {
                 let name = device.name.as_deref().unwrap_or("unnamed");

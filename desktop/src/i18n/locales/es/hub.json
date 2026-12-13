@@ -68,7 +68,14 @@
     "numberLabel": "Número para introducir en tu otro dispositivo",
     "waitingForApproval": "Esperando aprobación…",
     "askAgain": "Volver a pedir",
-    "noRequest": "Usar un código o tu clave de recuperación"
+    "noRequest": "Usar un código o tu clave de recuperación",
+    "noDevices": "Ya no tengo ninguno de estos dispositivos",
+    "startOverTitle": "¿Empezar de nuevo en este ordenador?",
+    "startOverBody": "Tus dispositivos empiezan de nuevo en 7 días, con este ordenador como el primero. Hasta entonces no tienes la sesión iniciada aquí y tus pekos de este ordenador esperan. Cada dispositivo que aún tengas recibe un aviso y puede detenerlo. Después, tus contactos reciben una vez el aviso de que tus dispositivos se restablecieron, y tu código de identidad cambia.",
+    "startOver": "Empezar de nuevo",
+    "startingOverTitle": "Tus dispositivos empiezan de nuevo el {{date}}",
+    "startingOverBody": "Este ordenador pasa a ser el primero de tus dispositivos ese día: vuelve a iniciar sesión después de esa fecha. Hasta entonces no tienes la sesión iniciada aquí. Cada dispositivo que aún tengas recibe un aviso y puede detenerlo.",
+    "dontStartOver": "No empezar de nuevo"
   },
   "join": {
     "notifyTitle": "Solicitud de inicio de sesión",
