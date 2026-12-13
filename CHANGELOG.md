@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-13
+
 ### Changed
 
 - **The recovery key is optional, and losing every device starts over
@@ -59,9 +61,9 @@ All notable changes to Peko.
   computer* and *Re-link PekoHub account*; the profile menu holds *Edit
   profile*, *Sign in* and *Log out*. IPC `computer_remove` (the app's);
   `runtime_unregister` stays for `peko runtime unregister`.
-- **A computer PekoHub forgot asks you (ADR-152).** One removed on the website
-  or by another of your devices stops reconnecting and says so above every
-  page: *Sign in again*, or *Remove from this computer*.
+- **A computer PekoHub forgot stops reconnecting (ADR-152).** One removed on
+  the website or by another of your devices signs out (ADR-151 §9), and the
+  sign-in screen says why.
 
 - **People log in and out of Peko Desktop, like any chat app (ADR-151 §7).**
   A computer has one Peko folder, and each person who uses Peko there has a
