@@ -2161,6 +2161,21 @@ impl TunnelDispatcher {
                     sync.on_kept(&request_id, ok);
                 }
             }
+            TunnelMessage::DeviceListResetAnswer {
+                request_id,
+                ok,
+                error,
+                due_at,
+            } => {
+                if let Some(sync) = self.host.device_sync() {
+                    sync.on_reset_answer(&request_id, ok, error, due_at);
+                }
+            }
+            TunnelMessage::DeviceListReset { account, reset } => {
+                if let Some(sync) = self.host.device_sync() {
+                    sync.on_reset(&account, reset).await;
+                }
+            }
             TunnelMessage::DeviceJoin {
                 account,
                 nameplate,

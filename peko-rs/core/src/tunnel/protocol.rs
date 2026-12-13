@@ -1485,6 +1485,52 @@ pub enum TunnelMessage {
     /// Whether PekoHub ended that request.
     #[serde(rename = "device_removal_kept", rename_all = "camelCase")]
     DeviceRemovalKept { request_id: String, ok: bool },
+    /// ADR-151 §8 R2: start this computer's account's devices over with
+    /// `link`, the first link of a new list that adds this computer.
+    /// PekoHub replaces the list after a week unless a device stops it.
+    #[serde(rename = "device_list_reset_request", rename_all = "camelCase")]
+    DeviceListResetRequest {
+        request_id: String,
+        account: String,
+        link: crate::security::device_list::Link,
+    },
+    /// ADR-151 §8 R2: stop the account's reset.
+    #[serde(rename = "device_list_reset_stop", rename_all = "camelCase")]
+    DeviceListResetStop { request_id: String },
+    /// PekoHub's answer to a reset request or stop.
+    #[serde(rename = "device_list_reset_answer", rename_all = "camelCase")]
+    DeviceListResetAnswer {
+        request_id: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        /// When the list is replaced (RFC 3339).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due_at: Option<String>,
+    },
+    /// ADR-151 §8 R2: where the account's reset stands, told to its
+    /// devices as it changes and as they connect; `None` when there is none.
+    #[serde(rename = "device_list_reset", rename_all = "camelCase")]
+    DeviceListReset {
+        account: String,
+        #[serde(default)]
+        reset: Option<DeviceListResetInfo>,
+    },
+}
+
+/// An account's reset request, as PekoHub tells its devices (ADR-151 §8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceListResetInfo {
+    /// The device that asked: a runtime id.
+    pub requested_by: String,
+    /// Its name, as PekoHub knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// RFC 3339.
+    pub requested_at: String,
+    /// When PekoHub replaces the list (RFC 3339).
+    pub due_at: String,
 }
 
 /// One listed device as PekoHub sees it (ADR-152 D4/D5).

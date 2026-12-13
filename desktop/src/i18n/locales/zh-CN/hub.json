@@ -61,6 +61,36 @@
     "notNow": "以后再说",
     "recoveryShownTitle": "你的恢复密钥",
     "recoveryShownBody": "请记下它，并与设备分开妥善保存。它只显示这一次，拿到它的人可以把电脑加到你的账户。",
-    "wroteItDown": "我已记下"
+    "wroteItDown": "我已记下",
+    "approveTitle": "在你使用的设备上批准这台电脑",
+    "approveBody": "在你已经以 {{who}} 使用的电脑或手机上打开请求，输入这个数字。",
+    "approveBodyOn": "在 {{devices}} 上打开 Peko 的请求，输入这个数字。",
+    "numberLabel": "要在另一台设备上输入的数字",
+    "waitingForApproval": "正在等待批准…",
+    "askAgain": "重新请求",
+    "noRequest": "改用代码或恢复密钥",
+    "noDevices": "这些设备我都没有了",
+    "startOverTitle": "在这台电脑上重新开始？",
+    "startOverBody": "7 天后，你的设备将重新开始，这台电脑成为第一台设备。在那之前，你在这里处于未登录状态，这台电脑上你的 peko 会等待。你仍有的每台设备都会收到通知，并可以阻止。之后，你的联系人会收到一次你的设备已重置的通知，你的身份码也会改变。",
+    "startOver": "重新开始",
+    "startingOverTitle": "你的设备将于 {{date}} 重新开始",
+    "startingOverBody": "届时这台电脑将成为你的第一台设备：请在那之后重新登录。在那之前，你在这里处于未登录状态。你仍有的每台设备都会收到通知，并可以阻止。",
+    "dontStartOver": "不要重新开始"
+  },
+  "join": {
+    "notifyTitle": "登录请求",
+    "title": "{{name}} 想以你的身份登录",
+    "bodyComputer": "如果你正在 {{name}} 上登录，请输入它显示的数字。如果不是你，请选择“不是我”。",
+    "bodyPhone": "如果你正在 {{name}} 上登录，请输入手机上显示的数字。如果不是你，请选择“不是我”。",
+    "numberLabel": "另一台设备上的数字",
+    "approve": "批准",
+    "notMe": "不是我",
+    "joined": "{{name}} 已加入你的设备",
+    "joinedBody": "它现在已以你的身份登录。你可以随时在 设置 → 设备 中移除它。",
+    "declined": "已拒绝",
+    "declinedBody": "已告知该设备，没有添加任何东西。如果不是你在登录，请修改 PekoHub 密码。",
+    "mismatch": "这个数字和 {{name}} 上的不一致，所以没有添加它。如果不是你在登录，可能有人知道你的 PekoHub 密码。",
+    "paused": "今天这里已三次输入不一致的数字。请求会在一小时后再次显示。",
+    "gone": "这个请求已经结束。请在新设备上重新请求。"
   }
 }

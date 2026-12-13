@@ -704,6 +704,24 @@ pub enum RequestPacket {
     /// `Done`.
     #[serde(rename = "account_sign_in_cancel")]
     AccountSignInCancel { request_id: u64 },
+    /// ADR-153: a sign-in answered `needs_approval` waits here for a device
+    /// already on the list to add this computer. Answers within about
+    /// twenty seconds with `AccountSignInState`: `signed_in` once it is
+    /// on the list, else `needs_approval` again (with `ended` when the ask
+    /// is over: declined, a number that didn't match, expired). `again`
+    /// asks anew, with a new number.
+    /// ADR-151 §8 R2: a sign-in that waits for approval starts the
+    /// account's devices over instead, with this computer as the first, a
+    /// week from now unless one of them stops it. Answered with
+    /// `AccountSignInState` `starting_over` (with `due_at`).
+    #[serde(rename = "account_sign_in_start_over")]
+    AccountSignInStartOver { request_id: u64 },
+    #[serde(rename = "account_sign_in_wait")]
+    AccountSignInWait {
+        request_id: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
+    },
     /// ADR-151 D7: sign this folder's person out. The computer stays on
     /// their device list and the folder stays theirs; its pekos pause and
     /// the tunnel closes until they sign in again. Answered with `Done`.
@@ -1805,6 +1823,30 @@ pub enum RequestPacket {
     #[serde(rename = "device_join")]
     DeviceJoin { request_id: u64, code: String },
 
+    /// ADR-153 D3: new devices asking to join this account, shown on this
+    /// one. Answered with `DeviceJoinRequestsResult`. Local callers only.
+    #[serde(rename = "device_join_requests")]
+    DeviceJoinRequests { request_id: u64 },
+
+    /// ADR-151 §8 R2: stop the account's reset (`DevicesView.reset`). On
+    /// the computer that asked for it, its sign-in is undone too. Answered
+    /// with `Done`. Local callers only.
+    #[serde(rename = "device_reset_stop")]
+    DeviceResetStop { request_id: u64 },
+
+    /// ADR-153 D2: the person's answer to a device asking to join: the
+    /// number it shows, or none for *Not me*. Answered with
+    /// `DeviceJoinAnswered` once the device is on the list; a number that
+    /// does not match is an `Error` starting `[mismatch]`, and the ask is
+    /// over. Local callers only.
+    #[serde(rename = "device_join_answer")]
+    DeviceJoinAnswer {
+        request_id: u64,
+        request: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<String>,
+    },
+
     /// ADR-151 D3: make this account's recovery key, replacing the one on
     /// its list. Answered with `RecoveryKeyMade`: the key, shown once and
     /// kept nowhere. Local callers only; this computer must be on the list.
@@ -2081,6 +2123,8 @@ impl RequestPacket {
             | Self::AccountSignInCode { request_id, .. }
             | Self::AccountSignInRecovery { request_id, .. }
             | Self::AccountSignInCancel { request_id }
+            | Self::AccountSignInWait { request_id, .. }
+            | Self::AccountSignInStartOver { request_id }
             | Self::AccountSignOut { request_id }
             | Self::PersonNameSet { request_id, .. }
             | Self::PersonProfileSet { request_id, .. }
@@ -2170,6 +2214,9 @@ impl RequestPacket {
             | Self::ChannelBoard { request_id, .. }
             | Self::ChannelUndelivered { request_id, .. }
             | Self::DeviceAdd { request_id }
+            | Self::DeviceJoinRequests { request_id }
+            | Self::DeviceResetStop { request_id }
+            | Self::DeviceJoinAnswer { request_id, .. }
             | Self::RecoveryKeyMake { request_id }
             | Self::DeviceJoin { request_id, .. }
             | Self::DeviceList { request_id }
@@ -2631,6 +2678,30 @@ pub struct SecurityInfo {
     pub pinned_code: Option<String>,
 }
 
+/// ADR-153: a new device asking to join, as `device_join_requests` lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DeviceJoinAskInfo {
+    /// Names the ask in `device_join_answer`.
+    pub request: String,
+    /// How the device names itself (its word, not checked).
+    pub name: String,
+    /// `computer` or `phone`.
+    pub kind: String,
+    /// RFC 3339.
+    pub asked_at: String,
+}
+
+/// ADR-153: one of the account's devices, as a sign-in waiting for
+/// approval names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SignInDevice {
+    pub name: String,
+    /// `computer` or `phone`.
+    pub kind: String,
+}
+
 /// What `device_list` answers (ADR-111).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2652,6 +2723,25 @@ pub struct DevicesView {
     /// decides here: sign in again, or remove it from this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<RemovedInfo>,
+    /// ADR-151 §8 R2: the account's devices start over, from the device
+    /// that asked, on `due_at`, unless one of them stops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<ResetInfo>,
+}
+
+/// An account's reset, as its devices show it (ADR-151 §8 R2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ResetInfo {
+    /// The device that asked, as PekoHub names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// RFC 3339.
+    pub requested_at: String,
+    /// When the list is replaced (RFC 3339).
+    pub due_at: String,
+    /// This computer asked for it.
+    pub mine: bool,
 }
 
 /// How this computer learned PekoHub forgot it (ADR-152 D8).
@@ -3113,6 +3203,26 @@ pub enum ResponsePacket {
         qr: String,
         /// RFC 3339.
         expires_at: String,
+    },
+
+    /// Response to `DeviceJoinRequests` (ADR-153 D3).
+    #[serde(rename = "device_join_requests_result")]
+    DeviceJoinRequestsResult {
+        request_id: u64,
+        requests: Vec<DeviceJoinAskInfo>,
+        /// Asks are not shown here for this many more seconds, after
+        /// numbers that didn't match (ADR-153 D2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paused_secs: Option<u64>,
+    },
+
+    /// Response to `DeviceJoinAnswer` (ADR-153 D2): the name of the device
+    /// that joined, or none after *Not me*.
+    #[serde(rename = "device_join_answered")]
+    DeviceJoinAnswered {
+        request_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        joined: Option<String>,
     },
 
     /// Response to `RecoveryKeyMake` (ADR-151 D3): the new recovery key,
@@ -3630,7 +3740,9 @@ pub enum ResponsePacket {
     },
 
     /// ADR-151 D2: where a sign-in stands. `state` is `signed_in`,
-    /// `needs_code` or `needs_decision` (with `pekos`).
+    /// `needs_code`, `needs_decision` (with `pekos`), ADR-153
+    /// `needs_approval` (with `number` and `devices`, or `ended`), or
+    /// ADR-151 §8 `starting_over` (with `due_at`).
     #[serde(rename = "account_sign_in_state")]
     AccountSignInState {
         request_id: u64,
@@ -3644,6 +3756,18 @@ pub enum ResponsePacket {
         /// `needs_decision`: how many pekos the folder has.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pekos: Option<u32>,
+        /// ADR-151 §8 `starting_over`: when the list is replaced (RFC 3339).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due_at: Option<String>,
+        /// ADR-153 `needs_approval`: the number to enter on another device.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<String>,
+        /// ADR-153 `needs_approval`: the account's devices that can approve.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        devices: Vec<SignInDevice>,
+        /// ADR-153 `needs_approval`: the ask is over, and why.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended: Option<String>,
         /// The folder's pekos were paused: start the engine again so
         /// everything paused with them starts too.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -5151,6 +5275,8 @@ impl ResponsePacket {
             | Self::ChannelBoardResult { request_id, .. }
             | Self::ChannelUndeliveredResult { request_id, .. }
             | Self::DeviceCodeShown { request_id, .. }
+            | Self::DeviceJoinRequestsResult { request_id, .. }
+            | Self::DeviceJoinAnswered { request_id, .. }
             | Self::RecoveryKeyMade { request_id, .. }
             | Self::DeviceListResult { request_id, .. }
             | Self::NetworkStatusResult { request_id, .. }
@@ -5288,6 +5414,8 @@ impl ResponsePacket {
             Self::ChannelBoardResult { .. } => "ChannelBoardResult",
             Self::ChannelUndeliveredResult { .. } => "ChannelUndeliveredResult",
             Self::DeviceCodeShown { .. } => "DeviceCodeShown",
+            Self::DeviceJoinRequestsResult { .. } => "DeviceJoinRequestsResult",
+            Self::DeviceJoinAnswered { .. } => "DeviceJoinAnswered",
             Self::RecoveryKeyMade { .. } => "RecoveryKeyMade",
             Self::DeviceListResult { .. } => "DeviceListResult",
             Self::NetworkStatusResult { .. } => "NetworkStatusResult",

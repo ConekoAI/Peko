@@ -6,13 +6,17 @@
 //! device join` on a computer) or scan it (the phone app). Nothing else
 //! adds a device: a PekoHub sign-in alone does not.
 //!
+//! ADR-153: a new device asks instead, showing a two-digit number: `peko
+//! device requests` lists what asks, and `peko device allow` takes the
+//! number (`decline` says *Not me*).
+//!
 //! `approve` and `deny` decide what waits about your account: a peko's
 //! owner changed on PekoHub, a peko PekoHub names with a new identity, or
 //! a contact whose devices started over.
 
 use crate::commands::GlobalPaths;
 use clap::Subcommand;
-use peko_core::ipc::{DaemonClient, ResponsePacket};
+use peko_core::ipc::{DaemonClient, RequestPacket, ResponsePacket};
 
 /// Device subcommands
 #[derive(Subcommand)]
@@ -35,6 +39,33 @@ pub enum DeviceCommands {
 
     /// List your account's devices, and what waits for you about it
     List,
+
+    /// List new devices asking to join your account
+    Requests,
+
+    /// Add a device that asks to join, with the number it shows
+    ///
+    /// The new device shows two digits. Type them here; a number that
+    /// doesn't match ends its request.
+    Allow {
+        /// The request, from `peko device requests` (the only one if left out)
+        request: Option<String>,
+        /// The number the new device shows (asked otherwise)
+        #[arg(long)]
+        number: Option<String>,
+    },
+
+    /// Stop your account's devices from starting over
+    ///
+    /// Someone signed in on a new computer and chose to start over: in a
+    /// week it becomes your only device. Stop it here if that wasn't you.
+    StopReset,
+
+    /// Turn down a device asking to join: it wasn't you
+    Decline {
+        /// The request, from `peko device requests` (the only one if left out)
+        request: Option<String>,
+    },
 
     /// Make your account's recovery key, replacing the one you had
     ///
@@ -92,6 +123,69 @@ pub async fn handle_device(
         .await
         .map_err(|_| anyhow::anyhow!("Peko is not running. Start it with `peko engine start`."))?;
     match cmd {
+        DeviceCommands::StopReset => match client
+            .request_response(RequestPacket::DeviceResetStop { request_id: 0 })
+            .await?
+        {
+            ResponsePacket::Done { success: true, .. } => {
+                if json {
+                    println!("{}", serde_json::json!({ "stopped": true }));
+                } else {
+                    println!("Stopped. Your devices stay as they are.");
+                }
+                Ok(())
+            }
+            other => Err(unexpected(other)),
+        },
+        DeviceCommands::Requests => {
+            let (asks, paused) = join_asks(&client).await?;
+            if json {
+                let asks: Vec<_> = asks
+                    .iter()
+                    .map(|a| serde_json::json!({ "request": a.request, "name": a.name, "kind": a.kind, "asked_at": a.asked_at }))
+                    .collect();
+                println!(
+                    "{}",
+                    serde_json::json!({ "requests": asks, "paused_secs": paused })
+                );
+            } else if let Some(secs) = paused {
+                println!("Requests are paused here for {} more minutes, after numbers that didn't match.", secs.div_ceil(60));
+            } else if asks.is_empty() {
+                println!("No device is asking to join.");
+            } else {
+                for a in &asks {
+                    println!(
+                        "{}  {} ({}), asked {}",
+                        a.request, a.name, a.kind, a.asked_at
+                    );
+                }
+                println!();
+                println!("Add one with `peko device allow <request>`; turn it down with `peko device decline <request>`.");
+            }
+            Ok(())
+        }
+        DeviceCommands::Allow { request, number } => {
+            let ask = pick_ask(&client, request).await?;
+            let number = match number {
+                Some(n) => n,
+                None => {
+                    use std::io::{BufRead as _, Write as _};
+                    print!(
+                        "{} ({}) asks to join. The number it shows: ",
+                        ask.name, ask.kind
+                    );
+                    std::io::stdout().flush()?;
+                    let mut line = String::new();
+                    std::io::stdin().lock().read_line(&mut line)?;
+                    line.trim().to_string()
+                }
+            };
+            answer_ask(&client, &ask.request, Some(number), json).await
+        }
+        DeviceCommands::Decline { request } => {
+            let ask = pick_ask(&client, request).await?;
+            answer_ask(&client, &ask.request, None, json).await
+        }
         DeviceCommands::Add => match client.device_add().await? {
             ResponsePacket::DeviceCodeShown {
                 code,
@@ -148,9 +242,19 @@ pub async fn handle_device(
             if let Some(code) = &view.code {
                 println!("  Your account's code: {code}");
             }
-            if !view.on_list {
-                println!("  This computer is not on them yet: on a device you already use, choose");
-                println!("  Add a device (or run `peko device add`), then `peko device join <code>` here.");
+            if let Some(reset) = &view.reset {
+                if reset.mine {
+                    println!("  Your devices start over with this computer on {}, unless one of them stops it.", reset.due_at);
+                } else {
+                    println!(
+                        "  Your devices are being started over from {} on {}. If this wasn't you: `peko device stop-reset`.",
+                        reset.name.as_deref().unwrap_or("another device"),
+                        reset.due_at
+                    );
+                }
+            }
+            if !view.on_list && view.reset.as_ref().is_none_or(|r| !r.mine) {
+                println!("  This computer is not on them yet: sign in (`peko signin`) and approve it on a device you use.");
             }
             for device in &view.devices {
                 let name = device.name.as_deref().unwrap_or("unnamed");
@@ -238,6 +342,81 @@ async fn decide(client: &DaemonClient, id: &str, approve: bool, json: bool) -> a
                 );
             } else {
                 println!("{message}");
+            }
+            Ok(())
+        }
+        other => Err(unexpected(other)),
+    }
+}
+
+/// ADR-153: the asks waiting here, and the pause after numbers that didn't
+/// match.
+async fn join_asks(
+    client: &DaemonClient,
+) -> anyhow::Result<(Vec<peko_core::ipc::packet::DeviceJoinAskInfo>, Option<u64>)> {
+    match client
+        .request_response(RequestPacket::DeviceJoinRequests { request_id: 0 })
+        .await?
+    {
+        ResponsePacket::DeviceJoinRequestsResult {
+            requests,
+            paused_secs,
+            ..
+        } => Ok((requests, paused_secs)),
+        other => Err(unexpected(other)),
+    }
+}
+
+/// The ask `request` names, or the only one there is.
+async fn pick_ask(
+    client: &DaemonClient,
+    request: Option<String>,
+) -> anyhow::Result<peko_core::ipc::packet::DeviceJoinAskInfo> {
+    let (asks, paused) = join_asks(client).await?;
+    if let Some(secs) = paused {
+        anyhow::bail!(
+            "Requests are paused here for {} more minutes, after numbers that didn't match.",
+            secs.div_ceil(60)
+        );
+    }
+    match request {
+        Some(r) => asks
+            .into_iter()
+            .find(|a| a.request.eq_ignore_ascii_case(&r))
+            .ok_or_else(|| anyhow::anyhow!("No request {r}. See `peko device requests`.")),
+        None => match asks.len() {
+            0 => anyhow::bail!("No device is asking to join."),
+            1 => Ok(asks.into_iter().next().expect("one")),
+            _ => anyhow::bail!("Several devices are asking: name one from `peko device requests`."),
+        },
+    }
+}
+
+async fn answer_ask(
+    client: &DaemonClient,
+    request: &str,
+    number: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let declined = number.is_none();
+    match client
+        .request_response(RequestPacket::DeviceJoinAnswer {
+            request_id: 0,
+            request: request.to_uppercase(),
+            number,
+        })
+        .await?
+    {
+        ResponsePacket::DeviceJoinAnswered { joined, .. } => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "joined": joined, "declined": declined })
+                );
+            } else if let Some(name) = joined {
+                println!("✓ {name} is on your devices.");
+            } else {
+                println!("Turned down. The device was told.");
             }
             Ok(())
         }

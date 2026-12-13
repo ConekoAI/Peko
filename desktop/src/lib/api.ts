@@ -1504,6 +1504,11 @@ export interface AppSetupStatus {
   /** `~/.peko`. */
   defaultHome: string;
   platform: "macos" | "windows" | "linux";
+  /**
+   * Runtime ADR-151 §9: why the person was signed out when it was not
+   * their doing: `not_on_list`, `forgotten`, `off_list`.
+   */
+  because?: string | null;
 }
 
 /** What choosing a folder would do. */
@@ -1681,13 +1686,71 @@ export interface SignInState {
    * device already on the account's list. `needsDecision`: this folder has
    * pekos, and you decide first whether they come along.
    */
-  state: "signedIn" | "needsCode" | "needsDecision";
+  state: "signedIn" | "needsCode" | "needsDecision" | "needsApproval" | "startingOver";
   /** The account signing in, its UUID. */
   account?: string | null;
   /** Its handle. */
   handle?: string | null;
   /** `needsDecision`: how many pekos this folder has. */
   pekos?: number | null;
+  /**
+   * Runtime ADR-153 `needsApproval`: the number to enter on a device already
+   * on the account, the devices that can approve, or why the ask ended.
+   */
+  number?: string | null;
+  devices?: { name: string; kind: string }[];
+  ended?: string | null;
+  /** Runtime ADR-151 §8 `startingOver`: when this computer becomes the first device. */
+  dueAt?: string | null;
+}
+
+/**
+ * Runtime ADR-151 §8 R2: none of the account's devices is left; start them over
+ * with this computer as the first, a week from now unless one of them stops it.
+ */
+export function accountSignInStartOver(): Promise<SignInState> {
+  return invoke<SignInState>("account_sign_in_start_over");
+}
+
+/** Stop the account's reset; on the computer that asked, its sign-in is undone too. */
+export function deviceResetStop(): Promise<void> {
+  return invoke<void>("device_reset_stop");
+}
+
+/**
+ * Wait for a device already on the account to approve this computer
+ * (runtime ADR-153): answers within about twenty seconds. `again` asks anew,
+ * with a new number.
+ */
+export function accountSignInWait(again = false): Promise<SignInState> {
+  return invoke<SignInState>("account_sign_in_wait", { again });
+}
+
+/** A new device asking to join your account (runtime ADR-153 D3). */
+export interface JoinAsk {
+  request: string;
+  /** How it names itself: its word, not checked. */
+  name: string;
+  kind: "computer" | "phone" | string;
+  askedAt: string;
+}
+
+/** The asks waiting here, and how long they are paused after wrong numbers. */
+export interface JoinAsks {
+  requests: JoinAsk[];
+  pausedSecs: number | null;
+}
+
+export function deviceJoinRequests(): Promise<JoinAsks> {
+  return invoke<JoinAsks>("device_join_requests");
+}
+
+/**
+ * Answer a device asking to join: the number it shows, or `null` for *Not me*
+ * (runtime ADR-153 D2). The name of the device that joined.
+ */
+export function deviceJoinAnswer(request: string, number: string | null): Promise<string | null> {
+  return invoke<string | null>("device_join_answer", { request, number });
 }
 
 /**
@@ -1737,6 +1800,25 @@ export interface PlaceOpened {
   /** The engine started anew there: what was read before was another place's. */
   switched: boolean;
   handle: string | null;
+  /** The place open before, when the engine switched: a stopped sign-in goes back to it. */
+  before?: PlaceBefore | null;
+  /** A place made for this sign-in; it goes if the sign-in stops while it is empty. */
+  created?: string | null;
+}
+
+/** The place open before a sign-in switched to another. */
+export interface PlaceBefore {
+  name: string;
+  /** Its person was logged out: going back shows the sign-in screen. */
+  loggedOut: boolean;
+}
+
+/**
+ * Runtime ADR-151 §7 A2: a sign-in that stopped goes back to the place open
+ * before it, as it was; places made for it go while they are still empty.
+ */
+export function personPlaceBack(before: PlaceBefore, created: string[]): Promise<void> {
+  return invoke<void>("person_place_back", { before, created });
 }
 
 /** Open the place of the account `token` signs in as (its own, else the no-account one, else a new one). */
@@ -2619,6 +2701,11 @@ export interface AccountDevices {
    * `off_list`: another device removed it (signing in again needs a code).
    */
   removed?: { how: "forgotten" | "off_list"; at: string } | null;
+  /**
+   * Runtime ADR-151 §8: the account's devices start over on `dueAt`, from the
+   * device that asked (`mine`: this computer), unless one of them stops it.
+   */
+  reset?: { name?: string | null; requestedAt: string; dueAt: string; mine: boolean } | null;
 }
 
 /** An identity's code (runtime ADR-112), as this computer holds it. */

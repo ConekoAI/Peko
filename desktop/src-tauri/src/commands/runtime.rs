@@ -86,6 +86,21 @@ pub struct SignInState {
     pub handle: Option<String>,
     /// `needsDecision`: how many pekos this folder has.
     pub pekos: Option<u32>,
+    /// Runtime ADR-153 `needsApproval`: the number to enter on another
+    /// device, the devices that can approve, or why the ask ended.
+    pub number: Option<String>,
+    pub devices: Vec<SignInDevice>,
+    pub ended: Option<String>,
+    /// Runtime ADR-151 §8 `startingOver`: when the list is replaced.
+    pub due_at: Option<String>,
+}
+
+/// One of the account's devices, as a sign-in waiting for approval names
+/// it (runtime ADR-153).
+#[derive(Debug, Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct SignInDevice {
+    pub name: String,
+    pub kind: String,
 }
 
 fn sign_in_state_from(value: &serde_json::Value) -> Result<(SignInState, bool), String> {
@@ -96,6 +111,8 @@ fn sign_in_state_from(value: &serde_json::Value) -> Result<(SignInState, bool), 
                 Some("signed_in") => "signedIn",
                 Some("needs_code") => "needsCode",
                 Some("needs_decision") => "needsDecision",
+                Some("needs_approval") => "needsApproval",
+                Some("starting_over") => "startingOver",
                 other => {
                     return Err(format!(
                         "the engine answered an unknown sign-in state {other:?}"
@@ -111,6 +128,14 @@ fn sign_in_state_from(value: &serde_json::Value) -> Result<(SignInState, bool), 
                         .get("pekos")
                         .and_then(serde_json::Value::as_u64)
                         .and_then(|n| u32::try_from(n).ok()),
+                    number: text("number"),
+                    devices: value
+                        .get("devices")
+                        .cloned()
+                        .and_then(|d| serde_json::from_value(d).ok())
+                        .unwrap_or_default(),
+                    ended: text("ended"),
+                    due_at: text("due_at"),
                 },
                 value.get("restart").and_then(serde_json::Value::as_bool) == Some(true),
             ))
@@ -175,6 +200,129 @@ pub async fn account_sign_in_code(code: String) -> Result<SignInState, String> {
         restart_engine();
     }
     Ok(state)
+}
+
+/// Wait for a device already on the list to approve this computer
+/// (runtime ADR-153); `again` asks anew with a new number.
+#[tauri::command]
+pub async fn account_sign_in_wait(again: bool) -> Result<SignInState, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .account_sign_in_wait(again)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (state, restart) = sign_in_state_from(&value)?;
+    if restart {
+        restart_engine();
+    }
+    Ok(state)
+}
+
+/// Start the account's devices over with this computer as the first
+/// (runtime ADR-151 §8 R2).
+#[tauri::command]
+pub async fn account_sign_in_start_over() -> Result<SignInState, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .account_sign_in_start_over()
+        .await
+        .map_err(|e| e.to_string())?;
+    sign_in_state_from(&value).map(|(state, _)| state)
+}
+
+/// Stop the account's reset; on the computer that asked, its sign-in is
+/// undone too (runtime ADR-151 §8 R2).
+#[tauri::command]
+pub async fn device_reset_stop() -> Result<(), String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .device_reset_stop()
+        .await
+        .map_err(|e| e.to_string())?;
+    match value.get("type").and_then(|t| t.as_str()) {
+        Some("done") => Ok(()),
+        _ => Err(engine_error(&value)),
+    }
+}
+
+/// A new device asking to join the account (runtime ADR-153 D3).
+#[derive(Debug, Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinAsk {
+    pub request: String,
+    pub name: String,
+    pub kind: String,
+    #[serde(alias = "asked_at")]
+    pub asked_at: String,
+}
+
+/// The asks waiting on this computer, and for how many seconds they are
+/// paused after numbers that didn't match.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinAsks {
+    pub requests: Vec<JoinAsk>,
+    pub paused_secs: Option<u64>,
+}
+
+fn engine_error(value: &serde_json::Value) -> String {
+    value
+        .get("message")
+        .and_then(|m| m.as_str())
+        .unwrap_or("the engine refused")
+        .to_string()
+}
+
+/// New devices asking to join this account (runtime ADR-153 D3).
+#[tauri::command]
+pub async fn device_join_requests() -> Result<JoinAsks, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .device_join_requests()
+        .await
+        .map_err(|e| e.to_string())?;
+    match value.get("type").and_then(|t| t.as_str()) {
+        Some("device_join_requests_result") => Ok(JoinAsks {
+            requests: value
+                .get("requests")
+                .cloned()
+                .and_then(|r| serde_json::from_value(r).ok())
+                .unwrap_or_default(),
+            paused_secs: value.get("paused_secs").and_then(serde_json::Value::as_u64),
+        }),
+        _ => Err(engine_error(&value)),
+    }
+}
+
+/// Answer a device asking to join: its number, or none for *Not me*. The
+/// name of the device that joined (runtime ADR-153 D2).
+#[tauri::command]
+pub async fn device_join_answer(
+    request: String,
+    number: Option<String>,
+) -> Result<Option<String>, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .device_join_answer(&request, number.as_deref())
+        .await
+        .map_err(|e| e.to_string())?;
+    match value.get("type").and_then(|t| t.as_str()) {
+        Some("device_join_answered") => Ok(value
+            .get("joined")
+            .and_then(|j| j.as_str())
+            .map(str::to_string)),
+        _ => Err(engine_error(&value)),
+    }
 }
 
 /// Finish a sign-in that waits with the account's recovery key

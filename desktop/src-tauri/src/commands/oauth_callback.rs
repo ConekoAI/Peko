@@ -241,6 +241,11 @@ fn handle_request(
         );
     };
     let _ = sender.send(Ok(OAuthCallbackPayload { code, state }));
+    // Runtime ADR-153 D3: the sign-in finishes in the app, which comes to
+    // the front for it.
+    if let Some(app) = crate::sidecar::current_app_handle() {
+        crate::tray::show_main_window(&app);
+    }
 
     ("HTTP/1.1 200 OK".to_string(), success_page())
 }
@@ -335,10 +340,10 @@ fn page(kind: &str, title: &str, status: &str, heading: &str, body: &str) -> Str
 fn success_page() -> String {
     page(
         "ok",
-        "Peko sign-in complete",
+        "Finish in Peko",
         CHECK_ICON,
-        "Sign-in complete",
-        "<p>You can close this tab and return to Peko.</p>",
+        "Finish in Peko",
+        "<p>Peko finishes signing you in. You can close this tab.</p>",
     )
 }
 
@@ -443,7 +448,9 @@ mod tests {
             assert!(!page.contains(r#"href="http"#));
         }
         assert!(ok.contains(r#"<body class="ok">"#));
-        assert!(ok.contains("<h1>Sign-in complete</h1>"));
+        // Runtime ADR-153 D3: the app says when it is done, not this page.
+        assert!(ok.contains("<h1>Finish in Peko</h1>"));
+        assert!(!ok.contains("complete"));
         assert!(failed.contains(r#"<body class="failed">"#));
         assert!(failed.contains("<p>Not found</p>"));
     }

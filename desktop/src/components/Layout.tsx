@@ -10,9 +10,10 @@ import TitleBar from "./TitleBar";
 import EngineFailureCard from "./EngineFailureCard";
 import VersionMismatchBanner from "./VersionMismatchBanner";
 import DeviceListBanner from "./DeviceListBanner";
-import SignedOutBanner from "./SignedOutBanner";
+import SignedOutWatch from "./SignedOutWatch";
 import { useDropForeignSignIn } from "../hooks/useDropForeignSignIn";
 import FirstRunWalkthrough from "./FirstRunWalkthrough";
+import JoinRequestDialog from "./JoinRequestDialog";
 import CreatePrincipalModal from "./modals/CreatePrincipalModal";
 import AddRemotePrincipalModal from "./modals/AddRemotePrincipalModal";
 import ImportPekoModal from "./modals/ImportPekoModal";
@@ -240,9 +241,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 />
               </div>
             )}
-            {/* This computer signed in but not on its account's devices. */}
+            {/* The account's devices are being started over from elsewhere. */}
+            <SignedOutWatch />
             <div className="shrink-0 px-6 pt-4 empty:hidden">
-              <SignedOutBanner />
               <DeviceListBanner />
             </div>
             {/* Chats and groups manage their own scrolling; full pages
@@ -292,6 +293,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           About → Replay onboarding). First-run setup shows them, and the
           privacy choice, once; nothing here appears by itself. */}
       <FirstRunWalkthrough />
+      {/* Runtime ADR-153: a new device asks to join your account. */}
+      <JoinRequestDialog />
 
       {/* Settings is a window over whatever page is open. */}
       {settings && <Settings key={settings.nonce} initial={settings.tab} onClose={closeSettings} />}

@@ -1371,6 +1371,76 @@ impl IpcClient {
             .await
     }
 
+    /// Wait for a device already on the list to approve this computer
+    /// (runtime ADR-153); `again` asks anew. Answered within about twenty
+    /// seconds with `account_sign_in_state`.
+    pub async fn account_sign_in_wait(&self, again: bool) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "account_sign_in_wait",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "again": again,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(45))
+            .await
+    }
+
+    /// Start the account's devices over with this computer as the first,
+    /// a week from now unless one of them stops it (runtime ADR-151 §8).
+    pub async fn account_sign_in_start_over(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "account_sign_in_start_over",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(45))
+            .await
+    }
+
+    /// Stop the account's reset (runtime ADR-151 §8).
+    pub async fn device_reset_stop(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "device_reset_stop",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(45))
+            .await
+    }
+
+    /// New devices asking to join the account (runtime ADR-153 D3).
+    pub async fn device_join_requests(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "device_join_requests",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response(req).await
+    }
+
+    /// Answer a device asking to join: the number it shows, or none for
+    /// *Not me* (runtime ADR-153 D2).
+    pub async fn device_join_answer(
+        &self,
+        request: &str,
+        number: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "device_join_answer",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "request": request,
+            "number": number,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(90))
+            .await
+    }
+
     /// Stop a sign-in that waits for a code (runtime ADR-151 D2).
     pub async fn account_sign_in_cancel(&self) -> Result<serde_json::Value> {
         ensure_daemon().await?;

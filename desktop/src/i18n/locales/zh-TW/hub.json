@@ -61,6 +61,36 @@
     "notNow": "以後再說",
     "recoveryShownTitle": "你的復原金鑰",
     "recoveryShownBody": "請記下它，並與裝置分開妥善保存。它只顯示這一次，拿到它的人可以把電腦加到你的帳戶。",
-    "wroteItDown": "我已記下"
+    "wroteItDown": "我已記下",
+    "approveTitle": "在你使用的裝置上核准這台電腦",
+    "approveBody": "在你已經以 {{who}} 使用的電腦或手機上打開請求，輸入這個數字。",
+    "approveBodyOn": "在 {{devices}} 上打開 Peko 的請求，輸入這個數字。",
+    "numberLabel": "要在另一台裝置上輸入的數字",
+    "waitingForApproval": "正在等待核准…",
+    "askAgain": "重新請求",
+    "noRequest": "改用代碼或復原金鑰",
+    "noDevices": "這些裝置我都沒有了",
+    "startOverTitle": "在這台電腦上重新開始？",
+    "startOverBody": "7 天後，你的裝置將重新開始，這台電腦成為第一台裝置。在那之前，你在這裡處於未登入狀態，這台電腦上你的 peko 會等待。你仍有的每台裝置都會收到通知，並可以阻止。之後，你的聯絡人會收到一次你的裝置已重設的通知，你的身分碼也會改變。",
+    "startOver": "重新開始",
+    "startingOverTitle": "你的裝置將於 {{date}} 重新開始",
+    "startingOverBody": "屆時這台電腦將成為你的第一台裝置：請在那之後重新登入。在那之前，你在這裡處於未登入狀態。你仍有的每台裝置都會收到通知，並可以阻止。",
+    "dontStartOver": "不要重新開始"
+  },
+  "join": {
+    "notifyTitle": "登入請求",
+    "title": "{{name}} 想以你的身分登入",
+    "bodyComputer": "如果你正在 {{name}} 上登入，請輸入它顯示的數字。如果不是你，請選擇「不是我」。",
+    "bodyPhone": "如果你正在 {{name}} 上登入，請輸入手機上顯示的數字。如果不是你，請選擇「不是我」。",
+    "numberLabel": "另一台裝置上的數字",
+    "approve": "核准",
+    "notMe": "不是我",
+    "joined": "{{name}} 已加入你的裝置",
+    "joinedBody": "它現在已以你的身分登入。你可以隨時在 設定 → 裝置 中移除它。",
+    "declined": "已拒絕",
+    "declinedBody": "已告知該裝置，沒有加入任何東西。如果不是你在登入，請變更 PekoHub 密碼。",
+    "mismatch": "這個數字和 {{name}} 上的不一致，所以沒有加入它。如果不是你在登入，可能有人知道你的 PekoHub 密碼。",
+    "paused": "今天這裡已三次輸入不一致的數字。請求會在一小時後再次顯示。",
+    "gone": "這個請求已經結束。請在新裝置上重新請求。"
   }
 }

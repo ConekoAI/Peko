@@ -4,8 +4,49 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-13
+
 ### Changed
 
+- **The recovery key is optional, and losing every device starts over
+  (ADR-151 §8).** The key is no longer offered after signing in; Settings →
+  Devices keeps it, and says so when a computer is the account's only device.
+  A new computer that has none of the account's devices to approve it can
+  start over (*I no longer have any of these devices*, `peko signin
+  --start-over`): a week later PekoHub makes it the first device of a new
+  list. The wait is the account's, on PekoHub: the new computer shows the
+  date and is not signed in meanwhile (anyone else can log in on it), and
+  signing in there after the date finishes. Every device still on the list,
+  the phone and PekoHub's website say so meanwhile and can stop it (`peko
+  device stop-reset`), and so can *Don't start over* on the new computer.
+  Before this, losing the only device without a recovery key left no way
+  back. Undoing a sign-in now also puts the person's own name back
+  (registering had replaced it with the account's).
+- **Signed in means on your devices (ADR-151 §9).** A computer that finds
+  itself off its account's devices, or that PekoHub no longer knows, signs
+  its person out (their pekos wait) instead of running on under a banner;
+  Peko Desktop goes to the sign-in screen and says why, and signing in adds
+  the computer. The *not on your devices yet*, *PekoHub removed this
+  computer* and *you're signed out here* banners are gone, and so is the
+  code box in Settings → Devices. A folder registered before 0.15.0 that
+  never joined its account's devices signs out at its next connection.
+- **Signing out and straight back in connects again at once.** Stopping the
+  PekoHub connection left its reader and writer running and the socket open,
+  so PekoHub refused the next connection as *runtime already connected* for
+  about half a minute, and the sign-in timed out waiting for the devices.
+- **A new device is approved on one you already use, by the number on its
+  screen (ADR-153).** Signing in on a computer or phone that isn't on your
+  devices yet asks them, and shows two digits; your phone gets a
+  notification, your other computers a dialog, and you type the number
+  there (or choose *Not me*). PekoHub still can't add a device: the number
+  keys the same CPace exchange a code did, one try per request, and three
+  wrong numbers in a day pause requests on that device for an hour. The
+  browser page says *Finish in Peko*, and the app comes to the front.
+  `peko signin` shows the number and waits; `peko device requests` /
+  `allow` / `decline` answer from the command line. IPC
+  `account_sign_in_wait`, `device_join_requests`, `device_join_answer`;
+  `account_sign_in` answers `needs_approval`. Codes from an older device
+  still work for one release.
 - **Only Escape pauses a peko using the screen (ADR-123 D2).** Moving the
   mouse or typing no longer pauses it, so you can keep working beside it;
   press Esc to pause it, and *Let it continue* (or `peko computer continue`,
@@ -26,9 +67,9 @@ All notable changes to Peko.
   computer* and *Re-link PekoHub account*; the profile menu holds *Edit
   profile*, *Sign in* and *Log out*. IPC `computer_remove` (the app's);
   `runtime_unregister` stays for `peko runtime unregister`.
-- **A computer PekoHub forgot asks you (ADR-152).** One removed on the website
-  or by another of your devices stops reconnecting and says so above every
-  page: *Sign in again*, or *Remove from this computer*.
+- **A computer PekoHub forgot stops reconnecting (ADR-152).** One removed on
+  the website or by another of your devices signs out (ADR-151 §9), and the
+  sign-in screen says why.
 
 - **People log in and out of Peko Desktop, like any chat app (ADR-151 §7).**
   A computer has one Peko folder, and each person who uses Peko there has a

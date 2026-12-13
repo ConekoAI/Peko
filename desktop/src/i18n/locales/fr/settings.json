@@ -95,11 +95,7 @@
     "title": "Appareils",
     "hint": "Vos ordinateurs et téléphones de votre compte PekoHub. Un appareil de cette liste lit et agit en votre nom ; rien n'y entre sans un code affiché sur un appareil qui en fait déjà partie.",
     "notSignedIn": "Connectez-vous d'abord à PekoHub. Vos appareils se trouvent les uns les autres par PekoHub.",
-    "notOnList": "Cet ordinateur ne fait pas encore partie des appareils de votre compte.",
-    "joinHow": "Sur un ordinateur ou un téléphone déjà sur votre compte, choisissez Ajouter un appareil, puis saisissez ici le code affiché.",
     "codeLabel": "Code",
-    "join": "Rejoindre",
-    "joining": "Connexion…",
     "computer": "Ordinateur",
     "phone": "Téléphone",
     "thisComputer": "cet ordinateur",
@@ -137,10 +133,11 @@
     "removedOnHub": "Retiré sur le site de PekoHub",
     "keepIt": "Le garder",
     "recoveryTitle": "Clé de récupération",
-    "recoveryNone": "Aucune pour l’instant. Si vous perdez tous vos appareils, une clé de récupération ajoute un nouvel ordinateur à votre compte.",
+    "recoveryNone": "Facultatif. Si vous perdez tous vos appareils, une clé de récupération en ajoute un nouveau et garde votre code d'identité. Sans elle, vous pouvez quand même repartir de zéro.",
     "recoveryHave": "Créée {{when}}. En créer une nouvelle la remplace.",
     "recoveryReplace": "Créer une nouvelle clé",
-    "recoveryWarning": "Notez-la maintenant : elle ne sera plus affichée. L’ancienne clé ne fonctionne plus."
+    "recoveryWarning": "Notez-la maintenant : elle ne sera plus affichée. L’ancienne clé ne fonctionne plus.",
+    "onlyDevice": "C'est votre seul appareil. Si vous le perdez, rien ne pourra en approuver un nouveau : ajoutez votre téléphone, ou créez une clé de récupération."
   },
   "privacy": {
     "title": "Confidentialité",

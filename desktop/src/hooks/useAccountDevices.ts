@@ -13,7 +13,8 @@ export function useAccountDevices(watch = false) {
   return useQuery({
     queryKey: ACCOUNT_DEVICES_KEY,
     queryFn: accountDevices,
-    refetchInterval: watch ? 2000 : 30_000,
+    // Runtime ADR-151 §8: while a reset waits, it may be stopped or done any moment.
+    refetchInterval: (query) => (watch ? 2000 : query.state.data?.reset ? 5000 : 30_000),
     retry: false,
   });
 }

@@ -159,6 +159,10 @@ pub struct SetupStatus {
     pub default_home: String,
     /// `macos`, `windows` or `linux`.
     pub platform: &'static str,
+    /// Runtime ADR-151 §9: why the open place's person was signed out when
+    /// it was not their doing (`not_on_list`, `forgotten`, `off_list`), for
+    /// the sign-in screen to say.
+    pub because: Option<String>,
 }
 
 fn platform() -> &'static str {
@@ -211,7 +215,19 @@ fn status() -> SetupStatus {
         home: show(peko_home()),
         default_home: show(default),
         platform: platform(),
+        because: (held && reason == "signIn")
+            .then(|| peko_folder().and_then(|f| signed_out_because(&f)))
+            .flatten(),
     }
+}
+
+/// What the engine noted when it signed the open place's person out on its
+/// own (`runtime/removed.json`, cleared when they sign in again).
+fn signed_out_because(folder: &Path) -> Option<String> {
+    let place = crate::people::open_place(folder)?;
+    let text = std::fs::read_to_string(place.join("runtime").join("removed.json")).ok()?;
+    let mark: serde_json::Value = serde_json::from_str(&text).ok()?;
+    mark.get("how")?.as_str().map(str::to_owned)
 }
 
 /// Called once at start, before the supervisor's first spawn: moves an
@@ -701,6 +717,23 @@ fn upgrade_at_boot() {
     }
 }
 
+/// Like `open_place_named`, for a sign-in that goes on talking to the
+/// engine: the old engine is gone before the new one starts, so nothing
+/// sent next reaches one that is shutting down.
+async fn open_place_settled(
+    app: &tauri::AppHandle,
+    folder: &Path,
+    name: &str,
+) -> Result<PathBuf, String> {
+    if env_names_home() {
+        return Err("PEKO_HOME names the folder this app uses; people can't log in here.".into());
+    }
+    crate::sidecar::get(app)
+        .stop_and_wait(std::time::Duration::from_secs(15))
+        .await;
+    open_place_named(app, folder, name)
+}
+
 /// Stop the engine, open the place `name` in the Peko folder, and start
 /// the engine there.
 fn open_place_named(app: &tauri::AppHandle, folder: &Path, name: &str) -> Result<PathBuf, String> {
@@ -729,6 +762,21 @@ pub struct PlaceOpened {
     pub switched: bool,
     /// The account's handle, as PekoHub gives it.
     pub handle: Option<String>,
+    /// The place open before, when the engine switched: a sign-in that
+    /// stops goes back to it (`person_place_back`).
+    pub before: Option<PlaceBefore>,
+    /// A place made for this sign-in, which goes if the sign-in stops
+    /// while it is still empty.
+    pub created: Option<String>,
+}
+
+/// The place open before a sign-in switched to another.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceBefore {
+    pub name: String,
+    /// Its person was logged out: going back shows the sign-in screen.
+    pub logged_out: bool,
 }
 
 /// A2: open the place the account `token` belongs to signs in on, before
@@ -751,28 +799,49 @@ pub async fn person_place_for(
                 .unwrap_or_default(),
             switched: false,
             handle,
+            before: None,
+            created: None,
         });
     }
     let folder = peko_folder().ok_or("could not find the Peko folder")?;
     let open = crate::people::read_open(&folder);
+    let mut created = None;
     let name = match crate::people::landing(&folder, &account, open.name.as_deref()) {
         crate::people::Landing::Own(place) | crate::people::Landing::Local(place) => place.name,
         crate::people::Landing::New => {
-            crate::people::new_place(&folder, &account)
+            let name = crate::people::new_place(&folder, &account)
                 .map_err(|e| format!("could not make a place: {e}"))?
-                .name
+                .name;
+            created = Some(name.clone());
+            name
         }
     };
-    let running = !engine_held() && !open.logged_out && open.name.as_deref() == Some(&name);
+    // Whether the engine already runs in that place: the supervisor says,
+    // not whether the app held it at start.
+    let running = crate::sidecar::get(&app).is_running()
+        && !open.logged_out
+        && open.name.as_deref() == Some(&name);
     let home = if running {
         folder.join(crate::people::PEOPLE).join(&name)
     } else {
-        open_place_named(&app, &folder, &name)?
+        open_place_settled(&app, &folder, &name).await?
     };
     Ok(PlaceOpened {
         home: home.display().to_string(),
         switched: !running,
         handle,
+        before: (!running)
+            .then(|| place_before(&open, engine_held()))
+            .flatten(),
+        created,
+    })
+}
+
+/// The place `open` names, as a sign-in that stops returns to it.
+fn place_before(open: &crate::people::Open, held: bool) -> Option<PlaceBefore> {
+    open.name.clone().map(|name| PlaceBefore {
+        name,
+        logged_out: open.logged_out || held,
     })
 }
 
@@ -787,14 +856,46 @@ pub async fn person_place_new(
     let (account, handle) =
         crate::commands::hub_http::account_of_token(&state.http, &hub, &token).await?;
     let folder = peko_folder().ok_or("could not find the Peko folder")?;
+    let open = crate::people::read_open(&folder);
     let place = crate::people::new_place(&folder, &account)
         .map_err(|e| format!("could not make a place: {e}"))?;
-    let home = open_place_named(&app, &folder, &place.name)?;
+    let home = open_place_settled(&app, &folder, &place.name).await?;
     Ok(PlaceOpened {
         home: home.display().to_string(),
         switched: true,
         handle,
+        before: place_before(&open, false),
+        created: Some(place.name),
     })
+}
+
+/// A2: a sign-in that stopped (cancelled, refused, or its code never
+/// came) goes back to the place open before it, as it was. A place made
+/// for it goes, while it is still empty (no account, no pekos).
+#[tauri::command]
+pub async fn person_place_back(
+    app: tauri::AppHandle,
+    before: PlaceBefore,
+    created: Vec<String>,
+) -> Result<(), String> {
+    if env_names_home() {
+        return Ok(());
+    }
+    let folder = peko_folder().ok_or("could not find the Peko folder")?;
+    let sup = crate::sidecar::get(&app);
+    sup.stop_and_wait(std::time::Duration::from_secs(15)).await;
+    for name in created.iter().filter(|n| **n != before.name) {
+        crate::people::discard_if_empty(&folder, name);
+    }
+    crate::people::write_open(&folder, &before.name, before.logged_out)
+        .map_err(|e| format!("could not save the place: {e}"))?;
+    LOGGED_OUT.store(before.logged_out, Ordering::SeqCst);
+    HELD.store(before.logged_out, Ordering::SeqCst);
+    if before.logged_out {
+        return Ok(());
+    }
+    crate::allow_attachment_dirs(&app);
+    sup.start().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// A3: *Use without an account* opens the no-account place, made if

@@ -67,6 +67,28 @@ pub struct AccountDevices {
     pub security: Vec<SecurityItem>,
     /// Runtime ADR-112: your account's code, once this computer holds its list.
     pub code: Option<String>,
+    /// Runtime ADR-152 D8: PekoHub no longer knows this computer.
+    pub removed: Option<RemovedInfo>,
+    /// Runtime ADR-151 §8: the account's devices start over.
+    pub reset: Option<ResetInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedInfo {
+    pub how: String,
+    pub at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetInfo {
+    pub name: Option<String>,
+    #[serde(alias = "requested_at")]
+    pub requested_at: String,
+    #[serde(alias = "due_at")]
+    pub due_at: String,
+    pub mine: bool,
 }
 
 /// An identity's code (runtime ADR-112), as this computer holds it.
@@ -129,6 +151,14 @@ fn devices_from(value: &serde_json::Value) -> Result<AccountDevices, String> {
             .unwrap_or_default()
     };
     Ok(AccountDevices {
+        removed: value
+            .get("removed")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok()),
+        reset: value
+            .get("reset")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok()),
         code: text(value, "code"),
         account: text(value, "account"),
         runtime: text(value, "runtime").unwrap_or_default(),
@@ -433,6 +463,30 @@ pub async fn mark_read(channel: String, at: String) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Runtime ADR-152 D8 and ADR-151 §8: what the banners read reaches them.
+    #[test]
+    fn removed_and_reset_reach_the_app() {
+        let view = devices_from(&serde_json::json!({
+            "type": "device_list_result",
+            "runtime": "did:key:zA",
+            "on_list": false,
+            "devices": [],
+            "security": [],
+            "removed": { "how": "forgotten", "at": "2026-12-12T10:00:00Z" },
+            "reset": {
+                "name": "Laptop",
+                "requested_at": "2026-12-12T10:00:00Z",
+                "due_at": "2026-12-19T10:00:00Z",
+                "mine": true
+            }
+        }))
+        .unwrap();
+        assert_eq!(view.removed.unwrap().how, "forgotten");
+        let reset = view.reset.unwrap();
+        assert!(reset.mine);
+        assert_eq!(reset.due_at, "2026-12-19T10:00:00Z");
+    }
 
     #[test]
     fn reads_the_accounts_devices() {

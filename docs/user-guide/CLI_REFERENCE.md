@@ -1,6 +1,6 @@
 # Peko CLI Reference
 
-Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.15.0). Regenerate it after changing any command; `peko <command> --help` shows the same text.
+Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.16.0). Regenerate it after changing any command; `peko <command> --help` shows the same text.
 
 ## `peko`
 
@@ -696,6 +696,9 @@ Options:
           Your account's recovery key, when no device of yours is at hand
           
           [env: PEKO_RECOVERY_KEY=]
+
+      --start-over
+          You no longer have any of your devices: start over with this computer as the first, in a week, unless one of them stops it
 ```
 
 ## `peko signout`
@@ -1619,6 +1622,10 @@ Commands:
   add           Show a code that adds a device to your account
   join          Join this computer to your account with a code from another device
   list          List your account's devices, and what waits for you about it
+  requests      List new devices asking to join your account
+  allow         Add a device that asks to join, with the number it shows
+  stop-reset    Stop your account's devices from starting over
+  decline       Turn down a device asking to join: it wasn't you
   recovery-key  Make your account's recovery key, replacing the one you had
   remove        Remove a device from your account
   approve       Approve something that waits about your account (from `peko device list`)
@@ -1659,6 +1666,56 @@ Arguments:
 List your account's devices, and what waits for you about it
 
 Usage: peko device list [OPTIONS]
+
+```
+
+### `peko device requests`
+
+```text
+List new devices asking to join your account
+
+Usage: peko device requests [OPTIONS]
+
+```
+
+### `peko device allow`
+
+```text
+Add a device that asks to join, with the number it shows
+
+The new device shows two digits. Type them here; a number that doesn't match ends its request.
+
+Usage: peko device allow [OPTIONS] [REQUEST]
+
+Arguments:
+  [REQUEST]
+          The request, from `peko device requests` (the only one if left out)
+
+Options:
+      --number <NUMBER>
+          The number the new device shows (asked otherwise)
+```
+
+### `peko device stop-reset`
+
+```text
+Stop your account's devices from starting over
+
+Someone signed in on a new computer and chose to start over: in a week it becomes your only device. Stop it here if that wasn't you.
+
+Usage: peko device stop-reset [OPTIONS]
+
+```
+
+### `peko device decline`
+
+```text
+Turn down a device asking to join: it wasn't you
+
+Usage: peko device decline [OPTIONS] [REQUEST]
+
+Arguments:
+  [REQUEST]  The request, from `peko device requests` (the only one if left out)
 
 ```
 

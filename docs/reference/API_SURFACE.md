@@ -214,11 +214,20 @@ Tunnel: `device_list_request { requestId?, account, from? }` →
 { requestId, account, link }` → `device_list_appended { requestId, ok,
 seq?, error? }`; `device_join { account, nameplate, from?, to?, body }`
 (`body` a `JoinStep`: `hello`, `device`, `payload`, `signed`, `done`,
-`failed`). Removed: `tunnel_device_pair`, `tunnel_device_paired`,
+`failed`; ADR-153 `ask { share, name, kind }` and `closed`, sent to the
+whole account under a four-character nameplate, which PekoHub keeps ten
+minutes for devices that connect later). Removed: `tunnel_device_pair`, `tunnel_device_paired`,
 `tunnel_device_removed`, `runtime_vouch`, and `vouches` in `runtime_keys`.
 
 IPC, local callers only: `device_add` → `device_code_shown { code, qr,
 expires_at }`; `device_join { code }` → `done` (once this computer is on the list);
+ADR-153: `device_join_requests` → `device_join_requests_result { requests:
+[{ request, name, kind, asked_at }], paused_secs? }`; `device_join_answer
+{ request, number? }` → `device_join_answered { joined? }` (no number: *Not
+me*; a number that doesn't match is an `error` starting `[mismatch]`);
+`account_sign_in` may answer `needs_approval { number, devices }`, and
+`account_sign_in_wait { again? }` answers within about twenty seconds with
+`signed_in`, or `needs_approval` again (with `ended` once the ask is over);
 `device_list` → `device_list_result { account?, runtime, on_list,
 devices: [{ id, kind, name, hub_device_id?, added_at, added_by, this,
 last_seen? }], security: [{ id, kind, summary, reason, created_at }] }`;
@@ -309,8 +318,27 @@ admin's computer. CLI: `peko channel rename <channel> <name>`. Deprecated,
 for one minor release: `tunnel_group_join_request`, home-signed invite
 tokens (`GroupInviteToken`), `group_roster` reports and the home-signed
 roster of a peko's group.
-CLI: `peko device add | join <code> | list | remove <id> | approve <id> |
+CLI: `peko device add | join <code> | list | requests | allow [<request>]
+[--number N] | decline [<request>] | stop-reset | remove <id> | approve <id> |
 deny <id>`.
+
+ADR-151 §8, starting over: IPC `account_sign_in_start_over` → `account_sign_in_state`
+`starting_over { due_at }`; `device_reset_stop` → `done`; `device_list` carries
+`reset { name?, requested_at, due_at, mine }`. Tunnel: `device_list_reset_request
+{ requestId, account, link }` (link 0 of a new list adding the sender),
+`device_list_reset_stop { requestId }`, `device_list_reset_answer { requestId, ok,
+error?, dueAt? }`, `device_list_reset { account, reset? { requestedBy, name?,
+requestedAt, dueAt } }` (told as it changes, on connect, and before the own
+account's list). PekoHub replaces the list after the wait (a week), archiving the
+old links. A sign-in that finds its own reset waiting answers `starting_over` too;
+`device_reset_stop` then asks the devices again, and `account_sign_in_cancel` ends
+it signed out, the folder still the account's. `peko signin --start-over`.
+
+ADR-151 §9: a signed-in engine that hears its own account's list without this
+computer on it (`AppState::sign_out_if_off_list`, on the device pump's tick), or
+that PekoHub refuses as unknown, signs out and writes `runtime/removed.json`
+(`how`: `not_on_list`, `forgotten`, `off_list`); Peko Desktop's `setup_status`
+carries it as `because` for the sign-in screen.
 
 ## Identity codes (ADR-112)
 

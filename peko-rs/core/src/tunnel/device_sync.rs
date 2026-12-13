@@ -31,7 +31,8 @@ use crate::security::device_list::{
     DEVICE_LIST_VERSION, UPGRADE_VIA,
 };
 use crate::security::join::{
-    Cpace, JoinCode, JoinKey, JoinStep, Role, CODE_LIFETIME_SECS, MAX_STRIKES,
+    is_ask, Cpace, JoinCode, JoinKey, JoinStep, Role, ASK_LIFETIME_SECS, CODE_LIFETIME_SECS,
+    MAX_STRIKES,
 };
 
 /// How long PekoHub has to take an appended link.
@@ -68,7 +69,54 @@ struct Offer {
     key: Option<JoinKey>,
     device: Option<Device>,
     payload: Option<Vec<u8>>,
+    /// ADR-153: the person answering an ask here waits for how it ends:
+    /// the name of the device that joined, or why not.
+    outcome: Option<oneshot::Sender<Result<Option<String>, String>>>,
 }
+
+/// ADR-153: an ask another device sent, shown here until it is answered,
+/// closed or expired.
+#[derive(Debug, Clone)]
+struct SeenAsk {
+    account: String,
+    from: String,
+    share: String,
+    name: String,
+    kind: String,
+    at: Instant,
+    asked_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// ADR-153: an ask, as the Devices dialog shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskShown {
+    pub request: String,
+    pub name: String,
+    pub kind: String,
+    /// RFC 3339.
+    pub asked_at: String,
+}
+
+/// ADR-153: where this device's own ask stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskView {
+    /// The number to enter on another device.
+    pub number: String,
+    /// `Some` once it is over: joined, or why not.
+    pub outcome: Option<Result<(), String>>,
+}
+
+/// After this many numbers that do not match in a day, asks stop being
+/// shown here for an hour (ADR-153 D2).
+const MISMATCHES_BEFORE_PAUSE: usize = 3;
+const MISMATCH_WINDOW: Duration = Duration::from_hours(24);
+const MISMATCH_PAUSE: Duration = Duration::from_hours(1);
+/// How long a person's answer waits for the exchange to finish.
+const ANSWER_WAIT: Duration = if cfg!(test) {
+    Duration::from_secs(3)
+} else {
+    Duration::from_mins(1)
+};
 
 /// This device joining by a code (joiner).
 struct Joining {
@@ -82,6 +130,9 @@ struct Joining {
     appended: bool,
     done: Option<oneshot::Sender<Result<(), String>>>,
     started: Instant,
+    /// ADR-153: this is an ask, and how it ended once it did.
+    ask: bool,
+    outcome: Option<Result<(), String>>,
 }
 
 #[derive(Default)]
@@ -97,6 +148,15 @@ struct SyncState {
     status_cache: Option<(Instant, Option<Vec<DeviceStatusEntry>>)>,
     offers: HashMap<String, Offer>,
     joining: Option<Joining>,
+    /// ADR-151 §8: reset requests and stops waiting for PekoHub's answer.
+    resets: HashMap<String, oneshot::Sender<(bool, Option<String>, Option<String>)>>,
+    /// ADR-151 §8: the own account's reset, as PekoHub last told it.
+    reset: Option<super::protocol::DeviceListResetInfo>,
+    /// ADR-153: asks from new devices, by nameplate.
+    asks: HashMap<String, SeenAsk>,
+    /// ADR-153 D2: when numbers did not match here, and the pause after.
+    mismatches: Vec<Instant>,
+    paused_until: Option<Instant>,
     /// Conversations a computer not on the list posted in, so it is asked
     /// to resend once it is added (ADR-109 D3's receipt).
     held: HashMap<String, BTreeSet<String>>,
@@ -767,6 +827,7 @@ impl DeviceSync {
                 key: None,
                 device: None,
                 payload: None,
+                outcome: None,
             },
         );
         Ok(shown)
@@ -788,14 +849,7 @@ impl DeviceSync {
             return Err("This computer is already on your account's devices".into());
         }
         let code = JoinCode::parse(typed).map_err(|e| e.to_string())?;
-        let device_json = serde_json::to_string(&Device {
-            id: self.me.clone(),
-            kind: DeviceKind::Computer,
-            name: Some(self.name.clone()),
-            agreement_key: self.agreement.clone(),
-            hub_device_id: None,
-        })
-        .expect("a device serializes");
+        let device_json = self.description();
         let (cpace, share) = Cpace::start(Role::Joiner, &code, &own);
         let (tx, rx) = oneshot::channel();
         let nameplate = code.nameplate().to_string();
@@ -809,6 +863,8 @@ impl DeviceSync {
             appended: false,
             done: Some(tx),
             started: Instant::now(),
+            ask: false,
+            outcome: None,
         });
         if !self
             .send(TunnelMessage::DeviceJoin {
@@ -832,6 +888,364 @@ impl DeviceSync {
         };
         self.state.lock().unwrap().joining = None;
         outcome
+    }
+
+    /// This computer as a list entry describes it, as JSON.
+    fn description(&self) -> String {
+        serde_json::to_string(&Device {
+            id: self.me.clone(),
+            kind: DeviceKind::Computer,
+            name: Some(self.name.clone()),
+            agreement_key: self.agreement.clone(),
+            hub_device_id: None,
+        })
+        .expect("a device serializes")
+    }
+
+    /// ADR-153 D1: ask the account's devices to add this computer. Returns
+    /// the number to enter on one of them; `ask_view` says how it goes. A
+    /// new ask replaces one that is open.
+    ///
+    /// # Errors
+    ///
+    /// Not registered, already on the list, or not connected.
+    pub async fn ask(&self) -> Result<String, String> {
+        let own = self
+            .own()
+            .await
+            .ok_or("[not_registered] Sign this computer in to PekoHub first")?;
+        if self.lists().device_of(&own, &self.me).is_some() {
+            return Err("This computer is already on your account's devices".into());
+        }
+        self.close_ask().await;
+        let code = JoinCode::ask();
+        let number = code.number().expect("an ask has a number").to_string();
+        let nameplate = code.nameplate().to_string();
+        let (cpace, share) = Cpace::start(Role::Joiner, &code, &own);
+        self.state.lock().unwrap().joining = Some(Joining {
+            code,
+            account: own.clone(),
+            cpace: Some(cpace),
+            holder: None,
+            key: None,
+            device_json: self.description(),
+            appended: false,
+            done: None,
+            started: Instant::now(),
+            ask: true,
+            outcome: None,
+        });
+        if !self
+            .send(TunnelMessage::DeviceJoin {
+                account: own,
+                nameplate,
+                from: None,
+                to: None,
+                body: JoinStep::Ask {
+                    share,
+                    name: self.name.clone(),
+                    kind: "computer".into(),
+                },
+            })
+            .await
+        {
+            self.state.lock().unwrap().joining = None;
+            return Err("[offline] Not connected to PekoHub".into());
+        }
+        Ok(number)
+    }
+
+    /// ADR-153: where this computer's ask stands; `None` when there is none.
+    pub fn ask_view(&self) -> Option<AskView> {
+        let state = self.state.lock().unwrap();
+        let joining = state.joining.as_ref().filter(|j| j.ask)?;
+        let outcome = joining.outcome.clone().or_else(|| {
+            (joining.started.elapsed() >= Duration::from_secs(ASK_LIFETIME_SECS))
+                .then(|| Err("No device answered in time. Ask again.".to_string()))
+        });
+        Some(AskView {
+            number: joining.code.number().unwrap_or_default().to_string(),
+            outcome,
+        })
+    }
+
+    /// ADR-153: end this computer's ask, if one is open, and tell the
+    /// account's devices to stop showing it.
+    pub async fn close_ask(&self) {
+        let ended = {
+            let mut state = self.state.lock().unwrap();
+            match state.joining.as_ref() {
+                Some(j) if j.ask => state
+                    .joining
+                    .take()
+                    .map(|j| (j.account, j.code.nameplate().to_string())),
+                _ => None,
+            }
+        };
+        if let Some((account, nameplate)) = ended {
+            self.send(TunnelMessage::DeviceJoin {
+                account,
+                nameplate,
+                from: None,
+                to: None,
+                body: JoinStep::Closed {},
+            })
+            .await;
+        }
+    }
+
+    /// ADR-153 D3: the asks waiting for an answer here, and until when
+    /// they are paused (seconds), after numbers that did not match.
+    pub async fn asks(&self) -> (Vec<AskShown>, Option<u64>) {
+        let own = self.own().await;
+        let listed = own
+            .as_deref()
+            .is_some_and(|own| self.lists().device_of(own, &self.me).is_some());
+        let mut state = self.state.lock().unwrap();
+        let lifetime = Duration::from_secs(ASK_LIFETIME_SECS);
+        state.asks.retain(|_, a| a.at.elapsed() < lifetime);
+        let paused = state
+            .paused_until
+            .and_then(|until| until.checked_duration_since(Instant::now()))
+            .map(|left| left.as_secs().max(1));
+        if !listed || paused.is_some() {
+            return (Vec::new(), paused);
+        }
+        let mut shown: Vec<AskShown> = state
+            .asks
+            .iter()
+            .filter(|(_, a)| own.as_deref() == Some(a.account.as_str()))
+            .map(|(request, a)| AskShown {
+                request: request.clone(),
+                name: a.name.clone(),
+                kind: a.kind.clone(),
+                asked_at: a.asked_at.to_rfc3339(),
+            })
+            .collect();
+        shown.sort_by(|a, b| a.asked_at.cmp(&b.asked_at));
+        (shown, None)
+    }
+
+    /// ADR-153 D2: the person answered an ask here: with the number shown
+    /// on the new device, or `None` for *Not me*. Returns the name of the
+    /// device that joined (`None` after *Not me*).
+    ///
+    /// # Errors
+    ///
+    /// `[gone]` the ask is over, `[paused]` after numbers that did not
+    /// match, `[bad_number]` not two digits, `[mismatch]` the number did
+    /// not match (the ask ends), or why the list did not take it.
+    pub async fn answer_ask(
+        &self,
+        request: &str,
+        number: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let (asks, paused) = self.asks().await;
+        if paused.is_some() {
+            return Err(
+                "[paused] Numbers that didn't match were entered here three times today. \
+                        Requests show again in an hour."
+                    .into(),
+            );
+        }
+        if !asks.iter().any(|a| a.request == request) {
+            return Err("[gone] That request is over.".into());
+        }
+        let Some(number) = number else {
+            let seen = self.state.lock().unwrap().asks.remove(request);
+            if let Some(seen) = seen {
+                info!(name = %seen.name, "a device's request to join was declined");
+                let message = format!("Declined on {}.", self.name);
+                self.reply(
+                    &seen.account,
+                    request,
+                    &seen.from,
+                    JoinStep::Failed { message },
+                )
+                .await;
+            }
+            return Ok(None);
+        };
+        let code = JoinCode::answer(request, number)
+            .ok_or("[bad_number] Enter the two digits the other device shows.")?;
+        let seen = self
+            .state
+            .lock()
+            .unwrap()
+            .asks
+            .remove(request)
+            .ok_or("[gone] That request is over.")?;
+        let (tx, rx) = oneshot::channel();
+        let expires = seen.at + Duration::from_secs(ASK_LIFETIME_SECS);
+        self.state.lock().unwrap().offers.insert(
+            request.to_string(),
+            Offer {
+                code,
+                expires,
+                // One exchange: a wrong number ends the ask.
+                strikes: MAX_STRIKES - 1,
+                peer: None,
+                key: None,
+                device: None,
+                payload: None,
+                outcome: Some(tx),
+            },
+        );
+        self.as_holder(
+            &seen.account,
+            request,
+            &seen.from,
+            JoinStep::Hello { share: seen.share },
+        )
+        .await;
+        let outcome = match tokio::time::timeout(ANSWER_WAIT, rx).await {
+            Ok(Ok(outcome)) => outcome,
+            _ => Err("The other device stopped answering. Ask again from it.".into()),
+        };
+        self.state.lock().unwrap().offers.remove(request);
+        outcome
+    }
+
+    /// ADR-153: the person answering an ask here hears how it ended.
+    fn resolve(&self, nameplate: &str, outcome: Result<Option<String>, String>) {
+        let mut state = self.state.lock().unwrap();
+        if outcome.as_ref().is_err_and(|e| e.starts_with("[mismatch]")) {
+            let now = Instant::now();
+            state.mismatches.retain(|t| t.elapsed() < MISMATCH_WINDOW);
+            state.mismatches.push(now);
+            if state.mismatches.len() >= MISMATCHES_BEFORE_PAUSE {
+                state.mismatches.clear();
+                state.paused_until = Some(now + MISMATCH_PAUSE);
+                state.asks.clear();
+                warn!("numbers that didn't match were entered three times today; asks pause for an hour");
+            }
+        }
+        if let Some(tx) = state
+            .offers
+            .get_mut(nameplate)
+            .and_then(|o| o.outcome.take())
+        {
+            let _ = tx.send(outcome);
+        }
+    }
+
+    // ── Starting over (ADR-151 §8 R2) ───────────────────────────────────
+
+    /// Ask PekoHub to start this computer's account's devices over with
+    /// this computer as the first, after the wait. Returns when it is due.
+    ///
+    /// # Errors
+    ///
+    /// Not registered, already on the list, not connected, or PekoHub
+    /// refused (a reset already waits, or one was stopped within a day).
+    pub async fn start_over(&self) -> Result<String, String> {
+        let own = self
+            .own()
+            .await
+            .ok_or("[not_registered] Sign this computer in to PekoHub first")?;
+        if self.lists().device_of(&own, &self.me).is_some() {
+            return Err("This computer is already on your account's devices".into());
+        }
+        self.close_ask().await;
+        let link = device_list::genesis(
+            &self.signing,
+            &own,
+            DeviceKind::Computer,
+            Some(&self.name),
+            &self.agreement,
+        );
+        let request_id = format!("reset_{}", uuid::Uuid::new_v4().simple());
+        let (ok, error, due_at) = self
+            .reset_exchange(
+                &request_id,
+                TunnelMessage::DeviceListResetRequest {
+                    request_id: request_id.clone(),
+                    account: own,
+                    link,
+                },
+            )
+            .await?;
+        if !ok {
+            return Err(error.unwrap_or_else(|| "PekoHub did not take the request".into()));
+        }
+        due_at.ok_or_else(|| "PekoHub did not say when".into())
+    }
+
+    /// Stop the account's reset (ADR-151 §8 R2).
+    ///
+    /// # Errors
+    ///
+    /// Not connected, or PekoHub refused.
+    pub async fn stop_reset(&self) -> Result<(), String> {
+        let request_id = format!("reset_{}", uuid::Uuid::new_v4().simple());
+        let (ok, error, _) = self
+            .reset_exchange(
+                &request_id,
+                TunnelMessage::DeviceListResetStop {
+                    request_id: request_id.clone(),
+                },
+            )
+            .await?;
+        if ok {
+            self.state.lock().unwrap().reset = None;
+            Ok(())
+        } else {
+            Err(error.unwrap_or_else(|| "PekoHub did not stop it".into()))
+        }
+    }
+
+    async fn reset_exchange(
+        &self,
+        request_id: &str,
+        msg: TunnelMessage,
+    ) -> Result<(bool, Option<String>, Option<String>), String> {
+        let (tx, rx) = oneshot::channel();
+        self.state
+            .lock()
+            .unwrap()
+            .resets
+            .insert(request_id.to_string(), tx);
+        if !self.send(msg).await {
+            self.state.lock().unwrap().resets.remove(request_id);
+            return Err("[offline] Not connected to PekoHub".into());
+        }
+        let answer = tokio::time::timeout(Duration::from_secs(20), rx).await;
+        self.state.lock().unwrap().resets.remove(request_id);
+        match answer {
+            Ok(Ok(answer)) => Ok(answer),
+            _ => Err("PekoHub did not answer".into()),
+        }
+    }
+
+    /// PekoHub's answer to a reset request or stop.
+    pub fn on_reset_answer(
+        &self,
+        request_id: &str,
+        ok: bool,
+        error: Option<String>,
+        due_at: Option<String>,
+    ) {
+        if let Some(tx) = self.state.lock().unwrap().resets.remove(request_id) {
+            let _ = tx.send((ok, error, due_at));
+        }
+    }
+
+    /// Where the account's reset stands, as PekoHub tells it.
+    pub async fn on_reset(
+        &self,
+        account: &str,
+        reset: Option<super::protocol::DeviceListResetInfo>,
+    ) {
+        if self.own().await.as_deref() == Some(account) {
+            self.state.lock().unwrap().reset = reset;
+        }
+    }
+
+    /// The account's reset, and whether this computer asked for it.
+    pub fn reset_view(&self) -> Option<(super::protocol::DeviceListResetInfo, bool)> {
+        let reset = self.state.lock().unwrap().reset.clone()?;
+        let mine = reset.requested_by == self.me;
+        Some((reset, mine))
     }
 
     /// ADR-151 D3: make the account's recovery key, replacing the one on
@@ -984,12 +1398,49 @@ impl DeviceSync {
         if self.own().await.as_deref() != Some(account.as_str()) {
             return;
         }
+        if to.is_none() && is_ask(&nameplate) {
+            self.on_ask(account, nameplate, from, body);
+            return;
+        }
         let holding = self.state.lock().unwrap().offers.contains_key(&nameplate);
         if holding {
             self.as_holder(&account, &nameplate, &from, body).await;
         } else if to.is_some() {
             // A joiner hears only replies to it, never another joiner's hello.
             self.as_joiner(&account, &nameplate, &from, body).await;
+        }
+    }
+
+    /// ADR-153: an ask, or its end, sent to every device of the account.
+    /// Only a device on the list shows it.
+    fn on_ask(&self, account: String, nameplate: String, from: String, body: JoinStep) {
+        let listed = self.lists().device_of(&account, &self.me).is_some();
+        let mut state = self.state.lock().unwrap();
+        match body {
+            JoinStep::Ask { share, name, kind } if listed => {
+                // A device asks once at a time: its new ask replaces the old.
+                state.asks.retain(|_, a| a.from != from);
+                let name: String = name.chars().take(64).collect();
+                let kind = if kind == "phone" { "phone" } else { "computer" };
+                state.asks.insert(
+                    nameplate,
+                    SeenAsk {
+                        account,
+                        from,
+                        share,
+                        name,
+                        kind: kind.into(),
+                        at: Instant::now(),
+                        asked_at: chrono::Utc::now(),
+                    },
+                );
+            }
+            JoinStep::Closed {} => {
+                if state.asks.get(&nameplate).is_some_and(|a| a.from == from) {
+                    state.asks.remove(&nameplate);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1086,8 +1537,25 @@ impl DeviceSync {
             }
         };
         match next {
-            Next::Reply(step) => self.reply(account, nameplate, from, step).await,
+            Next::Reply(step) => {
+                if let JoinStep::Failed { message } = &step {
+                    self.resolve(nameplate, Err(message.clone()));
+                }
+                self.reply(account, nameplate, from, step).await;
+            }
             Next::Strike(message) => {
+                let message =
+                    if is_ask(nameplate) {
+                        self.resolve(
+                        nameplate,
+                        Err("[mismatch] That number doesn't match the one on the other device. \
+                             If you weren't signing in, someone may have your PekoHub password."
+                            .into()),
+                    );
+                        format!("The number entered on {} didn't match.", self.name)
+                    } else {
+                        message
+                    };
                 self.strike(nameplate);
                 self.reply(account, nameplate, from, JoinStep::Failed { message })
                     .await;
@@ -1098,6 +1566,15 @@ impl DeviceSync {
                 drop(_guard);
                 let step = match outcome {
                     Ok(seq) => {
+                        let name = self
+                            .state
+                            .lock()
+                            .unwrap()
+                            .offers
+                            .get(nameplate)
+                            .and_then(|o| o.device.as_ref())
+                            .map(|d| d.name.clone().unwrap_or_else(|| d.id.clone()));
+                        self.resolve(nameplate, Ok(name));
                         let device = self
                             .state
                             .lock()
@@ -1112,6 +1589,7 @@ impl DeviceSync {
                         JoinStep::Done { seq }
                     }
                     Err(message) => {
+                        self.resolve(nameplate, Err(message.clone()));
                         self.state.lock().unwrap().offers.remove(nameplate);
                         JoinStep::Failed { message }
                     }
@@ -1262,6 +1740,9 @@ impl DeviceSync {
     }
 
     fn finish(joining: &mut Joining, outcome: Result<(), String>) {
+        if joining.ask && joining.outcome.is_none() {
+            joining.outcome = Some(outcome.clone());
+        }
         if let Some(done) = joining.done.take() {
             let _ = done.send(outcome);
         }

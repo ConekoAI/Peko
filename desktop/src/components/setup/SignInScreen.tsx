@@ -15,7 +15,14 @@ import { personLogOut, personUseLocal } from "../../lib/api";
  * no-account person's. Until one of them is done the engine stays
  * stopped, so a sign-in that stops part-way leaves nobody logged in.
  */
-export default function SignInScreen({ onDone }: { onDone: () => void }) {
+export default function SignInScreen({
+  onDone,
+  because = null,
+}: {
+  onDone: () => void;
+  /** Runtime ADR-151 §9: why the engine signed this person out, if it did. */
+  because?: string | null;
+}) {
   const { t } = useTranslation();
   const flow = usePekohubSignIn();
   const [local, setLocal] = useState(false);
@@ -81,6 +88,16 @@ export default function SignInScreen({ onDone }: { onDone: () => void }) {
           <PekoMark className="h-12 w-12" />
           <h1 className="mt-5 text-2xl font-semibold tracking-tight text-fg">{t("setup.signInScreen.title")}</h1>
           <p className="mt-2 text-sm leading-relaxed text-fg-muted">{t("setup.signInScreen.body")}</p>
+          {because && !flow.signingIn && (
+            <p className="note-warn mt-5 text-left" role="status" data-testid="sign-in-screen-because">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              {because === "forgotten"
+                ? t("setup.signInScreen.because.forgotten")
+                : because === "off_list"
+                  ? t("setup.signInScreen.because.off_list")
+                  : t("setup.signInScreen.because.not_on_list")}
+            </p>
+          )}
 
           <button
             type="button"

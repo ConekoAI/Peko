@@ -30,13 +30,34 @@ pub struct SigninArgs {
     /// Your account's recovery key, when no device of yours is at hand
     #[arg(long, env = "PEKO_RECOVERY_KEY")]
     pub recovery_key: Option<String>,
+    /// You no longer have any of your devices: start over with this
+    /// computer as the first, in a week, unless one of them stops it
+    #[arg(long, conflicts_with_all = ["code", "recovery_key"])]
+    pub start_over: bool,
 }
 
 /// Where the engine says a sign-in stands.
 enum Standing {
-    SignedIn { handle: Option<String> },
-    NeedsCode { handle: Option<String> },
-    NeedsDecision { handle: Option<String>, pekos: u32 },
+    SignedIn {
+        handle: Option<String>,
+    },
+    NeedsCode {
+        handle: Option<String>,
+    },
+    /// ADR-153: a device already on the list approves this one.
+    NeedsApproval {
+        handle: Option<String>,
+        number: Option<String>,
+        devices: Vec<String>,
+        ended: Option<String>,
+    },
+    StartingOver {
+        due_at: String,
+    },
+    NeedsDecision {
+        handle: Option<String>,
+        pekos: u32,
+    },
 }
 
 fn standing(packet: ResponsePacket) -> anyhow::Result<Standing> {
@@ -45,9 +66,22 @@ fn standing(packet: ResponsePacket) -> anyhow::Result<Standing> {
             state,
             handle,
             pekos,
+            number,
+            devices,
+            ended,
+            due_at,
             ..
         } => match state.as_str() {
             "signed_in" => Ok(Standing::SignedIn { handle }),
+            "starting_over" => Ok(Standing::StartingOver {
+                due_at: due_at.unwrap_or_default(),
+            }),
+            "needs_approval" => Ok(Standing::NeedsApproval {
+                handle,
+                number,
+                devices: devices.into_iter().map(|d| d.name).collect(),
+                ended,
+            }),
             "needs_code" => Ok(Standing::NeedsCode { handle }),
             "needs_decision" => Ok(Standing::NeedsDecision {
                 handle,
@@ -120,6 +154,127 @@ pub async fn handle_signin(
                 "This folder has {pekos} peko(s). Run again with --bring to bring them to {who}."
             ),
         }
+    }
+
+    // ADR-151 §8: no device of theirs left, the person starts over.
+    if args.start_over
+        && matches!(
+            state,
+            Standing::NeedsApproval { .. } | Standing::NeedsCode { .. }
+        )
+    {
+        match client
+            .request_response(RequestPacket::AccountSignInStartOver { request_id: 0 })
+            .await
+            .and_then(standing)
+        {
+            Ok(next) => state = next,
+            Err(e) => {
+                // Nothing of the sign-in is kept when PekoHub refuses.
+                client
+                    .request_response(RequestPacket::AccountSignInCancel { request_id: 0 })
+                    .await?;
+                return Err(e.context("Not signed in: nothing was kept"));
+            }
+        }
+    }
+    if let Standing::StartingOver { due_at } = &state {
+        // The wait is the account's, on PekoHub: this folder stays its,
+        // signed out, until then.
+        client
+            .request_response(RequestPacket::AccountSignInCancel { request_id: 0 })
+            .await?;
+        if json {
+            println!(
+                "{}",
+                serde_json::json!({ "starting_over": true, "due_at": due_at, "signed_in": false })
+            );
+        } else {
+            println!(
+                "Your devices start over with this computer on {due_at}. Each device you still \
+                 have is told and can stop it. Until then you are not signed in here and this \
+                 folder's pekos wait; run `peko signin` again after that date."
+            );
+        }
+        return Ok(());
+    }
+
+    // ADR-153: a device already on the list approves this one by its
+    // number. A code or recovery key given on the command line is used
+    // instead.
+    if let Standing::NeedsApproval { handle, .. } = &state {
+        if args.code.is_some() || args.recovery_key.is_some() {
+            state = Standing::NeedsCode {
+                handle: handle.clone(),
+            };
+        }
+    }
+    let mut told = false;
+    while let Standing::NeedsApproval {
+        handle,
+        number,
+        devices,
+        ended,
+    } = &state
+    {
+        let who = shown(handle.as_deref());
+        if let Some(why) = ended {
+            eprintln!("{why}");
+            match ask("Ask again? [Y/n] ")?
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("" | "y" | "yes") => {
+                    told = false;
+                    state = standing(
+                        client
+                            .request_response(RequestPacket::AccountSignInWait {
+                                request_id: 0,
+                                again: true,
+                            })
+                            .await?,
+                    )?;
+                    continue;
+                }
+                _ => {
+                    client
+                        .request_response(RequestPacket::AccountSignInCancel { request_id: 0 })
+                        .await?;
+                    anyhow::bail!("Not signed in: nothing was kept.");
+                }
+            }
+        }
+        if !told {
+            told = true;
+            let on = if devices.is_empty() {
+                "a device you already use".to_string()
+            } else {
+                devices.join(", ")
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "needs_approval": true, "number": number })
+                );
+            } else {
+                println!(
+                    "Approve this computer on {on} (signed in as {who}). Enter this number there:"
+                );
+                println!();
+                println!("    {}", number.as_deref().unwrap_or("--"));
+                println!();
+                println!("On another computer: `peko device allow`. Waiting… (Ctrl-C to stop)");
+            }
+        }
+        state = standing(
+            client
+                .request_response(RequestPacket::AccountSignInWait {
+                    request_id: 0,
+                    again: false,
+                })
+                .await?,
+        )?;
     }
 
     // D2/D3: this computer joins the account's devices on the spot.

@@ -30,10 +30,14 @@ vi.mock("../components/TitleBar", () => ({ default: () => null }));
 
 import SignInScreen from "../components/setup/SignInScreen";
 
-function show(onDone = vi.fn()) {
+function show(onDone = vi.fn(), because: string | null = null) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    React.createElement(QueryClientProvider, { client: qc }, React.createElement(SignInScreen, { onDone })),
+    React.createElement(
+      QueryClientProvider,
+      { client: qc },
+      React.createElement(SignInScreen, { onDone, because }),
+    ),
   );
   return onDone;
 }
@@ -47,6 +51,19 @@ beforeEach(() => {
 });
 
 describe("SignInScreen", () => {
+  // Runtime ADR-151 §9: the engine signed the person out; the screen says why.
+  it("says why the person was signed out", () => {
+    show(vi.fn(), "not_on_list");
+    expect(screen.getByTestId("sign-in-screen-because")).toHaveTextContent(
+      "this computer isn't on your account's devices",
+    );
+  });
+
+  it("says nothing when the person logged out themselves", () => {
+    show();
+    expect(screen.queryByTestId("sign-in-screen-because")).toBeNull();
+  });
+
   it("opens the app once signed in", async () => {
     runOAuthFlowMock.mockResolvedValue({
       hub: "https://api.pekohub.ai",
@@ -83,9 +100,8 @@ describe("SignInScreen", () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
-  // A first sign-in is offered a recovery key; "Not now" closes the offer
-  // and opens the app, the person still signed in.
-  it("opens the app when the recovery key offer is put off", async () => {
+  // Runtime ADR-151 §8 R1: no recovery-key step after signing in; the key is in Settings.
+  it("opens the app once signed in, offering no recovery key", async () => {
     accountDevicesMock.mockResolvedValue({ onList: true, account: "acct", devices: [] });
     runOAuthFlowMock.mockResolvedValue({
       hub: "https://api.pekohub.ai",
@@ -98,12 +114,8 @@ describe("SignInScreen", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("sign-in-screen-sign-in"));
     });
-    const notNow = await screen.findByRole("button", { name: "Not now" });
-    expect(onDone).not.toHaveBeenCalled();
-    await act(async () => {
-      fireEvent.click(notNow);
-    });
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Not now" })).toBeNull();
     expect(personLogOutMock).not.toHaveBeenCalled();
   });
 });

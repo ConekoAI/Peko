@@ -67,12 +67,8 @@
     "title": "Peko {{version}}의 새로운 기능"
   },
   "deviceList": {
-    "notOn": "이 컴퓨터는 아직 계정의 기기 목록에 없어서, 내 이름으로 보내는 것이 대기 중입니다.",
-    "join": "추가하기",
-    "forgotten": "PekoHub가 이 컴퓨터를 계정에서 제거했습니다. 다시 로그인해 되돌리거나, 이 컴퓨터에서 제거하세요.",
-    "offList": "다른 기기에서 이 컴퓨터를 제거했습니다. 그 기기의 코드로 다시 로그인하거나, 이 컴퓨터에서 제거하세요.",
-    "signInAgain": "다시 로그인",
-    "removeHere": "이 컴퓨터에서 제거"
+    "resetOther": "{{date}}에 {{name}}에서 기기를 다시 시작하며, 이 기기는 더 이상 내 계정으로 작동하지 않게 됩니다. 본인이 아니라면 멈추고 PekoHub 비밀번호를 바꾸세요.",
+    "resetStop": "멈추기"
   },
   "computer": {
     "strip": {
@@ -123,9 +119,5 @@
     "lentToMine": "여기 peko에게 빌려준 것",
     "toMineLine": "{{computer}}이(가) {{peko}}에게 {{tools}}을(를) 빌려줌",
     "offline": "(오프라인)"
-  },
-  "signedOut": {
-    "body": "여기에서 로그아웃했습니다. 다시 로그인할 때까지 peko가 일시 중지됩니다.",
-    "signIn": "로그인"
   }
 }
