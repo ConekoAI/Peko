@@ -10,8 +10,8 @@
 //!   screen, re-reading the window's bounds first.
 //! - **The focus guard** (D3): before input reaches a window, its app is
 //!   in front and it is the app's front window, or nothing is sent.
-//! - **One hand** (D2): the owner's hardware input pauses the run using
-//!   the screen; only one run acts at a time; a locked screen or a system
+//! - **One hand** (D2): the owner pressing Escape pauses the run using
+//!   the screen (their mouse and other keys pause nothing); only one run acts at a time; a locked screen or a system
 //!   prompt stops everything.
 //! - **Keep awake** (D2): the display stays on while a run uses the
 //!   computer, and for a minute after.
@@ -19,7 +19,7 @@
 //! ADR-135 adds a second way in: a window read as a list of its controls
 //! ([`controls`]), and actions on a control by its number that never take
 //! the screen. They are checked against their window instead of the focus
-//! guard, the owner's input does not pause them, and one run at a time
+//! guard, the owner's Escape does not pause them, and one run at a time
 //! works in a window. Every action says what took effect.
 
 pub mod controls;
@@ -75,7 +75,7 @@ pub const KEPT_SCREENSHOTS: usize = 50;
 pub const HAND_IDLE: Duration = Duration::from_secs(30);
 
 /// A run counts as using the computer this long after its last action:
-/// the owner's input pauses it, and Peko Desktop shows its indicator.
+/// the owner's Escape pauses it, and Peko Desktop shows its indicator.
 pub const IN_USE: Duration = Duration::from_secs(30);
 
 /// The display is kept awake this long after the last action (D2).
@@ -88,7 +88,7 @@ pub const MAX_AFTER_MS: u64 = 10_000;
 pub const FOCUS_WAIT: Duration = Duration::from_millis(500);
 
 /// Text is sent in pieces of at most this many UTF-16 units, checked for
-/// the owner's input and the focus between them (D2, D4).
+/// the owner's Escape and the focus between them (D2, D4).
 pub const TEXT_PIECE: usize = 20;
 
 /// Steps a drag moves in.
@@ -267,8 +267,9 @@ pub trait Platform: Send + Sync {
     /// The pixels of a screen or a window, at the display's resolution.
     fn capture(&self, target: Target) -> Result<Image>;
     fn post(&self, event: &InputEvent) -> Result<()>;
-    /// Start calling `owner_input` for hardware input (events the runtime
-    /// did not post). Called once.
+    /// Start calling `owner_input` when the owner presses Escape (a key
+    /// the runtime did not post); the mouse and other keys are left
+    /// alone. Called once.
     fn watch_input(&self, owner_input: Arc<dyn Fn() + Send + Sync>) -> Result<()>;
     /// Keep the display awake until the returned value is dropped.
     fn hold_display_awake(&self) -> Option<Box<dyn Send>>;
@@ -333,7 +334,7 @@ pub struct Caller {
 /// act on (end its turn, take a new screenshot, ask its owner).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// The owner touched the computer (D2).
+    /// The owner pressed Escape (D2).
     Paused,
     /// Another run is using the screen (D2).
     Busy(String),
@@ -370,7 +371,7 @@ impl Refusal {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::Paused => "Your owner is using the computer, so you are paused: nothing was \
+            Self::Paused => "Your owner pressed Escape, so you are paused: nothing was \
                              sent. End your turn now; you are told when you may continue."
                 .into(),
             Self::Busy(who) => format!(
@@ -666,7 +667,7 @@ struct Hand {
     last_input: Option<Instant>,
 }
 
-/// A run the owner's input paused.
+/// A run the owner's Escape paused.
 #[derive(Debug, Clone, Serialize)]
 pub struct Pause {
     pub principal_id: String,
@@ -1027,7 +1028,7 @@ impl ComputerDesk {
         }
     }
 
-    /// Hardware input arrived: pause the run using the screen (D2).
+    /// The owner pressed Escape: pause the run using the screen (D2).
     pub fn owner_input(&self) {
         let paused = {
             let mut st = self.state();

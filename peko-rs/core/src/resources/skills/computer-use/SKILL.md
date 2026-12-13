@@ -31,7 +31,7 @@ Web pages inside apps are best left to `Browser` when they are real pages; their
 
 ## 3. The screen, when controls are not enough
 
-Use the screen when a control is refused with `needs_screen` (it offers no way in without the screen), when `read` comes back empty (canvases, games, custom-drawn apps), or when you need to see what a person sees. The screen is shared: your owner's mouse or keyboard pauses you while you use it.
+Use the screen when a control is refused with `needs_screen` (it offers no way in without the screen), when `read` comes back empty (canvases, games, custom-drawn apps), or when you need to see what a person sees. The screen is shared: your owner may keep using their mouse and keyboard while you use it (a window may move or change under you, so screenshot again when a result surprises you), and pressing Escape pauses you.
 
 Each screenshot costs a few thousand tokens. Plan the steps first; take a screenshot when you need to see, not after every click.
 
@@ -52,7 +52,7 @@ Nothing is ever sent half-way to the wrong place. Read the reason and act on it:
 - **Another app is in front** (`not_in_front`): something covered the window and it could not be brought back. Screenshot the screen to see what (a dialog of the same app is its own window: list `windows` again and target it).
 - **Stale** (`stale`): the window changed size or closed, the frame is too old, or a control's number is not one you read in this turn. Take a new screenshot, or `read` again.
 - **Needs the screen** (`needs_screen`): that control offers no way in without the screen. Take a screenshot and act at a point.
-- **Paused** (`paused`): your owner touched the mouse or keyboard while you used the screen. You may still `read` and act by `ref`; if you need the screen, nothing more reaches it this turn; you are told when you may continue, then screenshot again before acting.
+- **Paused** (`paused`): your owner pressed Escape while you used the screen. You may still `read` and act by `ref`; if you need the screen, nothing more reaches it this turn; you are told when you may continue, then screenshot again before acting.
 - **Busy**: another peko or run is using the screen, or working in that window. Try later.
 - **Blocked**: the screen is locked, a system password prompt is open, or (Windows) the window runs as administrator. Only your owner can clear these.
 - **Permissions** (macOS): if an error names Screen Recording or Accessibility, ask your owner to run `peko computer setup` (or use the button in Peko's settings) and to grant the app it names.

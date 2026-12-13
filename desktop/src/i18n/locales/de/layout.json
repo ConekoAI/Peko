@@ -75,14 +75,14 @@
     "strip": {
       "using": "{{peko}} benutzt diesen Computer",
       "background": "{{peko}} arbeitet im Hintergrund",
-      "paused": "{{peko}} pausiert: Sie haben den Computer benutzt",
+      "paused": "{{peko}} pausiert: Sie haben Esc gedrückt",
       "stop": "Stoppen",
       "continue": "Weitermachen lassen",
       "somePeko": "Ein Peko"
     },
     "setting": {
       "title": "Pekos diesen Computer benutzen lassen",
-      "hint": "Ein Peko, das für Sie arbeitet, kann den Bildschirm sehen und in Apps klicken und tippen, wenn kein anderes Werkzeug es kann. Bewegen Sie die Maus oder tippen Sie, pausiert es; {{shortcut}} stoppt es aus jeder App.",
+      "hint": "Ein Peko, das für Sie arbeitet, kann den Bildschirm sehen und in Apps klicken und tippen, wenn kein anderes Werkzeug es kann. Maus und Tastatur gehören weiter Ihnen; Esc pausiert es, und {{shortcut}} stoppt es aus jeder App.",
       "permissions": "Berechtigungen für {{app}}",
       "permissionsPlain": "Berechtigungen",
       "screenRecording": "Bildschirmaufnahme",

@@ -4,7 +4,7 @@
 //! `Computer` tool. On macOS it needs Screen Recording and Accessibility,
 //! granted to the app that started Peko (Peko Desktop, or your terminal);
 //! `status` says whether they are granted and `setup` asks for them.
-//! Moving the mouse or typing pauses a peko using the screen; `continue`
+//! Pressing Escape pauses a peko using the screen; `continue`
 //! lets it go on and `stop` ends it.
 //!
 //! `lend`, `lent`, `allow` and `refuse` (ADR-145): this computer lends
@@ -28,7 +28,7 @@ pub enum ComputerCommands {
     /// (macOS: Screen Recording and Accessibility)
     Setup,
 
-    /// Let a peko your mouse or keyboard paused go on
+    /// Let a peko you paused with Escape go on
     Continue,
 
     /// Stop the peko using the screen
@@ -212,7 +212,7 @@ fn print_status(status: &Value) {
     }
     if let Some(peko) = status["paused"]["peko"].as_str() {
         println!(
-            "{peko} is paused: you used the computer while it did. `peko computer continue` lets \
+            "{peko} is paused: you pressed Escape while it worked. `peko computer continue` lets \
              it go on."
         );
     } else if let Some(peko) = status["using"]["peko"].as_str() {

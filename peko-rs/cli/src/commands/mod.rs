@@ -251,8 +251,8 @@ pub enum Commands {
     /// Your pekos using this computer: its screen, mouse and keyboard
     ///
     /// A peko can see the screen and click and type in apps for you. On
-    /// macOS it needs Screen Recording and Accessibility; moving the mouse
-    /// or typing pauses it.
+    /// macOS it needs Screen Recording and Accessibility; pressing Escape
+    /// pauses it.
     ///
     /// Examples:
     ///   peko computer status

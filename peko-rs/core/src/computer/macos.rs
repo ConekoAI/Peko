@@ -6,7 +6,7 @@
 //!   longer declares it).
 //! - Input: `CGEventPost` at the HID tap; every event carries
 //!   [`EVENT_TAG`] in its source user data, so the listen-only tap that
-//!   watches for the owner's hand tells them apart.
+//!   watches for the owner's Escape tells them apart.
 //! - Bringing a window forward: Accessibility (`AXFrontmost`, `AXRaise`,
 //!   `AXMain`), with System Events as the fallback.
 //! - Grants: Screen Recording and Accessibility, held by the app macOS
@@ -253,9 +253,9 @@ const kCGEventMouseMoved: u32 = 5;
 const kCGEventLeftMouseDragged: u32 = 6;
 const kCGEventRightMouseDragged: u32 = 7;
 const kCGEventKeyDown: u32 = 10;
-const kCGEventKeyUp: u32 = 11;
-const kCGEventFlagsChanged: u32 = 12;
-const kCGEventScrollWheel: u32 = 22;
+const kCGKeyboardEventKeycode: u32 = 9;
+/// `kVK_Escape`.
+const ESCAPE_KEYCODE: i64 = 0x35;
 const kCGEventOtherMouseDown: u32 = 25;
 const kCGEventOtherMouseUp: u32 = 26;
 const kCGEventOtherMouseDragged: u32 = 27;
@@ -1030,7 +1030,12 @@ extern "C" fn tap_callback(
         }
         return event;
     }
+    // Only the owner pressing Escape pauses a peko; the mouse and other
+    // keys stay theirs to use beside it. Listen only: Escape still
+    // reaches the app in front.
     if !event.is_null()
+        && kind == kCGEventKeyDown
+        && unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) } == ESCAPE_KEYCODE
         && unsafe { CGEventGetIntegerValueField(event, kCGEventSourceUserData) } != EVENT_TAG
     {
         (info.owner_input)();
@@ -1046,44 +1051,25 @@ fn tap_thread(
     owner_input: Arc<dyn Fn() + Send + Sync>,
     started: &mpsc::Sender<Result<(), String>>,
 ) {
-    let mouse = [
-        kCGEventLeftMouseDown,
-        kCGEventLeftMouseUp,
-        kCGEventRightMouseDown,
-        kCGEventRightMouseUp,
-        kCGEventMouseMoved,
-        kCGEventLeftMouseDragged,
-        kCGEventRightMouseDragged,
-        kCGEventScrollWheel,
-        kCGEventOtherMouseDown,
-        kCGEventOtherMouseUp,
-        kCGEventOtherMouseDragged,
-    ];
-    let keys = [kCGEventKeyDown, kCGEventKeyUp, kCGEventFlagsChanged];
     let info = Box::into_raw(Box::new(TapInfo {
         owner_input,
         port: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
     }));
-    let create = |m: u64| unsafe {
+    let port = unsafe {
         CGEventTapCreate(
             kCGSessionEventTap,
             kCGHeadInsertEventTap,
             kCGEventTapOptionListenOnly,
-            m,
+            mask(&[kCGEventKeyDown]),
             tap_callback,
             info.cast(),
         )
     };
-    let mut port = create(mask(&mouse) | mask(&keys));
     if port.is_null() {
-        // Keyboard events need Input Monitoring; the mouse needs nothing.
-        port = create(mask(&mouse));
-        if !port.is_null() {
-            tracing::info!("computer: watching the owner's mouse only (no Input Monitoring)");
-        }
-    }
-    if port.is_null() {
-        let _ = started.send(Err("macOS refused to watch for input".into()));
+        // Keyboard events need Input Monitoring.
+        let _ = started.send(Err(
+            "macOS refused to watch for Escape (Peko needs Input Monitoring)".into(),
+        ));
         drop(unsafe { Box::from_raw(info) });
         return;
     }

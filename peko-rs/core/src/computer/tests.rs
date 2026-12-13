@@ -304,7 +304,7 @@ fn the_owners_hand_pauses_the_run_and_continue_lifts_it() {
         act(&desk, &me, click(s.frame.id, 500.0, 300.0, 1)),
         Outcome::Done(_)
     ));
-    fake.owner_touches();
+    fake.owner_presses_escape();
     let pause = desk.paused().expect("paused");
     assert_eq!(pause.session_id.as_deref(), Some("s-r1"));
     let r = refused(act(&desk, &me, click(s.frame.id, 500.0, 300.0, 1)));
@@ -337,7 +337,7 @@ fn an_owner_message_in_the_paused_session_lifts_the_pause() {
     let (fake, desk) = desk();
     let me = caller("r1");
     shot(&desk, &me, ShotRequest::default());
-    fake.owner_touches();
+    fake.owner_presses_escape();
     desk.owner_spoke("s-other");
     assert!(desk.paused().is_some());
     desk.owner_spoke("s-r1");
@@ -351,7 +351,7 @@ fn the_owners_hand_stops_a_long_action_between_events() {
     let f = Arc::clone(&fake);
     fake.state().after_post = Some(Arc::new(move |n| {
         if n == 1 {
-            f.owner_touches();
+            f.owner_presses_escape();
         }
     }));
     let r = refused(act(
@@ -375,7 +375,7 @@ fn a_drag_cut_short_never_leaves_the_button_down() {
     let f = Arc::clone(&fake);
     fake.state().after_post = Some(Arc::new(move |n| {
         if n == 3 {
-            f.owner_touches();
+            f.owner_presses_escape();
         }
     }));
     let r = refused(act(
@@ -399,7 +399,7 @@ fn a_drag_cut_short_never_leaves_the_button_down() {
 #[test]
 fn the_owner_idle_does_not_pause_anything() {
     let (fake, desk) = desk();
-    fake.owner_touches();
+    fake.owner_presses_escape();
     assert!(desk.paused().is_none());
 }
 
@@ -618,7 +618,7 @@ fn a_run_that_ended_lets_go_of_the_screen() {
     desk.run_ended("r1");
     // The owner's hand pauses nothing of a run that is over, and the
     // indicator goes away.
-    fake.owner_touches();
+    fake.owner_presses_escape();
     assert!(desk.paused().is_none());
     assert!(desk.state_view()["using"].is_null());
     let s2 = shot(&desk, &next, ShotRequest::default());
@@ -627,7 +627,7 @@ fn a_run_that_ended_lets_go_of_the_screen() {
         act(&desk, &next, click(s2.frame.id, 500.0, 300.0, 1)),
         Outcome::Done(_)
     ));
-    fake.owner_touches();
+    fake.owner_presses_escape();
     assert_eq!(desk.paused().unwrap().run_id, "r2");
     // Another run's end changes nothing.
     desk.run_ended("r1");
@@ -643,7 +643,7 @@ fn a_pause_outlives_the_run_it_paused() {
         act(&desk, &me, click(s.frame.id, 500.0, 300.0, 1)),
         Outcome::Done(_)
     ));
-    fake.owner_touches();
+    fake.owner_presses_escape();
     // Told it is paused, the run ends its turn; the pause waits for the
     // owner, and the indicator still shows it.
     desk.run_ended("r1");
@@ -930,7 +930,7 @@ fn the_owners_input_pauses_the_screen_but_not_the_controls() {
     let me = caller("r1");
     assert!(matches!(desk.windows(&me, None).unwrap(), Outcome::Done(_)));
     let r = read(&desk, &me, 2);
-    fake.owner_touches();
+    fake.owner_presses_escape();
     assert!(
         desk.paused().is_none(),
         "listing and reading take no screen"
@@ -939,7 +939,7 @@ fn the_owners_input_pauses_the_screen_but_not_the_controls() {
     let a = done(control(&desk, &me, 2, paid, ControlVerb::Click));
     assert_eq!(a.effect, Effect::Confirmed);
     assert!(a.reading.unwrap().text.contains("(checked)"));
-    fake.owner_touches();
+    fake.owner_presses_escape();
     assert!(desk.paused().is_none());
     // The strip shows the peko working in the background.
     let view = desk.state_view();
@@ -947,7 +947,7 @@ fn the_owners_input_pauses_the_screen_but_not_the_controls() {
 
     // Taking the screen is still paused by the owner's hand.
     let s = shot(&desk, &me, ShotRequest::default());
-    fake.owner_touches();
+    fake.owner_presses_escape();
     assert_eq!(
         refused(act(&desk, &me, click(s.frame.id, 10.0, 10.0, 1))),
         Refusal::Paused
@@ -1136,7 +1136,7 @@ fn an_app_that_comes_forward_takes_the_screen_and_is_said_to() {
     ));
     assert_eq!(a.screen, ScreenUse::Foreground);
     // From then on the owner's hand pauses it, as for the screen.
-    fake.owner_touches();
+    fake.owner_presses_escape();
     assert!(desk.paused().is_some());
 }
 

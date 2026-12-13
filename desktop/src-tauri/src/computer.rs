@@ -4,7 +4,7 @@
 //! While the engine runs, this asks it once a second whether a peko is
 //! using the screen (`computer_state`). When one is, a small strip shows
 //! at the top of the main screen, always on top: which peko, what it is
-//! doing, **Stop**, and when your mouse or keyboard paused it, **Let it
+//! doing, **Stop**, and when you paused it with Escape, **Let it
 //! continue**. The strip is shown without taking focus (it would pull
 //! the app the peko works in out of the front), and it is left out of
 //! screen captures (`NSWindow.sharingType = .none`, Windows
