@@ -145,9 +145,14 @@ describe("UsagePanel", () => {
       ...usage(0),
       state: { ...usage(0).state, input_tokens: 0, output_tokens: 0 },
     });
-    wrap(<UsageMeter name="seer" onOpen={() => {}} />);
+    const quiet = wrap(<UsageMeter name="seer" onOpen={() => {}} />);
     await waitFor(() => expect(api.principalUsage).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId("usage-meter")).not.toBeInTheDocument();
+    quiet.unmount();
+
+    // The chat header's meter shows anyway: the way to the numbers stays.
+    wrap(<UsageMeter name="seer" onOpen={() => {}} onSeeAll={() => {}} />);
+    expect(await screen.findByTestId("usage-meter")).toHaveAccessibleName("Today: $0 today");
   });
 
   it("sets a budget, keeping the other limits", async () => {
