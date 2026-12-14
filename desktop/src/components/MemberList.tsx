@@ -104,9 +104,9 @@ export default function MemberList({
   const hasAttribution = provenanceByPrincipal.size > 0;
 
   return (
-    <div className="p-3">
+    <div className="p-4">
       <section data-testid="channel-members-local">
-        <div className="eyebrow mb-1.5 px-2">
+        <div className="eyebrow mb-3 px-2">
           {t("channel.members.local")} — {local.length}
         </div>
         <ul className="flex flex-col gap-0.5">
@@ -127,7 +127,7 @@ export default function MemberList({
 
       {remote.length > 0 && (
         <section className="mt-3" data-testid="channel-members-remote">
-          <div className="eyebrow mb-1.5 px-2">
+          <div className="eyebrow mb-3 px-2">
             {t("channel.members.remote")} — {remote.length}
           </div>
           <ul className="flex flex-col gap-0.5">
@@ -184,16 +184,16 @@ function PeopleList({
     );
   };
   return (
-    <div className="p-3">
+    <div className="p-4">
       <section data-testid="channel-members-local">
-        <div className="eyebrow mb-1.5 px-2">
+        <div className="eyebrow mb-3 px-2">
           {t("channel.members.here")} — {here.length}
         </div>
         <ul className="flex flex-col gap-0.5">{here.map(row)}</ul>
       </section>
       {elsewhere.length > 0 && (
         <section className="mt-3" data-testid="channel-members-remote">
-          <div className="eyebrow mb-1.5 px-2">
+          <div className="eyebrow mb-3 px-2">
             {t("channel.members.elsewhere")} — {elsewhere.length}
           </div>
           <ul className="flex flex-col gap-0.5">{elsewhere.map(row)}</ul>
@@ -278,7 +278,7 @@ function MemberRow({
           onClick={() => hasProfile && setProfile((was) => !was)}
           aria-expanded={hasProfile ? profile : undefined}
           aria-haspopup={hasMenu ? "menu" : undefined}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 text-left"
         >
           {who.peko ? (
             <PekoAvatar peko={who.peko} size="md" />

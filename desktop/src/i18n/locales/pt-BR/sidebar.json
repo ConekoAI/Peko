@@ -1,4 +1,10 @@
 {
+  "unreadOnly": "Mostrar conversas não lidas",
+  "caughtUp": "Nenhuma conversa não lida",
+  "direct": "Mensagem direta",
+  "recentFiles": "Arquivos recentes",
+  "shortcut": "Ctrl K",
+  "jump": "Buscar conversas, grupos ou configurações",
   "title": "Conversas",
   "searchPlaceholder": "Buscar conversas…",
   "people": "Pessoas",
@@ -29,7 +35,7 @@
     "create": "Criar um peko",
     "import": "Importar um arquivo .peko",
     "add": "Adicionar um peko",
-    "discover": "Descobrir pekos públicos",
+    "discover": "Descobrir",
     "messagePerson": "Enviar mensagem a uma pessoa"
   }
 }

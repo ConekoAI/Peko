@@ -48,7 +48,7 @@ the difference and which side is right.
 | `fg` | `#0a0a0a` | `#f5f5f5` | Headings, primary text |
 | `fg-soft` | `#2b2b2b` | `#d4d4d4` | Body text, labels |
 | `fg-muted` | `#5f5f5f` | `#a3a3a3` | Secondary text, resting nav, icons |
-| `fg-subtle` | `#8a8a8a` | `#868686` | Hints, placeholders, timestamps |
+| `fg-subtle` | `#6f6f6f` | `#97979b` | Hints, placeholders, timestamps |
 | `brand` | `#008880` | `#4eb8af` | Primary button fill |
 | `brand-hover` | `#006f67` | `#7ed3ca` | Its hover |
 | `brand-fg` | `#ffffff` | `#17181b` | Text on a `brand` fill |
@@ -282,10 +282,22 @@ A new component earns a class here when it appears a third time.
   and `shadow-pop`, floating 8px from the bottom-left corner over the rail
   and the sidebar and spanning both (312px). Where a page has no sidebar
   (a group) it is only your face, and the rail's foot carries the rest.
+- **Quick switch** opens from the title bar or Cmd/Ctrl+K. Search chat names,
+  groups and settings. Use arrows to choose, Enter to open and Esc to return.
+- **Chat rows** pair a name and last activity with a second line for status
+  or description. Search and the unread filter work together.
+- **Messages** read as a list, every face on the left, no bubbles. One
+  author's messages in a row (within 7 minutes, the same day, not a reply)
+  are one run: the first shows the face, name and time, the rest only their
+  text, their time in the face's place on hover (`lib/messageRuns`). A day
+  change gets a date between two rules.
+- **The composer** is one row: `+` (attach files, schedule) on the left,
+  then the text, then emoji, the microphone and Send.
 - **A chat's header** ends with its search field (`ChatSearch`): a small
   `input` that lists matching messages in a `popover` under it, the match
   marked in `lime-soft`; choosing one goes to the message, which is marked
-  `lime-soft` for a moment.
+  `lime-soft` for a moment. Cmd/Ctrl+F focuses it. Recent files indexes
+  attachments on loaded messages and returns to the source post.
 - **A group's members** stand in a 288px column on the right of its
   conversation (`surface-raised`, hairline on its left), under an eyebrow
   with a count. A row is a face and a name, the same for a person and a
@@ -308,7 +320,9 @@ A new component earns a class here when it appears a third time.
   title. Settings, a peko's settings and a group's settings use it, and
   nothing else does. A page that saves as a whole has its Save in a `modal-footer`;
   a danger zone is the last page, alone in its group, in `danger`.
-- **PekoHub** pages are a centred column: `max-w-5xl` for lists and the
+- **PekoHub** opens in dark mode and remembers the theme set in its header.
+  The home page pairs a short introduction with a working Chat / Board
+  example. The main shell uses `max-w-6xl`. Inner pages are a centred column: `max-w-5xl` for lists and the
   console, `max-w-2xl` for reading and forms. Phone width first, 16px
   gutters, no horizontal scroll.
 - **Phone** uses `space` 4/8/12/16/24 and `radius` 8/12/18 from
@@ -343,7 +357,6 @@ which is why the numbers skip.
 
 | # | Today | Guide |
 |---|---|---|
-| 1 | PekoHub has the semantic tokens with light and dark values, but ships dark only (`<html class="dark">`) | A light theme can follow: a toggle, and a check of each page in light |
 | 8 | Phone: primary buttons are black/white, dark accent is `#30a097` | Teal `brand` (`#008880` / `#4eb8af` with dark text) |
 | 11 | No `prefers-reduced-motion` handling on the phone | One global rule, as in the desktop and Hub stylesheets |
 | 12 | `chip` is only in the desktop stylesheet | The Hub's gets it when a Hub page needs one |

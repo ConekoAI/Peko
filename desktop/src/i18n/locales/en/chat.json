@@ -22,7 +22,6 @@
     "label": "Message",
     "placeholder": "Message…",
     "attachTitle": "Attach files — or drop them on the window",
-    "hint": "↵ to send · ⇧↵ for a new line",
     "sendTitle": "Send (Enter)",
     "more": "Add to message"
   },

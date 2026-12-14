@@ -241,13 +241,16 @@ function FileChip({ attachment }: { attachment: ChatLogAttachment }) {
       type="button"
       onClick={() => void attachmentOpen(attachment.path)}
       title={t("chat.attachments.open", { name: attachment.name })}
-      className={`${CHIP} hover:bg-surface-sunken`}
+      className="inline-flex max-w-full items-center gap-2.5 rounded-lg border border-line bg-surface-card px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-surface-raised"
     >
-      <Icon className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
-      <span className="truncate">{attachment.name}</span>
-      {attachment.size > 0 && (
-        <span className="shrink-0 text-fg-subtle">{formatSize(attachment.size)}</span>
-      )}
+      <Icon className="size-5 shrink-0 text-brand-text" />
+      <span className="min-w-0 max-w-64">
+        <span className="block truncate text-[13px] font-medium text-fg">{attachment.name}</span>
+        {attachment.size > 0 && (
+          <span className="block text-2xs text-fg-muted">{formatSize(attachment.size)}</span>
+        )}
+      </span>
+      <ExternalLink className="ml-2 size-3.5 shrink-0 text-fg-subtle" />
     </button>
   );
 }
@@ -320,7 +323,7 @@ function PageView({ attachment }: { attachment: ChatLogAttachment }) {
           <ExternalLink className="h-3.5 w-3.5" />
         </button>
       </div>
-      <PageFrame src={src} name={attachment.name} className="block h-80 w-full bg-white" />
+      <PageFrame src={src} name={attachment.name} className="block h-[clamp(12rem,29vh,20rem)] w-full bg-surface-card" />
       {full && (
         <div className="modal-backdrop" role="dialog" aria-label={attachment.name}>
           <div className="modal-panel flex h-[90vh] w-[90vw] max-w-none flex-col">
@@ -330,7 +333,7 @@ function PageView({ attachment }: { attachment: ChatLogAttachment }) {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <PageFrame src={src} name={attachment.name} className="block min-h-0 w-full flex-1 bg-white" />
+            <PageFrame src={src} name={attachment.name} className="block min-h-0 w-full flex-1 bg-surface-card" />
           </div>
         </div>
       )}

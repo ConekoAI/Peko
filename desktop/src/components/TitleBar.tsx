@@ -14,7 +14,7 @@ import ScheduledButton from "./ScheduledButton";
  */
 export const IS_MAC = typeof navigator !== "undefined" && /Macintosh|Mac OS X/.test(navigator.userAgent);
 
-export default function TitleBar() {
+export default function TitleBar({ children }: { children?: React.ReactNode }) {
   const { t } = useTranslation();
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -52,7 +52,8 @@ export default function TitleBar() {
     if (e.button !== 0) return;
     // Ignore if clicking on interactive elements
     const target = e.target as HTMLElement;
-    if (target.closest("button, [data-no-drag]")) return;
+    // Events from a portal (the switcher or a notification) bubble here too.
+    if (!e.currentTarget.contains(target) || target.closest("button, [data-no-drag]")) return;
 
     const win = getCurrentWindow();
     if (e.detail === 2) {
@@ -71,7 +72,7 @@ export default function TitleBar() {
   return (
     <div
       onMouseDown={handleMouseDown}
-      className="flex h-9 shrink-0 select-none items-center justify-between bg-surface-rail"
+      className="relative flex h-11 shrink-0 select-none items-center justify-between bg-surface-rail"
     >
       {/* Left: app branding. On macOS the window buttons sit here and
           the bar stays empty, like other Mac apps. */}
@@ -82,7 +83,11 @@ export default function TitleBar() {
         </div>
       )}
 
-      {/* Center — empty, draggable */}
+      {children && (
+        <div data-no-drag className="absolute left-1/2 w-[32%] max-w-md -translate-x-1/2">
+          {children}
+        </div>
+      )}
       <div className="flex-1" />
 
       {/* The messages scheduled for later, what's new after an update,

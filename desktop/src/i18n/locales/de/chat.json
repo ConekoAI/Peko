@@ -22,7 +22,6 @@
     "label": "Nachricht",
     "placeholder": "Nachricht…",
     "attachTitle": "Dateien anhängen – oder auf das Fenster ziehen",
-    "hint": "↵ zum Senden · ⇧↵ für eine neue Zeile",
     "sendTitle": "Senden (Eingabetaste)",
     "more": "Zur Nachricht hinzufügen"
   },

@@ -4,6 +4,23 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **Desktop navigation and conversations.** Press Cmd/Ctrl+K to open a chat,
+  group or settings page and Cmd/Ctrl+F to search the current conversation.
+  Filter chats by unread status or display name. Recent files takes you back
+  to attachments in loaded posts. Group boards show progress above
+  the conversation. One author's messages in a row show their face and name
+  once. The message box is one row, with attaching under its `+`. Setup,
+  Discover and settings share the updated layout; "Find a peko" is now
+  Discover.
+
+### Fixed
+
+- Desktop opens seed search results on their seed pages, keeps the newest
+  message visible when content loads late, and preserves the opening words
+  of freeform board posts.
+
 ## [0.16.1] - 2026-12-13
 
 ### Changed

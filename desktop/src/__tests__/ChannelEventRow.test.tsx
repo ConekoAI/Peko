@@ -107,7 +107,9 @@ describe("ChannelEventRow", () => {
     );
     const created = screen.getByTestId("channel-event-row-created");
     expect(created).toHaveTextContent("created by ada");
-    expect(created).toHaveTextContent(new Date("2026-11-06T14:36:56Z").toLocaleString());
+    expect(created).toHaveTextContent(new Date("2026-11-06T14:36:56Z").toLocaleString(undefined, {
+      dateStyle: "medium", timeStyle: "short",
+    }));
     channelInfo.data = undefined;
   });
 
@@ -264,6 +266,18 @@ describe("ChannelEventRow", () => {
     const row = screen.getByTestId("channel-event-row-board");
     expect(row).toHaveTextContent("alice took “run the tests”");
     expect(screen.queryByTestId("channel-event-row-posted")).toBeNull();
+  });
+
+  it("keeps the first word of freeform board updates", () => {
+    channelInfo.data = { people: [] };
+    render(
+      <ChannelEventRow event={{
+        kind: "posted", channel: "group:stats", author: "principal:prin_alice",
+        parent: null, text: "Review complete.", at: "2026-11-09T10:00:00Z",
+        board: { op: "claim", item: "msg_1" },
+      }} />,
+    );
+    expect(screen.getByTestId("channel-event-row-board")).toHaveTextContent("alice · Review complete.");
   });
 
   // Runtime ADR-126: a reaction post is no row; a post shows its chips and

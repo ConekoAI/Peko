@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
 import {
@@ -7,11 +7,22 @@ import {
   AlertTriangle,
   ExternalLink,
   Plus,
+  ArrowRight,
+  Compass,
+  Sprout,
+  UserRound,
+  Bot,
 } from "lucide-react";
-import { hubSearch, deepLinkFor, shareUrlFor, resolveHubUrl, type ExactHit } from "../lib/discovery";
+import {
+  hubSearch,
+  deepLinkFor,
+  shareUrlFor,
+  seedUrlFor,
+  resolveHubUrl,
+  type ExactHit,
+} from "../lib/discovery";
 import { useSettings } from "../hooks/useSettings";
 import { AvatarGlyph } from "../components/peko/PekoAvatar";
-import { hubWebOrigin } from "../lib/api";
 
 /**
  * Find a peko, a person or a seed on the selected PekoHub.
@@ -27,6 +38,7 @@ export default function Discover() {
   const { t } = useTranslation();
   const { data: settings } = useSettings();
   const hubUrl = resolveHubUrl(settings?.find((s) => s.key === "pekohub.base_url")?.value);
+  const field = useRef<HTMLInputElement>(null);
   const [input, setInput] = useState("");
   const [q, setQ] = useState("");
 
@@ -41,10 +53,11 @@ export default function Discover() {
   const byId = data?.queryKind === "person" || data?.queryKind === "peko";
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <header className="border-b border-line bg-surface px-8 pb-5 pt-8">
-        <h1 className="h-page">{t("discover.title")}</h1>
-        <p className="mt-1 text-sm text-fg-muted">
+    <div className="h-full overflow-y-auto px-8 py-10">
+      <header className="mx-auto max-w-2xl pb-6 pt-[5vh] text-center">
+        <Compass className="mx-auto mb-4 size-8 text-brand-text" />
+        <h1 className="text-2xl font-semibold tracking-tight">{t("discover.title")}</h1>
+        <p className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-fg-muted">
           <Trans
             i18nKey="discover.intro"
             components={{ code: <code />, hub: <code className="code-inline">{hubUrl}</code> }}
@@ -53,7 +66,7 @@ export default function Discover() {
       </header>
 
       <form
-        className="border-b border-line px-8 pb-5"
+        className="mx-auto max-w-2xl"
         onSubmit={(e) => {
           e.preventDefault();
           setQ(input.trim());
@@ -63,19 +76,58 @@ export default function Discover() {
           <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-subtle" />
           <input
             type="search"
+            ref={field}
+            autoFocus
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              if (!e.target.value.trim()) setQ("");
+            }}
             placeholder={t("discover.placeholder")}
             aria-label={t("discover.label")}
-            className="input pl-10 pr-3"
+            className="input h-12 rounded-xl pl-10 pr-14"
           />
+          <button
+            type="submit"
+            aria-label={t("common.search")}
+            disabled={!input.trim()}
+            className="btn-primary absolute right-2 top-2 h-8 w-8 justify-center p-0"
+          >
+            <ArrowRight className="size-4" />
+          </button>
         </div>
       </form>
 
-      <section className="flex-1 overflow-y-auto px-8 py-6">
+      <section className="mx-auto max-w-5xl py-6">
         {!q ? (
-          <div className="rounded-xl border border-dashed border-line-strong p-12 text-center text-sm text-fg-muted">
-            <Trans i18nKey="discover.empty" components={{ code: <code /> }} />
+          <div className="mx-auto max-w-2xl">
+            <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface-card">
+              {(
+                [
+                  ["peko", Bot, "@alice/ada"],
+                  ["person", UserRound, "@alice"],
+                  ["seed", Sprout, "alice/ada"],
+                ] as const
+              ).map(([kind, Icon, example]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  className="flex w-full items-center gap-3 px-4 py-3 text-sm hover:bg-surface-sunken"
+                  onClick={() => {
+                    setInput(example);
+                    field.current?.focus();
+                    field.current?.select();
+                  }}
+                >
+                  <Icon className="size-4 text-brand-text" />
+                  <span className="first-letter:uppercase">{t(`discover.kind.${kind}`)}</span>
+                  <code className="ml-auto text-xs text-fg-muted">{example}</code>
+                </button>
+              ))}
+            </div>
+            <p className="mt-4 text-center text-xs leading-relaxed text-fg-muted">
+              <Trans i18nKey="discover.empty" components={{ code: <code /> }} />
+            </p>
           </div>
         ) : search.isLoading ? (
           <div className="flex min-h-[30vh] items-center justify-center text-fg-muted">
@@ -95,12 +147,10 @@ export default function Discover() {
           </div>
         ) : !data || (data.exact.length === 0 && data.items.length === 0) ? (
           <div className="rounded-xl border border-dashed border-line-strong p-12 text-center text-sm text-fg-muted">
-            {byId
-              ? t("discover.noOne", { id: q })
-              : t("discover.noSeeds")}
+            {byId ? t("discover.noOne", { id: q }) : t("discover.noSeeds")}
           </div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-3">
             {data.exact.map((hit) => (
               <ExactCard key={`${hit.kind}:${hit.id}`} hit={hit} hubUrl={hubUrl} />
             ))}
@@ -112,7 +162,7 @@ export default function Discover() {
                   title={seed.name}
                   id={`${seed.namespace}/${seed.name}`}
                   description={seed.description ?? null}
-                  href={`${hubWebOrigin(hubUrl)}/${seed.namespace}/${seed.name}`}
+                  href={seedUrlFor(hubUrl, seed)}
                 />
               ))}
           </div>
@@ -177,16 +227,14 @@ function ResultCard({
           </h3>
           <p className="mt-0.5 truncate font-mono text-xs text-fg-muted">{id}</p>
         </div>
-        <span className="badge-neutral shrink-0">
-          {t(`discover.kind.${kind}`)}
-        </span>
+        <span className="badge-neutral shrink-0">{t(`discover.kind.${kind}`)}</span>
       </header>
 
       {description && (
         <p className="mt-3 line-clamp-2 text-[13px] leading-relaxed text-fg-muted">{description}</p>
       )}
 
-      <footer className="mt-auto flex items-center justify-between gap-2 pt-4">
+      <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
         <a
           href={href}
           target="_blank"
@@ -197,10 +245,7 @@ function ResultCard({
           {t("discover.openInBrowser")}
         </a>
         {addLink && (
-          <a
-            href={addLink}
-            className="btn-secondary btn-sm"
-          >
+          <a href={addLink} className="btn-secondary btn-sm">
             <Plus className="h-3 w-3" />
             {t("discover.addToDesktop")}
           </a>

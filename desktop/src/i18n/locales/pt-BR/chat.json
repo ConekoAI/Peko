@@ -22,7 +22,6 @@
     "label": "Mensagem",
     "placeholder": "Escreva uma mensagem…",
     "attachTitle": "Anexar arquivos — ou solte-os na janela",
-    "hint": "↵ para enviar · ⇧↵ para nova linha",
     "sendTitle": "Enviar (Enter)",
     "more": "Adicionar à mensagem"
   },

@@ -130,10 +130,11 @@ export default function UsageMeter({
         type="button"
         onClick={() => setOpen((was) => !was)}
         aria-label={summary}
+        title={summary}
         aria-expanded={open}
         data-testid="usage-meter"
         data-tone={tone}
-        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-surface-sunken ${
+        className={`flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs tabular-nums text-fg-muted transition-colors hover:bg-surface-sunken ${
           open ? "bg-surface-sunken" : ""
         }`}
       >
@@ -157,6 +158,7 @@ export default function UsageMeter({
             />
           )}
         </svg>
+        {onSeeAll && percent !== undefined && <span>{percent}%</span>}
       </button>
 
       {open &&

@@ -96,3 +96,8 @@ export function shareUrlFor(hubUrl: string, peko: { owner: string; name: string 
 export function deepLinkFor(hubUrl: string, peko: { owner: string; name: string }): string {
   return `peko://add-peko?url=${encodeURIComponent(shareUrlFor(hubUrl, peko))}`;
 }
+
+/** A seed and a peko can have the same name on the same account. */
+export function seedUrlFor(hubUrl: string, seed: Pick<SeedHit, "namespace" | "name">): string {
+  return `${hubWebOrigin(hubUrl)}/${encodeURIComponent(seed.namespace)}/seeds/${encodeURIComponent(seed.name)}`;
+}

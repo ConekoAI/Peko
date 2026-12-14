@@ -22,7 +22,6 @@
     "label": "メッセージ",
     "placeholder": "メッセージ…",
     "attachTitle": "ファイルを添付 — またはウィンドウにドロップ",
-    "hint": "↵ で送信 · ⇧↵ で改行",
     "sendTitle": "送信（Enter）",
     "more": "メッセージに追加"
   },

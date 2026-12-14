@@ -26,31 +26,12 @@ import { groupMonogram } from "../../lib/format";
 import { markSeen, useGroupUnread } from "../../lib/unread";
 import { RailDivider, RailItem, RailPopover } from "./RailItem";
 
-/** How often to look for a group just asked to join. */
-export const JOIN_POLL_MS = 1_500;
-
-/**
- * Every group you are in, one tile each in the app rail beside Chats —
- * the groups your pekos are in and the ones you joined from other
- * computers (runtime ADR-092 D2). Invitations wait below them, then the
- * buttons to start a group or join one by link.
- */
-export default function GroupRail({ onCreateClick }: { onCreateClick?: () => void }) {
-  const { t } = useTranslation();
+export function useGroupDirectory() {
   const navigate = useNavigate();
-  const params = useParams({ strict: false });
-  const channelId = (params as Record<string, string | undefined>).channelId ?? "";
-
   const { data: principals } = usePrincipals();
   const principalNames = useMemo(() => (principals ?? []).map((p) => p.name), [principals]);
   const { data: pekoChannels, isLoading } = useChannels(principalNames);
 
-  // Both are empty when this computer isn't signed in to PekoHub.
-  const { data: invitations } = useQuery({
-    queryKey: ["group-invitations"],
-    queryFn: groupInvitations,
-    refetchInterval: 30_000,
-  });
   const { data: joined } = useQuery({
     queryKey: ["person-groups"],
     queryFn: personGroups,
@@ -69,7 +50,9 @@ export default function GroupRail({ onCreateClick }: { onCreateClick?: () => voi
 
   // Groups you left are hidden.
   const infos = useQueries({ queries: channels.map((c) => channelInfoQuery(c.channelId)) });
-  const visible = channels.filter((_, i) => !hasLeftGroup(infos[i]?.data, infos[i]?.error));
+  const visible = channels.flatMap((channel, i) =>
+    hasLeftGroup(infos[i]?.data, infos[i]?.error) ? [] : [{ ...channel, name: infos[i]?.data?.name }],
+  );
 
   function open(selectedId: string, runtimeId: string, memberPrincipals: string[]) {
     // Post as the first of your pekos in the group until you pick another.
@@ -81,6 +64,30 @@ export default function GroupRail({ onCreateClick }: { onCreateClick?: () => voi
     });
   }
 
+  return { visible, isLoading, open };
+}
+
+/** How often to look for a group just asked to join. */
+export const JOIN_POLL_MS = 1_500;
+
+/**
+ * Every group you are in, one tile each in the app rail beside Chats —
+ * the groups your pekos are in and the ones you joined from other
+ * computers (runtime ADR-092 D2). Invitations wait below them, then the
+ * buttons to start a group or join one by link.
+ */
+export default function GroupRail({ onCreateClick }: { onCreateClick?: () => void }) {
+  const { t } = useTranslation();
+  const params = useParams({ strict: false });
+  const channelId = (params as Record<string, string | undefined>).channelId ?? "";
+
+  const { visible, isLoading, open } = useGroupDirectory();
+  // Both are empty when this computer isn't signed in to PekoHub.
+  const { data: invitations } = useQuery({
+    queryKey: ["group-invitations"],
+    queryFn: groupInvitations,
+    refetchInterval: 30_000,
+  });
   return (
     <>
       {isLoading && visible.length === 0 ? (

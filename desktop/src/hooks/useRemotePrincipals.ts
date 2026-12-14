@@ -56,8 +56,10 @@ export function useRemotePeko(runtimeId: string | undefined, name: string) {
   const profile = record ? status.data?.profile : undefined;
   const identity: PekoIdentity = pekoIdentity({
     name,
-    localId: profile?.localId ?? undefined,
-    avatar: profile?.avatar,
+    localId: profile?.localId ?? record?.localId ?? undefined,
+    // Keep the saved face while offline. A live profile may explicitly
+    // clear its avatar, which must take precedence over the saved one.
+    avatar: profile ? profile.avatar : record?.avatar,
     // Runtime ADR-137 D4: its own picture comes from its computer, found
     // by its PekoHub ID; PekoHub's copy stands in for a public one.
     source: {

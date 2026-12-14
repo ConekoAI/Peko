@@ -83,7 +83,7 @@ export default function SetupPanel({ name, runtimeId }: { name: string; runtimeI
 
   return (
     <section
-      className="mx-4 mt-3 rounded-lg border border-line bg-surface-sunken p-3 text-xs"
+      className="mx-4 mt-3 rounded-xl border border-line bg-surface-card p-4 text-xs"
       data-testid="setup-panel"
       aria-live="polite"
     >
@@ -96,7 +96,7 @@ export default function SetupPanel({ name, runtimeId }: { name: string; runtimeI
           {working ? (
             <button
               type="button"
-              className="btn-secondary inline-flex items-center gap-1"
+              className="btn-secondary btn-sm inline-flex items-center gap-1"
               disabled={!status.running || stop.isPending}
               onClick={() => stop.mutate({ name, runtimeId })}
               data-testid="setup-stop"
@@ -109,7 +109,7 @@ export default function SetupPanel({ name, runtimeId }: { name: string; runtimeI
               {unfinished && (
                 <button
                   type="button"
-                  className="btn-secondary inline-flex items-center gap-1"
+                  className="btn-secondary btn-sm inline-flex items-center gap-1"
                   disabled={run.isPending}
                   onClick={tryAgain}
                   data-testid="setup-retry"

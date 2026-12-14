@@ -1,3 +1,5 @@
+import ConversationFiles from "../components/chat/ConversationFiles";
+import { DayDivider, ThreadSkeleton } from "../components/chat/DayDivider";
 import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo, type ReactNode, type KeyboardEvent } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Trans, useTranslation } from "react-i18next";
@@ -56,7 +58,9 @@ import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
 import PekoProfileModal from "../components/modals/PekoProfileModal";
 import ChatSearch from "../components/chat/ChatSearch";
 import { useMessageJump } from "../lib/messageJump";
-import { channelOf } from "../lib/unread";
+import { channelOf, unreadKey } from "../lib/unread";
+import { continuesRun, type RunPost } from "../lib/messageRuns";
+import RunTime from "../components/chat/RunTime";
 import { openSettings } from "../lib/settingsModal";
 import UsageMeter from "../components/peko/UsageMeter";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
@@ -223,8 +227,14 @@ function ChatMessage({
   onSelect,
   selecting,
   selection,
+  continued = false,
 }: {
   item: ChatItem;
+  /**
+   * The message continues its author's run (`lib/messageRuns`): no face
+   * or name, its time beside it on hover.
+   */
+  continued?: boolean;
   /** Forward this message by itself. */
   onForward?: () => void;
   /** Start picking messages, with this one (issue #817). */
@@ -304,7 +314,8 @@ function ChatMessage({
       onContextMenu={actions.onContextMenu}
       data-picked={selection ? selection.picked : undefined}
       className={[
-        "group relative flex w-full gap-3 rounded-lg px-3 py-1.5 transition-colors",
+        "group relative flex w-full gap-3 rounded-lg px-3 transition-colors",
+        continued ? "py-0.5" : "mt-2 py-1",
         selection?.picked
           ? "bg-brand-soft"
           : actions.menuOpen
@@ -324,7 +335,10 @@ function ChatMessage({
           className="mt-2.5 h-4 w-4 shrink-0 accent-brand"
         />
       )}
-      <div className="mt-0.5 shrink-0">
+      {continued ? (
+        <RunTime at={event.timestamp} />
+      ) : (
+      <div className="mt-0.5 shrink-0 self-start">
         {isUser ? (
           <PersonFaceButton name={yourName} isYou />
         ) : isError ? (
@@ -337,16 +351,19 @@ function ChatMessage({
           <PekoAvatar peko={peko} size="md" />
         )}
       </div>
+      )}
       {/* While picking, nothing inside a message acts on its own. */}
       <div className={`min-w-0 flex-1 overflow-hidden ${selecting ? "pointer-events-none" : ""}`}>
-        <div className="flex items-baseline gap-2">
-          <span className="text-sm font-semibold text-fg">{author}</span>
-          <span className="text-2xs text-fg-subtle">
-            {messageTime(event.timestamp, currentLocale())}
-          </span>
-        </div>
+        {!continued && (
+          <div className="flex items-baseline gap-2">
+            <span className="text-sm font-semibold text-fg">{author}</span>
+            <span className="text-2xs text-fg-subtle">
+              {messageTime(event.timestamp, currentLocale())}
+            </span>
+          </div>
+        )}
         {quote !== undefined && <QuotedLine quoted={quote} onJump={onJumpToQuote} />}
-        <div className="mt-0.5 text-sm text-fg">
+        <div className={`${continued ? "" : "mt-0.5 "}text-sm text-fg`}>
           {isUser ? (
             text && <p className="whitespace-pre-wrap break-words">{text}</p>
           ) : isError ? (
@@ -459,7 +476,7 @@ function SuggestedReplies({
         if (!e.currentTarget.contains(e.relatedTarget)) setLit(hovered.current);
       }}
       // Room for the focus outline: the message column clips what overflows.
-      className="mt-3 flex flex-col items-end gap-2 pb-1 pr-1"
+      className="mt-3 flex flex-wrap justify-end gap-2 pb-1 pr-1"
     >
       {replies.map((reply, i) => (
         <button
@@ -586,7 +603,7 @@ function ApprovalCards({
 
   if (requests.length === 0 && !outcome) return null;
   return (
-    <div className="space-y-2 border-t border-line bg-surface px-4 pt-3" data-testid="approval-cards">
+    <div className="space-y-2 border-t border-line bg-surface px-5 pt-3" data-testid="approval-cards">
       {requests.map((r) => (
         <div key={r.id} className="rounded-xl border border-warn/25 bg-warn-soft p-3.5 text-sm">
           {r.kind === "access_change" || r.kind === "access_request" ? (
@@ -843,7 +860,7 @@ function PrincipalToolbar({
   const [usageOpen, setUsageOpen] = useState(false);
   const local = !runtimeId || runtimeId === "local";
   return (
-    <div className="flex h-14 shrink-0 select-none items-center justify-between border-b border-line bg-surface px-4">
+    <div className="flex h-16 shrink-0 select-none items-center justify-between border-b border-line bg-surface px-5">
       <button
         type="button"
         onClick={() => setProfileOpen(true)}
@@ -851,20 +868,20 @@ function PrincipalToolbar({
         data-testid="peko-chat-header"
         className="-mx-1.5 flex min-w-0 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-surface-sunken"
       >
-        <PekoAvatar peko={peko} size="md" />
+        <PekoAvatar peko={peko} size="xl" />
         <div className="min-w-0">
           <h3 className="h-section truncate leading-tight">{title ?? peko.name}</h3>
           {status ? (
             <p
               data-testid="peko-status"
               role="status"
-              className="flex items-center gap-1.5 truncate text-xs leading-tight text-brand-text"
+              className="flex items-center gap-1.5 mt-0.5 truncate text-xs leading-tight text-brand-text"
             >
               <span aria-hidden className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-brand" />
               <span className="truncate tabular-nums">{status}</span>
             </p>
           ) : (
-            <p className="truncate text-xs leading-tight text-fg-muted">
+            <p className="mt-0.5 truncate text-xs leading-tight text-fg-muted">
               {description || t("chat.yourPeko")}
               {computer && <span data-testid="peko-computer"> {t("chat.onComputer", { computer })}</span>}
             </p>
@@ -1618,6 +1635,27 @@ export default function Chat() {
     if (!quoted) return null;
     return { author: quoted.isUser ? yourName : pekoFace.name, text: quoted.event.content ?? "" };
   }
+  // Which messages continue their author's run (`lib/messageRuns`): you
+  // or the peko; an error or a notice stands alone. Messages waiting to
+  // go carry on from the thread.
+  const runs = (() => {
+    const shown: boolean[] = [];
+    const queued: boolean[] = [];
+    let previous: RunPost | undefined;
+    const step = (item: ChatItem, replies: boolean) => {
+      if (item.notice || item.event.type === "error") {
+        previous = undefined;
+        return false;
+      }
+      const post = { author: item.isUser ? "you" : "peko", at: item.event.timestamp, replies };
+      const joins = continuesRun(previous, post);
+      previous = post;
+      return joins;
+    };
+    displayItems.forEach((item, idx) => shown.push(step(item, quoteOf(idx) !== undefined)));
+    shownQueued.forEach((item) => queued.push(step(item, false)));
+    return { shown, queued };
+  })();
   // A quoted message or a search result: go to it, loading back to it if needed.
   const jump = useMessageJump(!!nextOlderCursor, loadOlder);
   function jumpTo(msgId: string) {
@@ -1626,6 +1664,10 @@ export default function Chat() {
   // The chat with a peko of this computer is searched whole by the engine;
   // one on another computer, in what is loaded.
   const searchChannel = remotePeko ? undefined : channelOf(selectedPrincipal);
+  const files = useMemo(() => displayItems.flatMap(item => item.attachments?.length
+    ? [{ msgId: item.msgId, at: item.event.timestamp, attachments: item.attachments }]
+    : [],
+  ), [displayItems]);
   const searchLoaded = useMemo(
     () =>
       displayItems.flatMap((i) =>
@@ -1639,7 +1681,7 @@ export default function Chat() {
   if (isLoading || firstPerson) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-fg-subtle" />
+        <ThreadSkeleton />
       </div>
     );
   }
@@ -1784,172 +1826,181 @@ export default function Chat() {
           />
         }
         actions={
-          ownsSecrets && (hasRecentChanges || changesOpen) ? (
-            <button
-              type="button"
-              onClick={() => setChangesOpen((o) => !o)}
-              aria-pressed={changesOpen}
-              aria-label={t("chat.changes.title")}
-              title={t("chat.changes.title")}
-              className="btn-icon"
-            >
-              <FileClock className="h-4 w-4" />
-            </button>
-          ) : undefined
+          <>
+            <ConversationFiles key={unreadKey(selectedPrincipal, runtimeId)} onJump={jumpTo}
+              messages={files} />
+            {ownsSecrets && (hasRecentChanges || changesOpen) && (
+              <button
+                type="button"
+                onClick={() => setChangesOpen((o) => !o)}
+                aria-pressed={changesOpen}
+                aria-label={t("chat.changes.title")}
+                title={t("chat.changes.title")}
+                className="btn-icon"
+              >
+                <FileClock className="h-4 w-4" />
+              </button>
+            )}
+          </>
         }
       />
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto bg-surface px-3 py-4">
-        {displayItems.length === 0 ? (
-          // A refetch puts a thread that never loaded back to pending:
-          // one that failed before stays shown as failed while it is
-          // tried again, its Retry spinning, not as a first load.
-          logQuery.isError || (logQuery.isPending && logQuery.errorUpdatedAt > 0) ? (
-            // A read that failed is not an empty conversation (#778).
-            <div
-              data-testid="history-failed"
-              className="flex h-full flex-col items-center justify-center gap-3 text-center text-fg-subtle"
-            >
-              <AlertTriangle className="h-8 w-8" />
-              <p className="text-sm">{t("chat.historyFailed", { name: pekoFace.name })}</p>
-              <button
-                type="button"
-                onClick={() => void logQuery.refetch()}
-                disabled={logQuery.isFetching}
-                className="btn-secondary btn-sm"
-              >
-                {logQuery.isFetching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {t("common.retry")}
-              </button>
-            </div>
-          ) : logQuery.isPending && selectedPrincipal ? (
-            <div data-testid="history-loading" className="flex h-full items-center justify-center text-fg-subtle">
-              <Loader2 className="h-5 w-5 animate-spin" aria-label={t("common.loading")} />
-            </div>
-          ) : (
-            <div className="flex h-full flex-col items-center justify-center text-fg-subtle">
-              <MessageCircle className="h-10 w-10" />
-              <p className="mt-2 text-sm">{t("chat.begin")}</p>
-            </div>
-          )
-        ) : (
-          <div className="space-y-1">
-            {nextOlderCursor && (
-              <div className="flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => void loadOlder()}
-                  disabled={loadingOlder}
-                  className="btn-secondary btn-xs rounded-full px-3"
+        <div ref={scrollRef} className="flex-1 overflow-y-auto bg-surface px-3 py-4">
+          <div className={displayItems.length ? "min-h-full" : "h-full"}>
+            {displayItems.length === 0 ? (
+              // A refetch puts a thread that never loaded back to pending:
+              // one that failed before stays shown as failed while it is
+              // tried again, its Retry spinning, not as a first load.
+              logQuery.isError || (logQuery.isPending && logQuery.errorUpdatedAt > 0) ? (
+                // A read that failed is not an empty conversation (#778).
+                <div
+                  data-testid="history-failed"
+                  className="flex h-full flex-col items-center justify-center gap-3 text-center text-fg-subtle"
                 >
-                  {loadingOlder && <Loader2 className="h-3 w-3 animate-spin" />}
-                  {t("common.loadEarlier")}
-                </button>
+                  <AlertTriangle className="h-8 w-8" />
+                  <p className="text-sm">{t("chat.historyFailed", { name: pekoFace.name })}</p>
+                  <button
+                    type="button"
+                    onClick={() => void logQuery.refetch()}
+                    disabled={logQuery.isFetching}
+                    className="btn-secondary btn-sm"
+                  >
+                    {logQuery.isFetching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {t("common.retry")}
+                  </button>
+                </div>
+              ) : logQuery.isPending && selectedPrincipal ? (
+                <div data-testid="history-loading" className="flex h-full items-center justify-center text-fg-subtle">
+                  <ThreadSkeleton />
+                </div>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center text-fg-subtle">
+                  <PekoAvatar peko={pekoFace} size="lg" />
+                  <p className="mt-2 text-sm">{t("chat.begin")}</p>
+                </div>
+              )
+            ) : (
+              <div className="space-y-0.5">
+                {nextOlderCursor && (
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => void loadOlder()}
+                      disabled={loadingOlder}
+                      className="btn-secondary btn-xs rounded-full px-3"
+                    >
+                      {loadingOlder && <Loader2 className="h-3 w-3 animate-spin" />}
+                      {t("common.loadEarlier")}
+                    </button>
+                  </div>
+                )}
+                {displayItems.map((item, idx) => (
+                  // Unique per bubble: a message and its reply can share a
+                  // timestamp, and React drops or repeats children whose keys
+                  // collide — a bubble could vanish (issue #778).
+                  <Fragment key={item.msgId ?? `${item.event.timestamp ?? ""}#${idx}`}>
+                    <DayDivider at={item.event.timestamp} previous={displayItems[idx - 1]?.event.timestamp} />
+                    <div data-msg-id={item.msgId}>
+                    {item.notice ? (
+                      <NoticeLine
+                        notice={item.notice}
+                        text={item.event.content ?? ""}
+                        at={item.event.timestamp}
+                      />
+                    ) : (
+                    <ChatMessage
+                      item={item}
+                      peko={pekoFace}
+                      pekoProfile={selectedPrincipal ? { name: selectedPrincipal, runtimeId } : undefined}
+                      quote={quoteOf(idx)}
+                      continued={runs.shown[idx]}
+                      onJumpToQuote={item.replyTo ? () => jumpTo(item.replyTo!) : undefined}
+                      onReply={
+                        item.msgId && item.event.type !== "error"
+                          ? () =>
+                              setReplying({
+                                msgId: item.msgId!,
+                                author: item.isUser ? yourName : pekoFace.name,
+                                text: item.event.content ?? "",
+                              })
+                          : undefined
+                      }
+                      onReact={item.msgId ? (emoji, remove) => void react(item.msgId!, emoji, remove) : undefined}
+                      onForward={
+                        item.id && item.event.type !== "error"
+                          ? () => picking.forwardOne(item.id!)
+                          : undefined
+                      }
+                      onSelect={
+                        item.id && item.event.type !== "error"
+                          ? () => picking.toggle(item.id!)
+                          : undefined
+                      }
+                      selecting={picking.picking}
+                      selection={
+                        picked && item.id && item.event.type !== "error"
+                          ? { picked: picked.has(item.id), onToggle: () => picking.toggle(item.id!) }
+                          : undefined
+                      }
+                      onRetry={
+                        idx === retryIdx && retryText && !isStreaming
+                          ? () => void sendText(retryText)
+                          : undefined
+                      }
+                      onPick={idx === pickIdx ? (reply) => void sendText(reply) : undefined}
+                      onPageSend={
+                        item.msgId && !item.isUser
+                          ? (text) => void sendText(text, [], undefined, item.msgId)
+                          : undefined
+                      }
+                      card={cardStates[idx]}
+                      onAnswer={
+                        cardStates[idx]?.open && !isStreaming
+                          ? (text, answers) => sendText(text, [], answers)
+                          : undefined
+                      }
+                      waitingFor={
+                        item.isUser && item.msgId && waiting.has(item.msgId)
+                          ? hostLabel
+                          : undefined
+                      }
+                      waitsForNetwork={!!hostWaits}
+                    />
+                    )}
+                    </div>
+                  </Fragment>
+                ))}
+                {shownQueued.map((item, idx) => (
+                  <ChatMessage
+                    key={`queued-${item.event.timestamp ?? idx}`}
+                    item={item}
+                    peko={pekoFace}
+                    selecting={picking.picking}
+                    continued={runs.queued[idx]}
+                  />
+                ))}
               </div>
             )}
-            {displayItems.map((item, idx) => (
-              // Unique per bubble: a message and its reply can share a
-              // timestamp, and React drops or repeats children whose keys
-              // collide — a bubble could vanish (issue #778).
-              <Fragment key={item.msgId ?? `${item.event.timestamp ?? ""}#${idx}`}>
-                <div data-msg-id={item.msgId}>
-                {item.notice ? (
-                  <NoticeLine
-                    notice={item.notice}
-                    text={item.event.content ?? ""}
-                    at={item.event.timestamp}
-                  />
-                ) : (
-                <ChatMessage
-                  item={item}
-                  peko={pekoFace}
-                  pekoProfile={selectedPrincipal ? { name: selectedPrincipal, runtimeId } : undefined}
-                  quote={quoteOf(idx)}
-                  onJumpToQuote={item.replyTo ? () => jumpTo(item.replyTo!) : undefined}
-                  onReply={
-                    item.msgId && item.event.type !== "error"
-                      ? () =>
-                          setReplying({
-                            msgId: item.msgId!,
-                            author: item.isUser ? yourName : pekoFace.name,
-                            text: item.event.content ?? "",
-                          })
-                      : undefined
-                  }
-                  onReact={item.msgId ? (emoji, remove) => void react(item.msgId!, emoji, remove) : undefined}
-                  onForward={
-                    item.id && item.event.type !== "error"
-                      ? () => picking.forwardOne(item.id!)
-                      : undefined
-                  }
-                  onSelect={
-                    item.id && item.event.type !== "error"
-                      ? () => picking.toggle(item.id!)
-                      : undefined
-                  }
-                  selecting={picking.picking}
-                  selection={
-                    picked && item.id && item.event.type !== "error"
-                      ? { picked: picked.has(item.id), onToggle: () => picking.toggle(item.id!) }
-                      : undefined
-                  }
-                  onRetry={
-                    idx === retryIdx && retryText && !isStreaming
-                      ? () => void sendText(retryText)
-                      : undefined
-                  }
-                  onPick={idx === pickIdx ? (reply) => void sendText(reply) : undefined}
-                  onPageSend={
-                    item.msgId && !item.isUser
-                      ? (text) => void sendText(text, [], undefined, item.msgId)
-                      : undefined
-                  }
-                  card={cardStates[idx]}
-                  onAnswer={
-                    cardStates[idx]?.open && !isStreaming
-                      ? (text, answers) => sendText(text, [], answers)
-                      : undefined
-                  }
-                  waitingFor={
-                    item.isUser && item.msgId && waiting.has(item.msgId)
-                      ? hostLabel
-                      : undefined
-                  }
-                  waitsForNetwork={!!hostWaits}
-                />
-                )}
-                </div>
-              </Fragment>
-            ))}
-            {shownQueued.map((item, idx) => (
-              <ChatMessage
-                key={`queued-${item.event.timestamp ?? idx}`}
-                item={item}
-                peko={pekoFace}
-                selecting={picking.picking}
-              />
-            ))}
+
+            {selectedPrincipal && !remotePeko && (
+              <SetupPanel name={selectedPrincipal} runtimeId={runtimeId} />
+            )}
+
+            {runFailure && (
+              <p data-testid="run-status" className="mt-2 px-4 text-xs text-fg-subtle">
+                {runFailureLine(runFailure)}
+              </p>
+            )}
+
+            {error ? (
+              <div className="note-danger mt-3">
+                {error}
+              </div>
+            ) : null}
           </div>
-        )}
-
-        {selectedPrincipal && !remotePeko && (
-          <SetupPanel name={selectedPrincipal} runtimeId={runtimeId} />
-        )}
-
-        {runFailure && (
-          <p data-testid="run-status" className="mt-2 px-4 text-xs text-fg-subtle">
-            {runFailureLine(runFailure)}
-          </p>
-        )}
-
-        {error ? (
-          <div className="note-danger mt-3">
-            {error}
-          </div>
-        ) : null}
-      </div>
-      {!atBottom && displayItems.length > 0 && <JumpToLatest onClick={() => stick(true)} />}
+        </div>
+        {!atBottom && displayItems.length > 0 && <JumpToLatest onClick={() => stick(true)} />}
       </div>
 
       <ApprovalCards
