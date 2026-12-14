@@ -6,6 +6,14 @@ All notable changes to Peko.
 
 ### Fixed
 
+- A computer that missed PekoHub's heartbeats once no longer stays cut off:
+  each new connection used to close itself the moment it was ready, until the
+  engine restarted, so messages to that computer waited for luck.
+- The connection to PekoHub goes through the same proxy as the rest of Peko
+  (`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`, and on Windows the system proxy
+  setting), over HTTP `CONNECT`. It used to always go direct, and behind a
+  proxy that was the only good way out it failed or crawled. A SOCKS proxy is
+  named in the log and the connection goes direct, as before.
 - Desktop: the usage meter in a peko's chat header shows even before the peko
   has used anything this cycle ($0), so the way to its usage is always there.
 

@@ -14,8 +14,8 @@ use rand::RngCore;
 use tokio::sync::{mpsc, RwLock};
 use tokio::time::{interval, timeout};
 use tokio_tungstenite::{
-    connect_async_tls_with_config, tungstenite::client::IntoClientRequest, tungstenite::Message,
-    Connector,
+    client_async_tls_with_config, connect_async_tls_with_config,
+    tungstenite::client::IntoClientRequest, tungstenite::Message, Connector,
 };
 use tracing::{debug, error, info, trace, warn};
 
@@ -23,6 +23,7 @@ use super::backoff::ExponentialBackoff;
 use super::credential::{PekoHubCredential, TunnelTlsConfig};
 use super::link::router::{Handler, Router, RouterConfig};
 use super::protocol::TunnelMessage;
+use super::proxy::{self, ProxyRules, Route};
 use super::seal::Sealer;
 
 /// Errors that can occur in the tunnel client
@@ -44,6 +45,8 @@ pub enum TunnelError {
     Serialization(#[from] serde_json::Error),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Proxy(String),
 }
 
 /// Default size of the outbound tunnel message buffer. A fast producer
@@ -215,6 +218,9 @@ pub struct TunnelClient {
     max_missed_heartbeats: u32,
     /// How long one step of connecting may take ([`HANDSHAKE_STEP_TIMEOUT`]).
     handshake_timeout: Duration,
+    /// Which proxy, if any, the connection to PekoHub goes through: the
+    /// one runtime HTTP uses.
+    proxy_rules: ProxyRules,
     /// Optional callback for receiving per-iteration status updates
     /// (`Connected` / `Disconnected` / `Degraded`). Used by `AppState::start_tunnel`
     /// to keep the daemon's view of tunnel health in sync and to mark the
@@ -297,6 +303,13 @@ impl TunnelClient {
             max_reconnect_attempts,
             max_missed_heartbeats: DEFAULT_MAX_MISSED_HEARTBEATS,
             handshake_timeout: HANDSHAKE_STEP_TIMEOUT,
+            // Tests reach their own hubs on 127.0.0.1, whatever proxy
+            // the machine running them has.
+            proxy_rules: if cfg!(test) {
+                ProxyRules::Fixed(hyper_util::client::proxy::matcher::Matcher::builder().build())
+            } else {
+                ProxyRules::System
+            },
             on_status: None,
             router,
             hub_rx: Arc::new(tokio::sync::Mutex::new(hub_rx)),
@@ -479,12 +492,34 @@ impl TunnelClient {
             .into_client_request()
             .map_err(|e| TunnelError::AuthFailed(format!("Invalid hub URL: {e}")))?;
         let step = self.handshake_timeout;
-        let (ws_stream, response) = timeout(
-            step,
-            connect_async_tls_with_config(req, None, false, Some(connector)),
-        )
-        .await
-        .map_err(|_| TunnelError::Timeout(step, "opening the connection"))??;
+        // The same proxy runtime HTTP uses, if any (see `proxy`). The
+        // whole opening, the proxy's part included, is one step.
+        let route = self.proxy_rules.route(&parsed);
+        let opening = async {
+            let opened: Result<_, TunnelError> = match &route {
+                Route::HttpConnect { proxy, auth } => {
+                    info!("reaching PekoHub through the proxy at {proxy}");
+                    let host = parsed.host_str().unwrap_or_default();
+                    let port = parsed.port_or_known_default().unwrap_or(443);
+                    let stream = proxy::connect_through(proxy, auth.as_ref(), host, port).await?;
+                    Ok(client_async_tls_with_config(req, stream, None, Some(connector)).await?)
+                }
+                Route::Unsupported { proxy } => {
+                    warn!(
+                        "the proxy {proxy} is set, but the PekoHub tunnel can only use an \
+                         HTTP proxy; connecting directly"
+                    );
+                    Ok(connect_async_tls_with_config(req, None, false, Some(connector)).await?)
+                }
+                Route::Direct => {
+                    Ok(connect_async_tls_with_config(req, None, false, Some(connector)).await?)
+                }
+            };
+            opened
+        };
+        let (ws_stream, response) = timeout(step, opening)
+            .await
+            .map_err(|_| TunnelError::Timeout(step, "opening the connection"))??;
         info!("WebSocket connected, status: {:?}", response.status());
 
         let (mut write, mut read) = ws_stream.split();
@@ -568,6 +603,14 @@ impl TunnelClient {
                     let mut state = self.state.write().await;
                     state.ready = true;
                     state.heartbeat_interval_secs = heartbeat_interval_secs;
+                    // A new connection has missed no heartbeats. The count
+                    // outlives the connection, so after one heartbeat
+                    // timeout every later connection used to find it
+                    // already at the limit and close the moment it was
+                    // ready, until the engine restarted (found 2026-12-14:
+                    // a computer behind a slow link went offline that way
+                    // for hours).
+                    state.missed_heartbeats = 0;
                 }
                 heartbeat_interval_secs
             }
@@ -1186,6 +1229,122 @@ mod tests {
             "{attempt:?}"
         );
         assert!(!client.router.hub_up());
+    }
+
+    /// A PekoHub that lets the runtime in and then keeps the connection
+    /// open, answering nothing more.
+    async fn hub_that_lets_in(heartbeat_interval_secs: u32) -> (u16, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hub = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let _hello = ws.next().await.unwrap().unwrap();
+            let challenge = TunnelMessage::TunnelChallenge {
+                nonce: "A".repeat(CHALLENGE_NONCE_CHARS),
+            };
+            ws.send(Message::Binary(challenge.to_bytes().unwrap().into()))
+                .await
+                .unwrap();
+            let _ack = ws.next().await.unwrap().unwrap();
+            let ready = TunnelMessage::TunnelReady {
+                heartbeat_interval_secs,
+            };
+            ws.send(Message::Binary(ready.to_bytes().unwrap().into()))
+                .await
+                .unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+        });
+        (port, hub)
+    }
+
+    /// After a heartbeat timeout the next connection starts afresh: it
+    /// stays up instead of closing the moment it is ready (found
+    /// 2026-12-14: the missed count outlived the connection, so every
+    /// reconnect after one timeout was closed at once by its own
+    /// heartbeat).
+    #[tokio::test]
+    async fn a_new_connection_does_not_inherit_missed_heartbeats() {
+        let (port, hub) = hub_that_lets_in(30).await;
+        let cred = PekoHubCredential {
+            url: format!("ws://127.0.0.1:{port}/v1/tunnel"),
+            runtime_id: "did:key:z6MkTest".to_string(),
+            tls: None,
+        };
+        let mut client = TunnelClient::new(cred, test_key());
+        // The previous connection ended in a heartbeat timeout.
+        client.state.write().await.missed_heartbeats = DEFAULT_MAX_MISSED_HEARTBEATS;
+
+        let served = timeout(Duration::from_secs(1), client.connect_and_serve()).await;
+        hub.abort();
+        assert!(
+            served.is_err(),
+            "the new connection closed at once: {served:?}"
+        );
+        let s = client.state.read().await;
+        assert_eq!(
+            s.missed_heartbeats, 1,
+            "one heartbeat sent, none missed before it"
+        );
+    }
+
+    /// A proxy that answers one `CONNECT` and then joins the two sides,
+    /// recording the request line it was sent.
+    async fn http_proxy() -> (u16, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let proxy = tokio::spawn(async move {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                client.read_exact(&mut byte).await.unwrap();
+                head.push(byte[0]);
+            }
+            let head = String::from_utf8(head).unwrap();
+            let target = head.split_whitespace().nth(1).unwrap().to_string();
+            let mut upstream = tokio::net::TcpStream::connect(&target).await.unwrap();
+            client
+                .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                .await
+                .unwrap();
+            let line = head.lines().next().unwrap().to_string();
+            tokio::spawn(async move {
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            });
+            line
+        });
+        (port, proxy)
+    }
+
+    /// With a proxy set, the tunnel opens through it and is let in
+    /// (found 2026-12-14: the tunnel ignored the proxy runtime HTTP used,
+    /// and its direct way to PekoHub barely worked).
+    #[tokio::test]
+    async fn the_tunnel_goes_through_the_http_proxy() {
+        let (hub_port, hub) = hub_that_lets_in(30).await;
+        let (proxy_port, proxy) = http_proxy().await;
+        let cred = PekoHubCredential {
+            url: format!("ws://127.0.0.1:{hub_port}/v1/tunnel"),
+            runtime_id: "did:key:z6MkTest".to_string(),
+            tls: None,
+        };
+        let mut client = TunnelClient::new(cred, test_key());
+        client.proxy_rules = ProxyRules::Fixed(
+            hyper_util::client::proxy::matcher::Matcher::builder()
+                .http(format!("http://127.0.0.1:{proxy_port}"))
+                .build(),
+        );
+
+        let served = timeout(Duration::from_secs(1), client.connect_and_serve()).await;
+        hub.abort();
+        assert!(served.is_err(), "the tunnel did not stay up: {served:?}");
+        assert!(client.state.read().await.ready, "the hub never let it in");
+        assert_eq!(
+            proxy.await.unwrap(),
+            format!("CONNECT 127.0.0.1:{hub_port} HTTP/1.1")
+        );
     }
 
     fn challenge_client() -> TunnelClient {

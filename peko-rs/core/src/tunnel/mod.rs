@@ -23,6 +23,7 @@ pub mod link;
 pub mod local_directory;
 pub mod people;
 pub mod protocol;
+pub(crate) mod proxy;
 pub mod registration;
 pub mod roster_chain;
 pub mod seal;

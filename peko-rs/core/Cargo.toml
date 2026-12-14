@@ -178,7 +178,7 @@ rmcp = { version = "=3.12.1", default-features = false, features = ["client", "t
 http = "1"
 # The HTTP door (ADR-121): hyper's own server, no web framework.
 hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-proxy"] }
 http-body-util = "0.1"
 bytes = "1"
 process-wrap = { version = "11", default-features = false, features = ["tokio1", "kill-on-drop", "process-group", "job-object"] }
