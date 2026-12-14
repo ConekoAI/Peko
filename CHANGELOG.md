@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-14
+
 ### Changed
 
 - **Desktop navigation and conversations.** Press Cmd/Ctrl+K to open a chat,
@@ -19,7 +21,8 @@ All notable changes to Peko.
 
 - Desktop opens seed search results on their seed pages, keeps the newest
   message visible when content loads late, and preserves the opening words
-  of freeform board posts.
+  of freeform board posts. A peko on another computer keeps its picture while
+  that computer is offline.
 
 ## [0.16.1] - 2026-12-13
 
