@@ -41,8 +41,7 @@ them, approve what they ask, and decide who may talk to them, without a
 terminal.
 
 <p align="center">
-  <img src="docs/media/app-chat.png" width="49%" alt="Chatting with a peko in Peko Desktop">
-  <img src="docs/media/app-sharing.png" width="49%" alt="Choosing what other people reach when they talk to a peko">
+  <img src="docs/media/app-chat.png" alt="Peko Desktop: your chats on the left, a conversation with a peko on the right">
 </p>
 
 ### Command line
