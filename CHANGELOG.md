@@ -4,6 +4,11 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop: the usage meter in a peko's chat header shows even before the peko
+  has used anything this cycle ($0), so the way to its usage is always there.
+
 ## [0.16.2] - 2026-12-14
 
 ### Changed

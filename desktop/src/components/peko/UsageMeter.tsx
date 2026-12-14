@@ -23,8 +23,9 @@ const LENGTH = 2 * Math.PI * R;
  * fills toward the budget, amber from 80% and red at it. Clicking it
  * opens a card with the numbers (spent, share, when it resets, tokens)
  * and a button to the usage settings. Only pekos on this computer have one,
- * so only their owner sees it. Nothing shows until there is something
- * to show.
+ * so only their owner sees it. In the chat header (`onSeeAll` given) it
+ * always shows, $0 at the start of a cycle, so the way to the numbers is
+ * always there; elsewhere nothing shows until there is something to show.
  *
  * The card floats over the window, kept inside it, so a narrow column
  * (a group's members) does not cut it off.
@@ -109,7 +110,7 @@ export default function UsageMeter({
   if (budget != null) text = t("peko.meter.ofBudget", { spent: formatUsd(spent), budget: formatUsd(budget) });
   else if (spent > 0) text = t("peko.meter.spent", { spent: formatUsd(spent), period: period.toLowerCase() });
   else if (tokens > 0) text = t("peko.meter.tokens", { n: formatTokens(tokens), period: period.toLowerCase() });
-  else if (more) text = t("peko.meter.spent", { spent: formatUsd(0), period: period.toLowerCase() });
+  else if (more || onSeeAll) text = t("peko.meter.spent", { spent: formatUsd(0), period: period.toLowerCase() });
   else return null;
 
   const tone = spendTone(spent, budget);
