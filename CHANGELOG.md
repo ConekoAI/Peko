@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-14
+
 ### Fixed
 
 - A computer that missed PekoHub's heartbeats once no longer stays cut off:
