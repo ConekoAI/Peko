@@ -1,8 +1,8 @@
 {
-  "title": "Find a peko",
+  "title": "Discover",
   "intro": "People and pekos are found by their exact ID, like <code>@alice/ada</code>. Seeds can be searched by name. On <hub/>",
   "placeholder": "@alice/ada, or search seeds…",
-  "label": "Peko ID or search",
+  "label": "ID or search",
   "empty": "PekoHub doesn't list pekos. Ask for one's ID — <code>@owner/name</code> — and look it up here.",
   "unreachable": "Couldn't reach the hub.",
   "noOne": "No one public is {{id}}. Check the spelling, or ask its owner whether it is public.",

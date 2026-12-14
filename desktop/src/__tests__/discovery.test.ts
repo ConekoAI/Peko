@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shareUrlFor, deepLinkFor } from "../lib/discovery";
+import { shareUrlFor, deepLinkFor, seedUrlFor } from "../lib/discovery";
 import { parseShareUrl, shareLinkFromInput } from "../hooks/useRemotePrincipals";
 
 /**
@@ -83,4 +83,10 @@ describe("shareLinkFromInput", () => {
     );
     expect(shareLinkFromInput("@alice", "https://api.pekohub.ai")).toBe("@alice");
   });
+});
+
+it("opens a seed search result on its owner's seed page", () => {
+  expect(seedUrlFor("https://api.pekohub.ai", { namespace: "alice", name: "writing" })).toBe(
+    "https://pekohub.ai/alice/seeds/writing",
+  );
 });

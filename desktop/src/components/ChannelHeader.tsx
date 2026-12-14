@@ -58,7 +58,7 @@ export default function ChannelHeader({
   const shown = title ?? name;
 
   return (
-    <div className="flex h-14 shrink-0 select-none items-center justify-between gap-3 border-b border-line bg-surface px-4">
+    <div className="flex h-16 shrink-0 select-none items-center justify-between gap-3 border-b border-line bg-surface px-5">
       <button
         type="button"
         onClick={onOpenProfile}
@@ -67,7 +67,7 @@ export default function ChannelHeader({
         data-testid="channel-header-identity"
         className="-mx-1.5 flex min-w-0 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors enabled:hover:bg-surface-sunken"
       >
-        <span className="tile h-9 w-9 rounded-xl text-[13px] font-semibold">
+        <span className="tile h-11 w-11 rounded-xl text-[13px] font-semibold">
           {title ? <User className="h-4 w-4" /> : groupMonogram(name)}
         </span>
         <div className="min-w-0">
@@ -87,7 +87,7 @@ export default function ChannelHeader({
             <div
               data-testid="channel-answering"
               role="status"
-              className="flex items-center gap-1.5 truncate text-xs leading-tight text-brand-text"
+              className="flex items-center gap-1.5 mt-0.5 truncate text-xs leading-tight text-brand-text"
             >
               <span aria-hidden className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-brand" />
               <span className="truncate">
@@ -97,7 +97,7 @@ export default function ChannelHeader({
               </span>
             </div>
           ) : (
-            <p className="truncate text-xs leading-tight text-fg-muted" data-testid="channel-kind-badge">
+            <p className="mt-0.5 truncate text-xs leading-tight text-fg-muted" data-testid="channel-kind-badge">
               {kind === "dm" ? t("channel.header.dm") : t("channel.header.group")}
             </p>
           )}
@@ -112,7 +112,7 @@ export default function ChannelHeader({
             aria-pressed={!!membersOpen}
             aria-label={membersOpen ? t("channel.header.hideMembers") : t("channel.header.showMembers")}
             title={membersOpen ? t("channel.header.hideMembers") : t("channel.header.showMembers")}
-            className={`btn-ghost btn-sm ${membersOpen ? "bg-surface-sunken text-fg" : ""}`}
+            className={`btn-ghost btn-sm ${membersOpen ? "bg-brand-soft text-brand-text" : ""}`}
             data-testid="channel-toggle-members"
           >
             <Users className="h-3.5 w-3.5" />

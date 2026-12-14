@@ -6,6 +6,7 @@ import Settings from "../pages/Settings";
 import { closeSettings, useSettingsOpen } from "../lib/settingsModal";
 import PrincipalSidebar from "./PrincipalSidebar";
 import StatusBar from "./StatusBar";
+import QuickSwitch from "./QuickSwitch";
 import TitleBar from "./TitleBar";
 import EngineFailureCard from "./EngineFailureCard";
 import VersionMismatchBanner from "./VersionMismatchBanner";
@@ -173,7 +174,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex h-screen w-screen select-none flex-col overflow-hidden bg-surface">
       {/* Custom title bar */}
-      <TitleBar />
+      <TitleBar>
+        <QuickSwitch onCreate={() => setCreateOpen(true)} onGroup={() => setChannelCreateOpen(true)} />
+      </TitleBar>
 
       {/* PR #6: deep-link error toast. Sits at z-50 above the
           title bar so a failed share-link import gets seen even

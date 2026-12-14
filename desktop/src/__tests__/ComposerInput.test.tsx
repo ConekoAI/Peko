@@ -110,6 +110,17 @@ describe("useStickToBottom", () => {
     expect(el.scrollTop).toBe(2000);
   });
 
+  it("stays pinned if a queued scroll fires before the resize notification", () => {
+    const { el, size, resize } = setup();
+    resize();
+    el.scrollTop = 1500;
+    fireEvent.scroll(el);
+    size.scroll += 200;
+    fireEvent.scroll(el);
+    resize();
+    expect(el.scrollTop).toBe(2200);
+  });
+
   it("scrolled up, keeps the line above the composer where it was", () => {
     const { el, size, resize } = setup();
     el.scrollTop = 600; // reading older messages

@@ -1,4 +1,10 @@
 {
+  "unreadOnly": "Show unread chats",
+  "caughtUp": "No unread chats",
+  "direct": "Direct message",
+  "recentFiles": "Recent files",
+  "shortcut": "Ctrl K",
+  "jump": "Jump to a chat, group or setting",
   "title": "Chats",
   "searchPlaceholder": "Search chats…",
   "people": "People",
@@ -29,7 +35,7 @@
     "create": "Create a peko",
     "import": "Import a .peko file",
     "add": "Add a peko",
-    "discover": "Discover public pekos",
+    "discover": "Discover",
     "messagePerson": "Message a person"
   }
 }

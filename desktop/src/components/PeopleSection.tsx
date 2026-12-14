@@ -15,6 +15,7 @@ import { useSettings } from "../hooks/useSettings";
 import { usePekohubBundle } from "../hooks/useRuntimes";
 import SignInOffer from "./SignInOffer";
 import { personLabel } from "../lib/people";
+import ChatLabel from "./ChatLabel";
 import { PersonFace } from "./PersonFace";
 
 /** Open a DM with a person: it sits with the chats (runtime ADR-095 D6). */
@@ -132,7 +133,7 @@ export function usePeople(search: string) {
     const rows = people ?? [];
     const q = search.trim().toLowerCase();
     if (!q) return rows;
-    return rows.filter((p) => personLabel(p).toLowerCase().includes(q) || p.account.includes(q));
+    return rows.filter((p) => personLabel(p).toLowerCase().includes(q) || p.account.toLowerCase().includes(q));
   }, [people, search]);
 }
 
@@ -141,6 +142,7 @@ export function PersonRow({
   person,
   active,
   rowClass,
+  at,
   unread = 0,
   onContextMenu,
 }: {
@@ -149,6 +151,7 @@ export function PersonRow({
   person: ReturnType<typeof usePeople>[number];
   active: boolean;
   rowClass: string;
+  at?: string;
   /** Posts from them you have not read. */
   unread?: number;
 }) {
@@ -162,13 +165,9 @@ export function PersonRow({
       className={rowClass}
       aria-current={active ? "page" : undefined}
     >
-      <PersonFace address={person.peer} name={personLabel(person)} size="sm" />
-      <span
-        className={`min-w-0 flex-1 truncate ${unread > 0 ? "font-semibold text-fg" : "font-medium"}`}
-      >
-        {personLabel(person)}
-      </span>
-      {person.waiting && <span className="shrink-0 text-xs text-fg-subtle">{t("people.invited")}</span>}
+      <PersonFace address={person.peer} name={personLabel(person)} size="md" />
+      <ChatLabel name={personLabel(person)} at={at} unread={unread}
+        detail={person.waiting ? t("people.invited") : t("sidebar.direct")} />
       {unread > 0 && (
         <span
           className="count-badge shrink-0"

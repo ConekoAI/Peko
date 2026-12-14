@@ -23,7 +23,7 @@ export default function PersonChatHeader({
   const [open, setOpen] = useState(false);
   const face = usePersonFace(accountOf(address));
   return (
-    <div className="flex h-14 shrink-0 select-none items-center justify-between border-b border-line bg-surface px-4">
+    <div className="flex h-16 shrink-0 select-none items-center justify-between border-b border-line bg-surface px-5">
       <button
         type="button"
         onClick={() => setOpen(true)}
@@ -34,7 +34,7 @@ export default function PersonChatHeader({
         <PersonFace address={address} name={name} size="md" />
         <div className="min-w-0">
           <h3 className="h-section truncate leading-tight">{name}</h3>
-          <p className="truncate text-xs leading-tight text-fg-muted">
+          <p className="mt-0.5 truncate text-xs leading-tight text-fg-muted">
             {face?.handle ? `@${face.handle}` : t("channel.header.dm")}
           </p>
         </div>

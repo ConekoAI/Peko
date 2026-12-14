@@ -22,7 +22,6 @@
     "label": "메시지",
     "placeholder": "메시지 보내기…",
     "attachTitle": "파일 첨부 — 또는 창에 끌어다 놓기",
-    "hint": "↵ 보내기 · ⇧↵ 줄바꿈",
     "sendTitle": "보내기 (Enter)",
     "more": "메시지에 추가"
   },

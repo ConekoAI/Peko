@@ -1,4 +1,10 @@
 {
+  "unreadOnly": "Afficher les discussions non lues",
+  "caughtUp": "Aucune discussion non lue",
+  "direct": "Message privé",
+  "recentFiles": "Fichiers récents",
+  "shortcut": "Ctrl K",
+  "jump": "Rechercher une discussion, un groupe ou un réglage",
   "title": "Discussions",
   "searchPlaceholder": "Rechercher des discussions…",
   "people": "Personnes",
@@ -29,7 +35,7 @@
     "create": "Créer un peko",
     "import": "Importer un fichier .peko",
     "add": "Ajouter un peko",
-    "discover": "Découvrir des pekos publics",
+    "discover": "Découvrir",
     "messagePerson": "Écrire à une personne"
   }
 }

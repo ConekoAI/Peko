@@ -1,7 +1,7 @@
 import { useNavigate, useLocation } from "@tanstack/react-router";
 import { openSettings } from "../lib/settingsModal";
 import { useTranslation } from "react-i18next";
-import { MessageCircle, Settings } from "lucide-react";
+import { MessagesSquare, Settings, Compass } from "lucide-react";
 import HubNotificationBell from "./HubNotificationBell";
 import GroupRail from "./rail/GroupRail";
 import { RailDivider, RailItem } from "./rail/RailItem";
@@ -27,7 +27,6 @@ export default function AppRail({
     location.pathname === "/" ||
     location.pathname === "/chat" ||
     location.pathname.startsWith("/chat/") ||
-    location.pathname === "/discover" ||
     // Runtime ADR-095 D6: DMs with people sit with the chats.
     location.pathname.startsWith("/people/");
 
@@ -45,9 +44,19 @@ export default function AppRail({
         onClick={() => navigate({ to: "/chat" })}
         testId="app-rail-chats"
       >
-        <MessageCircle className="h-5 w-5" />
+        <MessagesSquare className="h-5 w-5" />
       </RailItem>
 
+      <div className="mt-2 w-full">
+        <RailItem
+          label={t("discover.title")}
+          active={location.pathname === "/discover"}
+          ariaCurrent={location.pathname === "/discover"}
+          onClick={() => navigate({ to: "/discover" })}
+        >
+          <Compass className="size-5" />
+        </RailItem>
+      </div>
       <RailDivider />
 
       <nav

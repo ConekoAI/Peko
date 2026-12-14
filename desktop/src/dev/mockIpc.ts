@@ -175,7 +175,7 @@ const pekos = [
   {
     name: "bolt",
     localId: "prin_bolt",
-    avatar: "⚡",
+    avatar: "garden:tree-frog",
     hubId: null,
     exposure: "private",
     status: "online",
@@ -188,7 +188,7 @@ const pekos = [
   {
     name: "sage",
     localId: "prin_sage",
-    avatar: null,
+    avatar: "garden:sage",
     hubId: null,
     exposure: "private",
     status: "offline",
@@ -212,7 +212,7 @@ const remotePekos = [
     addedAtUnixMs: now - 86_400_000,
     hasInviteToken: false,
     hubId: "22222222-2222-2222-2222-222222222222",
-    avatar: "🌙",
+    avatar: "garden:lotus",
     localId: "prin_nova",
     fromAccount: false,
     runtimeName: "mika-laptop",
@@ -871,7 +871,10 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         runtimeId: "local",
       };
     case "channel_events": {
-      const all = channelEvents(String(args.channelId));
+      const id = String(args.channelId);
+      const all = id.startsWith("dm_") && id !== RIN.channelId
+        ? messages(id.slice(3)).map(m => ({ kind: "posted", text: m.text, author: m.sender, msg_id: m.msgId, at: m.timestamp }))
+        : channelEvents(id);
       if (typeof args.query !== "string") return all;
       const q = args.query.toLowerCase();
       return all.filter(

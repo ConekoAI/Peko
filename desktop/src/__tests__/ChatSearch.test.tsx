@@ -9,6 +9,7 @@ vi.mock("../lib/api", () => ({
   channelSearch: (...args: unknown[]) => channelSearchMock(...args),
 }));
 
+import ConversationFiles from "../components/chat/ConversationFiles";
 import ChatSearch, { type SearchMessage } from "../components/chat/ChatSearch";
 import { useMessageJump } from "../lib/messageJump";
 
@@ -42,6 +43,22 @@ const posted = (msg_id: string, author: string, text: string, at: string) => ({
 describe("ChatSearch", () => {
   beforeEach(() => {
     channelSearchMock.mockReset();
+  });
+
+  it("focuses with Ctrl+F and selects the second result by keyboard", async () => {
+    const { field, onJump } = renderSearch({ channelId: undefined, loaded: [
+      { msgId: "a", author: "Mira", text: "Budget draft" },
+      { msgId: "b", author: "aria", text: "Budget review" },
+    ] });
+    fireEvent.keyDown(document, { key: "f", ctrlKey: true });
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: "budget" } });
+    const options = await screen.findAllByRole("option");
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(field).toHaveAttribute("aria-activedescendant", options[1].id);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onJump).toHaveBeenCalledWith("b");
   });
 
   it("asks the engine for the conversation's matches, newest first, and goes to the one chosen", async () => {
@@ -133,4 +150,23 @@ describe("useMessageJump", () => {
     await waitFor(() => expect(document.title).toBe("false"));
     expect(load).not.toHaveBeenCalled();
   });
+});
+
+it("filters recent files, skips unsent posts and jumps back to the original message", () => {
+  const onJump = vi.fn();
+  render(<ConversationFiles onJump={onJump} messages={[
+    { msgId: "a", attachments: [{ name: "Draft.pdf" }] },
+    { msgId: "b", attachments: [{ name: "Notes.txt" }] },
+    { attachments: [{ name: "Pending.pdf" }] },
+  ]} />);
+  const button = screen.getByRole("button", { name: "Recent files" });
+  fireEvent.click(button);
+  expect(screen.queryByText("Pending.pdf")).toBeNull();
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "PDF" } });
+  expect(screen.queryByText("Notes.txt")).toBeNull();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onJump).toHaveBeenCalledWith("a");
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute("aria-expanded", "false");
 });

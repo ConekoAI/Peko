@@ -1,4 +1,10 @@
 {
+  "unreadOnly": "Ungelesene Chats anzeigen",
+  "caughtUp": "Keine ungelesenen Chats",
+  "direct": "Direktnachricht",
+  "recentFiles": "Letzte Dateien",
+  "shortcut": "Strg K",
+  "jump": "Chat, Gruppe oder Einstellung suchen",
   "title": "Chats",
   "searchPlaceholder": "Chats suchen…",
   "people": "Personen",
@@ -29,7 +35,7 @@
     "create": "Peko erstellen",
     "import": "Eine .peko-Datei importieren",
     "add": "Peko hinzufügen",
-    "discover": "Öffentliche Pekos entdecken",
+    "discover": "Entdecken",
     "messagePerson": "Einer Person schreiben"
   }
 }

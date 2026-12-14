@@ -1,4 +1,10 @@
 {
+  "unreadOnly": "Показать непрочитанные чаты",
+  "caughtUp": "Нет непрочитанных чатов",
+  "direct": "Личное сообщение",
+  "recentFiles": "Недавние файлы",
+  "shortcut": "Ctrl K",
+  "jump": "Найти чат, группу или настройку",
   "title": "Чаты",
   "searchPlaceholder": "Поиск по чатам…",
   "people": "Люди",
@@ -29,7 +35,7 @@
     "create": "Создать peko",
     "import": "Импортировать файл .peko",
     "add": "Добавить peko",
-    "discover": "Найти публичных peko",
+    "discover": "Обзор",
     "messagePerson": "Написать человеку"
   }
 }

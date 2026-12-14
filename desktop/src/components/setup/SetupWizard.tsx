@@ -124,7 +124,7 @@ export default function SetupWizard({
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-surface-rail" data-testid="setup-wizard">
       <TitleBar />
       <div className="flex flex-1 items-center justify-center overflow-auto p-6">
-        <div className="flex h-[600px] w-full max-w-[920px] animate-scale-in overflow-hidden rounded-2xl border border-line bg-surface-card shadow-lifted">
+        <div className="flex h-[600px] w-full max-w-[920px] animate-scale-in overflow-hidden rounded-2xl border border-line bg-surface-card">
           <Rail current={index} />
           <section className="flex min-w-0 flex-1 flex-col" aria-live="polite">
             <p className="eyebrow px-10 pt-8">
@@ -280,7 +280,7 @@ function StepFrame({
           ref={headingRef}
           tabIndex={-1}
           style={{ outline: "none" }}
-          className="text-2xl font-semibold tracking-tight text-fg"
+          className="h-page"
         >
           {title}
         </h1>
@@ -326,12 +326,7 @@ function Welcome({
     <StepFrame
       headingRef={headingRef}
       title={t("setup.welcome.title")}
-      body={
-        <>
-          <span className="font-medium text-brand-text">{t("setup.welcome.slogan")}</span>{" "}
-          {t("setup.welcome.body")}
-        </>
-      }
+      body={t("setup.welcome.body")}
       footer={
         <>
           <label className="flex items-center gap-2 text-sm text-fg-muted">
@@ -362,7 +357,7 @@ function Welcome({
     >
       <ul className="flex flex-col gap-3">
         {points.map(({ icon: Icon, title, hint }) => (
-          <li key={title} className="card flex items-start gap-3.5 p-4">
+          <li key={title} className="flex items-start gap-3.5 py-3">
             <span className="tile h-9 w-9">
               <Icon className="h-4.5 w-4.5" />
             </span>

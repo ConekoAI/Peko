@@ -1,4 +1,10 @@
 {
+  "unreadOnly": "未読のチャットを表示",
+  "caughtUp": "未読のチャットはありません",
+  "direct": "ダイレクトメッセージ",
+  "recentFiles": "最近のファイル",
+  "shortcut": "Ctrl K",
+  "jump": "チャット、グループ、設定を検索",
   "title": "チャット",
   "searchPlaceholder": "チャットを検索…",
   "people": "ユーザー",
@@ -29,7 +35,7 @@
     "create": "peko を作成",
     "import": ".peko ファイルを読み込む",
     "add": "peko を追加",
-    "discover": "公開 peko を探す",
+    "discover": "見つける",
     "messagePerson": "ユーザーにメッセージ"
   }
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, LogIn, ShieldAlert } from "lucide-react";
 
-import PekoMark from "../PekoMark";
+import { avatarPreset } from "../../lib/avatarPresets";
 import TitleBar from "../TitleBar";
 import SignInSteps from "../SignInSteps";
 import { usePekohubSignIn } from "../../hooks/usePekohubSignIn";
@@ -83,9 +83,14 @@ export default function SignInScreen({
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-surface-rail" data-testid="sign-in-screen">
       <TitleBar />
-      <div className="flex flex-1 items-center justify-center overflow-auto p-6">
-        <div className="flex w-full max-w-[420px] animate-scale-in flex-col items-center rounded-2xl border border-line bg-surface-card px-10 py-10 text-center shadow-lifted">
-          <PekoMark className="h-12 w-12" />
+      <div className="flex min-h-0 flex-1 overflow-auto p-6">
+        <div className="m-auto flex w-full max-w-[440px] animate-scale-in flex-col items-center rounded-2xl border border-line bg-surface-card px-10 py-10 text-center">
+          <div className="flex -space-x-2" aria-hidden>
+            {["hedgehog", "tortoise", "aloe"].map(face => (
+              <img key={face} src={avatarPreset("garden:" + face)?.src} alt=""
+                className="size-12 rounded-full ring-[3px] ring-surface-card" />
+            ))}
+          </div>
           <h1 className="mt-5 text-2xl font-semibold tracking-tight text-fg">{t("setup.signInScreen.title")}</h1>
           <p className="mt-2 text-sm leading-relaxed text-fg-muted">{t("setup.signInScreen.body")}</p>
           {because && !flow.signingIn && (
@@ -101,7 +106,7 @@ export default function SignInScreen({
 
           <button
             type="button"
-            className="btn-primary mt-8 w-full justify-center"
+            className="btn-primary mt-8 h-10 w-full justify-center"
             onClick={signIn}
             disabled={local}
             data-testid="sign-in-screen-sign-in"
@@ -116,7 +121,7 @@ export default function SignInScreen({
 
           <button
             type="button"
-            className="btn-ghost mt-6"
+            className="btn-secondary mt-6 h-10 w-full justify-center"
             onClick={() => void useLocal()}
             disabled={local || flow.signingIn || flow.busy}
             data-testid="sign-in-screen-local"
@@ -124,7 +129,7 @@ export default function SignInScreen({
             {local && <Loader2 className="h-4 w-4 animate-spin" />}
             {t("setup.signInScreen.local")}
           </button>
-          <p className="field-hint mt-1">{t("setup.signInScreen.localHint")}</p>
+          <p className="field-hint mt-2">{t("setup.signInScreen.localHint")}</p>
 
           {error && (
             <p className="note-danger mt-6 text-left" role="alert">

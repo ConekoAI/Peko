@@ -196,6 +196,26 @@ describe("PrincipalSidebar", () => {
     removeMock.mockReset();
   });
 
+  it("combines unread filtering with display name search and opens the match on Enter", () => {
+    remoteList.data = [{ ...REMY, displayName: "Research partner" }];
+    render(<PrincipalSidebar />);
+    const unread = screen.getByRole("button", { name: "Show unread chats" });
+    fireEvent.click(unread);
+    expect(unread).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /omni/ })).toBeNull();
+    const field = screen.getByPlaceholderText("Search chats…");
+    fireEvent.change(field, { target: { value: "  PARTNER " } });
+    expect(screen.getByTestId("unread-remy")).toHaveTextContent("2");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/chat/$pekoName", params: { pekoName: "remy" }, search: { runtimeId: HUB },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(field).toHaveFocus();
+    fireEvent.click(unread);
+    expect(screen.getByRole("button", { name: /omni/ })).toBeInTheDocument();
+  });
+
   /** One of your pekos as your PekoHub account lists it. */
   const own = (principalName: string, hubId: string, localId: string) => ({
     id: `inst-${principalName}`,

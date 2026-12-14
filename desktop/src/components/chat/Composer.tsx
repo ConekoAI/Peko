@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Loader2, Send, Square } from "lucide-react";
+import { Loader2, Mic, Send, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PendingAttachments } from "./Attachments";
@@ -19,11 +19,12 @@ const MAX_HEIGHT = 200;
  * reaches it at once, like writing to a person who is busy — there is
  * no Stop; saying "stop" is a message too.
  *
- * The "+" opens what else a message can carry or do: attach files,
- * schedule it for later, record a voice message. Files (picked, dropped
- * on the window, or a recording) show as chips above the text and go
- * with the next message; a message may be files alone. The smiley opens
- * the emoji, which go in where the caret is.
+ * One row: the "+" on the left opens what else a message can carry or
+ * do (attach files, schedule it for later); the emoji, the microphone
+ * and Send sit on the right. Files (picked, dropped on the window, or a
+ * recording) show as chips above the text and go with the next message;
+ * a message may be files alone. The smiley opens the emoji, which go in
+ * where the caret is.
  *
  * Every conversation uses this one input: a chat with a peko, a chat with
  * a person and a group. A group adds its `@` list through `above` and
@@ -179,49 +180,57 @@ export default function Composer({
           </button>
         </p>
       )}
-      <textarea
-        ref={ref}
-        rows={1}
-        aria-label={t("chat.composer.label")}
-        spellCheck
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-          onCaret?.(e.target.selectionStart ?? e.target.value.length);
-        }}
-        onSelect={(e) => onCaret?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
-        onKeyDown={handleKeyDown}
-        readOnly={busy}
-        aria-busy={busy}
-        data-testid={inputTestId}
-        onPaste={(e) => {
-          const files = Array.from(e.clipboardData.files);
-          if (files.length === 0 || !onPasteFiles) return;
-          e.preventDefault();
-          onPasteFiles(files);
-        }}
-        placeholder={placeholder ?? t("chat.composer.placeholder")}
-        className="block max-h-[200px] w-full resize-none bg-transparent px-4 pt-3 pb-1 text-sm text-fg outline-none placeholder:text-fg-subtle read-only:opacity-50"
-      />
-      <div className="flex items-center gap-2 px-2 pb-2">
+      <div className="flex items-end gap-1 p-1.5">
         <ComposerMenu
           onAttach={onAttach}
           onSchedule={onSchedule}
           canSchedule={canSend}
-          onRecord={canRecord && voice.state === "idle" ? () => void voice.start() : undefined}
-          recordOff={voiceOff}
+          className="size-8"
         />
-        <span className="ml-auto hidden text-2xs text-fg-subtle sm:inline">
-          {t("chat.composer.hint")}
-        </span>
+        <textarea
+          ref={ref}
+          rows={1}
+          aria-label={t("chat.composer.label")}
+          spellCheck
+          value={value}
+          onChange={(e) => {
+            onChange(e.target.value);
+            onCaret?.(e.target.selectionStart ?? e.target.value.length);
+          }}
+          onSelect={(e) => onCaret?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+          onKeyDown={handleKeyDown}
+          readOnly={busy}
+          aria-busy={busy}
+          data-testid={inputTestId}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files);
+            if (files.length === 0 || !onPasteFiles) return;
+            e.preventDefault();
+            onPasteFiles(files);
+          }}
+          placeholder={placeholder ?? t("chat.composer.placeholder")}
+          className="block max-h-[200px] min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-fg outline-none placeholder:text-fg-subtle read-only:opacity-50"
+        />
         <EmojiPicker onPick={addEmoji} />
+        {canRecord && voice.state === "idle" && (
+          <button
+            type="button"
+            className="btn-icon size-8"
+            onClick={() => void voice.start()}
+            disabled={!!voiceOff}
+            aria-label={t("chat.voice.record")}
+            title={voiceOff || t("chat.voice.record")}
+          >
+            <Mic className="size-4" />
+          </button>
+        )}
         <button
           type="submit"
           disabled={!canSend}
           aria-label={t("common.send")}
           title={t("chat.composer.sendTitle")}
           data-testid={sendTestId}
-          className="btn-primary h-8 w-8 p-0"
+          className="btn-primary size-8 p-0 disabled:bg-surface-sunken disabled:text-fg-muted disabled:opacity-100"
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
         </button>

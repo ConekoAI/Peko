@@ -89,7 +89,7 @@ export default function SettingsShell<T extends string>({
           className="flex w-60 shrink-0 select-none flex-col border-r border-line bg-surface-raised"
         >
           {head && <div className="shrink-0 border-b border-line p-3">{head}</div>}
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
             {groups.map((group, i) => (
               <div key={group.label ?? i} className="space-y-0.5">
                 {group.label && <div className="eyebrow px-2.5 pb-1 pt-2">{group.label}</div>}
@@ -129,11 +129,11 @@ export default function SettingsShell<T extends string>({
 
         <div className="flex min-w-0 flex-1 flex-col bg-surface">
           <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line pl-6 pr-4">
-            <h2 className="modal-title truncate">{title}</h2>
+            <h2 className="h-page truncate">{title}</h2>
             <button
               type="button"
               onClick={onClose}
-              className="btn-icon"
+              className="btn-icon border border-line bg-surface-card"
               aria-label={t("common.close")}
               title={t("common.close")}
             >
@@ -141,7 +141,7 @@ export default function SettingsShell<T extends string>({
             </button>
           </div>
           <div ref={page} className="min-h-0 flex-1 select-text overflow-y-auto">
-            <div className="mx-auto max-w-3xl px-6 py-5">{children}</div>
+            <div className="mx-auto max-w-3xl p-6">{children}</div>
           </div>
           {footer && <div className="modal-footer shrink-0 bg-surface">{footer}</div>}
         </div>

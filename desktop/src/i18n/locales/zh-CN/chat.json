@@ -22,7 +22,6 @@
     "label": "消息",
     "placeholder": "发消息…",
     "attachTitle": "添加附件——或把文件拖到窗口上",
-    "hint": "↵ 发送 · ⇧↵ 换行",
     "sendTitle": "发送（Enter）",
     "more": "添加到消息"
   },

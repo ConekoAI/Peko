@@ -51,15 +51,24 @@ export function useStickToBottom(
     stick();
     if (typeof ResizeObserver === "undefined") return;
     let height = el.clientHeight;
+    let contentHeight = el.scrollHeight;
+    let top = el.scrollTop;
     const onScroll = () => {
+      // WebKit can deliver the scroll from sticking *after* new content
+      // arrives, before ResizeObserver. Only movement up the list unpins it.
+      if (pinned.current && contentHeight && el.scrollTop >= top &&
+          (contentHeight !== el.scrollHeight || height !== el.clientHeight)) return;
+      top = el.scrollTop;
       pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < PINNED_SLACK;
       setAtBottom(pinned.current);
     };
     const observer = new ResizeObserver(() => {
       const shrunk = height - el.clientHeight;
       height = el.clientHeight;
+      contentHeight = el.scrollHeight;
       if (pinned.current) el.scrollTop = el.scrollHeight;
       else if (shrunk !== 0) el.scrollTop += shrunk;
+      top = el.scrollTop;
     });
     el.addEventListener("scroll", onScroll, { passive: true });
     observer.observe(el);

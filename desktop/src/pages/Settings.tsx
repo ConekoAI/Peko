@@ -614,20 +614,8 @@ function You() {
   );
 }
 
-/**
- * Settings: a window over the page you are on, its pages grouped down the
- * left. Opened with `openSettings` (`lib/settingsModal`).
- */
-export default function Settings({
-  initial = "account",
-  onClose = () => {},
-}: {
-  /** The page it opens on. */
-  initial?: SettingsTab;
-  onClose?: () => void;
-}) {
+export function useSettingsGroups() {
   const { t } = useTranslation();
-  const [active, setActive] = useState<SettingsTab>(initial);
   // Runtime ADR-111 D6: what waits about your account shows on Devices.
   const waiting = useAccountDevices().data?.security.length ?? 0;
 
@@ -659,6 +647,24 @@ export default function Settings({
     { items: [{ id: "about", label: t("settings.sections.about"), icon: Info }] },
   ];
 
+  return groups;
+}
+
+/**
+ * Settings: a window over the page you are on, its pages grouped down the
+ * left. Opened with `openSettings` (`lib/settingsModal`).
+ */
+export default function Settings({
+  initial = "account",
+  onClose = () => {},
+}: {
+  /** The page it opens on. */
+  initial?: SettingsTab;
+  onClose?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [active, setActive] = useState<SettingsTab>(initial);
+  const groups = useSettingsGroups();
   return (
     <SettingsShell
       label={t("settings.title")}

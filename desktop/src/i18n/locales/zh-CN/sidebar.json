@@ -1,4 +1,10 @@
 {
+  "unreadOnly": "仅显示未读聊天",
+  "caughtUp": "没有未读聊天",
+  "direct": "私信",
+  "recentFiles": "最近的文件",
+  "shortcut": "Ctrl K",
+  "jump": "查找聊天、群组或设置",
   "title": "聊天",
   "searchPlaceholder": "搜索聊天…",
   "people": "用户",
@@ -29,7 +35,7 @@
     "create": "创建 peko",
     "import": "导入 .peko 文件",
     "add": "添加 peko",
-    "discover": "发现公开的 peko",
+    "discover": "发现",
     "messagePerson": "给某人发消息"
   }
 }

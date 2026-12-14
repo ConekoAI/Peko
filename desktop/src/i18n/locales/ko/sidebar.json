@@ -1,4 +1,10 @@
 {
+  "unreadOnly": "읽지 않은 채팅 표시",
+  "caughtUp": "읽지 않은 채팅 없음",
+  "direct": "다이렉트 메시지",
+  "recentFiles": "최근 파일",
+  "shortcut": "Ctrl K",
+  "jump": "채팅, 그룹 또는 설정 검색",
   "title": "채팅",
   "searchPlaceholder": "채팅 검색…",
   "people": "사용자",
@@ -29,7 +35,7 @@
     "create": "peko 만들기",
     "import": ".peko 파일 가져오기",
     "add": "peko 추가",
-    "discover": "공개 peko 둘러보기",
+    "discover": "둘러보기",
     "messagePerson": "사용자에게 메시지 보내기"
   }
 }

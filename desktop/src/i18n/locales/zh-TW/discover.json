@@ -1,8 +1,8 @@
 {
-  "title": "尋找 peko",
+  "title": "探索",
   "intro": "使用者和 peko 需要透過確切的 ID 尋找，例如 <code>@alice/ada</code>。種子可以依名稱搜尋。目前使用 <hub/>",
   "placeholder": "@alice/ada，或搜尋種子…",
-  "label": "Peko ID 或搜尋",
+  "label": "ID 或搜尋",
   "empty": "PekoHub 不會列出 peko。請向對方要到 ID——<code>@owner/name</code>——再在這裡查詢。",
   "unreachable": "無法連線到 Hub。",
   "noOne": "沒有公開的 {{id}}。請檢查拼字，或向其擁有者確認它是否公開。",

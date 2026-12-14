@@ -29,7 +29,7 @@ import {
 } from "../hooks/usePrincipalStatus";
 import PekoProfileModal from "./modals/PekoProfileModal";
 import {
-  Search,
+  Search, X, ListFilter, SquarePen,
   Loader2,
   Plus,
   Link as LinkIcon,
@@ -51,6 +51,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import ContextMenu, { MenuDivider, MenuItem } from "./ContextMenu";
 import ConfirmModal from "./modals/ConfirmModal";
 import { copyText } from "./chat/copy";
+import ChatLabel from "./ChatLabel";
 import PekoAvatar from "./peko/PekoAvatar";
 import { pekoIdentity, pekoTitle } from "../lib/pekoIdentity";
 import { byRecency, channelOf, markSeen, unreadKey, useLastActivity, useUnreadCounts } from "../lib/unread";
@@ -60,6 +61,7 @@ import {
   MessagePersonForm,
   PersonRow,
   usePeople,
+  usePersonDmNavigate,
 } from "./PeopleSection";
 import { PersonProfileModal } from "./PersonFace";
 import { personLabel } from "../lib/people";
@@ -120,9 +122,9 @@ function NewChatMenu({
         aria-label={t("sidebar.newChat")}
         title={t("sidebar.newChat")}
         onClick={() => setOpen((v) => !v)}
-        className={["btn-icon", open ? "bg-surface-sunken text-fg" : ""].join(" ")}
+        className={["btn-icon border border-line bg-surface-card", open ? "bg-surface-sunken text-fg" : ""].join(" ")}
       >
-        <Plus className="h-4 w-4" />
+        <SquarePen className="h-4 w-4" />
       </button>
       {open && (
         <div
@@ -215,11 +217,11 @@ function StatusDot({ status, name }: { status: PrincipalStatusValue; name: strin
   const badge = statusBadge(status);
   return (
     <span
-      className={`inline-flex shrink-0 items-center ${badge.color}`}
+      className={`inline-flex shrink-0 items-center ${status === "online" ? "text-lime" : badge.color}`}
       data-testid={`principal-status-${name}`}
       title={badge.label}
     >
-      <Circle className="h-1.5 w-1.5 fill-current" aria-hidden="true" />
+      <Circle className="h-2 w-2 fill-current" aria-hidden="true" />
       <span className="sr-only">{badge.label}</span>
     </span>
   );
@@ -230,25 +232,30 @@ function StatusDot({ status, name }: { status: PrincipalStatusValue; name: strin
  * while it answers (runtime ADR-140), its dot otherwise. `chat` is the
  * row's unread key.
  */
-function RowStatus({ chat, status, name }: { chat: string; status: PrincipalStatusValue; name: string }) {
+function RowStatus({ chat, status, name, detail }: { chat: string; status: PrincipalStatusValue; name: string; detail?: string | null }) {
   const { t } = useTranslation();
   const answering = useAnsweringIn(channelOf(chat))[0];
   if (answering) {
     return (
       <span
-        className="shrink-0 animate-pulse text-xs font-normal text-brand-text"
+        className="text-xs font-medium text-brand-text"
         data-testid={`principal-answering-${name}`}
       >
         {t(`chat.status.${answering.phase}`)}
       </span>
     );
   }
-  return <StatusDot status={status} name={name} />;
+  return (
+    <span className="flex items-center gap-1.5">
+      <StatusDot status={status} name={name} />
+      <span className="truncate">{detail?.trim() || statusBadge(status).label}</span>
+    </span>
+  );
 }
 
-function LocalStatusDot({ name }: { name: string }) {
+function LocalStatus({ name, detail }: { name: string; detail?: string }) {
   const { data } = usePrincipalStatus("local", name);
-  return <RowStatus chat={name} status={data?.status ?? "unknown"} name={name} />;
+  return <RowStatus chat={name} detail={detail} status={data?.status ?? "unknown"} name={name} />;
 }
 
 function UnreadBadge({ count, testId }: { count: number; testId: string }) {
@@ -264,7 +271,7 @@ function UnreadBadge({ count, testId }: { count: number; testId: string }) {
   );
 }
 
-const ROW_CLASS = "group flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm transition-colors";
+const ROW_CLASS = "group flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 text-left text-sm transition-colors";
 const rowTone = (active: boolean) =>
   active ? "bg-brand-soft text-fg" : "text-fg-muted hover:bg-surface-sunken hover:text-fg";
 
@@ -275,42 +282,94 @@ const rowTone = (active: boolean) =>
  */
 function RemotePekoRow({
   remote,
+  at,
   active,
   unread,
   onOpen,
   onContextMenu,
 }: {
   remote: RemotePrincipalSummary;
+  at?: string;
   active: boolean;
   unread: number;
   onOpen: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
 }) {
-  const { identity, status } = useRemotePeko(remote.runtimeId, remote.principalName);
+  const { identity, status, description } = useRemotePeko(remote.runtimeId, remote.principalName);
   return (
     <button
       type="button"
+      aria-current={active ? "page" : undefined}
       onClick={onOpen}
       onContextMenu={onContextMenu}
       className={`${ROW_CLASS} ${rowTone(active)}`}
     >
-      <PekoAvatar peko={identity} size="sm" />
-      <span
-        className={[
-          "min-w-0 flex-1 truncate",
-          unread ? "font-semibold text-fg" : "font-medium",
-        ].join(" ")}
-      >
-        {remote.displayName?.trim() || remote.principalName}
-      </span>
+      <PekoAvatar peko={identity} size="md" />
+      <ChatLabel name={remote.displayName?.trim() || remote.principalName} at={at} unread={unread}
+        detail={<RowStatus chat={unreadKey(remote.principalName, remote.runtimeId)}
+          status={status.data?.status ?? "unknown"} name={remote.principalName} detail={description ?? remote.description} />} />
       {unread > 0 && <UnreadBadge count={unread} testId={`unread-${remote.principalName}`} />}
-      <RowStatus
-        chat={unreadKey(remote.principalName, remote.runtimeId)}
-        status={status.data?.status ?? "unknown"}
-        name={remote.principalName}
-      />
     </button>
   );
+}
+
+/** Both navigation surfaces must apply the same device and identity checks. */
+export function useChatDirectory(search: string) {
+  const localQuery = usePrincipals();
+  const principals = localQuery.data;
+  const { data: remotePrincipals } = useRemotePrincipals();
+  // Your pekos on your other computers (pekohub ADR-005's owner-scoped
+  // list, read while this computer is signed in). Each is saved as a
+  // remote peko and sits in the list like a peko of this computer: no
+  // section of its own, nothing to connect. Same hub-URL source the
+  // profile modal uses (`pekohub.base_url` setting, canonical hub
+  // fallback).
+  const { data: settings } = useSettings();
+  const { data: pekohubBundle } = usePekohubBundle();
+  const pekohubBaseUrl = useMemo(
+    () =>
+      configuredHubUrl(settings),
+    [settings],
+  );
+  // Only while this computer is linked to the account signed in: one
+  // signed in on a computer another account has lists no pekos as yours.
+  const signedIn = !!pekohubBundle;
+  const { data: hubAccount } = useHubAccount(pekohubBaseUrl, signedIn);
+  const { data: linkedAccount } = useLocalUserAccount();
+  const yoursHere = signedInHere(signedIn ? hubAccount : null, linkedAccount);
+  const { data: accessiblePekos, isSuccess: ownListed } = useAccessiblePrincipals(
+    pekohubBundle && yoursHere ? pekohubBaseUrl : undefined,
+    pekohubBundle?.access_token,
+  );
+  // Yours on a computer not yet on your device list are hidden until it
+  // joins: nothing reaches them as yours meanwhile.
+  const { data: devices } = useAccountDevices();
+  const hiddenOwn = useMemo(
+    () => pekosOnUnlistedComputers(accessiblePekos, devices),
+    [accessiblePekos, devices],
+  );
+
+  const filtered = useMemo(() => {
+    if (!principals) return [];
+    if (!search.trim()) return principals;
+    const q = search.trim().toLowerCase();
+    return principals.filter((p) => p.name.toLowerCase().includes(q) || pekoTitle(p).toLowerCase().includes(q));
+  }, [principals, search]);
+  // Pekos on other runtimes sit in the same list, after this runtime's.
+  const filteredRemote = useMemo(() => {
+    if (!remotePrincipals) return [];
+    // A saved peko that now lives on this computer is listed once, here.
+    const hereHub = new Set((principals ?? []).map((p) => p.hubId).filter(Boolean));
+    const remote = remotePrincipals.filter(
+      (rp) => !(rp.hubId && (hereHub.has(rp.hubId) || hiddenOwn.has(rp.hubId))),
+    );
+    const q = search.trim().toLowerCase();
+    if (!q) return remote;
+    return remote.filter(
+      (rp) => rp.principalName.toLowerCase().includes(q) || rp.owner.toLowerCase().includes(q) || rp.displayName?.toLowerCase().includes(q),
+    );
+  }, [remotePrincipals, principals, search, hiddenOwn]);
+  return { localQuery, remotePrincipals, filtered, filteredRemote, accessiblePekos, ownListed, pekohubBaseUrl, pekohubBundle, hiddenOwn };
 }
 
 export default function PrincipalSidebar({
@@ -369,7 +428,10 @@ export default function PrincipalSidebar({
   >;
   const currentRuntimeId = routeSearch.runtimeId ?? "local";
 
-  const { data: principals, isLoading, isError, isFetching, refetch } = usePrincipals();
+  const [search, setSearch] = useState("");
+  const { localQuery, remotePrincipals, filtered, filteredRemote, accessiblePekos,
+    ownListed, pekohubBaseUrl, pekohubBundle, hiddenOwn } = useChatDirectory(search);
+  const { data: principals, isLoading, isError, isFetching, refetch } = localQuery;
   // The list never came: say so, rather than look like a fresh profile.
   const loadFailed = isError && !principals;
   // A peko still setting itself up whose model isn't here can't go on:
@@ -377,8 +439,9 @@ export default function PrincipalSidebar({
   const { data: models } = useModels();
   const needsModel = (p: { preferredModelId?: string }) =>
     !!models && !models.some((m) => m.enabled && m.id === p.preferredModelId);
-  const { data: remotePrincipals } = useRemotePrincipals();
-  const [search, setSearch] = useState("");
+  const openPerson = usePersonDmNavigate();
+  const [onlyUnread, setOnlyUnread] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [profilePeko, setProfilePeko] = useState<{ name: string; runtimeId: string } | null>(
     null,
   );
@@ -389,39 +452,8 @@ export default function PrincipalSidebar({
     y: number;
   } | null>(null);
 
-  // Your pekos on your other computers (pekohub ADR-005's owner-scoped
-  // list, read while this computer is signed in). Each is saved as a
-  // remote peko and sits in the list like a peko of this computer: no
-  // section of its own, nothing to connect. Same hub-URL source the
-  // profile modal uses (`pekohub.base_url` setting, canonical hub
-  // fallback).
-  const { data: settings } = useSettings();
-  const { data: pekohubBundle } = usePekohubBundle();
-  const pekohubBaseUrl = useMemo(
-    () =>
-      configuredHubUrl(settings),
-    [settings],
-  );
-  // Only while this computer is linked to the account signed in: one
-  // signed in on a computer another account has lists no pekos as yours.
-  const signedIn = !!pekohubBundle;
-  const { data: hubAccount } = useHubAccount(pekohubBaseUrl, signedIn);
-  const { data: linkedAccount } = useLocalUserAccount();
-  const yoursHere = signedInHere(signedIn ? hubAccount : null, linkedAccount);
-  const { data: accessiblePekos, isSuccess: ownListed } = useAccessiblePrincipals(
-    pekohubBundle && yoursHere ? pekohubBaseUrl : undefined,
-    pekohubBundle?.access_token,
-  );
   // Pekos you have DMs with on other computers join the list the same way.
   useAdoptPekoDms(pekohubBundle ? pekohubBaseUrl : undefined);
-
-  // Yours on a computer not yet on your device list are hidden until it
-  // joins: nothing reaches them as yours meanwhile.
-  const { data: devices } = useAccountDevices();
-  const hiddenOwn = useMemo(
-    () => pekosOnUnlistedComputers(accessiblePekos, devices),
-    [accessiblePekos, devices],
-  );
 
   // Which listed pekos are this computer's: its engine says.
   const { data: thisRuntime } = useThisRuntimeDid();
@@ -469,26 +501,6 @@ export default function PrincipalSidebar({
     }
   }, [ownListed, accessiblePekos, pekohubBaseUrl, remotePrincipals, thisRuntime, removeMut]);
 
-  const filtered = useMemo(() => {
-    if (!principals) return [];
-    if (!search.trim()) return principals;
-    const q = search.toLowerCase();
-    return principals.filter((p) => p.name.toLowerCase().includes(q));
-  }, [principals, search]);
-  // Pekos on other runtimes sit in the same list, after this runtime's.
-  const filteredRemote = useMemo(() => {
-    if (!remotePrincipals) return [];
-    // A saved peko that now lives on this computer is listed once, here.
-    const hereHub = new Set((principals ?? []).map((p) => p.hubId).filter(Boolean));
-    const remote = remotePrincipals.filter(
-      (rp) => !(rp.hubId && (hereHub.has(rp.hubId) || hiddenOwn.has(rp.hubId))),
-    );
-    const q = search.trim().toLowerCase();
-    if (!q) return remote;
-    return remote.filter(
-      (rp) => rp.principalName.toLowerCase().includes(q) || rp.owner.toLowerCase().includes(q),
-    );
-  }, [remotePrincipals, principals, search, hiddenOwn]);
   // Pekos of computers away for days sit apart, folded, below the rest.
   const [showAway, setShowAway] = useState(false);
   const [presentRemote, awayRemote] = useMemo(() => {
@@ -500,6 +512,7 @@ export default function PrincipalSidebar({
     }
     return [present, away];
   }, [filteredRemote, accessiblePekos]);
+  const visibleAway = awayRemote.filter(rp => !onlyUnread || unread[unreadKey(rp.principalName, rp.runtimeId)]);
   const listed = filtered.length + filteredRemote.length;
   const people = usePeople(search);
   // Everyone you chat with, in one list, newest message first.
@@ -523,8 +536,9 @@ export default function PrincipalSidebar({
 
   // First-run empty state shows a richer emerald CTA inside the list
   // area; otherwise the persistent footer button below handles creation.
+  const visible = onlyUnread ? chats.filter(chat => unread[chat.key]) : chats;
   const showFirstRunCTA =
-    !isLoading && !loadFailed && !search.trim() && listed === 0 && people.length === 0;
+    !isLoading && !loadFailed && !onlyUnread && !search.trim() && listed === 0 && people.length === 0;
 
   function openContextMenu(e: React.MouseEvent, name: string, runtimeId: string) {
     e.preventDefault();
@@ -542,9 +556,9 @@ export default function PrincipalSidebar({
   return (
     // The profile bar floats over the foot of this list: the padding keeps
     // the last rows clear of it.
-    <div className="flex h-full w-64 shrink-0 flex-col border-r border-line bg-surface-raised pb-[60px]">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line pl-4 pr-2">
-        <h3 className="h-section truncate">
+    <div className="flex h-full w-64 shrink-0 flex-col border-r border-line bg-surface-raised pb-[68px]">
+      <div className="flex h-16 shrink-0 items-center justify-between gap-2 pl-5 pr-3">
+        <h3 className="h-page truncate">
           {t("sidebar.title")}
         </h3>
         <NewChatMenu
@@ -556,32 +570,54 @@ export default function PrincipalSidebar({
         />
       </div>
 
-      <div className="px-3 pb-1 pt-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-subtle" />
+      <div className="flex items-center gap-1.5 px-3 pb-3">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted" />
           <input
+            ref={searchInput}
             type="text"
             value={search}
+            aria-label={t("sidebar.searchPlaceholder")}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Escape") setSearch("");
+              if (e.key !== "Enter") return;
+              const first = visible[0];
+              if (first?.kind === "person") return openPerson(first.person.channelId);
+              if (first?.kind === "local") return handleSelect(first.peko.name, "local");
+              const remote = first?.remote ?? (showAway || search.trim() || onlyUnread ? visibleAway[0] : null);
+              if (remote) handleSelect(remote.principalName, remote.runtimeId);
+            }}
             placeholder={t("sidebar.searchPlaceholder")}
-            className="input bg-surface py-1.5 pl-8 pr-3"
+            className="input h-8 border-line bg-surface py-1.5 pl-8 pr-7 text-xs"
           />
+          {search && <button type="button" className="btn-icon absolute right-1 top-1"
+            title={t("common.clear")} aria-label={t("common.clear")}
+            onClick={() => { setSearch(""); searchInput.current?.focus(); }}>
+            <X className="h-3 w-3" />
+          </button>}
         </div>
+        <button type="button" className={`btn-icon h-8 w-8 ${onlyUnread ? "bg-brand-soft text-brand-text" : ""}`}
+          title={t("sidebar.unreadOnly")} aria-label={t("sidebar.unreadOnly")} aria-pressed={onlyUnread}
+          onClick={() => setOnlyUnread(!onlyUnread)}>
+          <ListFilter className="h-4 w-4" />
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 py-2">
+      <div className="min-h-0 flex-1 overflow-y-auto border-t border-line px-2 py-2">
         <DmRequests />
         {isLoading && people.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 py-8">
             <Loader2 className="h-5 w-5 animate-spin text-fg-subtle" />
             <span className="text-xs text-fg-subtle">{t("sidebar.loading")}</span>
           </div>
-        ) : listed + people.length > 0 ? (
+        ) : visible.length + visibleAway.length > 0 ? (
           // One list, as a messenger has: people and pekos together, the
           // chat with the newest message first. Which is which shows in
           // the chat's header and profile, not here.
-          <div className="mb-3" data-testid="chat-list">
-            {chats.map((chat) => {
+          <div className="mb-3 space-y-0.5" data-testid="chat-list">
+            {visible.map((chat) => {
               if (chat.kind === "person") {
                 const person = chat.person;
                 const active = person.channelId === personChannel;
@@ -589,6 +625,7 @@ export default function PrincipalSidebar({
                   <PersonRow
                     key={person.channelId}
                     person={person}
+                    at={lastActivity[chat.key]}
                     active={active}
                     rowClass={`${ROW_CLASS} ${rowTone(active)}`}
                     unread={unread[person.channelId] ?? 0}
@@ -612,6 +649,7 @@ export default function PrincipalSidebar({
                   <RemotePekoRow
                     key={`${rp.runtimeId}-${rp.owner}-${rp.principalName}`}
                     remote={rp}
+                    at={lastActivity[unreadKey(rp.principalName, rp.runtimeId)]}
                     active={rp.principalName === principalName && rp.runtimeId === currentRuntimeId}
                     unread={unread[unreadKey(rp.principalName, rp.runtimeId)] ?? 0}
                     onOpen={() => handleSelect(rp.principalName, rp.runtimeId)}
@@ -624,19 +662,14 @@ export default function PrincipalSidebar({
               return (
                 <button
                   key={`local-${p.name}`}
+                  aria-current={active ? "page" : undefined}
                   onClick={() => handleSelect(p.name, "local")}
                   onContextMenu={(e) => openContextMenu(e, p.name, "local")}
                   className={`${ROW_CLASS} ${rowTone(active)}`}
                 >
-                  <PekoAvatar peko={pekoIdentity(p)} size="sm" />
-                  <span
-                    className={[
-                      "min-w-0 flex-1 truncate",
-                      unread[p.name] ? "font-semibold text-fg" : "font-medium",
-                    ].join(" ")}
-                  >
-                    {pekoTitle(p)}
-                  </span>
+                  <PekoAvatar peko={pekoIdentity(p)} size="md" />
+                  <ChatLabel name={pekoTitle(p)} at={lastActivity[chat.key]} unread={unread[p.name] ?? 0}
+                    detail={<LocalStatus name={p.name} detail={p.description} />} />
                   {!!unread[p.name] && (
                     <UnreadBadge count={unread[p.name]} testId={`unread-${p.name}`} />
                   )}
@@ -665,27 +698,29 @@ export default function PrincipalSidebar({
                         {t("sidebar.waking")}
                       </span>
                     ))}
-                  <LocalStatusDot name={p.name} />
                 </button>
               );
             })}
-            {awayRemote.length > 0 && (
+            {visibleAway.length > 0 && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setShowAway((v) => !v)}
-                  aria-expanded={showAway}
-                  data-testid="away-pekos-toggle"
-                  className="mt-2 flex w-full items-center gap-1 px-2 py-1 text-left text-2xs font-medium text-fg-subtle hover:text-fg-muted"
-                >
-                  {showAway ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                  {t("sidebar.away", { days: AWAY_AFTER_DAYS, n: awayRemote.length })}
-                </button>
-                {showAway &&
-                  awayRemote.map((rp) => (
+                {!search.trim() && !onlyUnread && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAway((v) => !v)}
+                    aria-expanded={showAway}
+                    data-testid="away-pekos-toggle"
+                    className="mt-2 flex w-full items-center gap-1 px-2 py-1 text-left text-2xs font-medium text-fg-subtle hover:text-fg-muted"
+                  >
+                    {showAway ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                    {t("sidebar.away", { days: AWAY_AFTER_DAYS, n: visibleAway.length })}
+                  </button>
+                )}
+                {(showAway || !!search.trim() || onlyUnread) &&
+                  visibleAway.map((rp) => (
                     <RemotePekoRow
                       key={`${rp.runtimeId}-${rp.owner}-${rp.principalName}`}
                       remote={rp}
+                      at={lastActivity[unreadKey(rp.principalName, rp.runtimeId)]}
                       active={rp.principalName === principalName && rp.runtimeId === currentRuntimeId}
                       unread={unread[unreadKey(rp.principalName, rp.runtimeId)] ?? 0}
                       onOpen={() => handleSelect(rp.principalName, rp.runtimeId)}
@@ -729,7 +764,8 @@ export default function PrincipalSidebar({
           </div>
         ) : (
           <div className="px-2 py-8 text-center text-xs text-fg-subtle">
-            {t("sidebar.noMatch")}
+            {onlyUnread && !search.trim() ? t("sidebar.caughtUp") : t("sidebar.noMatch")}
+            {onlyUnread && <button type="button" className="btn-ghost btn-sm mx-auto mt-2 flex" onClick={() => setOnlyUnread(false)}>{t("common.clear")}</button>}
           </div>
         )}
 

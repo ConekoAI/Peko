@@ -18,6 +18,7 @@ import { useMessageActions } from "./chat/MessageActions";
 import { MessageAttachments } from "./chat/Attachments";
 import { PageSendContext } from "./chat/pageSend";
 import NoticeLine from "./chat/NoticeLine";
+import RunTime from "./chat/RunTime";
 
 /**
  * PR-2a: per-event row, extracted from `ChannelView.tsx` so the
@@ -55,7 +56,13 @@ export default function ChannelEventRow({
   selecting = false,
   selection,
   waitingFor,
+  continued = false,
 }: {
+  /**
+   * The post continues its author's run (`lib/messageRuns`): no face or
+   * name, its time beside it on hover.
+   */
+  continued?: boolean;
   /**
    * Set on your post that hasn't reached the other person yet: who it
    * waits for (their computer is asleep or off).
@@ -138,7 +145,7 @@ export default function ChannelEventRow({
             <span className="min-w-0 break-words" title={shownAddress(event.author)}>
               {directory.named(boardLine(event.text, who.label))}
             </span>
-            <span className="shrink-0 text-fg-subtle">· {new Date(event.at).toLocaleString(currentLocale())}</span>
+            <span className="shrink-0 text-fg-subtle">· {messageTime(event.at, currentLocale())}</span>
           </div>
         );
       }
@@ -150,7 +157,8 @@ export default function ChannelEventRow({
           onContextMenu={actions.onContextMenu}
           data-picked={selection ? selection.picked : undefined}
           className={[
-            "group relative flex gap-3 rounded-lg px-2 py-1.5 transition-colors",
+            "group relative flex gap-3 rounded-lg px-2 transition-colors",
+            continued ? "py-0.5" : "mt-2 py-1",
             selection?.picked
               ? "bg-brand-soft"
               : actions.menuOpen
@@ -171,24 +179,32 @@ export default function ChannelEventRow({
               className="mt-2.5 h-4 w-4 shrink-0 accent-brand"
             />
           )}
-          <ActorFace who={who} address={event.author} />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-2 text-xs">
-              <span
-                className="text-sm font-semibold text-fg"
-                title={who.handle ? `@${who.handle}` : shownAddress(event.author)}
-              >
-                {who.label}
-              </span>
-              <span className="text-2xs text-fg-subtle">{messageTime(event.at, currentLocale())}</span>
+          {continued ? (
+            <RunTime at={event.at} />
+          ) : (
+            <div className="mt-0.5 shrink-0 self-start">
+              <ActorFace who={who} address={event.author} />
             </div>
+          )}
+          <div className="min-w-0 flex-1">
+            {!continued && (
+              <div className="flex items-baseline gap-2 text-xs">
+                <span
+                  className="text-sm font-semibold text-fg"
+                  title={who.handle ? `@${who.handle}` : shownAddress(event.author)}
+                >
+                  {who.label}
+                </span>
+                <span className="text-2xs text-fg-subtle">{messageTime(event.at, currentLocale())}</span>
+              </div>
+            )}
             {/* Under the name, as in a DM (Chat.tsx). */}
             {quote !== undefined && <QuotedLine quoted={quote} onJump={onJumpToQuote} />}
             {/* A page a peko answered with may send its reader's reply (not a page a person attached). */}
             <PageSendContext.Provider value={(event.author.startsWith("principal:") && onPageSend) || null}>
               {/* A post may be files alone. */}
               {event.text && (
-                <div className="mt-0.5 text-sm text-fg-soft">
+                <div className={`${continued ? "" : "mt-0.5 "}text-sm text-fg-soft`}>
                   {who.isYou ? (
                     <p className="whitespace-pre-wrap break-words">{directory.named(event.text)}</p>
                   ) : (
@@ -245,7 +261,7 @@ export default function ChannelEventRow({
       if (people) return null;
       return (
         <div
-          className="mx-2 mb-2 rounded-xl border border-line bg-surface-raised px-4 py-3 text-xs text-fg-muted"
+          className="mb-2 px-4 py-2 text-center text-xs text-fg-muted"
           data-testid="channel-event-row-created"
         >
             <Trans
@@ -255,7 +271,7 @@ export default function ChannelEventRow({
                 creator: <span title={event.creator}>{directory.resolve(event.creator).label}</span>,
               }}
             />{" "}
-          · {new Date(directory.createdAt || event.at).toLocaleString(currentLocale())}
+          · {new Date(directory.createdAt || event.at).toLocaleString(currentLocale(), { dateStyle: "medium", timeStyle: "short" })}
         </div>
       );
     case "member_joined":
@@ -269,7 +285,7 @@ export default function ChannelEventRow({
           <span className="font-medium text-fg-muted" title={shownAddress(event.member)}>{directory.resolve(event.member).label}</span>
           <span>{t("channel.event.joined")}</span>
           {showRuntimeBadge && <RuntimeBadge runtimeId="local" />}
-          <span>· {new Date(event.at).toLocaleString(currentLocale())}</span>
+          <span>· {messageTime(event.at, currentLocale())}</span>
         </div>
       );
     case "member_left":
@@ -282,7 +298,7 @@ export default function ChannelEventRow({
           <Minus className="h-3.5 w-3.5" />
           <span className="font-medium text-fg-muted" title={shownAddress(event.member)}>{directory.resolve(event.member).label}</span>
           <span>{t("channel.event.left")}</span>
-          <span>· {new Date(event.at).toLocaleString(currentLocale())}</span>
+          <span>· {messageTime(event.at, currentLocale())}</span>
         </div>
       );
   }
@@ -293,6 +309,7 @@ export default function ChannelEventRow({
  * the reader knows them (the runtime writes the author's own name).
  */
 function boardLine(text: string, label: string): string {
+  if (!text.startsWith("board:")) return label + " · " + text;
   const body = text.replace(/^board:\s*/, "");
   const cut = body.search(/[ :]/);
   return cut > 0 ? `${label}${body.slice(cut)}` : body;

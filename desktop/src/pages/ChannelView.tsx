@@ -1,3 +1,5 @@
+import ConversationFiles from "../components/chat/ConversationFiles";
+import { DayDivider, ThreadSkeleton } from "../components/chat/DayDivider";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -10,6 +12,7 @@ import { useGroupActions, type GroupAction } from "../lib/groupActions";
 import ChatSearch from "../components/chat/ChatSearch";
 import { useMessageJump } from "../lib/messageJump";
 import { markSeen } from "../lib/unread";
+import { continuesRun, type RunPost } from "../lib/messageRuns";
 import { Trans, useTranslation } from "react-i18next";
 import ChannelHeader from "../components/ChannelHeader";
 import ChannelComposer from "../components/ChannelComposer";
@@ -193,6 +196,20 @@ export default function ChannelView() {
     setOlderError(null);
   }, [channelId]);
   const shown = useMemo(() => [...older, ...(events ?? [])], [older, events]);
+  // Reactions and hidden DM events should never swallow a date change.
+  const previousDates = useMemo(() => {
+    let last: string | undefined;
+    return shown.map(event => {
+      const previous = last;
+      if (event.kind === "posted" && !event.react) last = event.at;
+      return previous;
+    });
+  }, [shown]);
+  const files = useMemo(() => shown.flatMap(event =>
+    event.kind === "posted" && !event.react && event.attachments
+      ? [{ msgId: event.msg_id, at: event.at, attachments: event.attachments }]
+      : [],
+  ), [shown]);
   // A chat with a person shows its messages only; with none it is empty.
   const hasShown = person
     ? shown.some((e) => e.kind === "posted" && !e.react)
@@ -242,6 +259,23 @@ export default function ChannelView() {
     if (!showsQuote(e.reply_to, previous)) return undefined;
     const quoted = posts.get(e.reply_to);
     return quoted ? { author: directory.resolve(quoted.author).label, text: quoted.text } : null;
+  }
+  // Which posts continue their author's run (`lib/messageRuns`). Hidden
+  // rows (reactions, a DM's events) don't break a run; a line that shows
+  // (a notice, a board change, someone joining) does.
+  const continued: boolean[] = [];
+  {
+    let previous: RunPost | undefined;
+    shown.forEach((e, i) => {
+      if ((e.kind === "posted" && e.react) || (person && e.kind !== "posted")) return;
+      if (e.kind !== "posted" || e.notice || e.board) {
+        previous = undefined;
+        return;
+      }
+      const post = { author: e.author, at: e.at, replies: quoteAt(i) !== undefined };
+      continued[i] = continuesRun(previous, post);
+      previous = post;
+    });
   }
   async function react(msgId: string, emoji: string, remove: boolean) {
     setReactError(null);
@@ -375,13 +409,16 @@ export default function ChannelView() {
     else setLeaveOpen(true);
   }, [asked, membersKnown, isMember, person]);
   const searchField = (
-    <ChatSearch
-      name={person ? personLabel(person) : (groupName ?? channelId)}
-      channelId={channelId}
-      runtimeId={runtimeId}
-      nameOf={(author) => directory.resolve(author).label}
-      onJump={jumpTo}
-    />
+    <div className="flex shrink-0 items-center gap-2">
+      <ConversationFiles key={channelId} onJump={jumpTo} messages={files} />
+      <ChatSearch
+        name={person ? personLabel(person) : (groupName ?? channelId)}
+        channelId={channelId}
+        runtimeId={runtimeId}
+        nameOf={(author) => directory.resolve(author).label}
+        onJump={jumpTo}
+      />
+    </div>
   );
   useLayoutEffect(() => {
     const el = scrollerRef.current;
@@ -462,9 +499,8 @@ export default function ChannelView() {
         data-testid="channel-events"
       >
         {isLoading ? (
-          // As a peko's chat loads: a spinner, no words.
           <div data-testid="history-loading" className="flex h-full items-center justify-center text-fg-subtle">
-            <Loader2 className="h-5 w-5 animate-spin" aria-label={t("common.loading")} />
+            <ThreadSkeleton />
           </div>
         ) : eventsError ? (
           isChannelForbidden(eventsError) ? (
@@ -534,7 +570,7 @@ export default function ChannelView() {
                 )}
               </div>
             )}
-            <ul className="space-y-1">
+            <ul className="space-y-0.5">
               {shown.map((e, i) =>
                 (e.kind === "posted" && e.react) || (person && e.kind !== "posted") ? null : (
                   <li
@@ -542,6 +578,7 @@ export default function ChannelView() {
                     data-testid="channel-event-row"
                     data-msg-id={e.kind === "posted" ? e.msg_id : undefined}
                   >
+                    {e.kind === "posted" && <DayDivider at={e.at} previous={previousDates[i]} />}
                     <ChannelEventRow
                       event={e}
                       people={personNames}
@@ -550,6 +587,7 @@ export default function ChannelView() {
                       onAnswer={canPost ? answer : undefined}
                       reactions={e.kind === "posted" && e.msg_id ? reactions.get(e.msg_id) : undefined}
                       quote={quoteAt(i)}
+                      continued={continued[i]}
                       waitingFor={
                         person && e.kind === "posted" && e.msg_id && waitingIds.has(e.msg_id)
                           ? personLabel(person)
@@ -606,7 +644,7 @@ export default function ChannelView() {
             className="flex h-full flex-col items-center justify-center text-fg-subtle"
             data-testid="channel-events-empty"
           >
-            <MessageCircle className="h-10 w-10" />
+            <MessageCircle className="h-6 w-6" />
             <p className="mt-2 text-sm">{t("chat.begin")}</p>
           </div>
         ) : (
