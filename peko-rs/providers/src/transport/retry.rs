@@ -273,6 +273,8 @@ impl RetryExecutor {
         let mut attempt: u32 = 0;
 
         loop {
+            // The network this attempt goes out on (`crate::net`).
+            let network = crate::net::generation();
             match operation().await {
                 Ok(result) => {
                     if attempt > 0 {
@@ -343,7 +345,14 @@ impl RetryExecutor {
                         );
                     }
 
-                    tokio::time::sleep(delay).await;
+                    // A network that changed since the attempt went out
+                    // (a VPN came on) may be the way through: try it now.
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => {}
+                        () = crate::net::changed_since(network) => {
+                            info!("{operation_name}: the network changed; trying again now");
+                        }
+                    }
                     attempt += 1;
                 }
             }

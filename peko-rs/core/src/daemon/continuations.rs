@@ -54,9 +54,26 @@ pub(crate) fn start(
 ) -> tokio::task::JoinHandle<()> {
     let state = Arc::new(Mutex::new(State::default()));
     tokio::spawn(async move {
+        let mut network = peko_providers::net::generation();
         loop {
             let sleep = tick(&principal_manager, &inbox_registry, &channel_port, &state).await;
-            tokio::time::sleep(sleep).await;
+            tokio::select! {
+                () = tokio::time::sleep(sleep) => {}
+                () = peko_providers::net::changed_since(network) => {}
+            }
+            // A new way out (a VPN came on) may reach a provider that
+            // couldn't be reached: its parked runs try again now.
+            let now = peko_providers::net::generation();
+            if now != network {
+                network = now;
+                let mut moved = false;
+                for principal in principal_manager.list_all().await {
+                    moved |= principal.parking.network_changed(Utc::now());
+                }
+                if moved {
+                    info!("the network changed; runs waiting on a provider try again now");
+                }
+            }
         }
     })
 }

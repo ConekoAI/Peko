@@ -317,6 +317,7 @@ impl Router {
         tokio::spawn(self.clone().release_held());
         tokio::spawn(self.clone().maintain());
         tokio::spawn(self.clone().watch_network());
+        tokio::spawn(self.clone().follow_network());
         if self.connection().links() {
             self.start_listener();
         }
@@ -1206,11 +1207,29 @@ impl Router {
                     more = watcher.next() => if more.is_none() { return },
                 }
             }
+            peko_providers::net::note_change();
+        }
+    }
+
+    /// Act on each change of network, whoever heard it: the OS's events
+    /// above, or `peko_providers::net`'s look at the route out and the
+    /// proxy settings (a proxy switched on changes no address).
+    async fn follow_network(self) {
+        let mut seen = peko_providers::net::generation();
+        loop {
+            tokio::select! {
+                () = peko_providers::net::changed_since(seen) => {}
+                () = self.inner.cancel.cancelled() => return,
+            }
+            // One change is often heard twice: by the OS's events, then
+            // by the look at the route.
+            tokio::time::sleep(SETTLE_FOR).await;
+            seen = peko_providers::net::generation();
             self.network_changed().await;
         }
     }
 
-    /// The OS said the network changed (D6).
+    /// The network changed (D6).
     pub async fn network_changed(&self) {
         info!("the network changed");
         let at = Instant::now();

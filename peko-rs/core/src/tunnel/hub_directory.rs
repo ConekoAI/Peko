@@ -227,7 +227,9 @@ impl HubAgentDirectoryClient {
             peko_keys: None,
             // Reasonable default; the call-site adds per-request
             // timeouts via the outbound a2a policy layer.
-            http: reqwest::Client::builder()
+            // Lives as long as the engine: its connections take the
+            // proxy in force when they are made (`peko_providers::net`).
+            http: peko_providers::net::client_builder()
                 .timeout(Duration::from_secs(10))
                 .build()
                 .expect("reqwest client builder must not fail with default settings"),

@@ -477,6 +477,9 @@ impl RetryClassification {
                 "no route to host",
                 "host unreachable",
                 "tls handshake",
+                // `peko_providers::net`: a request given up on because
+                // the computer changed network while it waited.
+                "the network changed",
             ],
         ) {
             return Self::Transient { retry_after: None };
@@ -595,6 +598,10 @@ mod classification_tests {
                 Some(ProviderUnreachable),
             ),
             ("operation timed out", Some(ProviderUnreachable)),
+            (
+                "the network changed before an answer came; trying again the new way",
+                Some(ProviderUnreachable),
+            ),
             // Failures waiting won't fix.
             ("HTTP error 401: Unauthorized", None),
             ("HTTP error 403: account_deactivated", None),

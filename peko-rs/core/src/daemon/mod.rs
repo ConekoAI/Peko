@@ -454,6 +454,11 @@ impl Daemon {
         );
         info!("⏰ Completion wake handler installed (idle sessions wake on task completion)");
 
+        // Follow the computer's network as it changes (a VPN, another
+        // Wi-Fi, Tailscale, a system proxy): model calls, parked runs and
+        // the PekoHub tunnel take the new way out without a restart.
+        peko_providers::net::start();
+
         // ADR-089 D3: parked runs continue on their own when their next
         // attempt comes.
         let _continuations = continuations::start(

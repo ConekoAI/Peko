@@ -30,6 +30,7 @@ pub mod discovery;
 pub mod factory;
 pub mod limits;
 pub mod mock;
+pub mod net;
 pub mod provider_list;
 pub mod provider_view;
 pub mod resolver;
