@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.16.5] - 2026-12-15
+
 ### Added
 
 - Desktop: one of your pekos on another computer shows its usage meter, in
