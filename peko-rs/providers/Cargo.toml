@@ -33,6 +33,10 @@ toml = "1.1"
 
 # HTTP transport.
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+# The proxy settings, read again whenever the network changes (`net`):
+# the `*_PROXY` variables, plus the system settings on Windows and macOS.
+hyper-util = { version = "0.1", features = ["client-proxy", "client-proxy-system"] }
+http = "1"
 
 # Async runtime + stream combinators.
 tokio = { version = "1.35", features = ["rt", "fs", "sync", "macros", "io-util", "time"] }

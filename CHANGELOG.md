@@ -4,6 +4,23 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- Peko follows the computer's network as it changes: a VPN turned on or off,
+  another Wi-Fi or LAN, Tailscale, a system proxy switched on. Within a few
+  seconds a reply still waiting on the old route is sent again the new way,
+  pekos waiting for a model they couldn't reach try again at once, and the
+  connection to PekoHub is checked and, if it went the old way, replaced.
+  Before, a peko started while its model was out of reach (a VPN that was
+  off) sat out every timeout and backoff after the way was open again, and
+  seemed stuck until the engine restarted.
+- A model whose address can't be reached fails its attempt after 20 seconds,
+  not the system's own limit (75 seconds on macOS, about two on Linux), so
+  the next attempt comes sooner.
+- The system proxy is used on macOS too, and on every system a proxy switched
+  on or off while Peko runs applies to its next connection, for model calls
+  and ChatGPT sign-in renewals as well as the connection to PekoHub.
+
 ## [0.16.3] - 2026-12-14
 
 ### Fixed

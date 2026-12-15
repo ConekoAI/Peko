@@ -3151,6 +3151,8 @@ dependencies = [
  "bytes",
  "chrono",
  "futures",
+ "http",
+ "hyper-util",
  "peko-message",
  "peko-provider-api",
  "rand 0.8.8",

@@ -67,6 +67,14 @@ pub const DEFAULT_MAX_MISSED_HEARTBEATS: u32 = 3;
 /// down, and nothing it sent to the person's other computers left.
 pub const HANDSHAKE_STEP_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// After a network change, how long to let it settle before checking
+/// the connection: one change is often heard more than once.
+const NETWORK_SETTLE: Duration = Duration::from_millis(2500);
+
+/// After a network change, how long PekoHub has to answer a heartbeat
+/// before the connection counts as gone the old way and is replaced.
+const NETWORK_DOUBT: Duration = Duration::from_secs(5);
+
 /// Length of a Hub challenge nonce: 32 random bytes in base64url without
 /// padding (PekoHub `CHALLENGE_NONCE_BYTES`).
 const CHALLENGE_NONCE_CHARS: usize = 43;
@@ -220,7 +228,7 @@ pub struct TunnelClient {
     handshake_timeout: Duration,
     /// Which proxy, if any, the connection to PekoHub goes through: the
     /// one runtime HTTP uses.
-    proxy_rules: ProxyRules,
+    proxy_rules: Arc<ProxyRules>,
     /// Optional callback for receiving per-iteration status updates
     /// (`Connected` / `Disconnected` / `Degraded`). Used by `AppState::start_tunnel`
     /// to keep the daemon's view of tunnel health in sync and to mark the
@@ -305,11 +313,11 @@ impl TunnelClient {
             handshake_timeout: HANDSHAKE_STEP_TIMEOUT,
             // Tests reach their own hubs on 127.0.0.1, whatever proxy
             // the machine running them has.
-            proxy_rules: if cfg!(test) {
+            proxy_rules: Arc::new(if cfg!(test) {
                 ProxyRules::Fixed(hyper_util::client::proxy::matcher::Matcher::builder().build())
             } else {
                 ProxyRules::System
-            },
+            }),
             on_status: None,
             router,
             hub_rx: Arc::new(tokio::sync::Mutex::new(hub_rx)),
@@ -738,6 +746,43 @@ impl TunnelClient {
             }
         });
 
+        // The computer changed network (ADR-125 D6, `peko_providers::net`):
+        // a proxy switched on or off means a new way to PekoHub, so this
+        // connection ends and the next takes it. Otherwise ask PekoHub
+        // now; a connection that went the old way and no longer answers
+        // ends in seconds instead of after the missed heartbeats.
+        let network_state = state.clone();
+        let network_tx = self.router.handle();
+        let network_rules = Arc::clone(&self.proxy_rules);
+        let network_hub = parsed.clone();
+        let network_handle = tokio::spawn(async move {
+            let mut seen = peko_providers::net::generation();
+            loop {
+                peko_providers::net::changed_since(seen).await;
+                // One change often shows up more than once (the OS's
+                // events, then the look at the route and the proxy).
+                tokio::time::sleep(NETWORK_SETTLE).await;
+                seen = peko_providers::net::generation();
+                if network_rules.route(&network_hub) != route {
+                    info!("the proxy changed; reconnecting to PekoHub the new way");
+                    return;
+                }
+                let seq = {
+                    let mut s = network_state.write().await;
+                    s.heartbeat_seq += 1;
+                    s.heartbeat_seq
+                };
+                if network_tx.send(TunnelMessage::Heartbeat { seq }).is_err() {
+                    return;
+                }
+                tokio::time::sleep(NETWORK_DOUBT).await;
+                if network_state.read().await.last_ack_seq < seq {
+                    info!("PekoHub did not answer after the network changed; reconnecting");
+                    return;
+                }
+            }
+        });
+
         // The tasks hold the socket's halves: when this connection ends,
         // or the client is cancelled (signing out drops this future), they
         // stop with it, and the socket closes. Left running they kept it
@@ -747,6 +792,7 @@ impl TunnelClient {
             heartbeat_handle.abort_handle(),
             read_handle.abort_handle(),
             write_handle.abort_handle(),
+            network_handle.abort_handle(),
         ]);
 
         // Wait for any task to finish (indicates disconnect)
@@ -754,6 +800,7 @@ impl TunnelClient {
             _ = heartbeat_handle => {},
             _ = read_handle => {},
             _ = write_handle => {},
+            _ = network_handle => {},
         }
 
         {
@@ -777,7 +824,9 @@ impl TunnelClient {
             TunnelMessage::HeartbeatAck { seq } => {
                 trace!("Received heartbeat ack seq={}", seq);
                 let mut s = state.write().await;
-                s.last_ack_seq = seq;
+                // A WebSocket ping is answered as seq 0; the newest ack
+                // stays what a network change's check waits for.
+                s.last_ack_seq = s.last_ack_seq.max(seq);
                 s.missed_heartbeats = 0;
             }
             TunnelMessage::Heartbeat { seq } => {
@@ -1331,11 +1380,11 @@ mod tests {
             tls: None,
         };
         let mut client = TunnelClient::new(cred, test_key());
-        client.proxy_rules = ProxyRules::Fixed(
+        client.proxy_rules = Arc::new(ProxyRules::Fixed(
             hyper_util::client::proxy::matcher::Matcher::builder()
                 .http(format!("http://127.0.0.1:{proxy_port}"))
                 .build(),
-        );
+        ));
 
         let served = timeout(Duration::from_secs(1), client.connect_and_serve()).await;
         hub.abort();

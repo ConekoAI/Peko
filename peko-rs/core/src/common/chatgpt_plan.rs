@@ -130,8 +130,10 @@ pub fn previous_sign_in(vault: &Vault, name: &str) -> (String, Option<Returning>
 /// The client every request to OpenAI for a ChatGPT plan uses: sign-in,
 /// renewal, model list and revoke. It names Peko as its user agent.
 #[must_use]
+/// Its connections take the proxy in force when they are made
+/// (`peko_providers::net`), since a token source lives as long as the engine.
 pub fn http() -> reqwest::Client {
-    reqwest::Client::builder()
+    peko_providers::net::client_builder()
         .user_agent(chatgpt::USER_AGENT)
         .timeout(Duration::from_secs(20))
         .build()

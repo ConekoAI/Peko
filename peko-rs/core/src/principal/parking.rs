@@ -23,7 +23,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 pub use crate::common::disruption::Disrupted;
-use crate::common::disruption::{next_attempt, PEKO_LIMIT, PROVIDER_QUOTA, VISITOR_BUDGET};
+use crate::common::disruption::{
+    next_attempt, PEKO_LIMIT, PROVIDER_QUOTA, PROVIDER_UNREACHABLE, VISITOR_BUDGET,
+};
 
 /// When a lane comes back, its waiting sessions continue this far apart.
 const STAGGER: Duration = Duration::from_secs(3);
@@ -269,6 +271,23 @@ impl Parking {
         })
     }
 
+    /// The computer's network changed (a VPN came on, another Wi-Fi):
+    /// runs waiting for a provider they couldn't reach try again now,
+    /// since the new way out may reach it. Limits and quotas wait on.
+    /// Whether any run moved.
+    pub fn network_changed(&self, now: DateTime<Utc>) -> bool {
+        self.with(|runs| {
+            let mut changed = false;
+            for run in runs.values_mut() {
+                if run.kind == PROVIDER_UNREACHABLE && run.next_attempt_at > now {
+                    run.next_attempt_at = now;
+                    changed = true;
+                }
+            }
+            (changed, changed)
+        })
+    }
+
     /// The peko's limit no longer holds (it reset, or the owner raised
     /// it): its peko-limit parks continue now.
     pub fn limit_lifted(&self, now: DateTime<Utc>) {
@@ -415,7 +434,6 @@ pub fn waiting_notice(peko: &str, run: &ParkedRun) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::disruption::PROVIDER_UNREACHABLE;
 
     fn unreachable() -> Disrupted {
         Disrupted {
@@ -489,6 +507,34 @@ mod tests {
         parking.lane_recovered("mimo", now);
         assert!(secs(now, parking.get("b").unwrap().next_attempt_at) <= 0);
         assert!(secs(now, parking.get("c").unwrap().next_attempt_at) <= 3);
+    }
+
+    /// Found 2026-12-15: a peko whose engine started with the VPN off
+    /// waited out its backoff after the VPN came on. A change of
+    /// network is a new chance to reach the provider; limits wait on.
+    #[test]
+    fn a_new_network_tries_an_unreachable_provider_again() {
+        let parking = Parking::in_memory();
+        let now = Utc::now();
+        for _ in 0..8 {
+            parking.park("a", Some("dm_a".into()), "plan", unreachable(), now);
+        }
+        assert!(secs(now, parking.get("a").unwrap().next_attempt_at) > 60 * 30);
+        let limit = Disrupted {
+            kind: PEKO_LIMIT,
+            message: "USD budget exceeded".into(),
+            resets_at: Some(now + chrono::Duration::hours(2)),
+        };
+        let held = parking.park("b", None, "other", limit, now).next_attempt_at;
+
+        assert!(parking.network_changed(now));
+        assert_eq!(parking.get("a").unwrap().next_attempt_at, now);
+        assert!(parking
+            .waiting_on("plan", now)
+            .is_none_or(|run| run.session_id == "b"));
+        assert_eq!(parking.get("b").unwrap().next_attempt_at, held);
+        // Nothing left to move.
+        assert!(!parking.network_changed(now));
     }
 
     #[test]

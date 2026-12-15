@@ -5,7 +5,6 @@
 use super::retry::{RetryExecutor, RetryPolicy, SharedRetryBudget};
 use bytes::Bytes;
 use futures::{Stream, StreamExt};
-use reqwest::Client;
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -18,6 +17,18 @@ use tracing::debug;
 // `crate::transport::client::is_context_window_exceeded`
 // (notably `src/engine/agentic_loop.rs:2097`) keep compiling.
 pub use peko_provider_api::is_context_window_exceeded;
+
+/// How long a connection may take to open. A route that leads nowhere —
+/// a blocked address, a VPN that is off — otherwise holds each attempt
+/// for the OS's own limit (75 s on macOS, about two minutes on Linux)
+/// before the retry can try the way that works now.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Send `request`, giving up if the network changes before the answer
+/// starts (`crate::net`): the retry then goes the new way.
+async fn send(request: reqwest::RequestBuilder) -> anyhow::Result<reqwest::Response> {
+    Ok(crate::net::unless_changed(request.send()).await??)
+}
 
 /// Build an `anyhow::Error` that carries the upstream `Retry-After`
 /// hint AND the parsed rate-limit snapshot.
@@ -112,7 +123,7 @@ impl std::fmt::Debug for AuthConfig {
 /// Shared HTTP client for provider API calls
 #[derive(Clone)]
 pub struct HttpClient {
-    inner: Client,
+    inner: reqwest::Client,
     base_url: String,
     auth: AuthConfig,
     extra_headers: Vec<(String, String)>,
@@ -146,8 +157,9 @@ impl HttpClient {
         auth: AuthConfig,
         timeout_secs: u64,
     ) -> anyhow::Result<Self> {
-        let client = Client::builder()
+        let client = crate::net::client_builder()
             .timeout(Duration::from_secs(timeout_secs))
+            .connect_timeout(CONNECT_TIMEOUT)
             .pool_max_idle_per_host(10)
             .pool_idle_timeout(Duration::from_secs(30))
             .tcp_keepalive(Duration::from_mins(1))
@@ -178,8 +190,9 @@ impl HttpClient {
         timeout_secs: u64,
         extra_headers: Vec<(String, String)>,
     ) -> anyhow::Result<Self> {
-        let client = Client::builder()
+        let client = crate::net::client_builder()
             .timeout(Duration::from_secs(timeout_secs))
+            .connect_timeout(CONNECT_TIMEOUT)
             .pool_max_idle_per_host(10)
             .pool_idle_timeout(Duration::from_secs(30))
             .tcp_keepalive(Duration::from_mins(1))
@@ -388,7 +401,7 @@ impl HttpClient {
 
             debug!("Sending POST request to {}{}", self.base_url, path);
 
-            let response = request.send().await?;
+            let response = send(request).await?;
             let status = response.status();
 
             if !status.is_success() {
@@ -441,7 +454,7 @@ impl HttpClient {
                 self.base_url, path
             );
 
-            let response = request.send().await?;
+            let response = send(request).await?;
             let status = response.status();
 
             if !status.is_success() {
@@ -483,7 +496,7 @@ impl HttpClient {
 
             debug!("Sending GET request to {}{}", self.base_url, path);
 
-            let response = request.send().await?;
+            let response = send(request).await?;
             let status = response.status();
 
             if !status.is_success() {
@@ -605,6 +618,51 @@ mod tests {
             value: "sk-ant".into(),
         });
         assert_eq!(keyed_header.headers()["x-api-key"], "sk-ant");
+    }
+
+    /// Found 2026-12-15: a turn sent while the VPN was off waited on
+    /// the blocked route for its whole timeout, then the backoff, after
+    /// the VPN came on. A change of network sends it again at once.
+    #[tokio::test]
+    async fn a_request_waiting_when_the_network_changes_is_sent_again() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            // The old way: the connection opens and nothing ever answers.
+            let (_stalled, _) = listener.accept().await.unwrap();
+            // The new way answers.
+            let (mut answered, _) = listener.accept().await.unwrap();
+            let mut request = vec![0u8; 65536];
+            let _ = answered.read(&mut request).await;
+            let body = br#"{"ok":true}"#;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            answered.write_all(head.as_bytes()).await.unwrap();
+            answered.write_all(body).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let auth = AuthConfig::Bearer {
+            token: "test".to_string(),
+        };
+        let client = HttpClient::new(format!("http://{address}"), auth, 300)
+            .unwrap()
+            .with_retry_policy(RetryPolicy::from_config(3, 60_000).unwrap());
+        let call = tokio::spawn(async move {
+            client
+                .post_json::<_, serde_json::Value>("/v1/chat", &serde_json::json!({}), &[])
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        crate::net::bump_for_test();
+        let reply = tokio::time::timeout(Duration::from_secs(10), call)
+            .await
+            .expect("sent again at once, not after the timeout and backoff")
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply["ok"], true);
     }
 
     #[test]
