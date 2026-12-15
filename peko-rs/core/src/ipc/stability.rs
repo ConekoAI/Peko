@@ -100,6 +100,7 @@ pub const REQUESTS: &[(&str, Stability)] = &[
     ("channel_peko_browser", Internal),
     ("channel_peko_dms", Internal),
     ("channel_peko_models", Internal),
+    ("channel_peko_usage", Internal),
     ("channel_person_dms", Internal),
     ("channel_person_groups", Internal),
     ("channel_pin_to_shared", Stable),

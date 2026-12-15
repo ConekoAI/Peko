@@ -169,6 +169,11 @@ fn own_account_speaker(msg: &TunnelMessage) -> Option<(&str, &str, Option<&str>)
             source_principal_did,
             ..
         }
+        | TunnelMessage::TunnelPekoUsageRequest {
+            source_runtime_id,
+            source_principal_did,
+            ..
+        }
         | TunnelMessage::TunnelAvatarGet {
             source_runtime_id,
             source_principal_did,
@@ -1587,6 +1592,55 @@ impl TunnelDispatcher {
                         .await;
                     port.answer_peko_models(&handle, &request, models).await;
                 }
+            }
+            TunnelMessage::TunnelPekoUsageRequest {
+                request_id,
+                source_runtime_id,
+                recipient_runtime_id,
+                source_principal_did,
+                principal_did,
+                signature,
+            } => {
+                // ADR-154 D1: what a peko has used this cycle, only to
+                // its owner; anyone else gets nothing.
+                let port = self.host.tunnel_channel_port();
+                let envelope = crate::tunnel::PekoUsageRequestPayload {
+                    v: crate::tunnel::PEKO_USAGE_REQUEST_VERSION.into(),
+                    request_id,
+                    source_runtime_id,
+                    recipient_runtime_id,
+                    source_principal_did,
+                    principal_did,
+                    iat: 0,
+                    exp: 0,
+                };
+                if let Some(request) = port.verified_peko_usage_request(envelope, &signature).await
+                {
+                    let usage = self
+                        .host
+                        .peko_usage_for_owner(&request.principal_did, &request.source_principal_did)
+                        .await;
+                    port.answer_peko_usage(&handle, &request, usage).await;
+                }
+            }
+            TunnelMessage::TunnelPekoUsage {
+                request_id,
+                source_runtime_id,
+                recipient_runtime_id,
+                principal_did,
+                signature,
+                ..
+            } => {
+                self.host
+                    .tunnel_channel_port()
+                    .on_peko_usage(
+                        request_id,
+                        source_runtime_id,
+                        recipient_runtime_id,
+                        principal_did,
+                        signature,
+                    )
+                    .await;
             }
             TunnelMessage::TunnelAvatarGet {
                 request_id,
@@ -8100,6 +8154,8 @@ mod tests {
                 | TunnelMessage::TunnelDmRoute { .. }
                 | TunnelMessage::TunnelPekoModelsRequest { .. }
                 | TunnelMessage::TunnelPekoModels { .. }
+                | TunnelMessage::TunnelPekoUsageRequest { .. }
+                | TunnelMessage::TunnelPekoUsage { .. }
                 | TunnelMessage::TunnelPekoApprovalsRequest { .. }
                 | TunnelMessage::TunnelPekoApprovals { .. }
                 | TunnelMessage::TunnelPekoApprovalDecide { .. }
@@ -10599,6 +10655,14 @@ mod tests {
                         recipient_runtime_id,
                         ..
                     }
+                    | TunnelMessage::TunnelPekoUsageRequest {
+                        recipient_runtime_id,
+                        ..
+                    }
+                    | TunnelMessage::TunnelPekoUsage {
+                        recipient_runtime_id,
+                        ..
+                    }
                     | TunnelMessage::TunnelPekoApprovalsRequest {
                         recipient_runtime_id,
                         ..
@@ -12310,6 +12374,59 @@ mod tests {
             .await
             .unwrap();
         assert!(other_port.peko_models(&channel).await.is_err());
+
+        // ADR-154: the host tells the owner's other computer what the peko
+        // has used this cycle, and only the owner.
+        let asking = {
+            let port = Arc::clone(&desk_port);
+            let channel = channel.clone();
+            tokio::spawn(async move { port.peko_usage(&channel).await })
+        };
+        relay_until(&mut desk, &mut host, || async { asking.is_finished() }).await;
+        let usage = asking.await.unwrap().unwrap();
+        let here = host
+            .app
+            .owner_usage(&peko_did, &format!("user:hub:{account}"))
+            .await
+            .expect("the owner sees its use on the host");
+        assert_eq!(usage.config, here.config);
+        assert_eq!(usage.state.window_end, here.state.window_end);
+        assert_eq!(usage.state.request_count, here.state.request_count);
+        assert!(host.app.owner_usage(&peko_did, &stranger).await.is_none());
+        assert!(other_port.peko_usage(&channel).await.is_err());
+        // A forged answer does not end the wait; the host's own does.
+        let late = {
+            let port = Arc::clone(&desk_port);
+            let channel = channel.clone();
+            tokio::spawn(async move { port.peko_usage(&channel).await })
+        };
+        let request = {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let sent = desk.sent();
+                if !sent.is_empty() || tokio::time::Instant::now() >= deadline {
+                    break sent;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        let Some(TunnelMessage::TunnelPekoUsageRequest { request_id, .. }) = request.first() else {
+            panic!("the desk asks again: {request:?}");
+        };
+        desk.receive(TunnelMessage::TunnelPekoUsage {
+            request_id: request_id.clone(),
+            source_runtime_id: host.app.runtime_did(),
+            recipient_runtime_id: desk.app.runtime_did(),
+            principal_did: peko_did.clone(),
+            usage: None,
+            signature: "not-a-signature".into(),
+        })
+        .await;
+        for message in request {
+            host.receive(message).await;
+        }
+        relay_until(&mut desk, &mut host, || async { late.is_finished() }).await;
+        assert_eq!(late.await.unwrap().unwrap().config, here.config);
 
         // A post asking for a model carries it to the host.
         desk.ipc(RequestPacket::ChannelPost {

@@ -115,12 +115,8 @@
     "runsOn": "Runs on",
     "yourOtherComputer": "Your other computer",
     "reachedThrough": "Reached through",
-    "access": "Access",
     "accessInvite": "Invite link",
-    "accessPrivate": "Private",
-    "accessPublic": "Public",
     "copyShareLink": "Copy share link",
-    "ownElsewhere": "One of your pekos on another computer. It's in your list while it's on PekoHub; to take it off, remove it or make it local only on that computer.",
     "removeConfirm": "Remove {{name}} from your list? You can connect again with its share link.",
     "removeFromList": "Remove from your list"
   },
@@ -270,7 +266,8 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} {{period}}",
     "tokens": "{{n}} tokens {{period}}",
-    "seeAll": "All usage"
+    "seeAll": "All usage",
+    "setOn": "Limits are set on {{computer}}."
   },
   "settings": {
     "title": "Peko settings",

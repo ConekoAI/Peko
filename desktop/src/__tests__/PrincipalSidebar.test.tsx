@@ -86,6 +86,8 @@ vi.mock("../hooks/usePrincipalStatus", async (importOriginal) => {
 });
 
 const HUB = "hub:http://localhost:3000";
+// What PekoHub says of the remote pekos' computers.
+const remoteStatus = { value: "online" };
 const accessibleMock = vi.fn(() => ({ data: undefined as unknown, isSuccess: false }));
 const adoptMock = vi.fn();
 const removeMock = vi.fn();
@@ -120,9 +122,9 @@ vi.mock("../hooks/useRemotePrincipals", async (importOriginal) => ({
   useRemotePrincipals: () => remoteList,
   useRemotePeko: (_runtimeId: string, name: string) => ({
     record: undefined,
-    status: { data: { status: "online", lastSeenAt: null, source: "remote" } },
+    status: { data: { status: remoteStatus.value, lastSeenAt: null, source: "remote" } },
     identity: { name, avatar: "🦊", initials: "R", accent: "sky" },
-    description: null,
+    description: "Finds things",
   }),
   // Asked for no hub (not signed in, or not yours here): nothing listed.
   useAccessiblePrincipals: (hubUrl?: string) =>
@@ -298,7 +300,23 @@ describe("PrincipalSidebar", () => {
     ];
     render(<PrincipalSidebar />);
     expect(screen.getByTestId("principal-answering-remy")).toHaveTextContent("Thinking");
-    expect(screen.queryByTestId("principal-status-remy")).toBeNull();
+  });
+
+  // A peko whose computer is offline: a grey ring on a greyed face and a
+  // greyed name, in place of the word.
+  it("greys a peko whose computer is offline", () => {
+    remoteStatus.value = "offline";
+    try {
+      render(<PrincipalSidebar />);
+      const remy = screen.getByRole("button", { name: /remy/ });
+      expect(within(remy).getByTestId("presence-dot")).toHaveAttribute("data-presence", "offline");
+      expect(within(remy).getByTestId("peko-avatar").className).toMatch(/grayscale/);
+      expect(within(remy).getByText("remy").className).toMatch(/text-fg-subtle/);
+      const omni = screen.getByRole("button", { name: /omni/ });
+      expect(within(omni).getByTestId("peko-avatar").className).not.toMatch(/grayscale/);
+    } finally {
+      remoteStatus.value = "online";
+    }
   });
 
   it("lists local and remote pekos together, with no Remote heading", () => {
@@ -310,8 +328,12 @@ describe("PrincipalSidebar", () => {
     // Each shows its own avatar; the remote one comes from the hub.
     expect(within(omni).getByTestId("peko-avatar").textContent).toBe("🦉");
     expect(within(remy).getByTestId("peko-avatar").textContent).toBe("🦊");
-    // Neither row says where the peko runs.
-    expect(remy.textContent).not.toMatch(/tester|localhost/);
+    // Neither row says where the peko runs, nor its bio: whose it is,
+    // and its dot on its face.
+    expect(remy.textContent).not.toMatch(/localhost|Finds things/);
+    expect(within(omni).getByTestId("presence-dot")).toHaveAttribute("data-presence", "online");
+    expect(within(remy).getByTestId("presence-dot")).toHaveAttribute("data-presence", "online");
+    expect(omni).toHaveTextContent("Your peko");
     // A remote peko's unread replies show like a local peko's.
     expect(within(remy).getByTestId("unread-remy").textContent).toBe("2");
     expect(within(omni).queryByTestId("unread-omni")).toBeNull();

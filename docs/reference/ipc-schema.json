@@ -4045,6 +4045,29 @@
           "type": "object"
         },
         {
+          "description": "What the peko in `channel` — this account's DM with one of its\npekos on another runtime — has used this cycle, with its limits,\nfrom the peko's host (ADR-154 D1). Local callers only; answered\nwith `QuotaStatus`, as `QuotaGet` is for a peko hosted here.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_peko_usage",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The approval requests waiting for you, the owner of the peko in\n`channel` — this account's DM with one of its pekos on another\nruntime — from the peko's host (ADR-099 D1). Local callers only;\nanswered with `ChannelPekoApprovalsResult`.",
           "properties": {
             "channel": {
@@ -12033,6 +12056,30 @@
             },
             "type": {
               "const": "channel_peko_models",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "What the peko in `channel` — this account's DM with one of its\npekos on another runtime — has used this cycle, with its limits,\nfrom the peko's host (ADR-154 D1). Local callers only; answered\nwith `QuotaStatus`, as `QuotaGet` is for a peko hosted here.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_peko_usage",
               "type": "string"
             }
           },

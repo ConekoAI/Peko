@@ -22,11 +22,7 @@ import {
   useRemotePrincipalRemove,
   useRemotePrincipals,
 } from "../hooks/useRemotePrincipals";
-import {
-  usePrincipalStatus,
-  statusBadge,
-  type PrincipalStatusValue,
-} from "../hooks/usePrincipalStatus";
+import { usePrincipalStatus, type PrincipalStatusValue } from "../hooks/usePrincipalStatus";
 import PekoProfileModal from "./modals/PekoProfileModal";
 import {
   Search, X, ListFilter, SquarePen,
@@ -34,7 +30,6 @@ import {
   Plus,
   Link as LinkIcon,
   Compass,
-  Circle,
   Package,
   MessageCircle,
   ChevronDown,
@@ -53,7 +48,7 @@ import ConfirmModal from "./modals/ConfirmModal";
 import { copyText } from "./chat/copy";
 import ChatLabel from "./ChatLabel";
 import PekoAvatar from "./peko/PekoAvatar";
-import { pekoIdentity, pekoTitle } from "../lib/pekoIdentity";
+import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
 import { byRecency, channelOf, markSeen, unreadKey, useLastActivity, useUnreadCounts } from "../lib/unread";
 import { useAnsweringIn } from "../hooks/useAnswering";
 import {
@@ -207,32 +202,12 @@ function ChatContextMenu({
 }
 
 /**
- * A peko's status dot in the list: its own heartbeat for a peko on
- * this runtime, the hub's record for a remote one. No dot when nobody
- * reported a status. Where the peko runs is the profile's business,
- * not the list's.
+ * A row's second line: what the peko is doing in your conversation with
+ * it while it answers (runtime ADR-140), else whose it is. Whether it is
+ * online is the dot on its face, not words here. `chat` is the row's
+ * unread key.
  */
-function StatusDot({ status, name }: { status: PrincipalStatusValue; name: string }) {
-  if (status === "unknown") return null;
-  const badge = statusBadge(status);
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center ${status === "online" ? "text-lime" : badge.color}`}
-      data-testid={`principal-status-${name}`}
-      title={badge.label}
-    >
-      <Circle className="h-2 w-2 fill-current" aria-hidden="true" />
-      <span className="sr-only">{badge.label}</span>
-    </span>
-  );
-}
-
-/**
- * A row's status: what the peko is doing in your conversation with it
- * while it answers (runtime ADR-140), its dot otherwise. `chat` is the
- * row's unread key.
- */
-function RowStatus({ chat, status, name, detail }: { chat: string; status: PrincipalStatusValue; name: string; detail?: string | null }) {
+function RowDetail({ chat, name, whose }: { chat: string; name: string; whose: string }) {
   const { t } = useTranslation();
   const answering = useAnsweringIn(channelOf(chat))[0];
   if (answering) {
@@ -245,17 +220,7 @@ function RowStatus({ chat, status, name, detail }: { chat: string; status: Princ
       </span>
     );
   }
-  return (
-    <span className="flex items-center gap-1.5">
-      <StatusDot status={status} name={name} />
-      <span className="truncate">{detail?.trim() || statusBadge(status).label}</span>
-    </span>
-  );
-}
-
-function LocalStatus({ name, detail }: { name: string; detail?: string }) {
-  const { data } = usePrincipalStatus("local", name);
-  return <RowStatus chat={name} detail={detail} status={data?.status ?? "unknown"} name={name} />;
+  return <>{whose}</>;
 }
 
 function UnreadBadge({ count, testId }: { count: number; testId: string }) {
@@ -276,40 +241,88 @@ const rowTone = (active: boolean) =>
   active ? "bg-brand-soft text-fg" : "text-fg-muted hover:bg-surface-sunken hover:text-fg";
 
 /**
- * A peko on someone else's runtime, saved in
- * `~/.peko/remote-principals.json`. It sits in the list like any other
- * peko, with the avatar its runtime announced to the hub.
+ * A peko's row. One row for a peko of this computer and for one on
+ * another: its face with its dot, its name, and whose it is. One whose
+ * computer is offline is greyed. Where it runs is its profile's business.
  */
-function RemotePekoRow({
-  remote,
+function PekoRow({
+  peko,
+  title,
+  name,
+  chat,
+  whose,
+  status,
   at,
   active,
   unread,
   onOpen,
   onContextMenu,
+  children,
 }: {
-  remote: RemotePrincipalSummary;
+  peko: PekoIdentity;
+  title: string;
+  name: string;
+  /** The row's unread key. */
+  chat: string;
+  whose: string;
+  status: PrincipalStatusValue;
   at?: string;
   active: boolean;
   unread: number;
   onOpen: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
+  children?: React.ReactNode;
 }) {
-  const { identity, status, description } = useRemotePeko(remote.runtimeId, remote.principalName);
   return (
     <button
       type="button"
       aria-current={active ? "page" : undefined}
       onClick={onOpen}
       onContextMenu={onContextMenu}
+      data-testid={`peko-row-${name}`}
+      data-presence={status}
       className={`${ROW_CLASS} ${rowTone(active)}`}
     >
-      <PekoAvatar peko={identity} size="md" />
-      <ChatLabel name={remote.displayName?.trim() || remote.principalName} at={at} unread={unread}
-        detail={<RowStatus chat={unreadKey(remote.principalName, remote.runtimeId)}
-          status={status.data?.status ?? "unknown"} name={remote.principalName} detail={description ?? remote.description} />} />
-      {unread > 0 && <UnreadBadge count={unread} testId={`unread-${remote.principalName}`} />}
+      <PekoAvatar peko={peko} size="md" presence={status} />
+      <ChatLabel name={title} at={at} unread={unread} dim={status === "offline"}
+        detail={<RowDetail chat={chat} name={name} whose={whose} />} />
+      {unread > 0 && <UnreadBadge count={unread} testId={`unread-${name}`} />}
+      {children}
     </button>
+  );
+}
+
+type RowProps = Pick<Parameters<typeof PekoRow>[0], "at" | "active" | "unread" | "onOpen" | "onContextMenu">;
+
+/** A peko of this computer: its status is its engine's heartbeat. */
+function LocalPekoRow({
+  peko,
+  children,
+  ...row
+}: RowProps & { peko: Parameters<typeof pekoIdentity>[0] & { name: string }; children?: React.ReactNode }) {
+  const { t } = useTranslation();
+  const { data } = usePrincipalStatus("local", peko.name);
+  return (
+    <PekoRow {...row} peko={pekoIdentity(peko)} title={pekoTitle(peko)} name={peko.name} chat={peko.name}
+      whose={t("chat.yourPeko")} status={data?.status ?? "unknown"}>
+      {children}
+    </PekoRow>
+  );
+}
+
+/**
+ * A peko on another computer, saved in `~/.peko/remote-principals.json`:
+ * its status and face are PekoHub's record of it.
+ */
+function RemotePekoRow({ remote, ...row }: RowProps & { remote: RemotePrincipalSummary }) {
+  const { t } = useTranslation();
+  const { identity, status, title } = useRemotePeko(remote.runtimeId, remote.principalName);
+  return (
+    <PekoRow {...row} peko={identity} name={remote.principalName}
+      title={title ?? (remote.displayName?.trim() || remote.principalName)}
+      chat={unreadKey(remote.principalName, remote.runtimeId)}
+      whose={remote.fromAccount ? t("chat.yourPeko") : t("chat.ownersPeko", { owner: remote.owner })}
+      status={status.data?.status ?? "unknown"} />
   );
 }
 
@@ -660,19 +673,15 @@ export default function PrincipalSidebar({
               const p = chat.peko;
               const active = p.name === principalName && currentRuntimeId === "local";
               return (
-                <button
+                <LocalPekoRow
                   key={`local-${p.name}`}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => handleSelect(p.name, "local")}
+                  peko={p}
+                  at={lastActivity[chat.key]}
+                  active={active}
+                  unread={unread[p.name] ?? 0}
+                  onOpen={() => handleSelect(p.name, "local")}
                   onContextMenu={(e) => openContextMenu(e, p.name, "local")}
-                  className={`${ROW_CLASS} ${rowTone(active)}`}
                 >
-                  <PekoAvatar peko={pekoIdentity(p)} size="md" />
-                  <ChatLabel name={pekoTitle(p)} at={lastActivity[chat.key]} unread={unread[p.name] ?? 0}
-                    detail={<LocalStatus name={p.name} detail={p.description} />} />
-                  {!!unread[p.name] && (
-                    <UnreadBadge count={unread[p.name]} testId={`unread-${p.name}`} />
-                  )}
                   {/* Genesis (ADR-054): a freshly created peko can sit in
                       `genesis_pending` (or an earlier boot state) for up to
                       a few minutes. `isGenesisPending` treats an absent
@@ -698,7 +707,7 @@ export default function PrincipalSidebar({
                         {t("sidebar.waking")}
                       </span>
                     ))}
-                </button>
+                </LocalPekoRow>
               );
             })}
             {visibleAway.length > 0 && (

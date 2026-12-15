@@ -4,6 +4,32 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- Desktop: one of your pekos on another computer shows its usage meter, in
+  the chat's header and on its profile, as one on this computer does: what
+  it has spent this cycle against its budget, when the cycle resets, tokens
+  and requests. The numbers are read from the computer it runs on and are
+  shown only to you, its owner; its card says which computer its limits are
+  set on. Nothing can be changed from here. While that computer is offline
+  the meter shows what it last answered, or nothing. Needs the other
+  computer on this release too, and PekoHub updated to relay the request.
+  New signed, sealed tunnel messages `tunnel_peko_usage_request` /
+  `tunnel_peko_usage` (ADR-154); IPC `channel_peko_usage { channel }`,
+  answered with `quota_status`.
+
+### Changed
+
+- Desktop: a peko on another of your computers looks the same as one on this
+  computer. In the chat list and the chat's header it is its face, its name
+  and "Your peko", with no bio and no computer name; its profile is the same
+  card, with one line more, "Runs on", naming the computer.
+- Desktop: whether a peko is online is a dot on its face (lime online, a
+  grey ring offline), in the list, the header and its profile, in place of
+  the word. A peko whose computer is offline has a greyed face and name.
+- Desktop: the line over the composer saying a peko's computer is offline is
+  gone. What you sent that hasn't reached it is still marked on the message.
+
 ## [0.16.4] - 2026-12-15
 
 ### Fixed

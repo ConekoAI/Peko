@@ -114,12 +114,8 @@
     "runsOn": "실행 위치",
     "yourOtherComputer": "내 다른 컴퓨터",
     "reachedThrough": "연결 경로",
-    "access": "접근",
     "accessInvite": "초대 링크",
-    "accessPrivate": "비공개",
-    "accessPublic": "공개",
     "copyShareLink": "공유 링크 복사",
-    "ownElsewhere": "다른 컴퓨터에 있는 내 peko입니다. PekoHub에 있는 동안 내 목록에 표시됩니다. 목록에서 빼려면 그 컴퓨터에서 제거하거나 로컬 전용으로 바꾸세요.",
     "removeConfirm": "{{name}}을(를) 내 목록에서 제거할까요? 공유 링크로 다시 연결할 수 있습니다.",
     "removeFromList": "내 목록에서 제거"
   },
@@ -269,7 +265,8 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}} ({{period}})",
     "tokens": "토큰 {{n}}개 ({{period}})",
-    "seeAll": "전체 사용량"
+    "seeAll": "전체 사용량",
+    "setOn": "한도는 {{computer}}에서 설정합니다."
   },
   "settings": {
     "title": "peko 설정",

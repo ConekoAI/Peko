@@ -114,12 +114,8 @@
     "runsOn": "実行場所",
     "yourOtherComputer": "あなたの別のコンピューター",
     "reachedThrough": "接続経路",
-    "access": "アクセス",
     "accessInvite": "招待リンク",
-    "accessPrivate": "非公開",
-    "accessPublic": "公開",
     "copyShareLink": "共有リンクをコピー",
-    "ownElsewhere": "別のコンピューターにいるあなたの peko です。PekoHub 上にある間はリストに表示されます。外すには、そのコンピューターで削除するかローカル専用にしてください。",
     "removeConfirm": "{{name}} をリストから削除しますか？ 共有リンクでもう一度接続できます。",
     "removeFromList": "リストから削除"
   },
@@ -269,7 +265,8 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}}（{{period}}）",
     "tokens": "{{n}} トークン（{{period}}）",
-    "seeAll": "すべての使用量"
+    "seeAll": "すべての使用量",
+    "setOn": "上限は {{computer}} で設定します。"
   },
   "settings": {
     "title": "peko の設定",

@@ -114,12 +114,8 @@
     "runsOn": "运行于",
     "yourOtherComputer": "你的另一台电脑",
     "reachedThrough": "连接途径",
-    "access": "访问方式",
     "accessInvite": "邀请链接",
-    "accessPrivate": "私密",
-    "accessPublic": "公开",
     "copyShareLink": "复制分享链接",
-    "ownElsewhere": "这是你在另一台电脑上的 peko。只要它在 PekoHub 上，就会出现在你的列表里；要让它不再出现，请在那台电脑上移除它，或将它设为仅限本机。",
     "removeConfirm": "从你的列表中移除 {{name}}？你可以用它的分享链接重新连接。",
     "removeFromList": "从你的列表中移除"
   },
@@ -269,7 +265,8 @@
     "ofBudget": "{{spent}} / {{budget}}",
     "spent": "{{spent}}（{{period}}）",
     "tokens": "{{n}} token（{{period}}）",
-    "seeAll": "全部用量"
+    "seeAll": "全部用量",
+    "setOn": "限额在 {{computer}} 上设置。"
   },
   "settings": {
     "title": "peko 设置",

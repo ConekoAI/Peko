@@ -2261,9 +2261,21 @@ fn quota_envelope(value: serde_json::Value) -> Result<serde_json::Value, String>
     }
 }
 
-/// Usage this cycle (tokens, requests, spend) and limits of a local peko.
+/// Usage this cycle (tokens, requests, spend) and limits of a peko. A peko
+/// on another of your computers (`runtime_id = hub:…`) is asked through
+/// its host (runtime ADR-154), which answers only its owner.
 #[tauri::command]
-pub async fn principal_usage(name: String) -> Result<serde_json::Value, String> {
+pub async fn principal_usage(
+    state: tauri::State<'_, AppState>,
+    name: String,
+    runtime_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if let crate::state::ResolvedRuntime::HubRemote(client) = state
+        .resolve_peko_runtime(runtime_id.as_deref(), &name)
+        .await
+    {
+        return quota_envelope(client.usage().await?);
+    }
     let client = crate::ipc::IpcClient::new()
         .await
         .map_err(|e| format!("IpcClient::new failed: {e}"))?;

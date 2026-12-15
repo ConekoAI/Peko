@@ -47,7 +47,6 @@ import {
 import SettingsShell, { type ShellGroup } from "../SettingsShell";
 import { openSettings } from "../../lib/settingsModal";
 import PekoAvatar from "../peko/PekoAvatar";
-import RemotePekoProfile from "./RemotePekoProfile";
 import { IdentityCodeRow } from "../IdentityCode";
 import SharingPanel from "../peko/SharingPanel";
 import UsagePanel from "../peko/UsagePanel";
@@ -62,8 +61,6 @@ import { currentLocale, t as translate } from "../../i18n";
 interface PrincipalProfileModalProps {
   open: boolean;
   principalName: string;
-  /** Where the peko runs: `local` (default), or `hub:<url>` for a remote one. */
-  runtimeId?: string;
   onClose: () => void;
   onRemoved?: () => void;
   /**
@@ -134,31 +131,18 @@ export function ownerLabel(
 const EXPOSURE_CONFLICT_PREFIX = "[exposure_conflict]";
 
 /**
- * A peko's profile. A peko on this runtime gets the full settings
- * view; one on another runtime, reached through a hub, gets its remote
- * profile (where it lives, its status, removing it from the list).
- */
-export default function PrincipalProfileModal(props: PrincipalProfileModalProps) {
-  const { runtimeId, ...rest } = props;
-  return runtimeId && runtimeId !== "local" ? (
-    <RemotePekoProfile {...rest} runtimeId={runtimeId} />
-  ) : (
-    <LocalPekoProfile {...rest} />
-  );
-}
-
-/**
  * A peko's settings, in the window Settings uses: its profile (picture,
  * name, bio), and for its owner its model and usage, sharing, export and
- * the danger zone, a page each.
+ * the danger zone, a page each. For a peko of this computer: one on
+ * another computer has its card (`PekoProfileModal`) and is set up there.
  */
-function LocalPekoProfile({
+export default function PrincipalProfileModal({
   open,
   principalName,
   onClose,
   onRemoved,
   focus,
-}: Omit<PrincipalProfileModalProps, "runtimeId">) {
+}: PrincipalProfileModalProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { data: principal, isLoading } = usePrincipal(principalName);

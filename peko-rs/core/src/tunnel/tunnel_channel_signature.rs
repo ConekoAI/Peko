@@ -1424,6 +1424,92 @@ pub fn verify_peko_models(runtime_key: &VerifyingKey, compact: &str) -> Result<P
     Ok(payload)
 }
 
+/// Version tag of [`PekoUsageRequestPayload`] (ADR-154 D1).
+pub const PEKO_USAGE_REQUEST_VERSION: &str = "peko-peko-usage-request/1";
+/// Version tag of [`PekoUsagePayload`] (ADR-154 D1).
+pub const PEKO_USAGE_VERSION: &str = "peko-peko-usage/1";
+
+/// The signed payload of a `TunnelPekoUsageRequest`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PekoUsageRequestPayload {
+    pub v: String,
+    pub request_id: String,
+    pub source_runtime_id: String,
+    pub recipient_runtime_id: String,
+    /// `user:hub:<account>`: the person asking.
+    pub source_principal_did: String,
+    /// The peko's signing DID.
+    pub principal_did: String,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+/// The signed payload of a `TunnelPekoUsage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PekoUsagePayload {
+    pub v: String,
+    pub request_id: String,
+    pub source_runtime_id: String,
+    pub recipient_runtime_id: String,
+    pub principal_did: String,
+    /// base64url-no-pad of the serialized usage (`null` for a refusal).
+    pub usage_b64u: String,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+impl PekoUsagePayload {
+    /// The serialized usage this payload signs.
+    #[must_use]
+    pub fn usage_b64u_of(usage_bytes: &[u8]) -> String {
+        URL_SAFE_NO_PAD.encode(usage_bytes)
+    }
+
+    /// The serialized usage this payload signed; `None` when it is not
+    /// base64url.
+    #[must_use]
+    pub fn usage_bytes(&self) -> Option<Vec<u8>> {
+        URL_SAFE_NO_PAD.decode(&self.usage_b64u).ok()
+    }
+}
+
+/// Verify a peko-usage request: runtime signature, version, freshness.
+///
+/// # Errors
+///
+/// The JWS does not verify, the version tag differs, or it expired.
+pub fn verify_peko_usage_request(
+    runtime_key: &VerifyingKey,
+    compact: &str,
+) -> Result<PekoUsageRequestPayload> {
+    let (_, bytes) = jws_verify(runtime_key, compact)?;
+    let payload: PekoUsageRequestPayload = serde_json::from_slice(&bytes)
+        .map_err(|e| anyhow!("peko usage request payload is not valid JSON: {e}"))?;
+    if payload.v != PEKO_USAGE_REQUEST_VERSION {
+        return Err(anyhow!(
+            "peko usage request version must be {PEKO_USAGE_REQUEST_VERSION:?}"
+        ));
+    }
+    check_freshness(payload.iat, payload.exp)?;
+    Ok(payload)
+}
+
+/// Verify a peko-usage answer: runtime signature, version, freshness.
+///
+/// # Errors
+///
+/// The JWS does not verify, the version tag differs, or it expired.
+pub fn verify_peko_usage(runtime_key: &VerifyingKey, compact: &str) -> Result<PekoUsagePayload> {
+    let (_, bytes) = jws_verify(runtime_key, compact)?;
+    let payload: PekoUsagePayload = serde_json::from_slice(&bytes)
+        .map_err(|e| anyhow!("peko usage payload is not valid JSON: {e}"))?;
+    if payload.v != PEKO_USAGE_VERSION {
+        return Err(anyhow!("peko usage version must be {PEKO_USAGE_VERSION:?}"));
+    }
+    check_freshness(payload.iat, payload.exp)?;
+    Ok(payload)
+}
+
 /// Version tag of [`AvatarRequestPayload`] (ADR-137 D5).
 pub const AVATAR_REQUEST_VERSION: &str = "peko-avatar-request/1";
 /// Version tag of [`AvatarPayload`] (ADR-137 D5).
