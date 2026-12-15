@@ -841,6 +841,7 @@ impl TunnelDispatcher {
                 metadata: None,
                 avatar: principal.config.read().await.identity.avatar.clone(),
                 display_name: principal.display_name().await,
+                description: principal.description().await,
                 // B5: `runtime_direct_endpoint` field dropped from payload.
             };
 
@@ -1058,6 +1059,7 @@ impl TunnelDispatcher {
             metadata: None,
             avatar: principal.config.read().await.identity.avatar.clone(),
             display_name: principal.display_name().await,
+            description: principal.description().await,
             // B5: `runtime_direct_endpoint` field dropped from payload.
         };
 
@@ -3221,6 +3223,7 @@ impl TunnelDispatcher {
                         metadata: None,
                         avatar: principal.config.read().await.identity.avatar.clone(),
                         display_name: principal.display_name().await,
+                        description: principal.description().await,
                         // B5: `runtime_direct_endpoint` field dropped from payload.
                     };
                     self.put_public_picture(&handle, &principal).await;
@@ -6514,6 +6517,25 @@ mod tests {
             rx.try_recv().is_err(),
             "neither the local-only peko nor someone else's"
         );
+
+        // Its bio goes with its name and picture, trimmed; none is sent
+        // as none, so clearing it reaches PekoHub.
+        for (set, sent) in [
+            (Some("  Keeps the notes.\n"), Some("Keeps the notes.")),
+            (None, None),
+        ] {
+            mine.config.write().await.identity.description = set.map(str::to_string);
+            dispatcher
+                .announce_single_instance(&mine.name().await)
+                .await
+                .unwrap();
+            let TunnelMessage::InstanceAnnounce { payload } =
+                rx.try_recv().expect("announced again")
+            else {
+                panic!("expected the profile announce");
+            };
+            assert_eq!(payload.description.as_deref(), sent);
+        }
 
         // Already registered: asking again sends nothing.
         dispatcher.register_pending_principals().await;

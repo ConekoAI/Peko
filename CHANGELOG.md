@@ -4,6 +4,15 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop: the profile of a peko on another computer shows its bio. The bio
+  never left the computer the peko runs on, so its card elsewhere had none.
+  The engine now tells PekoHub a peko's bio with its name and picture, and
+  again when the bio changes; PekoHub keeps it and shows it to whoever may
+  look the peko up, a private peko's too. Needs the computer the peko runs
+  on updated. `instance_announce` gains `description` (`null` clears it).
+
 ## [0.16.5] - 2026-12-15
 
 ### Added

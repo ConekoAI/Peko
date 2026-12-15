@@ -308,6 +308,19 @@ impl Principal {
         self.config.read().await.name.clone()
     }
 
+    /// Its bio (`[identity] description`), when it has one.
+    pub async fn description(&self) -> Option<String> {
+        self.config
+            .read()
+            .await
+            .identity
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|bio| !bio.is_empty())
+            .map(str::to_string)
+    }
+
     /// The name people see (ADR-142 D7), when it has one of its own: its
     /// `[identity] display_name`, trimmed; `None` shows its handle.
     pub async fn display_name(&self) -> Option<String> {
