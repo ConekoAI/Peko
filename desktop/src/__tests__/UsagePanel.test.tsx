@@ -155,6 +155,31 @@ describe("UsagePanel", () => {
     expect(await screen.findByTestId("usage-meter")).toHaveAccessibleName("Today: $0 today");
   });
 
+  // One of yours on another computer: the same meter, read from its host.
+  it("shows a peko on another computer its host's numbers, read only", async () => {
+    api.principalUsage.mockClear();
+    api.principalUsage.mockResolvedValue(usage(0.62, 2));
+    wrap(<UsageMeter name="maac" runtimeId="hub:https://pekohub.org" header setOn="Mei's Mac mini" />);
+    const meter = await screen.findByTestId("usage-meter");
+    expect(api.principalUsage).toHaveBeenCalledWith("maac", "hub:https://pekohub.org");
+    expect(meter).toHaveTextContent("31%");
+    fireEvent.click(meter);
+    const card = screen.getByTestId("usage-card");
+    expect(card).toHaveTextContent("$0.62");
+    expect(screen.getByTestId("usage-set-on")).toHaveTextContent("Limits are set on Mei's Mac mini.");
+    // Nothing here changes a limit, and this computer's record doesn't hold its use.
+    expect(screen.queryByTestId("usage-settings")).toBeNull();
+    expect(screen.queryByTestId("usage-see-all")).toBeNull();
+  });
+
+  it("shows nothing while the other computer hasn't answered", async () => {
+    api.principalUsage.mockClear();
+    api.principalUsage.mockRejectedValue("The computer hosting this peko did not answer; it may be offline");
+    wrap(<UsageMeter name="maac" runtimeId="hub:https://pekohub.org" header setOn="Mei's Mac mini" />);
+    await waitFor(() => expect(api.principalUsage).toHaveBeenCalled());
+    expect(screen.queryByTestId("usage-meter")).toBeNull();
+  });
+
   it("sets a budget, keeping the other limits", async () => {
     api.principalUsage.mockResolvedValue({
       ...usage(0.01),

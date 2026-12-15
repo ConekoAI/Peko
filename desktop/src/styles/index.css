@@ -481,6 +481,25 @@ select option {
   @apply inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-lime px-1 text-[10px] font-semibold leading-none text-lime-fg;
 }
 
+/* Presence: a dot in a notch cut from the face's lower right. `--dot` is
+   the dot's width, set by the face (`PekoAvatar`). */
+@utility face-notch {
+  --notch: radial-gradient(
+    circle at calc(100% - var(--dot) / 2 + 1px) calc(100% - var(--dot) / 2 + 1px),
+    transparent calc(var(--dot) / 2 + 2px),
+    #000 calc(var(--dot) / 2 + 2.5px)
+  );
+  -webkit-mask-image: var(--notch);
+  mask-image: var(--notch);
+}
+@utility presence-dot {
+  @apply absolute rounded-full;
+  right: -1px;
+  bottom: -1px;
+  width: var(--dot);
+  height: var(--dot);
+}
+
 /* Notes */
 @utility note {
   @apply flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm;

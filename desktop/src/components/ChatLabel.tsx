@@ -5,17 +5,20 @@ export default function ChatLabel({
   detail,
   at,
   unread,
+  dim,
 }: {
   name: string;
   detail: React.ReactNode;
   at?: string;
   unread: number;
+  /** Away (a peko whose computer is offline): its name is greyed. */
+  dim?: boolean;
 }) {
   const date = at && new Date(Number(at) > 1e12 ? Number(at) : at);
   return (
     <span className="min-w-0 flex-1">
       <span className="flex items-baseline gap-1.5">
-        <span className={`truncate text-fg ${unread ? "font-semibold" : "font-medium"}`}>{name}</span>
+        <span className={`truncate ${dim ? "text-fg-subtle" : "text-fg"} ${unread ? "font-semibold" : "font-medium"}`}>{name}</span>
         {date && Number.isFinite(date.getTime()) && (
           <time dateTime={at} className="ml-auto shrink-0 text-2xs tabular-nums text-fg-muted">
             {date.toDateString() === new Date().toDateString()

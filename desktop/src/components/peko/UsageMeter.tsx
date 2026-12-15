@@ -19,27 +19,45 @@ const R = 6;
 const LENGTH = 2 * Math.PI * R;
 
 /**
- * A local peko's spend this cycle, in the chat header: a small ring that
+ * A peko's spend this cycle, in the chat header: a small ring that
  * fills toward the budget, amber from 80% and red at it. Clicking it
  * opens a card with the numbers (spent, share, when it resets, tokens)
- * and a button to the usage settings. Only pekos on this computer have one,
- * so only their owner sees it. In the chat header (`onSeeAll` given) it
- * always shows, $0 at the start of a cycle, so the way to the numbers is
- * always there; elsewhere nothing shows until there is something to show.
+ * and a button to the usage settings. Only its owner sees it. In the chat
+ * header (`header`) it always shows, $0 at the start of a cycle, so the
+ * way to the numbers is always there; elsewhere nothing shows until there
+ * is something to show.
+ *
+ * One of your pekos on another computer (`runtimeId`) has the same meter,
+ * read from that computer: the numbers, and in the buttons' place where
+ * its limits are set (`setOn`). Nothing shows while that computer hasn't
+ * answered.
  *
  * The card floats over the window, kept inside it, so a narrow column
  * (a group's members) does not cut it off.
  */
 export default function UsageMeter({
   name,
+  runtimeId = "local",
+  header: headerProp,
   onOpen,
   onSeeAll,
+  setOn,
   extra,
 }: {
   name: string;
-  onOpen: () => void;
+  /** Where the peko runs: `local` (default), or `hub:<url>`. */
+  runtimeId?: string;
+  /**
+   * Always shown, with the share of the budget, as in a chat's header.
+   * Defaults to whether `onSeeAll` is given.
+   */
+  header?: boolean;
+  /** Open its usage settings; a peko on this computer. */
+  onOpen?: () => void;
   /** Open Settings → Usage, every peko's use over time. */
   onSeeAll?: () => void;
+  /** The computer its limits are set on; a peko on another computer. */
+  setOn?: string;
   /**
    * More of this peko's use, under the numbers (in a group: how often
    * other pekos woke it). Given, the meter shows even before any spend.
@@ -48,7 +66,8 @@ export default function UsageMeter({
   extra?: (close: () => void) => ReactNode;
 }) {
   const { t } = useTranslation();
-  const { data } = usePekoUsage(name);
+  const header = headerProp ?? !!onSeeAll;
+  const { data } = usePekoUsage(name, true, runtimeId);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -110,7 +129,7 @@ export default function UsageMeter({
   if (budget != null) text = t("peko.meter.ofBudget", { spent: formatUsd(spent), budget: formatUsd(budget) });
   else if (spent > 0) text = t("peko.meter.spent", { spent: formatUsd(spent), period: period.toLowerCase() });
   else if (tokens > 0) text = t("peko.meter.tokens", { n: formatTokens(tokens), period: period.toLowerCase() });
-  else if (more || onSeeAll) text = t("peko.meter.spent", { spent: formatUsd(0), period: period.toLowerCase() });
+  else if (more || header) text = t("peko.meter.spent", { spent: formatUsd(0), period: period.toLowerCase() });
   else return null;
 
   const tone = spendTone(spent, budget);
@@ -159,7 +178,7 @@ export default function UsageMeter({
             />
           )}
         </svg>
-        {onSeeAll && percent !== undefined && <span>{percent}%</span>}
+        {header && percent !== undefined && <span>{percent}%</span>}
       </button>
 
       {open &&
@@ -225,34 +244,44 @@ export default function UsageMeter({
 
             {more}
 
-            <div className="flex justify-end gap-2">
-              {onSeeAll && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    onSeeAll();
-                  }}
-                  data-testid="usage-see-all"
-                  className="btn-ghost btn-sm"
-                >
-                  <ChartColumn className="h-3.5 w-3.5" />
-                  {t("peko.meter.seeAll")}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onOpen();
-                }}
-                data-testid="usage-settings"
-                className="btn-secondary btn-sm"
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                {t("peko.meter.settings")}
-              </button>
-            </div>
+            {setOn && (
+              <p className="text-xs text-fg-subtle" data-testid="usage-set-on">
+                {t("peko.meter.setOn", { computer: setOn })}
+              </p>
+            )}
+
+            {(onSeeAll || onOpen) && (
+              <div className="flex justify-end gap-2">
+                {onSeeAll && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onSeeAll();
+                    }}
+                    data-testid="usage-see-all"
+                    className="btn-ghost btn-sm"
+                  >
+                    <ChartColumn className="h-3.5 w-3.5" />
+                    {t("peko.meter.seeAll")}
+                  </button>
+                )}
+                {onOpen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpen();
+                    }}
+                    data-testid="usage-settings"
+                    className="btn-secondary btn-sm"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    {t("peko.meter.settings")}
+                  </button>
+                )}
+              </div>
+            )}
           </div>,
           document.body,
         )}

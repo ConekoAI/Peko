@@ -34,8 +34,6 @@
     "codeLabel": "Codice",
     "copyCode": "Copia codice"
   },
-  "hostOffline": "<computer/> è offline, quindi {{peko}} non può lavorare in questo momento. Quello che invii resta in attesa e arriva a {{peko}} quando quel computer torna online; riceverai una notifica quando {{peko}} risponde.",
-  "hostOfflineSince": "<computer/> è offline (ultima volta online: {{ago}}), quindi {{peko}} non può lavorare in questo momento. Quello che invii resta in attesa e arriva a {{peko}} quando quel computer torna online; riceverai una notifica quando {{peko}} risponde.",
   "waitingFor": "In attesa che {{name}} torni online",
   "suggestedReplies": "Risposte suggerite",
   "questions": {

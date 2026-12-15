@@ -34,8 +34,6 @@
     "codeLabel": "Code",
     "copyCode": "Code kopieren"
   },
-  "hostOffline": "<computer/> ist offline, daher kann {{peko}} gerade nicht arbeiten. Was du sendest, wartet und erreicht {{peko}}, sobald dieser Computer wieder da ist; du bekommst eine Benachrichtigung, wenn {{peko}} antwortet.",
-  "hostOfflineSince": "<computer/> ist offline (zuletzt online: {{ago}}), daher kann {{peko}} gerade nicht arbeiten. Was du sendest, wartet und erreicht {{peko}}, sobald dieser Computer wieder da ist; du bekommst eine Benachrichtigung, wenn {{peko}} antwortet.",
   "waitingFor": "Warten, bis {{name}} online ist",
   "suggestedReplies": "Antwortvorschläge",
   "questions": {

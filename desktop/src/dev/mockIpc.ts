@@ -217,6 +217,25 @@ const remotePekos = [
     fromAccount: false,
     runtimeName: "mika-laptop",
   },
+  // One of yours on your other computer: it reads as one of this
+  // computer's does, and its card names the computer.
+  {
+    hubUrl: "https://api.pekohub.ai",
+    owner: "mira",
+    principalName: "maac",
+    displayName: "Maac",
+    description: "A practical assistant for turning questions and ideas into clear next steps.",
+    exposure: "private",
+    status: "online",
+    runtimeId: "hub:https://api.pekohub.ai",
+    addedAtUnixMs: now - 3 * 86_400_000,
+    hasInviteToken: false,
+    hubId: "33333333-3333-3333-3333-333333333333",
+    avatar: "garden:aloe",
+    localId: "prin_maac",
+    fromAccount: true,
+    runtimeName: "Mira's Mac mini",
+  },
 ];
 
 /**
@@ -650,6 +669,18 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       const req = args.req as { hash: string };
       return mockPictures.get(req.hash) ?? null;
     }
+    // PekoHub's record of a peko on another computer: nova's is off.
+    case "remote_principal_profile": {
+      const peko = remotePekos.find((p) => p.principalName === args.name || p.principalName === args.principalName);
+      if (!peko) return null;
+      return {
+        status: peko.fromAccount ? "online" : "offline",
+        avatar: peko.avatar,
+        description: peko.description,
+        localId: peko.localId,
+        displayName: peko.displayName,
+      };
+    }
     case "remote_principal_list":
       return remotePekos;
     case "seed_contents":
@@ -771,8 +802,15 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return null;
     case "principal_log_watch_start":
       return 1;
-    case "principal_usage":
-      return mockUsage();
+    case "principal_usage": {
+      // A peko on another computer: its host's numbers, read only.
+      if (!(args as { runtimeId?: string | null }).runtimeId) return mockUsage();
+      const usage = mockUsage();
+      return {
+        state: { ...usage.state, cost_usd: 0.62, input_tokens: 48_200, output_tokens: 5_100, request_count: 23 },
+        config: { ...usage.config, budget_per_cycle: 2 },
+      };
+    }
     case "principal_rename": {
       const { name, newName } = args as { name: string; newName: string };
       const peko = (setupPekos ?? pekos).find((p) => p.name === name);

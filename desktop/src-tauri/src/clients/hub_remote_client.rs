@@ -190,6 +190,20 @@ impl HubRemoteClient {
         peko_models(&answer)
     }
 
+    /// What this peko has used this cycle and its limits, from its host
+    /// (runtime ADR-154 D1): the raw `quota_status` or `error` answer. The
+    /// host answers only the peko's owner.
+    pub async fn usage(&self) -> Result<serde_json::Value, String> {
+        let channel = self.open_dm().await?;
+        let client = crate::ipc::IpcClient::new()
+            .await
+            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        client
+            .channel_peko_usage(&channel)
+            .await
+            .map_err(|e| format!("channel_peko_usage failed: {e}"))
+    }
+
     /// The approval requests waiting for you on this peko's host (runtime
     /// ADR-099 D1), in `approval_list`'s shape (snake_case, passed
     /// through). Empty when the host shows you none (a peko that isn't

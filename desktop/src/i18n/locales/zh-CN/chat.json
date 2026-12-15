@@ -34,8 +34,6 @@
     "codeLabel": "代码",
     "copyCode": "复制代码"
   },
-  "hostOffline": "<computer/> 已离线，所以 {{peko}} 现在无法工作。你发送的内容会先等待，等那台电脑恢复后送达 {{peko}}；{{peko}} 回复时你会收到通知。",
-  "hostOfflineSince": "<computer/> 已离线（上次在线：{{ago}}），所以 {{peko}} 现在无法工作。你发送的内容会先等待，等那台电脑恢复后送达 {{peko}}；{{peko}} 回复时你会收到通知。",
   "waitingFor": "正在等待 {{name}} 上线",
   "suggestedReplies": "建议回复",
   "questions": {

@@ -2,6 +2,7 @@ import { useAvatarPicture } from "../../hooks/useAvatarPicture";
 import type { AvatarSource } from "../../lib/api";
 import { avatarPreset, pictureHash } from "../../lib/avatarPresets";
 import { accentStyle, type PekoIdentity } from "../../lib/pekoIdentity";
+import { statusBadge, type PrincipalStatusValue } from "../../hooks/usePrincipalStatus";
 
 const SIZES = {
   sm: "h-6 w-6 text-2xs",
@@ -10,27 +11,46 @@ const SIZES = {
   xl: "h-11 w-11 text-sm",
 } as const;
 
+/** The presence dot's width at each face size, in px. */
+const DOT = { sm: 8, md: 10, lg: 14, xl: 12 } as const;
+
+/** The dot's fill: lime lives, grey is away (a ring, so it isn't told by colour alone). */
+const DOT_TONE: Record<Exclude<PrincipalStatusValue, "unknown">, string> = {
+  online: "bg-lime",
+  busy: "bg-warn",
+  error: "bg-danger",
+  offline: "border-[2.5px] border-fg-subtle",
+};
+
 /**
  * A peko's face: its own picture (`img:<hash>`, drawn through the
  * engine), a bundled preset's picture, else the emoji or monogram an
  * older client chose, else its initials, on its accent colour.
  * `picture` (a `data:` URL) shows a picture not saved yet. Decorative —
  * the name beside it is the accessible label.
+ *
+ * `presence` puts the peko's dot on the face's lower right, in a notch
+ * cut out of the face (so it sits on any row colour), and greys the face
+ * of one that is offline. The same for a peko of this computer and one
+ * on another. No dot while nobody has said (`unknown`).
  */
 export default function PekoAvatar({
   peko,
   size = "md",
   picture,
+  presence,
 }: {
   peko: PekoIdentity;
   size?: keyof typeof SIZES;
   picture?: string | null;
+  presence?: PrincipalStatusValue;
 }) {
+  const dot = presence && presence !== "unknown" ? presence : null;
   const hash = pictureHash(peko.avatar);
   const preset = avatarPreset(peko.avatar);
   const emoji = !hash && !preset && peko.avatar && !/^[\p{L}\p{N}]{1,3}$/u.test(peko.avatar);
   const initials = <span>{peko.initials}</span>;
-  return (
+  const face = (
     <span
       aria-hidden="true"
       data-testid="peko-avatar"
@@ -41,6 +61,8 @@ export default function PekoAvatar({
       className={[
         "inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-semibold",
         SIZES[size],
+        dot ? "face-notch" : "",
+        dot === "offline" ? "opacity-60 grayscale" : "",
       ].join(" ")}
     >
       {picture ? (
@@ -52,6 +74,20 @@ export default function PekoAvatar({
       ) : (
         <span className={emoji ? "text-[1.35em] leading-none" : ""}>{peko.avatar ?? peko.initials}</span>
       )}
+    </span>
+  );
+  if (!dot) return face;
+  const label = statusBadge(dot).label;
+  return (
+    <span
+      className="relative inline-flex shrink-0"
+      style={{ "--dot": `${DOT[size]}px` } as React.CSSProperties}
+      title={label}
+    >
+      {face}
+      <span className={`presence-dot ${DOT_TONE[dot]}`} data-testid="presence-dot" data-presence={dot}>
+        <span className="sr-only">{label}</span>
+      </span>
     </span>
   );
 }

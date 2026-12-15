@@ -4071,6 +4071,26 @@ both only between two runtimes of the same account. IPC:
 (local callers; `channel` is the account's DM with a peko on another runtime;
 an unanswered request fails after 15 s).
 
+### 5¾.2⅞⁼ A peko's usage from its owner's other computer (2026-12-15, ADR-154)
+
+The owner's other computer reads what a peko has used this cycle from its
+host, through PekoHub. Read only: nothing here changes a limit.
+
+```json
+{"type":"tunnel_peko_usage_request","requestId":"…","sourceRuntimeId":"did:key:…","recipientRuntimeId":"did:key:…","sourcePrincipalDid":"user:hub:<account>","principalDid":"did:key:<peko>","signature":"<JWS>"}
+{"type":"tunnel_peko_usage","requestId":"…","sourceRuntimeId":"did:key:…","recipientRuntimeId":"did:key:…","principalDid":"did:key:<peko>","usage":{"state":{…},"config":{…}},"signature":"<JWS>"}
+```
+
+Signed payloads: `peko-peko-usage-request/1` (every request field but the
+signature) and `peko-peko-usage/1` (… with `usage_b64u`, the serialized
+usage). `usage` is the peko's `QuotaState` and `QuotaConfig` as `quota_get`
+reports them on the host, when `sourcePrincipalDid` owns the peko; absent
+otherwise. The asker reads the usage from the signed copy. Both messages are
+sealed, and PekoHub relays them only between two runtimes of the same
+account. IPC: `channel_peko_usage { channel }` → `quota_status { state,
+config }` (local callers; `channel` is the account's DM with a peko on
+another runtime; an unanswered request fails after 15 s).
+
 ### 5¾.2⅞⁻ A peko's approval requests from its owner's other computer (2026-11-07, ADR-099)
 
 The owner's other computer lists and decides the peko's pending requests

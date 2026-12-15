@@ -781,6 +781,37 @@ pub enum TunnelMessage {
         signature: String,
     },
 
+    /// ADR-154 D1: the person (`source_principal_did`, `user:hub:<id>`)
+    /// asks the runtime hosting the peko whose signing DID is
+    /// `principal_did` what it has used this cycle. PekoHub relays it
+    /// only from a runtime registered to that account, to another runtime
+    /// registered to it. `signature` covers every other field
+    /// (`PekoUsageRequestPayload`).
+    #[serde(rename = "tunnel_peko_usage_request", rename_all = "camelCase")]
+    TunnelPekoUsageRequest {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        source_principal_did: String,
+        principal_did: String,
+        signature: String,
+    },
+
+    /// ADR-154 D1: the host's answer — the peko's use this cycle and its
+    /// limits, when the asker is the peko's owner; otherwise nothing.
+    /// PekoHub relays it only between two runtimes registered to the same
+    /// account. `signature` covers every other field (`PekoUsagePayload`).
+    #[serde(rename = "tunnel_peko_usage", rename_all = "camelCase")]
+    TunnelPekoUsage {
+        request_id: String,
+        source_runtime_id: String,
+        recipient_runtime_id: String,
+        principal_did: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<PekoUsage>,
+        signature: String,
+    },
+
     /// ADR-137 D5: the person (`source_principal_did`, `user:hub:<id>`),
     /// from this computer, asks the computer hosting the peko whose
     /// signing DID is `principal_did` for its picture named `hash`.
@@ -1603,6 +1634,15 @@ pub struct AccountDm {
 pub struct PekoModel {
     pub id: String,
     pub display_name: String,
+}
+
+/// What a peko has used this cycle and its limits, as its host reports
+/// them to the owner's other computer (ADR-154 D1) — what `quota_get`
+/// reports locally. Read only: nothing here changes a limit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PekoUsage {
+    pub state: peko_quota::QuotaState,
+    pub config: peko_quota::QuotaConfig,
 }
 
 /// An approval request waiting for a peko's owner, as the host reports it

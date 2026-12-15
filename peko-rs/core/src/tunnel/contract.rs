@@ -79,6 +79,8 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::TunnelDmRoute { .. } => "tunnel_dm_route",
         TunnelMessage::TunnelPekoModelsRequest { .. } => "tunnel_peko_models_request",
         TunnelMessage::TunnelPekoModels { .. } => "tunnel_peko_models",
+        TunnelMessage::TunnelPekoUsageRequest { .. } => "tunnel_peko_usage_request",
+        TunnelMessage::TunnelPekoUsage { .. } => "tunnel_peko_usage",
         TunnelMessage::TunnelAvatarGet { .. } => "tunnel_avatar_get",
         TunnelMessage::TunnelAvatar { .. } => "tunnel_avatar",
         TunnelMessage::AvatarPut { .. } => "avatar_put",
@@ -183,6 +185,8 @@ const ALL_VARIANTS: &[&str] = &[
     "tunnel_dm_route",
     "tunnel_peko_models_request",
     "tunnel_peko_models",
+    "tunnel_peko_usage_request",
+    "tunnel_peko_usage",
     "tunnel_avatar_get",
     "tunnel_avatar",
     "avatar_put",
@@ -255,6 +259,29 @@ fn device_link() -> crate::security::device_list::Link {
         by: RUNTIME_A.into(),
         signed: "adding-device-signature".into(),
         joiner: Some("new-device-signature".into()),
+    }
+}
+
+fn sample_usage() -> super::protocol::PekoUsage {
+    let day = |d| {
+        chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 12, d, 0, 0, 0)
+            .single()
+            .expect("a date")
+    };
+    super::protocol::PekoUsage {
+        state: peko_quota::QuotaState {
+            cost_usd: Some(1.25),
+            input_tokens: 42_000,
+            output_tokens: 3_100,
+            request_count: 17,
+            window_start: day(14),
+            window_end: day(15),
+            ..peko_quota::QuotaState::fresh(peko_quota::QuotaCycle::Daily, day(14))
+        },
+        config: peko_quota::QuotaConfig {
+            budget_per_cycle: Some(5.0),
+            ..peko_quota::QuotaConfig::default()
+        },
     }
 }
 
@@ -701,6 +728,22 @@ fn samples() -> Vec<TunnelMessage> {
                 id: "work-model".into(),
                 display_name: "Work model".into(),
             }],
+            signature: "runtime-signature".into(),
+        },
+        TunnelMessage::TunnelPekoUsageRequest {
+            request_id: "usage-1".into(),
+            source_runtime_id: RUNTIME_B.into(),
+            recipient_runtime_id: RUNTIME_A.into(),
+            source_principal_did: format!("user:hub:{ACCOUNT}"),
+            principal_did: "did:key:z6MkPrincipal".into(),
+            signature: "runtime-signature".into(),
+        },
+        TunnelMessage::TunnelPekoUsage {
+            request_id: "usage-1".into(),
+            source_runtime_id: RUNTIME_A.into(),
+            recipient_runtime_id: RUNTIME_B.into(),
+            principal_did: "did:key:z6MkPrincipal".into(),
+            usage: Some(sample_usage()),
             signature: "runtime-signature".into(),
         },
         TunnelMessage::TunnelAvatarGet {

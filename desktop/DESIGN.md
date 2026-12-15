@@ -91,8 +91,14 @@ face can also be the owner's uploaded picture.
 - New presets keep to that palette and style, at 512×512. No other
   illustration style appears anywhere in the product.
 - Don't tint, ring or badge a face with colour to tell pekos apart. The
-  face and the name do that. The online dot is the one mark that may sit
+  face and the name do that. The presence dot is the one mark that may sit
   on it.
+- **Presence** is that dot (`PekoAvatar`'s `presence`), never a word: on
+  the face's lower right, in a notch cut out of the face so it sits on any
+  row colour. Lime is online, `warn` busy, `danger` broken, and a
+  `fg-subtle` ring is offline, whose face is also greyed and whose name in
+  a list is `fg-subtle`. No dot while nobody has said. It is the same
+  for a peko of this computer and one on another.
 
 The eight `--peko-<hue>-soft` / `-fg` pairs (emerald, sky, violet, amber,
 rose, teal, indigo, orange) are a **fallback only**: the ground behind
@@ -284,8 +290,17 @@ A new component earns a class here when it appears a third time.
   (a group) it is only your face, and the rail's foot carries the rest.
 - **Quick switch** opens from the title bar or Cmd/Ctrl+K. Search chat names,
   groups and settings. Use arrows to choose, Enter to open and Esc to return.
-- **Chat rows** pair a name and last activity with a second line for status
-  or description. Search and the unread filter work together.
+- **Chat rows** pair a name and last activity with a second line: what the
+  peko is doing while it answers, else whose it is ("Your peko"), as a
+  person's says "Direct". No bio and no "Online": the bio is on the
+  profile and presence is the dot. Search and the unread filter work
+  together.
+- **A peko on another of your computers** looks and reads as one of this
+  computer's does, in the list, the header and its card. The one
+  difference is a line on its card, "Runs on", naming that computer. Its
+  spend meter is the same ring, read from that computer; its card says
+  where the limits are set in place of the buttons, since its settings
+  stay on the computer it runs on.
 - **Messages** read as a list, every face on the left, no bubbles. One
   author's messages in a row (within 7 minutes, the same day, not a reply)
   are one run: the first shows the face, name and time, the rest only their
@@ -313,7 +328,9 @@ A new component earns a class here when it appears a third time.
   on a list row. Everything a menu offers is also reachable by a click
   (the card, then the settings).
 - **A chat or group header** shows who it is and what is happening now,
-  and nothing that changes it: no rename, share, invite or leave.
+  and nothing that changes it: no rename, share, invite or leave. A
+  peko's is its face with its dot, its name, and under it what it is
+  doing, else whose it is. Not its bio, and not where it runs.
 - **Settings windows** (`SettingsShell`) are the one large modal: up to
   1040 × 720, pages listed down a 240px `surface-raised` column in groups
   under eyebrows (`nav-item`), the chosen page on the right under its

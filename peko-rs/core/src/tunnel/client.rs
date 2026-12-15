@@ -899,6 +899,8 @@ impl TunnelClient {
             | TunnelMessage::TunnelDmRoute { .. }
             | TunnelMessage::TunnelPekoModelsRequest { .. }
             | TunnelMessage::TunnelPekoModels { .. }
+            | TunnelMessage::TunnelPekoUsageRequest { .. }
+            | TunnelMessage::TunnelPekoUsage { .. }
             | TunnelMessage::TunnelAvatarGet { .. }
             | TunnelMessage::TunnelAvatar { .. }
             | TunnelMessage::AvatarPutRejected { .. }

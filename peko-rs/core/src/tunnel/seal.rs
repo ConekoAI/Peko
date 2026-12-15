@@ -79,6 +79,8 @@ pub const SEALED_TYPES: &[&str] = &[
     "tunnel_dm_route",
     "tunnel_peko_models_request",
     "tunnel_peko_models",
+    "tunnel_peko_usage_request",
+    "tunnel_peko_usage",
     "tunnel_peko_approvals_request",
     "tunnel_peko_approvals",
     "tunnel_peko_approval_decide",

@@ -16,9 +16,27 @@ vi.mock("../hooks/usePrincipalStatus", () => ({
   usePrincipalStatus: () => ({ data: { status: "online" } }),
   statusBadge: () => ({ label: "Online", color: "text-lime" }),
 }));
+const remoteState: { record: Record<string, unknown> | undefined; status: string } = {
+  record: undefined,
+  status: "online",
+};
+const removeMutate = vi.fn((_args: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.());
+vi.mock("../hooks/useRemotePrincipals", () => ({
+  useRemotePeko: (_runtimeId: string, name: string) => ({
+    record: remoteState.record,
+    status: { data: { status: remoteState.status } },
+    identity: { name, avatar: "🦊", initials: "R", accent: "sky" },
+    description: "Finds things",
+    title: "Remy",
+  }),
+  useRemotePrincipalRemove: () => ({ mutate: removeMutate, isPending: false, error: null }),
+}));
+vi.mock("../components/peko/ReportPicture", () => ({ default: () => null }));
 vi.mock("../components/IdentityCode", () => ({ IdentityCodeRow: () => null }));
 vi.mock("../components/peko/UsageMeter", () => ({
-  default: () => <button type="button" data-testid="usage-meter" />,
+  default: ({ runtimeId, setOn }: { runtimeId?: string; setOn?: string }) => (
+    <button type="button" data-testid="usage-meter" data-runtime={runtimeId ?? "local"} data-set-on={setOn} />
+  ),
 }));
 vi.mock("../components/modals/PrincipalProfileModal", () => ({
   default: ({ open, runtimeId }: { open: boolean; runtimeId?: string }) =>
@@ -43,6 +61,8 @@ const HELPER = {
 describe("PekoProfileModal", () => {
   beforeEach(() => {
     principalState.data = HELPER;
+    remoteState.record = undefined;
+    remoteState.status = "online";
   });
 
   it("shows a peko's card, and its owner goes on to its settings", () => {
@@ -96,11 +116,84 @@ describe("PekoProfileModal", () => {
     face.remove();
   });
 
-  it("opens the profile of a peko on another computer as before", () => {
+  const REMY = {
+    hubUrl: "https://pekohub.org",
+    owner: "tester",
+    principalName: "remy",
+    displayName: "Remy",
+    exposure: "public",
+    status: "online",
+    runtimeId: "hub:https://pekohub.org",
+    addedAtUnixMs: 0,
+    hasInviteToken: false,
+  };
+
+  // One of yours on another computer has the card a peko of this computer
+  // has, and one line more: the computer it runs on.
+  it("shows your peko on another computer in the same card, naming its computer", () => {
+    remoteState.record = { ...REMY, exposure: "private", fromAccount: true, runtimeName: "Maya's Mac mini" };
+    remoteState.status = "offline";
+    render(<PekoProfileModal open principalName="remy" runtimeId={REMY.runtimeId} onClose={vi.fn()} />);
+    expect(screen.getByRole("dialog", { name: "Remy's profile" })).toBeInTheDocument();
+    const card = screen.getByTestId("peko-profile-card");
+    expect(card).toHaveTextContent("Remy");
+    expect(card).toHaveTextContent("@remy");
+    expect(card).toHaveTextContent("Finds things");
+    expect(screen.getByTestId("presence-dot")).toHaveAttribute("data-presence", "offline");
+    expect(screen.getByText("Runs on").parentElement).toHaveTextContent("Maya's Mac mini");
+    expect(screen.getByText("Owner").parentElement).toHaveTextContent("Mei");
+    // Its spend is read from that computer, where its limits are set.
+    const meter = screen.getByTestId("usage-meter");
+    expect(meter).toHaveAttribute("data-runtime", REMY.runtimeId);
+    expect(meter).toHaveAttribute("data-set-on", "Maya's Mac mini");
+    // Its settings stay on the computer it runs on.
+    expect(screen.queryByTestId("open-peko-settings")).toBeNull();
+    // It follows your account: nothing to remove by hand, no page to link.
+    expect(screen.queryByRole("button", { name: /remove from your list/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /copy share link/i })).toBeNull();
+    expect(screen.queryByText(/pekohub\.org/)).toBeNull();
+  });
+
+  it("says 'Your other computer' while PekoHub hasn't named it", () => {
+    remoteState.record = { ...REMY, fromAccount: true };
+    render(<PekoProfileModal open principalName="remy" runtimeId={REMY.runtimeId} onClose={vi.fn()} />);
+    expect(screen.getByTestId("peko-computer")).toHaveTextContent("Your other computer");
+  });
+
+  it("shows someone else's peko with its page's link, and takes it off your list", () => {
+    remoteState.record = REMY;
+    const onClose = vi.fn();
+    const onRemoved = vi.fn();
     render(
-      <PekoProfileModal open principalName="remy" runtimeId="hub:https://pekohub.org" onClose={vi.fn()} />,
+      <PekoProfileModal open principalName="remy" runtimeId={REMY.runtimeId} onClose={onClose} onRemoved={onRemoved} />,
     );
-    expect(screen.getByTestId("peko-settings")).toHaveAttribute("data-runtime", "hub:https://pekohub.org");
-    expect(screen.queryByTestId("peko-profile-card")).toBeNull();
+    expect(screen.getByText("Owner").parentElement).toHaveTextContent("@tester");
+    expect(screen.getByText("pekohub.org")).toBeInTheDocument();
+    expect(screen.getByText(/^https:\/\/.+\/tester\/remy$/)).toBeInTheDocument();
+    expect(screen.queryByText("Runs on")).toBeNull();
+    expect(screen.queryByTestId("open-peko-settings")).toBeNull();
+    // Its spend is its owner's to see.
+    expect(screen.queryByTestId("usage-meter")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /remove from your list/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^remove$/i }));
+    expect(removeMutate).toHaveBeenCalledWith(
+      { hubUrl: "https://pekohub.org", owner: "tester", principalName: "remy" },
+      expect.anything(),
+    );
+    expect(onClose).toHaveBeenCalled();
+    expect(onRemoved).toHaveBeenCalled();
+  });
+
+  it("offers no link for someone's private peko, and says when one left your list", () => {
+    remoteState.record = { ...REMY, exposure: "private" };
+    const { unmount } = render(
+      <PekoProfileModal open principalName="remy" runtimeId={REMY.runtimeId} onClose={vi.fn()} />,
+    );
+    expect(screen.queryByRole("button", { name: /copy share link/i })).toBeNull();
+    unmount();
+    remoteState.record = undefined;
+    render(<PekoProfileModal open principalName="remy" runtimeId={REMY.runtimeId} onClose={vi.fn()} />);
+    expect(screen.getByText("This peko is no longer in your list.")).toBeInTheDocument();
   });
 });

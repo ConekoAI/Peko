@@ -1552,6 +1552,13 @@ pub enum RequestPacket {
     #[serde(rename = "channel_peko_models")]
     ChannelPekoModels { request_id: u64, channel: String },
 
+    /// What the peko in `channel` — this account's DM with one of its
+    /// pekos on another runtime — has used this cycle, with its limits,
+    /// from the peko's host (ADR-154 D1). Local callers only; answered
+    /// with `QuotaStatus`, as `QuotaGet` is for a peko hosted here.
+    #[serde(rename = "channel_peko_usage")]
+    ChannelPekoUsage { request_id: u64, channel: String },
+
     /// The approval requests waiting for you, the owner of the peko in
     /// `channel` — this account's DM with one of its pekos on another
     /// runtime — from the peko's host (ADR-099 D1). Local callers only;
@@ -2198,6 +2205,7 @@ impl RequestPacket {
             | Self::ChannelBlocked { request_id }
             | Self::ChannelHistoryOlder { request_id, .. }
             | Self::ChannelPekoModels { request_id, .. }
+            | Self::ChannelPekoUsage { request_id, .. }
             | Self::ChannelPekoApprovals { request_id, .. }
             | Self::ChannelPekoApprovalDecide { request_id, .. }
             | Self::ChannelPekoBrowser { request_id, .. }

@@ -702,8 +702,11 @@ export async function usageReport(query: UsageQuery): Promise<UsageReport> {
   });
 }
 
-export async function principalUsage(name: string): Promise<PekoUsage> {
-  return invoke<PekoUsage>("principal_usage", { name });
+export async function principalUsage(name: string, runtimeId = "local"): Promise<PekoUsage> {
+  return invoke<PekoUsage>("principal_usage", {
+    name,
+    runtimeId: runtimeId === "local" ? null : runtimeId,
+  });
 }
 
 /** Replace a local peko's limits; resolves to the usage now in force. */

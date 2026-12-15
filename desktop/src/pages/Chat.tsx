@@ -64,7 +64,8 @@ import RunTime from "../components/chat/RunTime";
 import { openSettings } from "../lib/settingsModal";
 import UsageMeter from "../components/peko/UsageMeter";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
-import { messageTime, shownAddress, timeAgo } from "../lib/format";
+import { messageTime, shownAddress } from "../lib/format";
+import type { PrincipalStatusValue } from "../hooks/usePrincipalStatus";
 import {
   Loader2,
   MessageCircle,
@@ -72,7 +73,6 @@ import {
   Plus,
   Paperclip,
   Clock,
-  Moon,
   AlertTriangle,
   FileClock,
   Play,
@@ -144,40 +144,6 @@ interface ChatItem {
   reactions?: Reaction[];
   /** Set on a line the runtime wrote in the peko's place: drawn as a notice. */
   notice?: PostNotice;
-}
-
-/**
- * Over the composer while a peko's computer is offline: it can't work
- * until that computer is back, and what you send waits for it (the
- * runtime keeps it and delivers it then). Its answer arrives as a
- * notification.
- */
-function HostOfflineNotice({
-  peko,
-  computer,
-  lastSeenAt,
-}: {
-  peko: string;
-  computer: string;
-  lastSeenAt: string | null;
-}) {
-  const ago = lastSeenAt ? timeAgo(lastSeenAt) : "";
-  return (
-    <div
-      role="status"
-      data-testid="host-offline"
-      className="flex items-start gap-2 border-t border-line bg-surface-raised px-5 py-2 text-xs text-fg-muted"
-    >
-      <Moon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-      <p>
-        <Trans
-          i18nKey={ago ? "chat.hostOfflineSince" : "chat.hostOffline"}
-          values={{ peko, ago }}
-          components={{ computer: <span className="font-medium text-fg">{computer}</span> }}
-        />
-      </p>
-    </div>
-  );
 }
 
 /** The peko a `/chat/<name>` path opens; none for `/` and `/chat`. */
@@ -833,9 +799,10 @@ function PrincipalToolbar({
   peko,
   title,
   runtimeId,
-  description,
+  whose,
+  presence,
+  usageOn,
   status,
-  computer,
   actions,
   search,
 }: {
@@ -843,11 +810,14 @@ function PrincipalToolbar({
   /** What it is called on screen, when not its handle (runtime ADR-142 D7). */
   title?: string;
   runtimeId: string;
-  description?: string | null;
-  /** What it is doing right now; shown in place of the description. */
+  /** Whose it is ("Your peko"): the line under its name. */
+  whose: string;
+  /** Whether it is online: the dot on its face, here or on another computer. */
+  presence?: PrincipalStatusValue;
+  /** One of yours on another computer: that computer, which its usage is read from. */
+  usageOn?: string;
+  /** What it is doing right now; shown in place of whose it is. */
   status?: string | null;
-  /** The other computer it runs on, when it isn't this one. */
-  computer?: string | null;
   /** Buttons at the header's end. */
   actions?: ReactNode;
   /** The field that searches this chat's messages. */
@@ -868,7 +838,7 @@ function PrincipalToolbar({
         data-testid="peko-chat-header"
         className="-mx-1.5 flex min-w-0 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-surface-sunken"
       >
-        <PekoAvatar peko={peko} size="xl" />
+        <PekoAvatar peko={peko} size="xl" presence={presence} />
         <div className="min-w-0">
           <h3 className="h-section truncate leading-tight">{title ?? peko.name}</h3>
           {status ? (
@@ -882,8 +852,7 @@ function PrincipalToolbar({
             </p>
           ) : (
             <p className="mt-0.5 truncate text-xs leading-tight text-fg-muted">
-              {description || t("chat.yourPeko")}
-              {computer && <span data-testid="peko-computer"> {t("chat.onComputer", { computer })}</span>}
+              {whose}
             </p>
           )}
         </div>
@@ -896,6 +865,7 @@ function PrincipalToolbar({
             onSeeAll={() => openSettings("usage")}
           />
         )}
+        {!local && usageOn && <UsageMeter name={peko.name} runtimeId={runtimeId} header setOn={usageOn} />}
         {actions && <div className="flex items-center gap-1">{actions}</div>}
         {search}
       </div>
@@ -910,7 +880,6 @@ function PrincipalToolbar({
         open={usageOpen}
         focus="usage"
         principalName={peko.name}
-        runtimeId={runtimeId}
         onClose={() => setUsageOpen(false)}
         onRemoved={() => navigate({ to: "/chat", replace: true })}
       />
@@ -1806,16 +1775,18 @@ export default function Chat() {
         peko={pekoFace}
         title={pekoShownAs}
         runtimeId={remotePeko ? runtimeId : "local"}
-        description={
-          remotePeko
-            ? // One of yours on another computer reads like one of this
-              // computer's ("Your peko" when it has no description).
-              remote.description ||
-              (remotePeko.fromAccount ? undefined : t("chat.ownersPeko", { owner: remotePeko.owner }))
-            : principals?.find((p) => p.name === selectedPrincipal)?.description
+        // One of yours on another computer reads like one of this
+        // computer's: where it runs is on its profile.
+        whose={
+          remotePeko && !remotePeko.fromAccount
+            ? t("chat.ownersPeko", { owner: remotePeko.owner })
+            : t("chat.yourPeko")
+        }
+        presence={remote.status.data?.status}
+        usageOn={
+          ownRemote ? remotePeko?.runtimeName?.trim() || t("peko.remote.yourOtherComputer") : undefined
         }
         status={isStreaming ? workStatusLine(phase, workingSecs) : answeringLine}
-        computer={remotePeko?.runtimeName}
         search={
           <ChatSearch
             name={pekoShownAs ?? pekoFace.name}
@@ -2023,14 +1994,6 @@ export default function Chat() {
 
       {changesOpen && ownsSecrets && !isStreaming && (
         <TurnChangesPanel peko={selectedPrincipal} turns={changedTurns} onClose={() => setChangesOpen(false)} />
-      )}
-
-      {hostOffline && (
-        <HostOfflineNotice
-          peko={pekoFace.name}
-          computer={hostLabel}
-          lastSeenAt={remote.status.data?.lastSeenAt ?? null}
-        />
       )}
 
       <div className="bg-surface px-4 pb-4 pt-2">

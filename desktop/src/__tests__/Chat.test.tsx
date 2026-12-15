@@ -437,7 +437,7 @@ describe("Chat ToS gate", () => {
 
   // Use case 1: your peko's computer is asleep. The chat says so, and
   // your message shows as waiting until that computer takes it.
-  it("says when your peko's computer is offline and marks what waits for it", () => {
+  it("greys the face of your peko whose computer is offline and marks what waits for it", () => {
     principalsState.data = [];
     const mine = {
       runtimeId: "hub:https://pekohub.example",
@@ -459,9 +459,12 @@ describe("Chat ToS gate", () => {
       ],
     };
     const { unmount } = render(<Chat />);
-    expect(screen.getByTestId("host-offline")).toHaveTextContent(
-      /Mac mini is offline \(last online 2 hours ago\), so alice can't work right now/,
+    // Its dot says so, as for a peko of this computer: no line of words.
+    expect(within(screen.getByTestId("peko-chat-header")).getByTestId("presence-dot")).toHaveAttribute(
+      "data-presence",
+      "offline",
     );
+    expect(screen.queryByText(/can't work right now/)).toBeNull();
     const waiting = screen.getAllByTestId("message-waiting");
     expect(waiting).toHaveLength(1);
     expect(waiting[0]).toHaveTextContent("Waiting for Mac mini to come online");
@@ -471,7 +474,10 @@ describe("Chat ToS gate", () => {
     remoteState.status = { status: "online", lastSeenAt: null };
     remoteState.undelivered = [];
     const { unmount: again } = render(<Chat />);
-    expect(screen.queryByTestId("host-offline")).toBeNull();
+    expect(within(screen.getByTestId("peko-chat-header")).getByTestId("presence-dot")).toHaveAttribute(
+      "data-presence",
+      "online",
+    );
     expect(screen.queryByTestId("message-waiting")).toBeNull();
     again();
 
@@ -1216,7 +1222,7 @@ describe("Chat ToS gate", () => {
     expect(screen.queryByText("No chats yet")).toBeNull();
   });
 
-  it("names the other computer one of your pekos runs on", () => {
+  it("heads the chat of your peko on another computer as one of this computer's", () => {
     principalsState.data = [];
     const mine = {
       runtimeId: "hub:https://pekohub.example",
@@ -1230,7 +1236,10 @@ describe("Chat ToS gate", () => {
     remoteState.record = mine;
     searchState.runtimeId = mine.runtimeId;
     render(<Chat />);
-    expect(screen.getByTestId("peko-computer")).toHaveTextContent("on Maya's MacBook");
+    // Where it runs is on its profile, not here.
+    const header = screen.getByTestId("peko-chat-header");
+    expect(header).toHaveTextContent("Your peko");
+    expect(header).not.toHaveTextContent("Maya's MacBook");
   });
 
   it("empty state uses peko copy", () => {

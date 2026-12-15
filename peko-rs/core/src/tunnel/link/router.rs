@@ -61,6 +61,7 @@ const ANSWERS: &[(&str, &str)] = &[
     ("tunnel_channel_history_request", "tunnel_channel_history"),
     ("tunnel_attachment_request", "tunnel_attachment_chunk"),
     ("tunnel_peko_models_request", "tunnel_peko_models"),
+    ("tunnel_peko_usage_request", "tunnel_peko_usage"),
     ("tunnel_peko_approvals_request", "tunnel_peko_approvals"),
     (
         "tunnel_peko_approval_decide",
@@ -90,6 +91,11 @@ fn request_route(msg: &TunnelMessage) -> Option<(&str, &str)> {
             ..
         }
         | TunnelMessage::TunnelPekoModelsRequest {
+            request_id,
+            recipient_runtime_id,
+            ..
+        }
+        | TunnelMessage::TunnelPekoUsageRequest {
             request_id,
             recipient_runtime_id,
             ..

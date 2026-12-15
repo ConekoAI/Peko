@@ -2514,6 +2514,14 @@ impl crate::tunnel::TunnelHost for AppState {
         self.owner_models(principal_did, person).await
     }
 
+    async fn peko_usage_for_owner(
+        &self,
+        principal_did: &str,
+        person: &str,
+    ) -> Option<crate::tunnel::PekoUsage> {
+        self.owner_usage(principal_did, person).await
+    }
+
     async fn peko_avatar_for(
         &self,
         principal_did: &str,
@@ -2774,6 +2782,22 @@ impl AppState {
             })
             .collect();
         preferred_first(models, preferred.as_deref())
+    }
+
+    /// ADR-154 D1: see [`crate::tunnel::TunnelHost::peko_usage_for_owner`].
+    pub(crate) async fn owner_usage(
+        &self,
+        principal_did: &str,
+        person: &str,
+    ) -> Option<crate::tunnel::PekoUsage> {
+        let Some(principal) = self.owned_principal(principal_did, person).await else {
+            tracing::debug!(%principal_did, "peko usage refused: not the peko's owner");
+            return None;
+        };
+        Some(crate::tunnel::PekoUsage {
+            state: principal.quota_meter.current(chrono::Utc::now()),
+            config: principal.quota_meter.config().clone(),
+        })
     }
 
     /// The pekos hosted here that are bound to DM `channel` (ADR-090 D5):

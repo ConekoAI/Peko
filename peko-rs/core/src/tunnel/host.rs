@@ -203,6 +203,16 @@ pub trait TunnelHost: Send + Sync {
         person: &str,
     ) -> Vec<crate::tunnel::PekoModel>;
 
+    /// ADR-154 D1: what the peko hosted here whose signing DID is
+    /// `principal_did` has used this cycle, with its limits, when `person`
+    /// (`user:hub:<account>`) is its owner; nothing otherwise (and nothing
+    /// for a peko not hosted here).
+    async fn peko_usage_for_owner(
+        &self,
+        principal_did: &str,
+        person: &str,
+    ) -> Option<crate::tunnel::PekoUsage>;
+
     /// ADR-099 D1: the approval requests waiting for the owner of the peko
     /// hosted here whose signing DID is `principal_did`, oldest first,
     /// when `person` (`user:hub:<account>`) is that owner; none otherwise

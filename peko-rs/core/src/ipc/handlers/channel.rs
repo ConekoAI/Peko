@@ -1745,6 +1745,50 @@ impl ChannelHandler {
         }
     }
 
+    /// `ChannelPekoUsage` (ADR-154 D1): the peko's use this cycle, from
+    /// its host, for its owner.
+    async fn channel_peko_usage(
+        &self,
+        request_id: u64,
+        channel: &str,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        if !caller.is_local() {
+            return error_reply(
+                sink,
+                request_id,
+                "[permission_denied] only the local user sees a peko's use".to_string(),
+            )
+            .await;
+        }
+        let Some(channel) = ChannelId::parse(channel) else {
+            return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
+        };
+        let Some(port) = self.host.tunnel_channel_port() else {
+            return error_reply(
+                sink,
+                request_id,
+                "This runtime has no PekoHub connection".to_string(),
+            )
+            .await;
+        };
+        match port.peko_usage(&channel).await {
+            Ok(usage) => {
+                send_response(
+                    sink,
+                    ResponsePacket::QuotaStatus {
+                        request_id,
+                        state: usage.state,
+                        config: usage.config,
+                    },
+                )
+                .await
+            }
+            Err(e) => error_reply(sink, request_id, format!("{e:#}")).await,
+        }
+    }
+
     /// `ChannelPekoBrowser` (ADR-119 D6): the owner's hand on the browser
     /// of their peko on another computer. A picture is handed over as a
     /// file the app reads, as for a peko hosted here.
@@ -1972,6 +2016,7 @@ impl RequestHandler for ChannelHandler {
                 | RequestPacket::ChannelBlocked { .. }
                 | RequestPacket::ChannelHistoryOlder { .. }
                 | RequestPacket::ChannelPekoModels { .. }
+                | RequestPacket::ChannelPekoUsage { .. }
                 | RequestPacket::ChannelPekoApprovals { .. }
                 | RequestPacket::ChannelPekoApprovalDecide { .. }
                 | RequestPacket::ChannelPekoBrowser { .. }
@@ -2031,6 +2076,7 @@ impl RequestHandler for ChannelHandler {
         | RequestPacket::ChannelEventsWatch { channel, .. }
         | RequestPacket::ChannelHistoryOlder { channel, .. }
         | RequestPacket::ChannelPekoModels { channel, .. }
+        | RequestPacket::ChannelPekoUsage { channel, .. }
         | RequestPacket::ChannelPekoApprovals { channel, .. }
         | RequestPacket::ChannelPekoApprovalDecide { channel, .. }
         | RequestPacket::ChannelPekoBrowser { channel, .. } = &request
@@ -2982,6 +3028,14 @@ impl RequestHandler for ChannelHandler {
                 channel,
             } => {
                 self.channel_peko_models(request_id, &channel, caller, sink)
+                    .await?;
+            }
+
+            RequestPacket::ChannelPekoUsage {
+                request_id,
+                channel,
+            } => {
+                self.channel_peko_usage(request_id, &channel, caller, sink)
                     .await?;
             }
 
@@ -4073,6 +4127,23 @@ mod tests {
             ),
             (
                 RequestPacket::ChannelPekoModels {
+                    request_id: 9,
+                    channel: dm.into(),
+                },
+                test_caller(),
+                "no PekoHub connection",
+            ),
+            // ADR-154: and only the local user sees its remote peko's use.
+            (
+                RequestPacket::ChannelPekoUsage {
+                    request_id: 9,
+                    channel: dm.into(),
+                },
+                jwt.clone(),
+                "[permission_denied]",
+            ),
+            (
+                RequestPacket::ChannelPekoUsage {
                     request_id: 9,
                     channel: dm.into(),
                 },
