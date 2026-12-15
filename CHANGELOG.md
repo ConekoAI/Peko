@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-15
+
 ### Fixed
 
 - Peko follows the computer's network as it changes: a VPN turned on or off,
