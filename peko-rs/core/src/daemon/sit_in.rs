@@ -493,6 +493,22 @@ mod tests {
             !first_request.contains("my own message"),
             "`others`: the owner's own post is not given to the turn"
         );
+        // The turn is offered what it may call there: the three tools the
+        // runtime adds, none that post, and nothing of the owner's.
+        let offered: Vec<&str> = requests[0]
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        for tool in ["ChannelRead", "Annotate", "ChannelSend"] {
+            assert!(offered.contains(&tool), "{tool} is offered: {offered:?}");
+        }
+        for tool in ["Attach", "Suggest", "Ask", "Bash", "Hub"] {
+            assert!(
+                !offered.contains(&tool),
+                "{tool} is not offered: {offered:?}"
+            );
+        }
         let whole = serde_json::to_string(&requests[5].messages).unwrap();
 
         // The annotation landed, written by the peko.

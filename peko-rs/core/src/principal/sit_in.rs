@@ -90,6 +90,26 @@ pub(crate) fn session_channel(principal: &str, session: &str) -> Option<String> 
         .cloned()
 }
 
+/// The tools a sit-in turn is offered on top of what the owner's access
+/// rules give the author it acts for ([`allowance`]).
+pub(crate) const OFFERED: [&str; 3] = ["ChannelRead", "Annotate", "ChannelSend"];
+
+/// The tools a sit-in turn is never offered: each of them posts into the
+/// conversation, and the peko is not a member of it ([`allowance`]).
+pub(crate) const NEVER_OFFERED: [&str; 3] = ["Attach", "Suggest", "Ask"];
+
+/// Whether `principal` sits in on `channel`. A peko that sits in on a
+/// conversation is never a member of it, so every turn of it stamped in
+/// that conversation is a sit-in turn.
+#[must_use]
+pub(crate) fn sits_in_on(principal: &str, channel: &str) -> bool {
+    sessions()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|((who, _), on)| who == principal && on == channel)
+}
+
 /// Whether the calling run is a turn of `principal` sitting in on
 /// `channel`: its session is that conversation's sit-in session and its
 /// stamp is in that conversation.
