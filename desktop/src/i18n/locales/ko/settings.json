@@ -88,7 +88,7 @@
   },
   "language": {
     "title": "언어",
-    "hint": "Peko Desktop을 표시할 언어입니다.",
+    "hint": "Peko Chat을 표시할 언어입니다.",
     "system": "시스템 기본값"
   },
   "devices": {

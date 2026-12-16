@@ -157,7 +157,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     location.pathname.startsWith("/chat/") ||
     // Runtime ADR-095 D6: DMs with people sit with the chats.
     location.pathname.startsWith("/people/");
-  // Discover lists pekos to add: it keeps the peko list beside it.
+  // The Hub page (`/discover`) finds pekos to add: it keeps the peko list beside it.
   const isPekoRoute = isChatRoute || location.pathname === "/discover";
 
   const isChannelsRoute =

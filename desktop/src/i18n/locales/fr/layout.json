@@ -43,7 +43,7 @@
   },
   "versionMismatch": {
     "newerTitle": "Cette application est plus ancienne que votre Peko",
-    "newerBody": "Peko <running/> est en cours d'exécution, et cette application a été conçue pour <needed/>. Certaines fonctions peuvent ne pas marcher. Mettez à jour Peko Desktop.",
+    "newerBody": "Peko <running/> est en cours d'exécution, et cette application a été conçue pour <needed/>. Certaines fonctions peuvent ne pas marcher. Mettez à jour Peko Chat.",
     "olderTitle": "Votre Peko est plus ancien que ce dont cette application a besoin",
     "olderBody": "Peko <running/> est en cours d'exécution, et cette application a besoin de <needed/> ou d'une version ultérieure. Certaines fonctions peuvent ne pas marcher.",
     "unknownTitle": "Impossible de savoir si votre Peko convient à cette application",
@@ -55,14 +55,14 @@
     "quit": "Quitter"
   },
   "update": {
-    "available": "Peko Desktop {{version}} est disponible. Vos pekos se mettent en pause un instant pendant le redémarrage.",
+    "available": "Peko Chat {{version}} est disponible. Vos pekos se mettent en pause un instant pendant le redémarrage.",
     "install": "Mettre à jour et redémarrer",
     "downloading": "Téléchargement…",
     "downloadingPercent": "Téléchargement… {{percent}} %",
     "installing": "Installation…",
     "failed": "La mise à jour n'a pas abouti. Récupérez la nouvelle version sur la page de téléchargement.",
     "downloadPage": "Ouvrir la page de téléchargement",
-    "label": "Peko Desktop {{version}} est disponible"
+    "label": "Peko Chat {{version}} est disponible"
   },
   "whatsNew": {
     "button": "Nouveautés",

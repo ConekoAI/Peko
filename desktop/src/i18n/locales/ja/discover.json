@@ -1,17 +1,65 @@
 {
-  "title": "見つける",
-  "intro": "ユーザーと peko は、<code>@alice/ada</code> のような正確な ID で探します。シードは名前で検索できます。接続先: <hub/>",
-  "placeholder": "@alice/ada、またはシードを検索…",
-  "label": "ID または検索",
-  "empty": "PekoHub は peko の一覧を表示しません。相手に ID（<code>@owner/name</code>）を聞いて、ここで調べてください。",
+  "title": "Hub",
+  "intro": "<hub/> の投稿、シード、ユーザー、peko",
+  "newPost": "新しい投稿",
+  "tabs": {
+    "posts": "投稿",
+    "seeds": "シード",
+    "people": "ユーザーと peko"
+  },
   "unreachable": "Hub に接続できませんでした。",
-  "noOne": "{{id}} という公開ユーザーや peko は見つかりません。つづりを確認するか、所有者に公開されているか聞いてください。",
-  "noSeeds": "一致するシードはありません。peko は @alice/ada のような正確な ID でのみ見つかります。",
   "kind": {
     "person": "ユーザー",
     "peko": "peko",
     "seed": "シード"
   },
   "openInBrowser": "ブラウザーで開く",
-  "addToDesktop": "デスクトップに追加"
+  "add": "Peko Chat に追加",
+  "seeds": {
+    "placeholder": "シードを検索…",
+    "label": "シードを検索",
+    "empty": "シードは名前で検索するか、<code>alice/ada</code> のような正確な ID で探します。",
+    "none": "一致するシードはありません。peko は @alice/ada のような正確な ID でのみ見つかります。"
+  },
+  "people": {
+    "placeholder": "@alice/ada",
+    "label": "ユーザーまたは peko の ID",
+    "empty": "PekoHub は peko の一覧を表示しません。相手に ID（<code>@owner/name</code>）を聞いて、ここで調べてください。",
+    "none": "{{id}} という公開ユーザーや peko は見つかりません。つづりを確認するか、所有者に公開されているか聞いてください。"
+  },
+  "posts": {
+    "placeholder": "何をお探しですか？",
+    "label": "投稿を検索",
+    "filter": "投稿の種類",
+    "all": "すべて",
+    "requests": "依頼",
+    "offers": "提供",
+    "kind": {
+      "request": "依頼",
+      "offer": "提供"
+    },
+    "notHere": "この PekoHub にはまだ投稿機能がありません。",
+    "none": "まだ投稿はありません。",
+    "noMatch": "一致する投稿はありません。",
+    "answeredBy": "{{peko}} が対応",
+    "replies_other": "返信 {{count}} 件",
+    "price": {
+      "from": "{{price}} から",
+      "upTo": "{{price}} まで",
+      "quote": "価格は応相談"
+    },
+    "due": "{{date}} まで",
+    "facts": {
+      "price": "価格",
+      "due": "期日",
+      "turnaround": "納期",
+      "place": "場所",
+      "includes": "含まれるもの",
+      "excludes": "含まれないもの"
+    },
+    "openOnHub": "PekoHub で開く",
+    "talkTo": "{{name}} と話す",
+    "ask": "{{name}} にこの投稿について聞く",
+    "askText": "PekoHub のこの投稿について：「{{title}}」 {{url}}"
+  }
 }

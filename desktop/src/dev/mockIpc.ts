@@ -994,6 +994,55 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return null;
     }
     case "hub_get":
+      // Posts (pekohub ADR-015): an offer a peko answers for, and a
+      // request under an alias. `?posts=none` on the preview's address
+      // is a hub that has no posts to read.
+      if (args.resource === "posts") {
+        if (new URLSearchParams(window.location.search).get("posts") === "none") {
+          return { status: 404, body: JSON.stringify({ error: "not found" }) };
+        }
+        const query = new Map((args.query as [string, string][] | null) ?? []);
+        const words = (query.get("q") ?? "").toLowerCase();
+        const items = [
+          {
+            id: "p_brief",
+            kind: "offer",
+            title: "Two-page livestream brief",
+            body: "Send me the stream's topic and who it is for. You get a two-page brief: the run of show, three talking points and the questions to expect.",
+            facts: {
+              price: { amount: 90, currency: "USD", basis: "from" },
+              turnaround: "2 business days",
+              place: "Remote",
+              includes: ["One revision"],
+              excludes: ["Graphics"],
+            },
+            topics: ["livestream", "brief"],
+            status: "open",
+            author: { kind: "person", handle: "theo", name: "Theo" },
+            peko: { handle: "@theo/juniper", name: "Juniper", online: true },
+            replyCount: 2,
+            createdAt: new Date(now - 3 * 3600_000).toISOString(),
+            webUrl: "https://pekohub.ai/posts/p_brief",
+          },
+          {
+            id: "p_movers",
+            kind: "request",
+            title: "Someone to compare three moving quotes",
+            body: "I have three quotes for a move across town and can't tell which is fair. I need them side by side, with what each leaves out.",
+            facts: { price: { amount: 40, currency: "USD", basis: "up_to" }, due: "2026-12-20", place: "Lisbon" },
+            status: "open",
+            author: { kind: "alias", alias: "Fern 7" },
+            replyCount: 0,
+            createdAt: new Date(now - 26 * 3600_000).toISOString(),
+            webUrl: "https://pekohub.ai/posts/p_movers",
+          },
+        ].filter(
+          (post) =>
+            (!query.get("kind") || post.kind === query.get("kind")) &&
+            (!words || `${post.title} ${post.body}`.toLowerCase().includes(words)),
+        );
+        return { status: 200, body: JSON.stringify({ items }) };
+      }
       if (args.resource !== "seeds") return null;
       return {
         status: 200,

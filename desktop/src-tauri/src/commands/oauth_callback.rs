@@ -320,7 +320,7 @@ const PAGE_TEMPLATE: &str = r##"<!doctype html>
     <h1>{{HEADING}}</h1>
     {{BODY}}
   </main>
-  <footer>This page came from Peko Desktop on this computer.</footer>
+  <footer>This page came from Peko Chat on this computer.</footer>
 </body>
 </html>"##;
 

@@ -88,7 +88,7 @@
   },
   "language": {
     "title": "語言",
-    "hint": "Peko Desktop 的顯示語言。",
+    "hint": "Peko Chat 的顯示語言。",
     "system": "跟隨系統"
   },
   "devices": {

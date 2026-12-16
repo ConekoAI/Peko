@@ -236,7 +236,7 @@ fn exclude_from_capture(window: &WebviewWindow) {
 fn exclude_from_capture(_window: &WebviewWindow) {}
 
 /// Show without taking focus: making the strip key would bring Peko
-/// Desktop to the front, out from under the app the peko works in.
+/// Chat to the front, out from under the app the peko works in.
 #[cfg(target_os = "macos")]
 fn show(window: &WebviewWindow) {
     with_ns_window(window, |ns| {

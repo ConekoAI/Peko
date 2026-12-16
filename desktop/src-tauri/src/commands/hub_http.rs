@@ -3,7 +3,7 @@
 //! The webview's content security policy (`tauri.conf.json`) allows no
 //! outside hosts, so a `fetch()` to a hub fails in a built app. These
 //! commands make the few hub calls the frontend needs. They are a fixed
-//! set — the OAuth token endpoint, four named resources, one seed's text, the account
+//! set — the OAuth token endpoint, five named resources, one seed's text, the account
 //! (with its picture) and its notifications — not a general proxy, which would undo what
 //! the policy protects. Each returns
 //! the hub's status and body as they came, so the frontend keeps its own
@@ -38,6 +38,9 @@ pub enum HubResource {
     /// `GET /v1/seeds`: published seeds, newest first; `owner=peko` lists
     /// the official starter seeds.
     Seeds,
+    /// `GET /v1/posts`: the requests and offers people posted (hub
+    /// ADR-015). Public: read without a token.
+    Posts,
 }
 
 impl HubResource {
@@ -47,6 +50,7 @@ impl HubResource {
             Self::AccessiblePekos => "/v1/me/accessible-pekos",
             Self::Search => "/v1/search",
             Self::Seeds => "/v1/seeds",
+            Self::Posts => "/v1/posts",
         }
     }
 }
@@ -868,6 +872,8 @@ mod tests {
         }
         let r: HubResource = serde_json::from_str("\"seeds\"").unwrap();
         assert_eq!(r.path(), "/v1/seeds");
+        let r: HubResource = serde_json::from_str("\"posts\"").unwrap();
+        assert_eq!(r.path(), "/v1/posts");
     }
 
     #[test]

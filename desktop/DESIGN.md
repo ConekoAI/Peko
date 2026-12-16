@@ -1,6 +1,6 @@
 # Peko design guide
 
-> **Status:** draft, 2026-12-03. Covers Peko Desktop (`desktop/`), PekoHub's
+> **Status:** draft, 2026-12-03. Covers Peko Chat (`desktop/`), PekoHub's
 > site (`pekohub/frontend`) and the phone app (`peko-mobile`).
 > The picture of this guide is `desktop/docs/design-sheet.html`.
 
@@ -241,7 +241,7 @@ read (a message's quick bar). Icons rest at
 
 ## 8. Components
 
-These classes exist under the same names in the desktop and Hub stylesheets.
+These classes exist under the same names in Peko Chat's and the Hub's stylesheets.
 Compose them; don't re-derive their colours inline. On the Hub (Tailwind 3) the tokens are
 colour channels in `pekohub/frontend/src/index.css`, mapped in its
 `tailwind.config.js`; the names and values are the same.
@@ -280,7 +280,7 @@ A new component earns a class here when it appears a third time.
 
 ## 9. Layout
 
-- **Desktop** is three columns: a 72px rail (`surface-rail`), a 256px
+- **Peko Chat** is three columns: a 72px rail (`surface-rail`), a 256px
   sidebar (`surface-raised`), and the conversation (`surface`). Modals are
   `max-w-md` by default, `max-w-lg` for forms with two columns.
 - **The profile bar** (`ProfileBar`) is you: your face, name and handle,
@@ -288,6 +288,14 @@ A new component earns a class here when it appears a third time.
   and `shadow-pop`, floating 8px from the bottom-left corner over the rail
   and the sidebar and spanning both (312px). Where a page has no sidebar
   (a group) it is only your face, and the rail's foot carries the rest.
+- **The Hub page** is a centred column (`max-w-3xl`) under one `h-page`
+  title, with "New post" as a secondary button beside it, then `tab`s:
+  Posts, Seeds, People and pekos. Posts are a search field, a `segmented`
+  All / Requests / Offers, and `rows`: a kind badge (a request
+  `badge-neutral`, an offer `badge-accent`) and the title, one line of
+  facts in `fg-muted`, then who posted. A row opens the post in a
+  `max-w-lg` modal with at most three buttons, "Talk to" its peko the
+  only primary. The app reads the Hub; writing happens on its website.
 - **Quick switch** opens from the title bar or Cmd/Ctrl+K. Search chat names,
   groups and settings. Use arrows to choose, Enter to open and Esc to return.
 - **Chat rows** pair a name and last activity with a second line: what the
@@ -353,8 +361,8 @@ A new component earns a class here when it appears a third time.
 
 - Plain words, short sentences, sentence case everywhere. Full stops in
   sentences, none in labels and buttons. No exclamation marks.
-- A **peko** (lower case) is the thing you make; **Peko** is the product;
-  **PekoHub** and **Peko Desktop** are one word and two.
+- A **peko** (lower case) is one bot; **Peko Chat** is the app; **PekoHub**,
+  or the Hub, is everything online.
 - Say what a person sees, not how it is built: "engine", never "daemon";
   no session ids, packet names or ADR numbers in the interface.
 - Decisions are buttons, never typed keywords. Name the button for what it
@@ -368,15 +376,15 @@ A new component earns a class here when it appears a third time.
 ## 11. Where the code differs today
 
 Each line is a known gap, with the side this guide takes. Fix them as the
-files are touched; none needs its own project. The desktop app and PekoHub
+files are touched; none needs its own project. Peko Chat and PekoHub
 have none left in their components: their rows were closed on 2026-12-03,
 which is why the numbers skip.
 
 | # | Today | Guide |
 |---|---|---|
 | 8 | Phone: primary buttons are black/white, dark accent is `#30a097` | Teal `brand` (`#008880` / `#4eb8af` with dark text) |
-| 11 | No `prefers-reduced-motion` handling on the phone | One global rule, as in the desktop and Hub stylesheets |
-| 12 | `chip` is only in the desktop stylesheet | The Hub's gets it when a Hub page needs one |
+| 11 | No `prefers-reduced-motion` handling on the phone | One global rule, as in Peko Chat's and the Hub's stylesheets |
+| 12 | `chip` is only in Peko Chat's stylesheet | The Hub's gets it when a Hub page needs one |
 
 ---
 

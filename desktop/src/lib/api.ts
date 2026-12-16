@@ -1431,10 +1431,10 @@ export interface UpdateStatus {
   canInstall: boolean;
 }
 
-/** Where a person gets Peko Desktop by hand. */
+/** Where a person gets Peko Chat by hand. */
 export const DOWNLOAD_PAGE_URL = "https://pekohub.ai/download";
 
-/** Ask whether a newer Peko Desktop exists. Rejects when that can't be read. */
+/** Ask whether a newer Peko Chat exists. Rejects when that can't be read. */
 export function updateCheck(): Promise<UpdateStatus> {
   return invoke<UpdateStatus>("update_check");
 }
@@ -1988,7 +1988,7 @@ export function configuredHubUrl(settings?: { key: string; value: string }[] | n
 }
 
 /** The hub resources the backend reads for the frontend (`hub_http.rs`). */
-export type HubResource = "runtimes" | "accessible_pekos" | "search" | "seeds";
+export type HubResource = "runtimes" | "accessible_pekos" | "search" | "seeds" | "posts";
 
 interface HubAnswer {
   status: number;

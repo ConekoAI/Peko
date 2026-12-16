@@ -98,6 +98,15 @@ function OtherFace({ address, name, size }: { address?: string | null; name: str
   return <HubFace name={name} face={face} size={size} />;
 }
 
+/**
+ * A person's face by their PekoHub handle, for where that is all there
+ * is to go on (the author of a post): as PekoHub has it, else initials.
+ */
+export function HandleFace({ handle, name, size = "md" }: { handle: string; name: string; size?: FaceSize }) {
+  const face = usePersonProfile(handle);
+  return <HubFace name={name} face={face} size={size} />;
+}
+
 /** A person's face that opens their profile card beside it. */
 export function PersonFaceButton({
   address,

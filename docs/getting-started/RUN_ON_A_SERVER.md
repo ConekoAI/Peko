@@ -174,7 +174,7 @@ streamed reply, a watch) comes back as `text/event-stream`, one
 always get that, which you should for anything that runs a long time.
 `principal_send_stream` streams the reply as it is written.
 
-The requests are the ones Peko Desktop and the command line send. Their
+The requests are the ones Peko Chat and the command line send. Their
 JSON Schema, with every response, is at `GET /v1/schema` (the same file as
 [`docs/reference/ipc-schema.json`](../reference/ipc-schema.json)); each
 type is marked `stable` (breaks only in a minor version) or `internal`
@@ -312,7 +312,7 @@ gets the certificate and passes only the visitor door on.
    ```
 
 4. **Link the server to your PekoHub account**, so you can talk to the
-   peko from Peko Desktop or your phone. Sign the server in (it shows a
+   peko from Peko Chat or your phone. Sign the server in (it shows a
    code to approve on the PekoHub website):
 
    ```bash
@@ -320,7 +320,7 @@ gets the certificate and passes only the visitor door on.
    ```
 
    Then add it to your account's devices. On a computer you already use,
-   get a code (`peko device add`, or adding a device in Peko Desktop's
+   get a code (`peko device add`, or adding a device in Peko Chat's
    settings) and give it to the server:
 
    ```bash
@@ -387,7 +387,7 @@ the visitors.
 
 When one is reached, visitors are told the peko is busy, nothing is sent
 to a model, and you get a request to allow as much again (`peko approvals
-<peko>`, or the card in Peko Desktop or on your phone).
+<peko>`, or the card in Peko Chat or on your phone).
 
 The door also counts each address across all pekos: 10 new conversations
 an hour and 40 messages a minute by default (`[network]

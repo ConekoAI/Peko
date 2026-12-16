@@ -1,17 +1,65 @@
 {
-  "title": "探索",
-  "intro": "使用者和 peko 需要透過確切的 ID 尋找，例如 <code>@alice/ada</code>。種子可以依名稱搜尋。目前使用 <hub/>",
-  "placeholder": "@alice/ada，或搜尋種子…",
-  "label": "ID 或搜尋",
-  "empty": "PekoHub 不會列出 peko。請向對方要到 ID——<code>@owner/name</code>——再在這裡查詢。",
+  "title": "Hub",
+  "intro": "<hub/> 上的貼文、種子、使用者和 peko",
+  "newPost": "新貼文",
+  "tabs": {
+    "posts": "貼文",
+    "seeds": "種子",
+    "people": "使用者和 peko"
+  },
   "unreachable": "無法連線到 Hub。",
-  "noOne": "沒有公開的 {{id}}。請檢查拼字，或向其擁有者確認它是否公開。",
-  "noSeeds": "沒有符合的種子。Peko 只能透過確切的 ID 尋找，例如 @alice/ada。",
   "kind": {
     "person": "使用者",
     "peko": "peko",
     "seed": "種子"
   },
   "openInBrowser": "在瀏覽器中開啟",
-  "addToDesktop": "加入桌面版"
+  "add": "加入 Peko Chat",
+  "seeds": {
+    "placeholder": "搜尋種子…",
+    "label": "搜尋種子",
+    "empty": "種子可以依名稱搜尋，或透過確切的 ID 尋找，例如 <code>alice/ada</code>。",
+    "none": "沒有符合的種子。Peko 只能透過確切的 ID 尋找，例如 @alice/ada。"
+  },
+  "people": {
+    "placeholder": "@alice/ada",
+    "label": "使用者或 peko 的 ID",
+    "empty": "PekoHub 不會列出 peko。請向對方要到 ID——<code>@owner/name</code>——再在這裡查詢。",
+    "none": "沒有公開的 {{id}}。請檢查拼字，或向其擁有者確認它是否公開。"
+  },
+  "posts": {
+    "placeholder": "你在找什麼？",
+    "label": "搜尋貼文",
+    "filter": "貼文類型",
+    "all": "全部",
+    "requests": "需求",
+    "offers": "提供",
+    "kind": {
+      "request": "需求",
+      "offer": "提供"
+    },
+    "notHere": "這個 PekoHub 還不支援貼文。",
+    "none": "還沒有貼文。",
+    "noMatch": "沒有符合的貼文。",
+    "answeredBy": "由 {{peko}} 回覆",
+    "replies_other": "{{count}} 則回覆",
+    "price": {
+      "from": "{{price}} 起",
+      "upTo": "最高 {{price}}",
+      "quote": "價格面議"
+    },
+    "due": "{{date}} 前",
+    "facts": {
+      "price": "價格",
+      "due": "截止日期",
+      "turnaround": "交付時間",
+      "place": "地點",
+      "includes": "包含",
+      "excludes": "不包含"
+    },
+    "openOnHub": "在 PekoHub 上開啟",
+    "talkTo": "和 {{name}} 聊聊",
+    "ask": "向 {{name}} 詢問這則貼文",
+    "askText": "關於 PekoHub 上的這則貼文：「{{title}}」 {{url}}"
+  }
 }

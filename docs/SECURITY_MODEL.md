@@ -52,7 +52,7 @@ cannot argue with it.
 
 When the rules do not settle it, the call waits for you (if you turned
 `ask_owner` on for that visitor) or is refused. You decide with a button in
-Peko Desktop or with `peko approve` / `peko deny`. No message decides a
+Peko Chat or with `peko approve` / `peko deny`. No message decides a
 request, whoever it claims to be from.
 
 ## Conversations are kept apart
@@ -130,7 +130,7 @@ then through two separate doors:
 - **PekoHub sees metadata.** Who talks to whom and when is visible to it, and
   so is chat that a visitor types into PekoHub's website.
 - **A button in a peko's page sends your words.** A page a peko answers
-  with can mark a button that sends a message as you. Peko Desktop shows the
+  with can mark a button that sends a message as you. Peko Chat shows the
   exact text under the page before you click and sends nothing it did not
   show, but the button's own label is the page's. Read the strip, as you
   would read a suggested reply.

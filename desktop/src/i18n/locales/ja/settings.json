@@ -88,7 +88,7 @@
   },
   "language": {
     "title": "言語",
-    "hint": "Peko Desktop の表示言語です。",
+    "hint": "Peko Chat の表示言語です。",
     "system": "システムの既定"
   },
   "devices": {

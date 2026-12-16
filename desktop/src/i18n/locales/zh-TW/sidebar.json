@@ -35,7 +35,7 @@
     "create": "建立 peko",
     "import": "匯入 .peko 檔案",
     "add": "新增 peko",
-    "discover": "探索",
+    "discover": "在 Hub 上尋找",
     "messagePerson": "傳訊息給某人"
   }
 }

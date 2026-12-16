@@ -1,5 +1,5 @@
 // In-app updates: a download icon in the title bar while a newer Peko
-// Desktop exists, and a row under Settings → About to ask for one.
+// Chat exists, and a row under Settings → About to ask for one.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
@@ -74,7 +74,7 @@ describe("UpdateButton (title bar)", () => {
     const { button, tip } = await hoverButton();
     expect(button).toHaveAccessibleName("Update and restart");
     expect(tip).toHaveTextContent("Update and restart");
-    expect(tip).toHaveTextContent("Peko Desktop 0.1.6 is available");
+    expect(tip).toHaveTextContent("Peko Chat 0.1.6 is available");
     expect(tip.textContent).not.toMatch(/runtime|daemon|engine|sidecar/i);
     expect(installMock).not.toHaveBeenCalled();
 
@@ -150,7 +150,7 @@ describe("UpdateButton (title bar)", () => {
     wrap(<UpdateButton />);
     const { button, tip } = await hoverButton();
     expect(button).toHaveAccessibleName("Open the download page");
-    expect(tip).toHaveTextContent("Peko Desktop 0.1.6 is available");
+    expect(tip).toHaveTextContent("Peko Chat 0.1.6 is available");
     fireEvent.click(button);
     expect(openUrlMock).toHaveBeenCalledWith("https://pekohub.ai/download");
     expect(installMock).not.toHaveBeenCalled();

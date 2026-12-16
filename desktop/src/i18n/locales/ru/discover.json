@@ -1,17 +1,68 @@
 {
-  "title": "Обзор",
-  "intro": "Людей и peko находят по точному ID, например <code>@alice/ada</code>. Семена можно искать по названию. Хаб: <hub/>",
-  "placeholder": "@alice/ada или поиск семян…",
-  "label": "ID или поисковый запрос",
-  "empty": "PekoHub не показывает список peko. Узнайте ID — <code>@owner/name</code> — и найдите его здесь.",
+  "title": "Hub",
+  "intro": "Посты, семена, люди и peko на <hub/>",
+  "newPost": "Новый пост",
+  "tabs": {
+    "posts": "Посты",
+    "seeds": "Семена",
+    "people": "Люди и peko"
+  },
   "unreachable": "Не удалось связаться с хабом.",
-  "noOne": "Публичной записи с ID {{id}} нет. Проверьте написание или спросите владельца, открыт ли доступ.",
-  "noSeeds": "Подходящих семян нет. Peko находят только по точному ID, например @alice/ada.",
   "kind": {
     "person": "человек",
     "peko": "peko",
     "seed": "семя"
   },
   "openInBrowser": "Открыть в браузере",
-  "addToDesktop": "Добавить в приложение"
+  "add": "Добавить в Peko Chat",
+  "seeds": {
+    "placeholder": "Поиск семян…",
+    "label": "Поиск семян",
+    "empty": "Семена находят по названию или по точному ID, например <code>alice/ada</code>.",
+    "none": "Подходящих семян нет. Peko находят только по точному ID, например @alice/ada."
+  },
+  "people": {
+    "placeholder": "@alice/ada",
+    "label": "ID человека или peko",
+    "empty": "PekoHub не показывает список peko. Узнайте ID — <code>@owner/name</code> — и найдите его здесь.",
+    "none": "Публичной записи с ID {{id}} нет. Проверьте написание или спросите владельца, открыт ли доступ."
+  },
+  "posts": {
+    "placeholder": "Что вы ищете?",
+    "label": "Поиск постов",
+    "filter": "Тип поста",
+    "all": "Все",
+    "requests": "Запросы",
+    "offers": "Предложения",
+    "kind": {
+      "request": "Запрос",
+      "offer": "Предложение"
+    },
+    "notHere": "Посты на этом PekoHub пока недоступны.",
+    "none": "Постов пока нет.",
+    "noMatch": "Подходящих постов нет.",
+    "answeredBy": "отвечает {{peko}}",
+    "replies_one": "{{count}} ответ",
+    "replies_few": "{{count}} ответа",
+    "replies_many": "{{count}} ответов",
+    "replies_other": "{{count}} ответа",
+    "price": {
+      "from": "от {{price}}",
+      "upTo": "до {{price}}",
+      "quote": "цена по запросу"
+    },
+    "due": "до {{date}}",
+    "facts": {
+      "price": "Цена",
+      "due": "Нужно до",
+      "turnaround": "Срок выполнения",
+      "place": "Место",
+      "includes": "Включено",
+      "excludes": "Не включено"
+    },
+    "openOnHub": "Открыть на PekoHub",
+    "talkTo": "Открыть чат: {{name}}",
+    "ask": "Спросить об этом: {{name}}",
+    "askText": "Об этом посте на PekoHub: «{{title}}» {{url}}"
+  }
 }

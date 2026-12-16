@@ -88,7 +88,7 @@
   },
   "language": {
     "title": "Lingua",
-    "hint": "La lingua in cui viene mostrato Peko Desktop.",
+    "hint": "La lingua in cui viene mostrato Peko Chat.",
     "system": "Predefinita di sistema"
   },
   "devices": {

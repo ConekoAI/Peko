@@ -18,7 +18,7 @@ describe("VersionMismatchBanner", () => {
       <VersionMismatchBanner actual="0.2.0" expected="0.1.3" reason="newer" onDismiss={() => {}} />,
     );
     const banner = screen.getByTestId("engine-version-mismatch-banner");
-    expect(banner.textContent).toContain("Update Peko Desktop");
+    expect(banner.textContent).toContain("Update Peko Chat");
     expect(banner.textContent).not.toContain("peko update");
   });
 });
