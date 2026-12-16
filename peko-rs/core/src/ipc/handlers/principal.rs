@@ -3389,11 +3389,17 @@ async fn run_principal_send(
                 port.as_ref(),
                 &principal.id.0,
                 &about.channel_id,
-                &about.msg_id,
+                about.msg_id.as_deref().filter(|id| !id.trim().is_empty()),
             )
             .await
             {
-                Ok(note) => Some(note),
+                Ok(note) => Some(crate::principal::manager::AboutIngress {
+                    about: crate::ipc::packet::About {
+                        channel_id: about.channel_id.clone(),
+                        msg_id: about.msg_id.clone().filter(|id| !id.trim().is_empty()),
+                    },
+                    note,
+                }),
                 Err(reason) => return refuse_send(sink, request_id, reason).await,
             }
         }
@@ -3440,7 +3446,7 @@ async fn run_principal_send(
             &attachments,
             answers.as_ref(),
             reply_to.as_deref(),
-            about_note.as_deref(),
+            about_note.as_ref(),
             IngressMode::Interactive,
         )
         .await;
@@ -3716,7 +3722,7 @@ async fn run_principal_send(
     let message = hook_note.noted(&message);
     // ADR-155 D3: so does the message the owner pointed at.
     let message = match &about_note {
-        Some(note) => format!("{message}\n\n{note}"),
+        Some(about) => format!("{message}\n\n{}", about.note),
         None => message,
     };
     let message_for_task =
@@ -5437,6 +5443,7 @@ pub(super) fn map_posted_to_log_message(
         reply_to: card.reply_to,
         reactions: card.reactions,
         notice: card.notice,
+        about: card.about,
     }
 }
 
@@ -5454,6 +5461,8 @@ pub(super) struct PostCard {
     pub reactions: Vec<peko_channel::Reaction>,
     /// ADR-148: the runtime's notice this post shows.
     pub notice: Option<peko_protocol::channel::Notice>,
+    /// ADR-155 D3: what the message is about.
+    pub about: Option<peko_protocol::channel::About>,
 }
 
 async fn read_principal_log(
@@ -5570,6 +5579,7 @@ async fn read_principal_log(
                 answers,
                 reply_to,
                 notice,
+                about,
                 react: None,
                 ..
             } = event
@@ -5608,6 +5618,7 @@ async fn read_principal_log(
                     answers,
                     reply_to,
                     notice,
+                    about,
                 },
                 &me,
             );
@@ -5831,6 +5842,7 @@ async fn run_principal_log_watch(
             answers,
             reply_to,
             notice,
+            about,
             react: None,
             ..
         } = event
@@ -5857,6 +5869,7 @@ async fn run_principal_log_watch(
                 answers,
                 reply_to,
                 notice,
+                about,
                 ..PostCard::default()
             },
             &me,
@@ -5882,7 +5895,7 @@ async fn run_principal_log_watch(
             ev = rx.recv() => match ev {
                 Ok(ChannelEvent::Posted {
                     author, text, at, attachments, options, msg_id, ask, answers, reply_to,
-                    notice, react: None, ..
+                    notice, about, react: None, ..
                 }) => {
                     // Skip events already covered by the replay
                     // (subscribe→peek overlap window).
@@ -5909,6 +5922,7 @@ async fn run_principal_log_watch(
                             answers,
                             reply_to,
                             notice,
+                            about,
                             ..PostCard::default()
                         },
                         &me,
@@ -6216,11 +6230,20 @@ mod tests {
             }],
             PostCard {
                 options: vec!["Yes".into(), "Not yet".into()],
+                about: Some(peko_protocol::channel::About {
+                    channel_id: "dm_jun".into(),
+                    msg_id: Some("msg_7".into()),
+                }),
                 ..PostCard::default()
             },
             &me,
         );
         assert_eq!(row.options, ["Yes", "Not yet"]);
+        // ADR-155 D3: the row says what the message was about.
+        assert_eq!(
+            serde_json::to_value(&row).unwrap()["about"],
+            serde_json::json!({"channel_id": "dm_jun", "msg_id": "msg_7"})
+        );
         assert_eq!(row.attachments.len(), 1);
         assert_eq!(
             std::path::Path::new(&row.attachments[0].path),
@@ -7130,6 +7153,7 @@ mod tests {
             // hatch (posts always stamp `now`).
             let old = ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,
@@ -7176,6 +7200,7 @@ mod tests {
             // doesn't parse as a ActorRef wire form.
             let mirrored = ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,

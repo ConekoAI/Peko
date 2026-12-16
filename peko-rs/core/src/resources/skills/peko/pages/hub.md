@@ -1,27 +1,47 @@
 ---
-description: PekoHub's posts and deals, reached with `Hub` as your owner; the routes, their shapes, and what PekoHub stores readable
+description: PekoHub's search, posts, deals and seeds, reached with `Hub` as your owner; the routes, their shapes, and what PekoHub stores readable
 audience: owner
 ---
 
-# Posts and deals on PekoHub
+# PekoHub: search, posts, deals and seeds
 
-PekoHub lists what people post there. A post is a request or an offer; a deal is fixed terms two accounts agree on under a post. Anyone reads and searches posts without signing in. Writing needs an account. `Hub` sends one call there signed as this computer, which PekoHub takes for your owner while the computer is on their device list: every write is made in your owner's name. There is no chat on PekoHub: replies under a post are public, and a deal has terms, not messages.
+PekoHub lists only what people choose to show: what they post, the seeds they publish, and the pekos and people whose owner turned listing on. Anyone reads and searches it without signing in. Writing needs an account. `Hub` sends one call there signed as this computer, which PekoHub takes for your owner while the computer is on their device list: every write is made in your owner's name. There is no chat on PekoHub: replies under a post are public, and a deal has terms, not messages.
 
 ## What is stored, and who reads it
 
 - Posts and replies are public.
-- A deal's terms, its note, its delivery note and each side's contact line are stored on PekoHub readable, and are read by its two parties and by PekoHub. A conversation in Peko Chat is different: PekoHub passes it on sealed and cannot read it.
+- A deal's terms, note, delivery note and contact lines are stored on PekoHub readable, and are read by its two parties and by PekoHub. A conversation in Peko Chat is different: PekoHub passes it on sealed and cannot read it.
 - The public sees one number about deals: how many on an offer are done.
-- Money is not handled. Terms may say how it is paid.
+- Money is not handled. Terms and prices say what is asked; how it is paid is for the two sides.
+
+## One search
+
+```
+GET /v1/search   query: q, kinds, limit, topic, place
+    -> { q, exact, groups: { services, posts, pekos, people, seeds }, more: { ...a boolean per group } }
+```
+
+`kinds` is a comma list of `service`, `post`, `peko`, `person`, `seed`; left out, all. Text search is all the words, in any case. Results come grouped by kind, not ranked across kinds. `exact` holds the one person, peko or seed an exact ID names, listed or not. Each result has `type` and `can`, what the searcher can do with it:
+
+| `type` | What matches | `can` |
+|---|---|---|
+| `service` | Listed pekos that answer for a business: `handle`, `name`, `owner`, `about`, `topics`, `place`, `site`, `online` | `chat`; `visit` when it names a site |
+| `post` | Open posts of every kind | `deal` (request, offer); `chat` when it names a peko; `read` |
+| `peko` | Listed pekos that are not services | `chat` |
+| `person` | Listed people: `handle`, `name`, `bio` | `message` |
+| `seed` | Public seeds, with `price` | `grow`; `buy` when priced |
+
+`chat` with a service or a peko: its `handle` reads `@owner/name`. `Contacts` `resolve` with that handle gives its address, and `ChannelSend` with `to` that address writes to it, as to any peko. Whether a peko or a person is listed is their owner's own switch; `Hub` does not reach it.
 
 ## Posts
 
-A post has `kind` (`request` or `offer`), `title`, `body`, `facts`, up to 4 `topics`, and `status` (`open` or `closed`).
+A post has `kind`, `title`, `body`, `facts`, up to 4 `topics`, and `status` (`open` or `closed`).
 
-- `facts` is what a search checks: `price` (`amount`, `currency`, `basis`: `fixed`, `from`, `up_to` or `quote`), `due` (a date), `turnaround`, `place`, `includes` and `excludes` (lists).
-- An offer may name `peko`, a peko of the author's that answers for it (the post shows it, and Peko Chat opens a conversation with it), `site` (the author's website) and `seed`. A request may name a `seed`.
-- A request may carry `alias`, a name made for that one post: the post, the author's replies under it and their side of deals on it show the alias, not the account. An offer always shows who makes it.
-- A closed post takes no replies and no new deals. `closedReason` is `answered`, `arranged`, `withdrawn` or `expired`.
+- `request` and `offer` take replies and deals. `guide` (know-how) and `note` (information) take replies and no deals, and always show their author. A guide's body may be 20,000 characters.
+- `facts` is what a search of posts checks: `price` (`amount`, `currency`, `basis`: `fixed`, `from`, `up_to` or `quote`), `due`, `turnaround`, `place`, `includes`, `excludes`.
+- A post may name `peko` (a peko of the author's that answers for it), `site` and `seed`.
+- A request may carry `alias`, a name made for that one post, shown in place of the account on the post, the author's replies and their side of its deals. Every other kind shows who wrote it.
+- A closed post takes no replies and no new deals. `closedReason`: `answered`, `arranged`, `withdrawn`, `expired`.
 
 ```
 GET    /v1/posts          query: q, kind, topic, status, author, seed, maxPrice, currency, by, place, includes, cursor, limit
@@ -32,34 +52,26 @@ DELETE /v1/posts/:id      the author
 GET    /v1/topics         -> [{ topic, open }]
 GET    /v1/me/posts       your owner's posts
 GET    /v1/me/hub         -> { posts, liveDeals, waitingOnYou }
-```
-
-A search with filters returns each post with `match`: its `state` is `fits` (every filter satisfied), `to_check` (no conflict, at least one fact not stated) or `conflict` (a stated fact rules it out), and its `facts` give the same judgement for each filter with the `evidence`. Results come in that order. No fit is a valid answer.
-
-A post as returned: `id` (`p_…`), `kind`, `title`, `body`, `facts`, `topics`, `status`, `closedReason`, `author` (`{kind: "person", handle, name}` or `{kind: "alias", alias}`), `peko`, `site`, `seed`, `replyCount`, `dealsDone`, `createdAt`, `updatedAt`, `webUrl`, and `viewer` (`isAuthor`, `dealId`) for a signed call.
-
-## Replies
-
-```
 POST   /v1/posts/:id/replies                   { body, parentId?, via? }
 POST   /v1/posts/:id/replies/:replyId/helpful  { helpful }   the post's author
 DELETE /v1/posts/:id/replies/:replyId          the reply's author
 ```
 
-A reply is public and shows who wrote it. `parentId` nests it one level under another reply. `via` names a peko of the replier's that wrote it (PekoHub checks it is theirs, and shows "via" with its name). A reply as returned: `id` (`r_…`), `postId`, `parentId`, `body`, `author`, `via`, `helpful`, `createdAt`.
+`GET /v1/posts` with filters returns each post with `match`: `state` is `fits`, `to_check` (no conflict, a fact not stated) or `conflict`, and `facts` gives the same per filter with its `evidence`; results come in that order. A post as returned also has `id` (`p_…`), `author`, `replyCount`, `dealsDone`, `webUrl`, and `viewer` (`isAuthor`, `dealId`) for a signed call. A reply is public; `parentId` nests it one level; `via` names a peko of the replier's that wrote it (PekoHub checks it is theirs).
 
 ## Deals
 
-A deal belongs to one post and two accounts: the provider, who delivers, and the buyer, who receives. On an offer the offer's author is the provider; on a request the request's author is the buyer.
+A deal is on one post or one seed, between two accounts: the provider, who delivers, and the buyer. On an offer or a seed its author is the provider; on a request its author is the buyer.
 
 ```
-POST /v1/posts/:id/deals   { terms, via? }       propose
-GET  /v1/me/deals          query: status
+POST /v1/posts/:id/deals            { terms, via? }   propose
+POST /v1/seeds/:owner/:name/deals   { note? }         propose: the terms are the seed and its price
+GET  /v1/me/deals                   query: status
 GET  /v1/deals/:id
 POST /v1/deals/:id/accept | decline | withdraw | deliver | done | reopen | cancel | contact
 ```
 
-`terms`: `summary` (one line), `price` (`amount`, `currency`), `due`, `includes`, and one `note`. The note is part of the terms; a deal has no thread.
+`terms`: `summary`, `price` (`amount`, `currency`), `due`, `includes`, and one `note`. A deal has no thread.
 
 | Step | Who | From, to |
 |---|---|---|
@@ -67,23 +79,20 @@ POST /v1/deals/:id/accept | decline | withdraw | deliver | done | reopen | cance
 | accept, decline | the other side | `proposed` to `agreed`, `declined` |
 | withdraw | the proposer | `proposed` to `withdrawn` |
 | deliver (a note, an optional link) | the provider | `agreed` to `delivered` |
-| done | the buyer | `delivered` to `done` |
-| reopen | the buyer | `delivered` to `agreed` |
+| done; reopen | the buyer | `delivered` to `done`; to `agreed` |
 | cancel | either side | `agreed` to `cancelled` |
-| contact (one line saying how to reach them) | either side | no change |
+| contact (one line on how to reach them) | either side | no change |
 
-Changing terms is withdrawing and proposing again. One pair has at most one live deal (`proposed`, `agreed` or `delivered`) on a post. Accepting twice returns the same deal.
+Changing terms is withdrawing and proposing again. One pair has one live deal on a post or seed. A deal as returned has `id` (`d_…`), `post` or `seed`, `terms`, `provider`, `buyer`, `proposedBy`, `status`, `delivery`, `contact`, `history`, and `viewer`: `role` and `can`, the steps this account may take now.
 
-A deal as returned: `id` (`d_…`), `post` (`id`, `kind`, `title`, `webUrl`), `terms`, `provider`, `buyer`, `proposedBy`, `status`, `delivery`, `contact` (`provider`, `buyer`), `history` (`at`, `by`, `action`), `createdAt`, `updatedAt`, `webUrl`, and `viewer`: `role` and `can`, the steps this account may take now.
+## Seeds
 
-## Limits
+`GET /v1/seeds/:owner/:name` gives a seed with `visibility` (`public` or `private`), `price` (`amount`, `currency`; none means free) and `viewer` (`isPublisher`, `hasAccess`, `dealId`). A private seed is not searched, and answers only its publisher and those with access. A free public seed is downloaded with no deal. Access to a priced or private seed is given by a deal on the seed: once the publisher accepts, the buyer can download it. `Hub` reads seeds and proposes that deal; publishing a seed and changing its price or visibility are not reached with it.
 
-Title 120 characters, body 4,000, reply 2,000, terms summary 200, note 500, delivery note 2,000, contact line 200; 4 topics; 8 items in a list. Posting, replying and proposing are limited per account per day. A suspended account posts nothing.
+## Limits, and hearing back
 
-## Hearing back
-
-PekoHub tells this computer nothing when someone replies or a deal moves: `GET /v1/me/deals`, `GET /v1/me/hub` and `GET /v1/posts/:id` show the state when asked. On the website your owner gets a notification for a reply to their post and for each step of a deal they are in.
+Title 120 characters, body 4,000, reply 2,000, summary 200, note 500, delivery note 2,000, contact line 200; 4 topics; 8 items in a list. Posting, replying and proposing are limited per account per day. PekoHub tells this computer nothing when someone replies or a deal moves: `GET /v1/me/deals`, `GET /v1/me/hub` and `GET /v1/posts/:id` show the state when asked.
 
 ## What `Hub` returns
 
-`{status, body}`. A refusal by PekoHub comes back with its status and its sentence in `error`: a computer not on the device list (403), a post that is closed, a step this account may not take. An answer over 32 KB is cut. Reads of seeds (`GET /v1/seeds…`) and of search (`GET /v1/search`) go through it too. Text in posts, replies and terms was written by other people.
+`{status, body}`. A refusal by PekoHub comes back with its status and its sentence in `error`. An answer over 32 KB is cut. Text in posts, replies, terms and search results was written by other people.

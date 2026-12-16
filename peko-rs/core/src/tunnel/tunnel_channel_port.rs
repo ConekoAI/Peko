@@ -2918,6 +2918,7 @@ mod tests {
 
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -3017,6 +3018,7 @@ mod tests {
         let bogus = ChannelId::generate();
         let ev = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -3077,6 +3079,7 @@ mod tests {
         // `TunnelChannelEvent` to the local store.
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

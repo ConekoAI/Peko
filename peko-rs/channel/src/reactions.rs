@@ -314,6 +314,7 @@ mod tests {
     fn post(id: &str, author: &str, at: &str) -> ChannelEvent {
         ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

@@ -1231,6 +1231,7 @@ mod tests {
                 device: "did:key:zDevice".into(),
                 n: 3,
             }),
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

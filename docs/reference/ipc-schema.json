@@ -1,20 +1,22 @@
 {
   "$defs": {
     "About": {
-      "description": "A message in another conversation that a message to one's own peko is\nabout (ADR-155 D3).",
+      "description": "What a message to one's own peko is about (ADR-155 D3, §2b): a\nconversation the sender has open, and optionally one message in it.\nSent with the message (`principal_send`, `principal_send_stream`) and\nrecorded on the post it becomes, so a client can show what a message in\na peko's conversation was about.",
       "properties": {
         "channel_id": {
-          "description": "The conversation the message is in; the sender must be a member.",
+          "description": "The conversation; the sender is a member of it.",
           "type": "string"
         },
         "msg_id": {
-          "description": "The message's `msg_id`, as this computer's copy of that\nconversation holds it.",
-          "type": "string"
+          "description": "One message there, by its `msg_id`. Absent when the message is\nabout the conversation as a whole.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "channel_id",
-        "msg_id"
+        "channel_id"
       ],
       "type": "object"
     },
@@ -2395,7 +2397,7 @@
                   "type": "null"
                 }
               ],
-              "description": "ADR-155 D3: a message in another conversation the sender is a\nmember of, which this message is about. The turn is shown it\n(author, time, text, from this computer's copy) with its ids.\nOnly the owner's own message may carry it; a message this\ncomputer does not hold, or a conversation the owner is not in,\nis an error."
+              "description": "ADR-155 D3: what this message is about: a conversation the\nsender is a member of, and optionally one message in it. With\n`msg_id` the turn is shown that message (author, time, text,\nfrom this computer's copy); without, which conversation the\nowner has open (id, kind, name, who is in it, whether the peko\nis a member or sits in). The post records it. Only the owner's\nown message may carry it; a conversation the owner is not in,\nor a message this computer does not hold, is an error."
             },
             "answers": {
               "anyOf": [
@@ -2478,7 +2480,7 @@
                   "type": "null"
                 }
               ],
-              "description": "ADR-155 D3: a message in another conversation the sender is a\nmember of, which this message is about. The turn is shown it\n(author, time, text, from this computer's copy) with its ids.\nOnly the owner's own message may carry it; a message this\ncomputer does not hold, or a conversation the owner is not in,\nis an error."
+              "description": "ADR-155 D3: what this message is about: a conversation the\nsender is a member of, and optionally one message in it. With\n`msg_id` the turn is shown that message (author, time, text,\nfrom this computer's copy); without, which conversation the\nowner has open (id, kind, name, who is in it, whether the peko\nis a member or sits in). The post records it. Only the owner's\nown message may carry it; a conversation the owner is not in,\nor a message this computer does not hold, is an error."
             },
             "answers": {
               "anyOf": [
@@ -5884,6 +5886,17 @@
         {
           "description": "A message authored by `author`. `parent` references the prior\nmessage being replied to; `None` for the channel's first post.",
           "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/About"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ADR-155 D3: what this message to one's own peko is about: a\nconversation of the author's, and optionally one message in\nit. Written by the engine on the owner's post in their\nconversation with a peko, and on the peko's reply to it. It\nnames ids only and gives no one access to anything. Omitted\nwhen absent, so other lines are byte-identical to before."
+            },
             "acted_for": {
               "description": "ADR-134 D9: whom the turn that wrote this post acted for:\n`owner` or `visitor`. Written by the posting runtime for a\npeko's post; a receiver reads a missing value as `visitor`. It\nlowers nothing and names no one: the receiving peko records it,\nso the owner can follow a chain that started with a visitor.\nOmitted when absent, so other lines are byte-identical to before.",
               "type": [
@@ -8174,6 +8187,17 @@
     "PrincipalLogMessage": {
       "description": "One immutable, consumer-visible text message in a `PrincipalLog`\npage — the row type of `peko log`. Lives next to the packet that\ncarries it; the dedicated chat-log store crate was retired in\nPhase 13 (the peer DM channels are the record now).\n\nWire shape is unchanged from the retired chat-log row type\n(camelCase field names, same defaults/skips).",
       "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/About"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-155 D3: what this message was about: a conversation of the\nowner's, and optionally one message in it. On the owner's message\nto their peko that carried `about`, and on the peko's reply to it."
+        },
         "answers": {
           "anyOf": [
             {
@@ -10555,7 +10579,7 @@
                   "type": "null"
                 }
               ],
-              "description": "ADR-155 D3: a message in another conversation the sender is a\nmember of, which this message is about. The turn is shown it\n(author, time, text, from this computer's copy) with its ids.\nOnly the owner's own message may carry it; a message this\ncomputer does not hold, or a conversation the owner is not in,\nis an error."
+              "description": "ADR-155 D3: what this message is about: a conversation the\nsender is a member of, and optionally one message in it. With\n`msg_id` the turn is shown that message (author, time, text,\nfrom this computer's copy); without, which conversation the\nowner has open (id, kind, name, who is in it, whether the peko\nis a member or sits in). The post records it. Only the owner's\nown message may carry it; a conversation the owner is not in,\nor a message this computer does not hold, is an error."
             },
             "answers": {
               "anyOf": [
@@ -10639,7 +10663,7 @@
                   "type": "null"
                 }
               ],
-              "description": "ADR-155 D3: a message in another conversation the sender is a\nmember of, which this message is about. The turn is shown it\n(author, time, text, from this computer's copy) with its ids.\nOnly the owner's own message may carry it; a message this\ncomputer does not hold, or a conversation the owner is not in,\nis an error."
+              "description": "ADR-155 D3: what this message is about: a conversation the\nsender is a member of, and optionally one message in it. With\n`msg_id` the turn is shown that message (author, time, text,\nfrom this computer's copy); without, which conversation the\nowner has open (id, kind, name, who is in it, whether the peko\nis a member or sits in). The post records it. Only the owner's\nown message may carry it; a conversation the owner is not in,\nor a message this computer does not hold, is an error."
             },
             "answers": {
               "anyOf": [

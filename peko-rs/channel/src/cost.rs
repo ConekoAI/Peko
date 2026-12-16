@@ -163,6 +163,7 @@ mod tests {
     fn event_posted(channel: &ChannelId, author: &str) -> ChannelEvent {
         ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

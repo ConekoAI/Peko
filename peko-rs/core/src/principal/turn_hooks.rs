@@ -1651,6 +1651,7 @@ binds = [
     /// person; a post let through passes once.
     #[cfg(unix)]
     #[tokio::test]
+    #[serial_test::serial]
     async fn incoming_holds_notes_and_never_holds_the_owner() {
         let (_t, _m, peko) = peko("hooky").await;
         let ws = peko.workspace_path.clone();
@@ -1732,6 +1733,7 @@ esac"#,
     /// environment and whom the turn acts for.
     #[cfg(unix)]
     #[tokio::test]
+    #[serial_test::serial]
     async fn before_and_after_turn_hooks_run_at_the_edges() {
         let (_t, _m, peko) = peko("edges").await;
         let ws = peko.workspace_path.clone();
@@ -1794,6 +1796,7 @@ esac"#,
     /// tools waits for Confirm and is not loaded meanwhile.
     #[cfg(unix)]
     #[tokio::test]
+    #[serial_test::serial]
     async fn a_risky_hook_waits_for_confirm() {
         let (_t, _m, peko) = peko("writer").await;
         let ws = peko.workspace_path.clone();

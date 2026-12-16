@@ -2335,6 +2335,7 @@ mod tests {
     fn test_tunnel_channel_event_roundtrip() {
         let event = peko_protocol::channel::ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

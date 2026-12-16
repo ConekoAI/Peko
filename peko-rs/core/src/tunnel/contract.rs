@@ -455,6 +455,7 @@ fn samples() -> Vec<TunnelMessage> {
         }),
         channel_envelope(ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -483,6 +484,7 @@ fn samples() -> Vec<TunnelMessage> {
         // ADR-114: a peko's questions, and a person's answers to them.
         channel_envelope(ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -518,6 +520,7 @@ fn samples() -> Vec<TunnelMessage> {
         }),
         channel_envelope(ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -603,6 +606,7 @@ fn samples() -> Vec<TunnelMessage> {
             channel_id: "dm_0123".into(),
             events: vec![ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,

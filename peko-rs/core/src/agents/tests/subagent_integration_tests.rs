@@ -123,6 +123,7 @@ async fn create_test_components() -> (Arc<RwLock<SessionManager>>, SharedAsyncTa
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_e2e_spawn_and_complete() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -181,6 +182,7 @@ async fn test_e2e_spawn_and_complete() {
 /// limit, and the wait lasts until the run ends instead of timing out at
 /// once.
 #[tokio::test]
+#[serial_test::serial]
 async fn zero_timeout_runs_uncapped_and_waits_for_the_end() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     let parent_key = {
@@ -243,6 +245,7 @@ async fn zero_timeout_runs_uncapped_and_waits_for_the_end() {
 /// `Cancelled` because the parent cancel was flipped before the
 /// closure reached the status-write block.
 #[tokio::test]
+#[serial_test::serial]
 async fn subagent_inherits_parent_cancel() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -332,6 +335,7 @@ async fn subagent_child_token_does_not_cancel_sibling() {
 // e2e tests once a `principal interrupt` reaches the loop.
 
 #[tokio::test]
+#[serial_test::serial]
 async fn delegation_beyond_old_depth_limit_is_admitted() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "depth-root", None, "manual").await;
@@ -382,6 +386,7 @@ async fn delegation_beyond_old_depth_limit_is_admitted() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_isolated_vs_shared_session() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -463,6 +468,7 @@ async fn test_isolated_vs_shared_session() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_result_format_in_registry() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -510,6 +516,7 @@ async fn test_result_format_in_registry() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_list_runs_functionality() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -591,6 +598,7 @@ async fn test_list_runs_functionality() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_cleanup_policy_tracking() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -643,6 +651,7 @@ async fn test_cleanup_policy_tracking() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_parent_child_relationship() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -692,6 +701,7 @@ async fn test_parent_child_relationship() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_runs_by_parent_filtering() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -757,6 +767,7 @@ async fn test_runs_by_parent_filtering() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_concurrent_runs_counting() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -837,6 +848,7 @@ async fn test_concurrent_runs_counting() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_executor_get_status() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -888,6 +900,7 @@ async fn test_executor_get_status() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_executor_get_run() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -930,6 +943,7 @@ async fn test_executor_get_run() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn test_executor_cancel() {
     let (session_manager, registry, agent_name) = create_test_components().await;
 
@@ -993,6 +1007,7 @@ async fn test_executor_cancel() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn principal_capacity_refuses_all_agent_actions_before_session_writes() {
     let (sessions, registry, name) = create_test_components().await;
     create_linked_session(&sessions, &name, "capacity-root", None, "manual").await;
@@ -1117,6 +1132,7 @@ async fn principal_capacity_refuses_all_agent_actions_before_session_writes() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn failed_spawn_preflight_releases_reserved_capacity() {
     let (sessions, registry, name) = create_test_components().await;
     create_linked_session(&sessions, &name, "release-root", None, "manual").await;
@@ -1190,6 +1206,7 @@ async fn create_linked_session(
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn resume_refuses_nonexistent_target() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1218,6 +1235,7 @@ async fn resume_refuses_nonexistent_target() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn resume_refuses_non_spawn_target() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1252,6 +1270,7 @@ async fn resume_refuses_non_spawn_target() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn resume_refuses_self_and_ancestor() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1305,6 +1324,7 @@ async fn resume_refuses_self_and_ancestor() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn resume_happy_path_preserves_history() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1424,6 +1444,7 @@ async fn run_child_session_id(
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn new_with_name_attaches_to_standing_child() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1497,6 +1518,7 @@ async fn new_with_name_attaches_to_standing_child() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn new_with_fresh_name_spawns_new_session() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1552,6 +1574,7 @@ async fn new_with_fresh_name_spawns_new_session() {
 /// A new session is named when it is made: the title its creator gave,
 /// else the first line of its task.
 #[tokio::test]
+#[serial_test::serial]
 async fn a_new_session_takes_its_given_title_or_its_tasks_first_line() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1598,6 +1621,7 @@ async fn a_new_session_takes_its_given_title_or_its_tasks_first_line() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn new_with_name_colliding_non_spawn_errors() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1655,6 +1679,7 @@ async fn new_with_name_colliding_non_spawn_errors() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn new_with_name_attach_checks_declared_subagent_type() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1726,6 +1751,7 @@ async fn new_with_name_attach_checks_declared_subagent_type() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+#[serial_test::serial]
 async fn compact_refuses_nonexistent_target() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1754,6 +1780,7 @@ async fn compact_refuses_nonexistent_target() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn compact_refuses_self_and_ancestor() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1807,6 +1834,7 @@ async fn compact_refuses_self_and_ancestor() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn compact_happy_path_runs_session_without_trigger_requirement() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -1863,6 +1891,7 @@ async fn compact_happy_path_runs_session_without_trigger_requirement() {
 /// provider and returns its output; `compact` continues an existing
 /// session. Agent's own unit tests use a fake runtime.
 #[tokio::test]
+#[serial_test::serial]
 async fn agent_tool_runs_new_and_compact_through_the_production_runtime() {
     use crate::agents::subagent_runtime_impl::SubagentExecutorRuntime;
     use crate::tools::builtin::messaging::AgentTool;
@@ -1950,6 +1979,7 @@ async fn agent_tool_runs_new_and_compact_through_the_production_runtime() {
 /// questions come back on the `Agent` result as `needs_input`; the next
 /// run in the same session asks nothing unless it calls `Ask` again.
 #[tokio::test]
+#[serial_test::serial]
 async fn a_worker_that_asks_returns_needs_input() {
     use crate::agents::subagent_runtime_impl::SubagentExecutorRuntime;
     use crate::tools::builtin::messaging::AgentTool;
@@ -2034,6 +2064,7 @@ async fn a_worker_that_asks_returns_needs_input() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn validate_context_parent_resolves_path() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -2099,6 +2130,7 @@ async fn validate_context_parent_resolves_path() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+#[serial_test::serial]
 async fn spawn_with_name_stamps_child_slug() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -2253,6 +2285,7 @@ fn streaming_test_config() -> ExecutionConfig {
 /// returns the final text + token usage, and runs with the persona
 /// carried on the executor's `AgentConfig`.
 #[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
 async fn streaming_resume_happy_path_streams_and_returns_final_text() {
     peko_identity::init_test_env();
     let (session_manager, registry, agent_name) = create_test_components().await;
@@ -2349,6 +2382,7 @@ async fn streaming_resume_happy_path_streams_and_returns_final_text() {
 /// `run_active` + delete/move guard source of truth), and the run id
 /// lands in the outcome.
 #[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
 async fn streaming_resume_registers_active_run_in_registry() {
     peko_identity::init_test_env();
     let (session_manager, registry, agent_name) = create_test_components().await;
@@ -2431,6 +2465,7 @@ async fn streaming_resume_registers_active_run_in_registry() {
 /// born cancelled, so the closure's post-execution check deterministi-
 /// cally writes `AsyncTaskStatus::Cancelled`.
 #[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
 async fn streaming_resume_cancellation_stops_the_run() {
     peko_identity::init_test_env();
     let (session_manager, registry, agent_name) = create_test_components().await;
@@ -2478,6 +2513,7 @@ async fn streaming_resume_cancellation_stops_the_run() {
 /// Guard stack: the streaming path enforces the same resume refusals
 /// as the final-only path (they share `resume_preflight`).
 #[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
 async fn streaming_resume_enforces_guard_stack() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -2548,6 +2584,7 @@ async fn streaming_resume_enforces_guard_stack() {
 /// JSONL. The in-flight run is synthesized as a registry entry so the
 /// test is deterministic (no LLM timing involved).
 #[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
 async fn streaming_resume_refused_while_other_driver_active_on_same_child() {
     use crate::async_exec::executor::{
         AsyncTaskEntry, AsyncToolConfig, SubagentMetadata, TaskMetadata,
@@ -2634,6 +2671,7 @@ async fn streaming_resume_refused_while_other_driver_active_on_same_child() {
 /// on the same child runs with the prior turn's history intact (the
 /// standing child is the peer's permanent conversation).
 #[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
 async fn streaming_resume_sequential_turns_keep_history() {
     peko_identity::init_test_env();
     let (session_manager, registry, agent_name) = create_test_components().await;
@@ -2796,6 +2834,7 @@ async fn peer_bound_run_delivers_reply_via_surface() {
 /// session directly, matching what cron fires could already do via
 /// the trunk.
 #[tokio::test]
+#[serial_test::serial]
 async fn resume_allows_cross_subtree_target() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -2842,6 +2881,7 @@ async fn resume_allows_cross_subtree_target() {
 /// exists (create-or-resume at the tree root level) and mints at the
 /// top level when it does not.
 #[tokio::test]
+#[serial_test::serial]
 async fn new_with_absolute_path_attaches_or_mints_top_level() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
@@ -2982,6 +3022,7 @@ async fn seed_source_session(
 /// at the target slug, copies the source's live context verbatim into
 /// it, runs the task, and leaves the source untouched.
 #[tokio::test]
+#[serial_test::serial]
 async fn test_e2e_branch_copies_source_context() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     let peer = ActorRef::User("alice".into());
@@ -3083,6 +3124,7 @@ async fn test_e2e_branch_copies_source_context() {
 /// (retained as an ADR-051 page, never truncated), and the source's
 /// cache-window snapshot becomes the new live context.
 #[tokio::test]
+#[serial_test::serial]
 async fn test_branch_overwrite_reseeds_in_place() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     let peer = ActorRef::User("alice".into());
@@ -3345,6 +3387,7 @@ async fn test_branch_overwrite_reseeds_in_place() {
 /// conversation wherever it sits, and the guest cannot resume a session
 /// outside that conversation.
 #[tokio::test]
+#[serial_test::serial]
 async fn a_guests_spawn_stays_in_its_conversation_and_cannot_reach_out() {
     use peko_tools_core::{ActingFor, Compartment, Origin, Trust};
     let (session_manager, registry, agent_name) = create_test_components().await;

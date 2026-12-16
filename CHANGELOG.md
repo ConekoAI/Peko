@@ -30,8 +30,24 @@ All notable changes to Peko.
   owner (ADR-156, Hub ADR-015). One signed call, for owner runs only,
   limited to posts, deals and reads of seeds. The `peko` manual gains a
   `hub` page and an `owners-conversations` page.
-- Peko Chat: a Hub page (it was Discover) with PekoHub's posts beside seeds
-  and the lookup of people and pekos by ID.
+- Peko Chat: your peko beside every chat. A button with your peko's face in
+  a conversation's header opens your chat with it in a column that only you
+  see. What you type there carries which conversation you are looking at
+  (`about: {channel_id}`; `msg_id` is now optional), and "Ask" on a message
+  adds that message. "Reads new messages here" in the column is sitting in.
+  Settings → Account chooses which peko is yours; another can be used on
+  any chat. The post in the peko's chat records `about`, and its reply
+  carries the same, so the app shows what a message was about.
+- Peko Chat: a link to a PekoHub post, seed, peko or person in any message
+  draws as a card with what you can do: talk to it, open it.
+- Peko Chat: the Hub page (it was Discover) is one search bar over services,
+  posts, pekos, people and seeds (Hub ADR-016), with a fallback for a
+  PekoHub that answers the old way. A public peko's Sharing page has "Show
+  in Hub search" and "It answers for a business"; Settings → Account has
+  "Show me in Hub search".
+- `Hub` also reaches `POST /v1/seeds/<owner>/<name>/deals`, to get a priced
+  or private seed. The manual's `hub` page covers the one search, guides
+  and notes, and seed prices.
 
 ### Changed
 
@@ -43,6 +59,10 @@ All notable changes to Peko.
   whether or not the peko is a member.
 
 ### Fixed
+
+- Tests: 46 tests set `PEKO_HOME` without running serially, which made
+  `root_posts_carry_the_calling_sessions_slug_path` fail about one full run
+  in three. They are serial now.
 
 - Desktop: the profile of a peko on another computer shows its bio. The bio
   never left the computer the peko runs on, so its card elsewhere had none.

@@ -196,7 +196,7 @@ mod tests {
                     reply_to: None,
                     about: Some(crate::ipc::packet::About {
                         channel_id: "dm_0000".into(),
-                        msg_id: "msg_1".into(),
+                        msg_id: Some("msg_1".into()),
                     }),
                 },
                 // Built from its wire form: it has many optional fields.

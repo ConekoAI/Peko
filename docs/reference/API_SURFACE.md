@@ -271,10 +271,18 @@ of: `channel_annotations { channel_id }` →
 `sit_in: { peko: { local_id, name }, on }` (omitted when none), which is how
 a client that already polls read state learns either changed.
 `principal_send` and `principal_send_stream` gain
-`about: { channel_id, msg_id }` (`ipc::packet::About`): only the owner's own
-message, a conversation the owner is in and a message this computer holds;
-the turn reads it as an `<about-message>` block
-(`principal::owner_conversations::about_note`).
+`about: { channel_id, msg_id? }` (`peko_protocol::channel::About`,
+re-exported as `ipc::packet::About`): only the owner's own message, a
+conversation the owner is in and, with `msg_id`, a message this computer
+holds; without `msg_id` it is about the conversation as a whole (§2b). The
+turn reads it as an `<about>` block
+(`principal::owner_conversations::about_note`). The post records it:
+`ChannelEvent::Posted` gains optional `about` (`PostMsg::with_about`,
+`ChannelEvent::about`), carried by `portable_post` and signed by a group
+post's proof only when present; `PrincipalLogMessage` gains `about`. The
+peko's reply to such a message, and what it posts in that direct message
+while it answers, carry the same `about`
+(`principal::peer_dm::reply_about`).
 `principal::sit_in` holds who may set sitting in, the stamp and the three
 things a sit-in turn gets; `daemon::sit_in::SitInSupervisor` runs one
 watcher per conversation, started through
@@ -284,7 +292,9 @@ watcher per conversation, started through
 (`tools::builtin::HubTool`, owner runs only) over
 `tunnel::hub_call::{HubCaller, Method, HubAnswer, install, caller}`: one
 request to the PekoHub this computer is signed in to, with a `PekoRuntime`
-proof for the path as sent. The daemon installs the caller at start.
+proof for the path as sent. The daemon installs the caller at start. Under
+`/v1/seeds` the one write it reaches is `POST /v1/seeds/<owner>/<name>/deals`
+(Hub ADR-016 D5).
 
 **Group posts that prove their author (ADR-150 D3–D5).**
 `peko_protocol::channel::{PostFrom, canonical_post_bytes, post_body_bytes,

@@ -1372,6 +1372,7 @@ fn portable(event: ChannelEvent, author: String, proofs: bool) -> ChannelEvent {
             react,
             acted_for,
             notice,
+            about,
             from,
             proof,
             author: _,
@@ -1406,6 +1407,9 @@ fn portable(event: ChannelEvent, author: String, proofs: bool) -> ChannelEvent {
                 // ADR-126: a reaction stays one.
                 react,
                 from: from.filter(|_| proven),
+                // ADR-155: what a message was about reads the same on
+                // the owner's other computers (ids only).
+                about,
                 proof: proof.filter(|_| proven),
             }
         }
@@ -1477,6 +1481,9 @@ pub struct PostMsg {
     /// ADR-148: the runtime's own notice this post shows; `None` for
     /// everything a peko or a person wrote.
     pub notice: Option<peko_protocol::channel::Notice>,
+    /// ADR-155 D3: what a message to one's own peko is about; `None` for
+    /// most posts.
+    pub about: Option<peko_protocol::channel::About>,
 }
 
 impl PostMsg {
@@ -1484,6 +1491,13 @@ impl PostMsg {
     #[must_use]
     pub fn with_notice(mut self, notice: Option<peko_protocol::channel::Notice>) -> Self {
         self.notice = notice;
+        self
+    }
+
+    /// Record what the message is about (ADR-155 D3).
+    #[must_use]
+    pub fn with_about(mut self, about: Option<peko_protocol::channel::About>) -> Self {
+        self.about = about;
         self
     }
 
@@ -1510,6 +1524,7 @@ impl PostMsg {
             react: None,
             acted_for: None,
             notice: None,
+            about: None,
         }
     }
 
@@ -1529,6 +1544,7 @@ impl PostMsg {
             react: None,
             acted_for: None,
             notice: None,
+            about: None,
         }
     }
 

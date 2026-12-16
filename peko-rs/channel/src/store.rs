@@ -5039,6 +5039,7 @@ impl ChannelStore {
             answers,
             react,
             from: None,
+            about: msg.about.clone(),
             proof: None,
         };
         let mut ev = ev;
@@ -6912,6 +6913,7 @@ mod tests {
         let events_path = cfg.channel_dir(&channel).join("events.jsonl");
         let foreign = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -7717,6 +7719,7 @@ mod tests {
     fn synced_post(channel: &ChannelId, id: &str, at: &str) -> ChannelEvent {
         ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -8892,6 +8895,7 @@ mod tests {
         // Simulate an event relayed from runtime B for a remote principal.
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -8944,6 +8948,7 @@ mod tests {
             .unwrap();
         let echo = |msg_id: Option<&str>| ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9027,6 +9032,7 @@ mod tests {
 
         let remote = |options: Vec<String>| ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9372,6 +9378,7 @@ mod tests {
         let remote =
             |author: &str, ask: Option<Ask>, answers: Option<Answers>| ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,
@@ -9458,6 +9465,7 @@ mod tests {
         // A dispatcher-verified remote mirror append (line 2).
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9486,6 +9494,7 @@ mod tests {
         let events_path = cfg.channel_dir(&channel).join("events.jsonl");
         let legacy = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9584,6 +9593,7 @@ mod tests {
         // `append_remote_event` for the same principal succeeds.
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9622,6 +9632,7 @@ mod tests {
         let bogus = ChannelId::generate();
         let ev = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9847,6 +9858,7 @@ mod tests {
         let mut rx = store.subscribe_events(&channel).await;
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

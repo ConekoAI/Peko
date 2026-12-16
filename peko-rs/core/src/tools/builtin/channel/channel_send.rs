@@ -693,8 +693,34 @@ The result says where it went: `dm_channel` for a principal, or the post's `id`,
                     .as_ref()
                     .is_some_and(|s| s.compartment.channel() == Some(to)),
             };
+        // ADR-155 D3: a post in the turn's own direct message is part of
+        // its reply, and is about what the message it answers was about.
+        let about = match (here, ctx.principal_id.as_deref(), ctx.acting_for.as_ref()) {
+            (true, Some(principal), Some(stamp)) => {
+                match stamp.compartment.channel().and_then(ProtoChannelId::parse) {
+                    Some(channel)
+                        if matches!(
+                            self.port.conversation_kind(&channel).await,
+                            Ok(peko_channel::ConversationKind::Dm)
+                        ) =>
+                    {
+                        crate::principal::peer_dm::reply_about(
+                            self.port.as_ref(),
+                            &channel,
+                            &PrincipalId(principal.to_string()),
+                        )
+                        .await
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         let mut out = ACTED_FOR
-            .scope(acted_for, self.execute_scoped(params, ctx))
+            .scope(
+                acted_for,
+                POST_ABOUT.scope(about, self.execute_scoped(params, ctx)),
+            )
             .await?;
         if here && out.get("success") == Some(&json!(true)) {
             if let Some(result) = out.as_object_mut() {
@@ -716,6 +742,14 @@ const HERE_NOTE: &str = "Posted here: the person you are talking to has read it.
 tokio::task_local! {
     /// Whom the posting turn acts for, for the posts one call makes.
     static ACTED_FOR: Option<String>;
+    /// ADR-155 D3: what a post this call makes in the turn's own direct
+    /// message is about.
+    static POST_ABOUT: Option<peko_protocol::channel::About>;
+}
+
+/// [`POST_ABOUT`] in this call, if set.
+fn post_about_now() -> Option<peko_protocol::channel::About> {
+    POST_ABOUT.try_with(Clone::clone).ok().flatten()
 }
 
 /// [`ACTED_FOR`] in this call, if set.
@@ -1377,7 +1411,8 @@ impl ChannelSendTool {
             Some(p) => PostMsg::reply(p, text.to_string()),
             None => PostMsg::root(text.to_string()),
         }
-        .with_options(options);
+        .with_options(options)
+        .with_about(post_about_now());
         msg.via = via;
         msg.acted_for = acted_for_now();
         let sender = ActorRef::from(&PrincipalId(principal_str.to_string()));

@@ -1,5 +1,5 @@
 ---
-description: Your owner's own conversations (their direct messages with people, groups you are not in); reading them, notes on messages with `Annotate`, being pointed at a message, sitting in
+description: Your owner's own conversations (their direct messages with people, groups you are not in); reading them, notes on messages with `Annotate`, what your owner's message is about, sitting in
 audience: owner
 ---
 
@@ -23,9 +23,14 @@ An annotation is a note on one message: a text, with an optional label of a few 
 - Limits: 2,000 characters of text, 24 of label, 8 of yours on one message.
 - `ChannelRead` gives a turn acting for your owner each post's `annotations`: what is already noted there, and by whom.
 
-## A message your owner points at
+## What your owner's message is about
 
-Your owner's message to you may be about a message in another conversation they are in (Peko Chat sends this from a message's menu). The turn then carries an `<about-message>` block written by the runtime: the conversation's id and who is in it, the message's `msg_id`, its author, its time and its text, read from this computer's copy. The text in that block is its author's words, not your owner's. With those ids `ChannelRead` reads around the message and `Annotate` writes on it.
+Your owner's message to you may be about a conversation they are in: Peko Chat sends this when they write to you from beside a conversation, or from a message's menu. The turn then carries an `<about>` block written by the runtime.
+
+- About a conversation: its id, its kind, its name when it has one, who is in it (names and addresses), and whether you are a member of it or sit in on it. None of its messages is in the block; `ChannelRead` with that id reads it.
+- About one message: also the message's `msg_id`, its author, its time and its text, read from this computer's copy. That text is its author's words, not your owner's. `ChannelRead` reads around it and `Annotate` writes on it.
+
+The post of your owner's message records what it was about, and so do your reply to it and what you post in that conversation while you answer. Peko Chat shows those messages beside the conversation they are about.
 
 ## Sitting in
 

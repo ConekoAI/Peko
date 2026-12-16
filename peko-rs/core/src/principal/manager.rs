@@ -149,6 +149,14 @@ impl std::fmt::Display for IngressError {
 
 impl std::error::Error for IngressError {}
 
+/// What a message to one's own peko is about (ADR-155 D3), once checked:
+/// what the post records, and what the turn is shown of it.
+pub(crate) struct AboutIngress {
+    pub about: peko_protocol::channel::About,
+    /// The `<about>` block the runtime wrote for the turn.
+    pub note: String,
+}
+
 /// What the daemon does when who sits in on a conversation changed
 /// (ADR-155 D4); `None` asks it to look at every conversation.
 pub(crate) type SitInHook = Arc<dyn Fn(Option<peko_channel::ChannelId>) + Send + Sync>;
@@ -1663,7 +1671,7 @@ impl PrincipalManager {
         attachments: &[peko_protocol::channel::Attachment],
         answers: Option<&peko_protocol::channel::Answers>,
         reply_to: Option<&str>,
-        about: Option<&str>,
+        about: Option<&AboutIngress>,
         mode: IngressMode,
     ) -> Result<IngressOutcome, IngressError> {
         let turns = self
@@ -1692,6 +1700,7 @@ impl PrincipalManager {
                 attachments.to_vec(),
                 answers.cloned(),
                 reply_to,
+                about.map(|about| about.about.clone()),
             )
             .await
             .map_err(|e| IngressError::Post(anyhow::anyhow!("{e:#}")))?;
@@ -1752,7 +1761,7 @@ impl PrincipalManager {
         // ADR-155 D3: the message the owner pointed at, as the runtime
         // read it, rides beside the owner's own words.
         let hooked = match about {
-            Some(note) => format!("{hooked}\n\n{note}"),
+            Some(about) => format!("{hooked}\n\n{}", about.note),
             None => hooked,
         };
         let message = hooked.as_str();

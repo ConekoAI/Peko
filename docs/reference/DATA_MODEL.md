@@ -189,7 +189,8 @@ fields, kept with it in every copy:
   `from.n`, then channel, `msg_id`, author, `at`, text, `parent`,
   `reply_to`, each attachment's name, MIME type, size and SHA-256, the
   suggested replies, `model`, the `board` / `ask` / `answers` / `react`
-  payloads (their JSON), `acted_for` and `notice`. A string is an 8-byte
+  payloads (their JSON), `acted_for` and `notice`, and `about` (its JSON,
+  after a `1` byte) only when the post carries one. A string is an 8-byte
   big-endian length and its UTF-8 bytes; a number is 8 bytes big-endian; an
   optional value is a `0` byte, or `1` and the value; a list is its count
   and its items. `via` and each attachment's `path` are each copy's own
@@ -4052,6 +4053,39 @@ posts out and gives each post its `reactions`; a watching phone gets
 Per session, the reactions prompt section keeps a read mark
 `reactions:<session key>` in the channel's `read_marks.json`.
 
+### 5¾.2⅞⁻⁻⁻⁻⁻ `posted` event `about` (2026-12-16, ADR-155 D3, §2b)
+
+A post may carry what it is about:
+
+```json
+{ "kind": "posted", "channel": "dm_…", "author": "user:local:local", "text": "what does this say?",
+  "at": "…", "msg_id": "msg_…",
+  "about": { "channel_id": "dm_…", "msg_id": "msg_…" } }
+```
+
+`about` is `{ channel_id, msg_id? }` (`peko_protocol::channel::About`): a
+conversation of the author's, and optionally one message in it; without
+`msg_id` the message is about the conversation as a whole. It is optional and
+omitted when absent, so every other line is byte-identical to before and a
+reader that predates it ignores it. It names ids only and gives no access.
+
+The engine writes it in three places, all in the owner's direct message with
+one of their pekos: on the owner's post, when the send carried `about`
+(`principal_send`, `principal_send_stream`: the same shape); on the peko's
+reply post; and on what the peko posts there with `ChannelSend` and no `to`
+while it answers. For the peko's posts it is what the newest message there
+that the peko did not write was about (`peer_dm::reply_about`), so a reply to
+a later message about nothing carries none.
+
+It is a field of the post like `reply_to`: it crosses to the owner's other
+computers with the event, history pages and snapshots keep it
+(`portable_post`), `channel_peek_result.events[]`, `channel_history_page.events[]`
+and `channel_event_received.event` show it on the event, and `principal_log`
+rows (`PrincipalLogMessage`, also `principal_log_appended.message`) carry the
+same object as `about`. A group post's author proof (ADR-150 D3) signs it only
+when present (a `1` byte and its JSON after `notice`), so posts without it
+sign the bytes they always did.
+
 ### 5¾.2⅞⁻⁻⁻ `posted` event `board` (2026-11-09, ADR-101)
 
 A post in a group may carry one change to the group's board:
@@ -5437,6 +5471,7 @@ Quick-reference table of all primitive types used across formats.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| Unreleased | 2026-12-16 | ADR-155 §2b: `about` is `{ channel_id, msg_id? }` (a conversation alone when `msg_id` is absent); `posted` events gain optional `about` (§5¾.2⅞⁻⁻⁻⁻⁻); `PrincipalLogMessage` gains `about`; the turn's block is `<about>` (was `<about-message>`). Hub ADR-016: `Hub` also reaches `POST /v1/seeds/<owner>/<name>/deals`. |
 | Unreleased | 2026-12-16 | ADR-155 D4: channels keep `sit_in.json` (§5¾.1); IPC `channel_sit_in { channel_id }` and `channel_sit_in_set { channel_id, principal?, on, brief? }` → `channel_sit_in_result { channel, peko?: {local_id, name}, on, brief }` (local callers, the person a member); `channel_read_state_result` rows gain `sit_in: {peko: {local_id, name}, on}`; `Channel` gains `sit` and `conversations`. ADR-156: built-in `Hub` (35 built-ins). |
 | Unreleased | 2026-12-16 | ADR-155 D1–D3: channels keep `annotations.json` (§5¾.1); IPC `channel_annotations { channel_id }` → `channel_annotations_result { channel, rev, annotations }` and `channel_annotate { channel_id, on?, label?, text?, remove?, id? }` → `channel_annotated { channel, rev, annotation?, removed? }` (local callers, the person a member); `channel_read_state_result` rows gain `annotations_rev`; `principal_send(_stream)` gain `about: { channel_id, msg_id }` (the owner's own message only), shown to the turn as an `<about-message>` block; `ChannelRead` gives owner runs each post's `annotations` and reads conversations the owner is in without the peko. |
 | Unreleased | 2026-11-25 | ADR-126: `posted` events gain optional `react` (§5¾.2⅞⁻⁻⁻⁻); `PrincipalLogMessage` gains `reply_to` and `reactions`; `channel_peek_result` gains `reactions`; `principal_send(_stream)` gain `reply_to`; `channel_post` gains `reply_to` and `react`; device verb `react`; `read_marks.json` keys `reactions:<session key>`. |

@@ -6832,6 +6832,7 @@ mod tests {
         let source_runtime_id = crate::tunnel::verifying_key_to_did_key(&kp.verifying_key);
         let event = peko_protocol::channel::ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -6899,6 +6900,7 @@ mod tests {
             crate::tunnel::verifying_key_to_did_key(&kp_claimed.verifying_key);
         let event = peko_protocol::channel::ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -6962,6 +6964,7 @@ mod tests {
 
         let event = peko_protocol::channel::ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -7031,6 +7034,7 @@ mod tests {
         let source_runtime_id = crate::tunnel::verifying_key_to_did_key(&kp.verifying_key);
         let event = peko_protocol::channel::ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -7188,6 +7192,7 @@ mod tests {
 
         let post = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -7296,6 +7301,7 @@ mod tests {
         let bogus = peko_protocol::channel::ChannelId("chan_unknown01".into());
         let event = peko_protocol::channel::ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -7402,6 +7408,7 @@ mod tests {
         let build = |request_id: &str| {
             let event = peko_protocol::channel::ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,
@@ -7747,6 +7754,7 @@ mod tests {
         ] {
             let event = ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,
@@ -13078,6 +13086,7 @@ mod tests {
         let post =
             |author: &str, parent: Option<&str>, react: Option<ReactOp>| ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,

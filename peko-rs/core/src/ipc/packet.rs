@@ -47,17 +47,10 @@ pub struct SendAs {
     pub name: Option<String>,
 }
 
-/// A message in another conversation that a message to one's own peko is
-/// about (ADR-155 D3).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct About {
-    /// The conversation the message is in; the sender must be a member.
-    pub channel_id: String,
-    /// The message's `msg_id`, as this computer's copy of that
-    /// conversation holds it.
-    pub msg_id: String,
-}
+/// What a message to one's own peko is about (ADR-155 D3): a
+/// conversation, and optionally one message in it. The same shape rides
+/// the send and the post it becomes.
+pub use peko_protocol::channel::About;
 
 /// What a scheduled message is sent to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -867,12 +860,14 @@ pub enum RequestPacket {
         /// replies to. The turn reads the start of that message with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<String>,
-        /// ADR-155 D3: a message in another conversation the sender is a
-        /// member of, which this message is about. The turn is shown it
-        /// (author, time, text, from this computer's copy) with its ids.
-        /// Only the owner's own message may carry it; a message this
-        /// computer does not hold, or a conversation the owner is not in,
-        /// is an error.
+        /// ADR-155 D3: what this message is about: a conversation the
+        /// sender is a member of, and optionally one message in it. With
+        /// `msg_id` the turn is shown that message (author, time, text,
+        /// from this computer's copy); without, which conversation the
+        /// owner has open (id, kind, name, who is in it, whether the peko
+        /// is a member or sits in). The post records it. Only the owner's
+        /// own message may carry it; a conversation the owner is not in,
+        /// or a message this computer does not hold, is an error.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         about: Option<About>,
     },
@@ -912,12 +907,14 @@ pub enum RequestPacket {
         /// replies to. The turn reads the start of that message with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<String>,
-        /// ADR-155 D3: a message in another conversation the sender is a
-        /// member of, which this message is about. The turn is shown it
-        /// (author, time, text, from this computer's copy) with its ids.
-        /// Only the owner's own message may carry it; a message this
-        /// computer does not hold, or a conversation the owner is not in,
-        /// is an error.
+        /// ADR-155 D3: what this message is about: a conversation the
+        /// sender is a member of, and optionally one message in it. With
+        /// `msg_id` the turn is shown that message (author, time, text,
+        /// from this computer's copy); without, which conversation the
+        /// owner has open (id, kind, name, who is in it, whether the peko
+        /// is a member or sits in). The post records it. Only the owner's
+        /// own message may carry it; a conversation the owner is not in,
+        /// or a message this computer does not hold, is an error.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         about: Option<About>,
     },
@@ -2647,6 +2644,11 @@ pub struct PrincipalLogMessage {
     /// for a code it knows and `text` otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<peko_protocol::channel::Notice>,
+    /// ADR-155 D3: what this message was about: a conversation of the
+    /// owner's, and optionally one message in it. On the owner's message
+    /// to their peko that carried `about`, and on the peko's reply to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<About>,
 }
 
 impl PrincipalLogMessage {
@@ -2672,6 +2674,7 @@ impl PrincipalLogMessage {
             reply_to: None,
             reactions: Vec::new(),
             notice: None,
+            about: None,
         }
     }
 }
@@ -7529,9 +7532,23 @@ mod tests {
                 about.as_ref(),
                 Some(&About {
                     channel_id: "dm_x".into(),
-                    msg_id: "msg_1".into()
+                    msg_id: Some("msg_1".into())
                 })
             );
+            // §2b: about a conversation alone.
+            let raw = format!(
+                r#"{{"type":"{ty}","request_id":1,"name":"juno","message":"catch me up","about":{{"channel_id":"dm_x"}}}}"#
+            );
+            let alone: RequestPacket = serde_json::from_str(&raw).unwrap();
+            let (RequestPacket::PrincipalSend { about, .. }
+            | RequestPacket::PrincipalSendStream { about, .. }) = &alone
+            else {
+                panic!("wrong variant");
+            };
+            assert_eq!(about.as_ref().unwrap().msg_id, None);
+            assert!(serde_json::to_string(&alone)
+                .unwrap()
+                .contains(r#""about":{"channel_id":"dm_x"}"#));
             assert!(serde_json::to_string(&req)
                 .unwrap()
                 .contains(r#""about":{"channel_id":"dm_x","msg_id":"msg_1"}"#));
@@ -7541,6 +7558,17 @@ mod tests {
         )
         .unwrap();
         assert!(!serde_json::to_string(&plain).unwrap().contains("about"));
+        // A log row carries `about` only when its post does.
+        let mut row =
+            PrincipalLogMessage::new(peko_auth::ActorRef::User("local".into()), "hi", None);
+        assert!(!serde_json::to_string(&row).unwrap().contains("about"));
+        row.about = Some(About {
+            channel_id: "dm_x".into(),
+            msg_id: None,
+        });
+        assert!(serde_json::to_string(&row)
+            .unwrap()
+            .contains(r#""about":{"channel_id":"dm_x"}"#));
         // A read-state row without annotations says nothing of them.
         let row = ChannelReadInfo {
             channel: peko_protocol::channel::ChannelId::parse("chan_aaaaaaaa").unwrap(),

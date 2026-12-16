@@ -432,6 +432,22 @@ impl BoardOp {
     }
 }
 
+/// What a message to one's own peko is about (ADR-155 D3, §2b): a
+/// conversation the sender has open, and optionally one message in it.
+/// Sent with the message (`principal_send`, `principal_send_stream`) and
+/// recorded on the post it becomes, so a client can show what a message in
+/// a peko's conversation was about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct About {
+    /// The conversation; the sender is a member of it.
+    pub channel_id: String,
+    /// One message there, by its `msg_id`. Absent when the message is
+    /// about the conversation as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msg_id: Option<String>,
+}
+
 /// An emoji reaction (ADR-126 D1), carried by the post that makes it.
 /// Who reacted is the post's verified author, never anything in the op.
 /// The reactions on a message are the fold of every op in the log
@@ -609,6 +625,14 @@ pub enum ChannelEvent {
         /// lines are byte-identical to before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notice: Option<Notice>,
+        /// ADR-155 D3: what this message to one's own peko is about: a
+        /// conversation of the author's, and optionally one message in
+        /// it. Written by the engine on the owner's post in their
+        /// conversation with a peko, and on the peko's reply to it. It
+        /// names ids only and gives no one access to anything. Omitted
+        /// when absent, so other lines are byte-identical to before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<About>,
         /// ADR-150 D4: the computer a group post was written on and that
         /// computer's own count of its posts in this group, from 1. Set
         /// together with `proof`, on new group posts only. Omitted when
@@ -737,6 +761,7 @@ pub fn post_body_bytes(event: &ChannelEvent, author: &str) -> Option<Vec<u8>> {
         react,
         acted_for,
         notice,
+        about,
         // Not signed: `author` is passed in its canonical form; `via` is
         // the writing computer's own session path; `from` is signed by
         // the caller; `proof` is the signature.
@@ -776,6 +801,12 @@ pub fn post_body_bytes(event: &ChannelEvent, author: &str) -> Option<Vec<u8>> {
     put_json(&mut out, react.as_ref())?;
     put_opt(&mut out, acted_for.as_deref().map(str::as_bytes));
     put_json(&mut out, notice.as_ref())?;
+    // ADR-155: added after the proof existed, so it is signed only when
+    // present: a post without it signs the bytes it always did.
+    if let Some(about) = about {
+        out.push(1);
+        put_bytes(&mut out, &serde_json::to_vec(about).ok()?);
+    }
     Some(out)
 }
 
@@ -786,7 +817,8 @@ pub fn post_body_bytes(event: &ChannelEvent, author: &str) -> Option<Vec<u8>> {
 /// then [`post_body_bytes`]: channel, `msg_id`, author, `at`, text,
 /// `parent`, `reply_to`, each attachment's name, MIME type, size and
 /// digest, the suggested replies, `model`, the `board`, `ask`, `answers`
-/// and `react` payloads (as their JSON), `acted_for` and `notice`. A
+/// and `react` payloads (as their JSON), `acted_for` and `notice`, and
+/// `about` (as its JSON) only when the post carries one. A
 /// string is its length (8 bytes, big-endian) and its UTF-8 bytes; a
 /// number is 8 bytes, big-endian; an optional value is a `0` byte, or a
 /// `1` byte and the value; a list is its count and its items.
@@ -814,6 +846,14 @@ impl ChannelEvent {
     /// posts asks this.
     pub fn is_message(&self) -> bool {
         matches!(self, Self::Posted { react: None, .. })
+    }
+
+    /// ADR-155 D3: what a post to one's own peko is about, when it says.
+    pub fn about(&self) -> Option<&About> {
+        match self {
+            Self::Posted { about, .. } => about.as_ref(),
+            _ => None,
+        }
     }
 
     /// ADR-150 D4: where a group post was written, when it says.
@@ -1053,6 +1093,7 @@ mod tests {
     fn channel_event_posted_root_round_trip() {
         let ev = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -1081,6 +1122,7 @@ mod tests {
     fn channel_event_posted_with_parent_round_trip() {
         let ev = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -1113,6 +1155,7 @@ mod tests {
     fn channel_event_posted_via_attribution() {
         let ev = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -1184,6 +1227,7 @@ mod tests {
             (
                 ChannelEvent::Posted {
                     from: None,
+                    about: None,
                     proof: None,
                     acted_for: None,
                     notice: None,
@@ -1537,6 +1581,7 @@ mod tests {
                 device: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK".into(),
                 n: 5,
             }),
+            about: None,
             proof: None,
         }
     }
@@ -1566,6 +1611,58 @@ mod tests {
         "00000000000000026e6f000100000000000000207b226f70223a22636c61696d222c226974656d223a226d73675f3030",
         "3031227d0000000100000000000000056f776e657200",
     );
+
+    /// ADR-155 D3: `about` is an optional field of a post. A post without
+    /// it reads and signs exactly as before (the vector above); with it,
+    /// the proof covers it.
+    #[test]
+    fn about_is_optional_on_a_post_and_signed_only_when_present() {
+        let plain = proven_post();
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("about"), "{json}");
+        let base = canonical_post_bytes(&plain, "user:hub:maya").unwrap();
+
+        let about = |msg_id: Option<&str>| About {
+            channel_id: "dm_abc".into(),
+            msg_id: msg_id.map(str::to_string),
+        };
+        let with = |about: About| {
+            let mut post = proven_post();
+            if let ChannelEvent::Posted { about: field, .. } = &mut post {
+                *field = Some(about);
+            }
+            post
+        };
+        let conversation = with(about(None));
+        let json = serde_json::to_string(&conversation).unwrap();
+        assert!(
+            json.contains(r#""about":{"channel_id":"dm_abc"}"#),
+            "{json}"
+        );
+        let back: ChannelEvent = serde_json::from_str(&json).unwrap();
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        assert_eq!(back.about(), Some(&about(None)));
+        let message = with(about(Some("msg_7")));
+        assert!(serde_json::to_string(&message)
+            .unwrap()
+            .contains(r#""about":{"channel_id":"dm_abc","msg_id":"msg_7"}"#));
+
+        let signed = canonical_post_bytes(&conversation, "user:hub:maya").unwrap();
+        assert!(signed.starts_with(&base) && signed.len() > base.len());
+        assert_ne!(
+            signed,
+            canonical_post_bytes(&message, "user:hub:maya").unwrap()
+        );
+        // A reader that predates the field ignores it.
+        #[derive(serde::Deserialize)]
+        struct Older {
+            text: String,
+        }
+        assert!(!serde_json::from_str::<Older>(&json)
+            .unwrap()
+            .text
+            .is_empty());
+    }
 
     /// What the proof does not sign may differ between copies; everything
     /// else changes the bytes.
