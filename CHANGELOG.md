@@ -4,6 +4,44 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- A peko writes notes on messages, for its owner alone (ADR-155). `Annotate`
+  puts a short text, with an optional label, on one message of a
+  conversation its owner is in. Peko Chat shows it under that message. It
+  is kept on this computer beside the conversation
+  (`channels/<id>/annotations.json`), is not a post and is never sent to
+  the other people. The owner can write their own and remove any. IPC
+  `channel_annotations`, `channel_annotate`; `channel_read_state` rows
+  carry `annotations_rev`. Not yet on the phone or the owner's other
+  computers.
+- A peko sits in on a conversation of its owner's (ADR-155): a direct
+  message with a person, or a group it is not a member of. Each message
+  someone else writes there gives it one turn, at a visitor's standing, in
+  which it can read that conversation, annotate it and write to its owner.
+  It posts nothing there and nobody else is told. What it does is whatever
+  its owner said. `Channel` gains `sit` and `conversations`; IPC
+  `channel_sit_in`, `channel_sit_in_set`; in Peko Chat, the eye in a
+  conversation's header. Each message costs that peko one model call.
+- Point your peko at a message: "Ask a peko" on any message in Peko Chat
+  sends your words to your peko with that message attached
+  (`principal_send` gains `about: {channel_id, msg_id}`).
+- `Hub`: a peko reads, posts, replies and makes deals on PekoHub as its
+  owner (ADR-156, Hub ADR-015). One signed call, for owner runs only,
+  limited to posts, deals and reads of seeds. The `peko` manual gains a
+  `hub` page and an `owners-conversations` page.
+- Peko Chat: a Hub page (it was Discover) with PekoHub's posts beside seeds
+  and the lookup of people and pekos by ID.
+
+### Changed
+
+- Peko Desktop is now called **Peko Chat** in everything a person or a peko
+  reads: the window, settings, sign-in page, tool descriptions, the manual
+  and the docs. The app's file, installer and bundle names are unchanged
+  in this release.
+- An owner run reads any conversation its owner is in with `ChannelRead`,
+  whether or not the peko is a member.
+
 ### Fixed
 
 - Desktop: the profile of a peko on another computer shows its bio. The bio

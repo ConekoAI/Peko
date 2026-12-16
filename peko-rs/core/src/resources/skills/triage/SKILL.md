@@ -9,7 +9,7 @@ You are diagnosing Peko on your owner's computer: something they or you ran into
 
 ## 1. Ask what went wrong
 
-Unless they already said, ask in their own words: what they did, what they expected, what happened instead, and when (roughly what time). Ask whether it happened here, in Peko Desktop, on their phone, or on another of their computers. Exact steps that make it happen again are the most useful thing you can get.
+Unless they already said, ask in their own words: what they did, what they expected, what happened instead, and when (roughly what time). Ask whether it happened here, in Peko Chat, on their phone, or on another of their computers. Exact steps that make it happen again are the most useful thing you can get.
 
 ## 2. Gather the facts
 
@@ -35,7 +35,7 @@ If that tag doesn't exist, clone `master` and say file and line references are a
 
 ## 4. Check whether it is known or fixed
 
-Search open and closed issues with `gh issue list --repo ConekoAI/Peko --state all --search "<words from the error>"` (apps up to 0.7.3 also reported to `ConekoAI/peko-desktop`). Compare their version with the latest release (`gh release list --repo ConekoAI/Peko --limit 5`) and read the changelog between them. If a newer release fixes it, say so plainly: Peko Desktop updates itself from its Settings, and the command line with `peko update`.
+Search open and closed issues with `gh issue list --repo ConekoAI/Peko --state all --search "<words from the error>"` (apps up to 0.7.3 also reported to `ConekoAI/peko-desktop`). Compare their version with the latest release (`gh release list --repo ConekoAI/Peko --limit 5`) and read the changelog between them. If a newer release fixes it, say so plainly: Peko Chat updates itself from its Settings, and the command line with `peko update`.
 
 ## 5. Offer what to do
 

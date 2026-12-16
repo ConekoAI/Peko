@@ -198,7 +198,7 @@ pub enum RequestPacket {
     /// Create a new peko (ADR-105). The daemon lays down its folder,
     /// registers it, and schedules its first turn
     /// (`principal::provision`); the caller owns it. `peko create` and
-    /// Peko Desktop both send this.
+    /// Peko Chat both send this.
     ///
     /// `model_id` is the configured model the principal pins at
     /// creation. It is required: every principal must be created with
@@ -1038,7 +1038,7 @@ pub enum RequestPacket {
 
     /// Whether a peko is using this computer's screen, doing what, and
     /// whether the owner's hand paused it (ADR-123 D5), with the
-    /// system's grants. Peko Desktop asks while it runs, to show its
+    /// system's grants. Peko Chat asks while it runs, to show its
     /// indicator. Local callers only. Answered with `ComputerResult`.
     #[serde(rename = "computer_state")]
     ComputerState { request_id: u64 },

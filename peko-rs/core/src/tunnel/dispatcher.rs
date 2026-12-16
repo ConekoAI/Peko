@@ -13140,7 +13140,7 @@ mod tests {
     }
 
     async fn create_as_person(rt: &DmRuntime, name: &str) -> peko_channel::ChannelId {
-        // No `creator_name`: the shape Peko Desktop sends for a group
+        // No `creator_name`: the shape Peko Chat sends for a group
         // with no peko.
         let request: RequestPacket = serde_json::from_value(serde_json::json!({
             "type": "channel_create", "protocol_version": 1, "request_id": 1, "name": name,

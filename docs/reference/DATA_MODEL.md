@@ -28,7 +28,7 @@ Peko's folder is `PEKO_HOME` when that is set, else the folder named in a
 pointer file, else `~/.peko`. The pointer file is
 `<local config dir>/peko/home.toml` (`dirs::config_local_dir`:
 `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows,
-`~/.config` on Linux), written by Peko Desktop's first-run setup when the
+`~/.config` on Linux), written by Peko Chat's first-run setup when the
 owner keeps Peko somewhere other than `~/.peko`, and absent otherwise:
 
 ```toml
@@ -39,7 +39,7 @@ home = "/Volumes/Data/Peko"
 `peko` and `peko-daemon` read it first thing and set `PEKO_HOME` from it
 (`paths::adopt_home_pointer`), so the command line, the engine and the app
 agree on one folder; with a pointer the layout is `PEKO_HOME`'s (data under
-`<home>/data`, the socket at `<home>/run/daemon.sock`). Peko Desktop also
+`<home>/data`, the socket at `<home>/run/daemon.sock`). Peko Chat also
 passes the folder to the engine it starts as `PEKO_HOME`. While there is no
 folder yet, or the named one is gone (a drive not connected), the app holds
 its engine and shows setup instead.
@@ -62,7 +62,7 @@ carries no meaning (the app reads whose a place is from the place).
 
 `adopt_home_pointer` makes the open place `PEKO_HOME` for `peko` and the
 engine; a folder with no `people.toml` is one place, as before, and an
-explicit `PEKO_HOME` names a place directly. Peko Desktop opens a person's
+explicit `PEKO_HOME` names a place directly. Peko Chat opens a person's
 place when they log in, stops the engine when they log out, and moves an
 older folder (and the `~/.peko-<name>` folders its pointer listed as
 `folders`) into `people/` before it starts the engine.
@@ -1307,7 +1307,7 @@ last activity, so it fires once per quiet stretch.
 ## Principal avatar (`identity.avatar`)
 
 `peko.toml` `[identity] avatar` names one of the bundled avatar presets as
-`<set>:<id>` (`"garden:aloe"`; the pictures ship with Peko Desktop under
+`<set>:<id>` (`"garden:aloe"`; the pictures ship with Peko Chat under
 `desktop/public/avatars/garden/`, listed in its `index.json` and in
 `principal::config::AVATAR_PRESETS`), or holds a legacy emoji or short
 monogram (`"🦊"`, `"AB"`). Either way it is at most 32 bytes, no whitespace
@@ -1807,7 +1807,7 @@ visitor_messages_per_minute = 40         # Per address, across pekos.
 
 # ── Direct links (ADR-125) ─────────────────────────────────────────────────
 # Same [network] table. Changed at once by IPC `network_settings_set`
-# (`peko network …`, Peko Desktop's Settings → Network, which rewrite only
+# (`peko network …`, Peko Chat's Settings → Network, which rewrite only
 # these keys); a hand edit takes effect at the next start.
 connection       = "pekohub"      # Optional. "pekohub" (default): no listener,
                                   # no dialing, nothing told. "automatic": a
@@ -2013,7 +2013,7 @@ IPC, local callers only, each answered with `computer_result {body}`
   {principal_id, peko, session_id, since}?, watching_owner_input?,
   watch_error?}`. `using` is set while a peko acted in the last 30 seconds
   (or is paused); `action` names what it did, never text it typed
-  (`typing 12 characters in Peko`). Peko Desktop asks about once a second
+  (`typing 12 characters in Peko`). Peko Chat asks about once a second
   for its indicator.
 - `computer_resume {}` → the same, plus `resumed`: lifts the pause and
   pushes a completion (`tool_name: "Computer"`, `task_id: "computer:<id>"`,

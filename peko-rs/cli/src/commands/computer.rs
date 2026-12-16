@@ -2,7 +2,7 @@
 //!
 //! An owner's peko can see the screen and click and type with the
 //! `Computer` tool. On macOS it needs Screen Recording and Accessibility,
-//! granted to the app that started Peko (Peko Desktop, or your terminal);
+//! granted to the app that started Peko (Peko Chat, or your terminal);
 //! `status` says whether they are granted and `setup` asks for them.
 //! Pressing Escape pauses a peko using the screen; `continue`
 //! lets it go on and `stop` ends it.

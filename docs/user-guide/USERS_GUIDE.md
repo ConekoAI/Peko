@@ -461,7 +461,7 @@ the peko works for who is not you: another person, another peko, or an
 anonymous caller. Nothing is reachable
 unless the file lists it.
 
-In Peko Desktop, the **Sharing** section of a peko's profile changes this
+In Peko Chat, the **Sharing** section of a peko's profile changes this
 file for you: files to read and change, public web pages, each connected
 service, whether requests come to you, and rules of their own for someone
 the peko has talked with. The file keeps its comments.
@@ -575,7 +575,7 @@ you questions on one card you answer together (`Ask`), asking you for a
 token or key without it passing through the chat (`Secret`: you answer on a
 card in the Peko app or with `peko secret set`), undoing what one of its
 turns changed in your files when you ask (`Changes`; also the Undo above the
-composer in Peko Desktop, and `peko undo`), plans
+composer in Peko Chat, and `peko undo`), plans
 and tasks,
 scheduling (`Cron`), background work (`Async`), models (`ModelList`,
 `ModelCall`), workflows, MCP and its tool ledger (`ToolLog`). See

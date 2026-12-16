@@ -1,7 +1,7 @@
 //! IPC Module — Datagram/Stream Communication Between CLI and Daemon
 //!
 //! A lightweight request/response protocol: the engine binds a
-//! transport; the CLI and Peko Desktop send packets to it. A service may
+//! transport; the CLI and Peko Chat send packets to it. A service may
 //! send the same packets over HTTP with an API key (ADR-121, [`http`]);
 //! that door is off unless `[network] http` is set.
 //!

@@ -792,7 +792,7 @@
           "type": "object"
         },
         {
-          "description": "Create a new peko (ADR-105). The daemon lays down its folder,\nregisters it, and schedules its first turn\n(`principal::provision`); the caller owns it. `peko create` and\nPeko Desktop both send this.\n\n`model_id` is the configured model the principal pins at\ncreation. It is required: every principal must be created with\na configured model.",
+          "description": "Create a new peko (ADR-105). The daemon lays down its folder,\nregisters it, and schedules its first turn\n(`principal::provision`); the caller owns it. `peko create` and\nPeko Chat both send this.\n\n`model_id` is the configured model the principal pins at\ncreation. It is required: every principal must be created with\na configured model.",
           "properties": {
             "accept_setup": {
               "description": "The caller showed the seed's setup steps to the person and\nthey accepted them (ADR-104). A seed that carries setup steps\nis refused with `[setup_not_accepted]` and the steps unless\nthis is true: the new peko runs them on its first turn, as\nthe owner's OS user.",
@@ -2830,7 +2830,7 @@
           "type": "object"
         },
         {
-          "description": "Whether a peko is using this computer's screen, doing what, and\nwhether the owner's hand paused it (ADR-123 D5), with the\nsystem's grants. Peko Desktop asks while it runs, to show its\nindicator. Local callers only. Answered with `ComputerResult`.",
+          "description": "Whether a peko is using this computer's screen, doing what, and\nwhether the owner's hand paused it (ADR-123 D5), with the\nsystem's grants. Peko Chat asks while it runs, to show its\nindicator. Local callers only. Answered with `ComputerResult`.",
           "properties": {
             "request_id": {
               "format": "uint64",
@@ -8892,7 +8892,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Create a new peko (ADR-105). The daemon lays down its folder,\nregisters it, and schedules its first turn\n(`principal::provision`); the caller owns it. `peko create` and\nPeko Desktop both send this.\n\n`model_id` is the configured model the principal pins at\ncreation. It is required: every principal must be created with\na configured model.",
+          "description": "Create a new peko (ADR-105). The daemon lays down its folder,\nregisters it, and schedules its first turn\n(`principal::provision`); the caller owns it. `peko create` and\nPeko Chat both send this.\n\n`model_id` is the configured model the principal pins at\ncreation. It is required: every principal must be created with\na configured model.",
           "properties": {
             "accept_setup": {
               "description": "The caller showed the seed's setup steps to the person and\nthey accepted them (ADR-104). A seed that carries setup steps\nis refused with `[setup_not_accepted]` and the steps unless\nthis is true: the new peko runs them on its first turn, as\nthe owner's OS user.",
@@ -11002,7 +11002,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Whether a peko is using this computer's screen, doing what, and\nwhether the owner's hand paused it (ADR-123 D5), with the\nsystem's grants. Peko Desktop asks while it runs, to show its\nindicator. Local callers only. Answered with `ComputerResult`.",
+          "description": "Whether a peko is using this computer's screen, doing what, and\nwhether the owner's hand paused it (ADR-123 D5), with the\nsystem's grants. Peko Chat asks while it runs, to show its\nindicator. Local callers only. Answered with `ComputerResult`.",
           "properties": {
             "request_id": {
               "format": "uint64",

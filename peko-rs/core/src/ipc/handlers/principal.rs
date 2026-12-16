@@ -639,7 +639,7 @@ impl RequestHandler for PrincipalHandler {
                     },
                     Ok(_) if refused_key => ResponsePacket::Error {
                         request_id,
-                        message: "[forbidden] access changes are decided in Peko Desktop, on \
+                        message: "[forbidden] access changes are decided in Peko Chat, on \
                                   your phone, or with `peko approve` on this computer, not \
                                   with an API key"
                             .into(),
@@ -2400,7 +2400,7 @@ async fn rename_principal(
     validate_agent_name(new_name)
         .map_err(|e| format!("[bad_request] `{new_name}` can't be a name: {e}"))?;
     let before = owner_principal(host, name, caller).await?;
-    // A turn started through this engine (`peko send`, Peko Desktop, a
+    // A turn started through this engine (`peko send`, Peko Chat, a
     // conversation's responder) is in the streaming-run registry.
     let running = host
         .streaming_runs()
@@ -3125,7 +3125,7 @@ async fn read_seed_file(caller: &CallerContext, path: &str) -> Result<String, St
 
 /// Why `trusted` is refused (ADR-113 D1).
 const TRUSTED_RETIRED: &str = "`trusted` is retired: give them their own section in the peko's \
-     ACCESS.toml instead (Sharing, in the peko's profile in Peko Desktop), listing what they may reach";
+     ACCESS.toml instead (Sharing, in the peko's profile in Peko Chat), listing what they may reach";
 
 /// Admit `send_as` (ADR-113 D7): only a caller with the owner's settings
 /// authority, on this host, may say a message is from a visitor. The

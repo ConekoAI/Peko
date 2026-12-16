@@ -86,7 +86,7 @@ const MAIN_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// Peko - Lightweight Multi-Agent Runtime
 fn main() {
-    // The folder Peko Desktop's setup chose, if not `~/.peko`: the command
+    // The folder Peko Chat's setup chose, if not `~/.peko`: the command
     // line then reaches the same pekos and engine the app does. Before any
     // thread starts, since it sets `PEKO_HOME`.
     peko_core::common::paths::adopt_home_pointer();

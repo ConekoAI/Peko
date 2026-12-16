@@ -463,7 +463,7 @@ async fn reply(socket: &mut tokio::net::TcpStream, status: u16, page: &Page) {
     let _ = socket.write_all(response.as_bytes()).await;
 }
 
-/// A sign-in the engine runs for a client (Peko Desktop), by flow id.
+/// A sign-in the engine runs for a client (Peko Chat), by flow id.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FlowState {
     /// Waiting for the browser or a pasted address.

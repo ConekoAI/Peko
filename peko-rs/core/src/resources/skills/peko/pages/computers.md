@@ -27,6 +27,6 @@ You live on one computer, your host: your memory, workspace, conversations and s
 
 - `[offline]`: the computer is off or not connected. The call does not run here instead.
 - `[lost]`: it went quiet while a call ran. The call may have finished there; check before running it again.
-- `lends nothing to you` / `[not_lent]`: your owner lends tools there with `peko computer lend` on that computer (or Peko Desktop's Settings, on that computer). Only they can.
+- `lends nothing to you` / `[not_lent]`: your owner lends tools there with `peko computer lend` on that computer (or Peko Chat's Settings, on that computer). Only they can.
 
 Files you change on another computer are not in your own undo (`Changes`): they are not here to put back.

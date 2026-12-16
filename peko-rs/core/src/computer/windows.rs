@@ -822,7 +822,7 @@ impl Platform for WindowsPlatform {
     fn unavailable(&self) -> Option<String> {
         Self::session_zero().then(|| {
             "Peko runs as a Windows service here, which has no desktop to see or use. Run Peko \
-             from your own signed-in session (Peko Desktop, or `peko engine start` in a \
+             from your own signed-in session (Peko Chat, or `peko engine start` in a \
              terminal) to use the computer."
                 .to_string()
         })
@@ -1471,7 +1471,7 @@ mod tests {
         assert_eq!(typed, "three");
     }
 
-    /// A drag on an app's drag region (Peko Desktop's own title bar is
+    /// A drag on an app's drag region (Peko Chat's own title bar is
     /// one) moves the window as far as it was dragged, with the events
     /// `act` sends for a drag. Sent all at once, the button was up before
     /// the move loop began, and the window did not move at all. Real

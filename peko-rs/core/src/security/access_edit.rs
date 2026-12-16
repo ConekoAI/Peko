@@ -1289,7 +1289,7 @@ pub struct SetOutcome {
 }
 
 /// The owner's change from their own computer (IPC, the command line,
-/// Peko Desktop): applied at once, except that a change with a risk line
+/// Peko Chat): applied at once, except that a change with a risk line
 /// needs `confirm` (ADR-134 D11). There is no context to mark here.
 pub fn owner_set(
     workspace: &Path,

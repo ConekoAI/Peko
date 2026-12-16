@@ -1,7 +1,7 @@
 //! Creating a peko: the one place a new peko's folder is laid down and
 //! its first turn is scheduled (ADR-105).
 //!
-//! `peko create` and Peko Desktop both reach this through the daemon's
+//! `peko create` and Peko Chat both reach this through the daemon's
 //! `principal_create` request. Each used to write the folder itself, and
 //! the two drifted: a peko made through the daemon got no knowledge
 //! scaffold, no birth journal entry, and no first turn until the daemon

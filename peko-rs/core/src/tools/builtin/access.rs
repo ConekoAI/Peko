@@ -449,7 +449,7 @@ impl AccessTool {
                 "risks": assessment.risks,
                 "rank": rank,
                 "note": format!(
-                    "Not applied yet: {why}. Your owner confirms it on the card (Peko Desktop, \
+                    "Not applied yet: {why}. Your owner confirms it on the card (Peko Chat, \
                      the phone, or `peko approve {} {id}`); `summary` and `risks` say what it changes.",
                     ctx.principal_name.as_deref().unwrap_or("<peko>")
                 ),

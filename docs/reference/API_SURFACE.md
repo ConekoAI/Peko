@@ -373,7 +373,7 @@ it signed out, the folder still the account's. `peko signin --start-over`.
 ADR-151 §9: a signed-in engine that hears its own account's list without this
 computer on it (`AppState::sign_out_if_off_list`, on the device pump's tick), or
 that PekoHub refuses as unknown, signs out and writes `runtime/removed.json`
-(`how`: `not_on_list`, `forgotten`, `off_list`); Peko Desktop's `setup_status`
+(`how`: `not_on_list`, `forgotten`, `off_list`); Peko Chat's `setup_status`
 carries it as `because` for the sign-in screen.
 
 ## Identity codes (ADR-112)
