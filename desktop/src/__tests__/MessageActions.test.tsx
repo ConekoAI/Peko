@@ -29,6 +29,9 @@ function all(): Required<MessageActionSet> {
     onReact: vi.fn(),
     onForward: vi.fn(),
     onSelect: vi.fn(),
+    onAsk: vi.fn(),
+    askLabel: "Ask aria",
+    onNote: vi.fn(),
   };
 }
 
@@ -40,7 +43,17 @@ describe("a message's actions", () => {
     const names = within(bar)
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label"));
-    expect(names).toEqual(["React", "Reply", "Forward", "Select", "Copy", "Retry", "More"]);
+    expect(names).toEqual([
+      "React",
+      "Reply",
+      "Forward",
+      "Select",
+      "Ask aria",
+      "Add a note",
+      "Copy",
+      "Retry",
+      "More",
+    ]);
     // Icons only: the name is the tooltip, not text on the button.
     for (const b of within(bar).getAllByRole("button")) {
       expect(b).toHaveTextContent("");
@@ -60,7 +73,17 @@ describe("a message's actions", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((i) => i.textContent || i.getAttribute("aria-label")),
-    ).toEqual(expect.arrayContaining(["Reply", "Forward", "Copy text", "Select messages", "Retry"]));
+    ).toEqual(
+      expect.arrayContaining([
+        "Reply",
+        "Forward",
+        "Ask aria",
+        "Add a note",
+        "Copy text",
+        "Select messages",
+        "Retry",
+      ]),
+    );
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Select messages" }));
     expect(actions.onSelect).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu")).toBeNull();

@@ -248,5 +248,38 @@
   "search": {
     "placeholder": "搜尋 {{name}}",
     "empty": "找不到訊息"
+  },
+  "notes": {
+    "add": "新增備註",
+    "placeholder": "只有你看得到的備註",
+    "remove": "移除備註",
+    "whose": "{{name}} 的備註，只有你看得到",
+    "yours": "你的備註，只有你看得到"
+  },
+  "ask": {
+    "any": "問 peko",
+    "one": "問 {{name}}",
+    "peko": "Peko",
+    "what": "要 {{name}} 對這則訊息做什麼？",
+    "send": "提問",
+    "asked": "已問 {{name}}。",
+    "openChat": "開啟聊天"
+  },
+  "sitIn": {
+    "open": "讓 peko 旁聽",
+    "openMenu": "讓 peko 旁聽…",
+    "sitting": "{{name}} 正在旁聽",
+    "title": "旁聽這個對話",
+    "about": "你的一個 peko 會在訊息到達時閱讀這個對話，並寫下只有你看得到的備註。它不是成員，不會在這裡發任何內容。它每讀一則訊息，就呼叫一次它的模型。",
+    "peko": "Peko",
+    "brief": "它在這裡做什麼",
+    "exampleDm": "例如：在 {{name}} 寫的內容下面附上中文翻譯。",
+    "exampleGroup": "例如：記下需要我回覆的內容。",
+    "when": "何時",
+    "others": "其他人的訊息",
+    "all": "每則訊息",
+    "start": "開始旁聽",
+    "stop": "停止旁聽",
+    "none": "這台電腦上沒有可以在這裡旁聽的 peko。"
   }
 }

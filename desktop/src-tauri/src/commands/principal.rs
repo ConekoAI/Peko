@@ -874,6 +874,7 @@ pub async fn principal_send_stream(
     attachments: Option<Vec<String>>,
     answers: Option<serde_json::Value>,
     reply_to: Option<String>,
+    about: Option<crate::ipc::About>,
 ) -> Result<PrincipalSendStreamResult, String> {
     let attachments = attachments.unwrap_or_default();
     // Route by runtime_id. Local → the daemon's streamed run; a remote
@@ -902,6 +903,7 @@ pub async fn principal_send_stream(
                         attachments,
                         answers,
                         reply_to,
+                        about,
                     },
                     {
                         let channel = on_event.clone();

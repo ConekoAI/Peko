@@ -44,6 +44,7 @@ import {
 } from "../lib/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import ContextMenu, { MenuDivider, MenuItem } from "./ContextMenu";
+import { requestGroupAction } from "../lib/groupActions";
 import ConfirmModal from "./modals/ConfirmModal";
 import { copyText } from "./chat/copy";
 import ChatLabel from "./ChatLabel";
@@ -167,7 +168,14 @@ function ChatContextMenu({
   onClose: () => void;
   onMarkRead: () => void;
   onOpenProfile: () => void;
-  person?: { account: string; blocked: boolean; onBlock: () => void; onUnblock: () => void };
+  person?: {
+    account: string;
+    blocked: boolean;
+    onBlock: () => void;
+    onUnblock: () => void;
+    /** Open the chat's dialog for having a peko sit in (runtime ADR-155). */
+    onSitIn: () => void;
+  };
 }) {
   const { t } = useTranslation();
   function pick(run: () => void) {
@@ -183,6 +191,9 @@ function ChatContextMenu({
       <MenuItem onClick={() => pick(onOpenProfile)}>{t("sidebar.profile")}</MenuItem>
       {person && (
         <>
+          <MenuItem onClick={() => pick(person.onSitIn)} testId="chat-menu-sit-in">
+            {t("chat.sitIn.openMenu")}
+          </MenuItem>
           <MenuDivider />
           {person.blocked ? (
             <MenuItem onClick={() => pick(person.onUnblock)}>{t("people.blocked.unblock")}</MenuItem>
@@ -808,6 +819,11 @@ export default function PrincipalSidebar({
             blocked: (blocked ?? []).some((b) => b.account === personMenu.account),
             onBlock: () => setBlocking({ account: personMenu.account, name: personMenu.name }),
             onUnblock: () => setBlocked.mutate({ account: personMenu.account, blocked: false }),
+            // Open the chat, then ask its page for the dialog.
+            onSitIn: () => {
+              openPerson(personMenu.channelId);
+              requestGroupAction(personMenu.channelId, "sitIn");
+            },
           }}
         />
       )}

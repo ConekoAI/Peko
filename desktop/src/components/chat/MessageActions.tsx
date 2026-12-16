@@ -6,8 +6,10 @@ import {
   CornerUpLeft,
   Forward,
   ListChecks,
+  MessageCircleQuestion,
   MoreHorizontal,
   RotateCcw,
+  StickyNote,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -28,6 +30,12 @@ export interface MessageActionSet {
   onForward?: () => void;
   /** Start picking messages, with this one. */
   onSelect?: () => void;
+  /** Ask one of your pekos about this message (runtime ADR-155 D3). */
+  onAsk?: () => void;
+  /** What asking is called: "Ask a peko", or "Ask aria" with one peko. */
+  askLabel?: string;
+  /** Write a note on this message that only you see (runtime ADR-155 D1). */
+  onNote?: () => void;
 }
 
 /** Where the menu opens: at the pointer, or hanging from the bar's "More". */
@@ -44,13 +52,18 @@ interface MenuAt {
  * tooltip) and the menu a right-click on the message, or the bar's
  * "More", opens. Both offer the same things. `off` (while picking, or a
  * message still waiting to go) leaves neither.
+ *
+ * Asking a peko and writing a note are means, not suggestions: the menu
+ * names them and what happens next is in the person's own words.
  */
 export function useMessageActions(actions: MessageActionSet, off = false) {
   const { t } = useTranslation();
   const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
   const [copied, setCopied] = useState(false);
-  const { text, onRetry, onReply, onReact, onForward, onSelect } = actions;
-  const any = !off && !!(text || onRetry || onReply || onReact || onForward || onSelect);
+  const { text, onRetry, onReply, onReact, onForward, onSelect, onAsk, onNote } = actions;
+  const askLabel = actions.askLabel ?? t("chat.ask.any");
+  const any =
+    !off && !!(text || onRetry || onReply || onReact || onForward || onSelect || onAsk || onNote);
 
   async function copy() {
     if (text && (await copyText(text))) {
@@ -87,6 +100,16 @@ export function useMessageActions(actions: MessageActionSet, off = false) {
       {onSelect && (
         <QuickAction label={t("chat.select.select")} onClick={onSelect} testId="message-select">
           <ListChecks className="h-4 w-4" />
+        </QuickAction>
+      )}
+      {onAsk && (
+        <QuickAction label={askLabel} onClick={onAsk} testId="message-ask">
+          <MessageCircleQuestion className="h-4 w-4" />
+        </QuickAction>
+      )}
+      {onNote && (
+        <QuickAction label={t("chat.notes.add")} onClick={onNote} testId="message-add-note">
+          <StickyNote className="h-4 w-4" />
         </QuickAction>
       )}
       {text && (
@@ -151,7 +174,18 @@ export function useMessageActions(actions: MessageActionSet, off = false) {
                 {t("chat.select.forward")}
               </MenuRow>
             )}
-            {(onReply || onForward) && (text || onSelect || onRetry) && <MenuRule />}
+            {(onReply || onForward) && (onAsk || onNote || text || onSelect || onRetry) && <MenuRule />}
+            {onAsk && (
+              <MenuRow onClick={run(onAsk)} icon={<MessageCircleQuestion className="h-4 w-4" />}>
+                {askLabel}
+              </MenuRow>
+            )}
+            {onNote && (
+              <MenuRow onClick={run(onNote)} icon={<StickyNote className="h-4 w-4" />}>
+                {t("chat.notes.add")}
+              </MenuRow>
+            )}
+            {(onAsk || onNote) && (text || onSelect || onRetry) && <MenuRule />}
             {text && (
               <MenuRow onClick={run(() => void copy())} icon={<Copy className="h-4 w-4" />}>
                 {t("chat.message.copyText")}

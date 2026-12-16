@@ -100,6 +100,10 @@ import { principalReact } from "../lib/api";
 import PekoBrowser from "../components/chat/PekoBrowser";
 import SelectionBar from "../components/chat/SelectionBar";
 import { useMessageActions } from "../components/chat/MessageActions";
+import { MessageNotes, NoteInput } from "../components/chat/MessageNotes";
+import { useAnnotations } from "../hooks/useAnnotations";
+import { resolveActor, type ActorDisplay } from "../hooks/usePekoDirectory";
+import type { Annotation } from "../lib/api";
 import ForwardModal from "../components/chat/ForwardModal";
 import {
   conversationKey,
@@ -194,7 +198,19 @@ function ChatMessage({
   selecting,
   selection,
   continued = false,
+  notes,
+  resolveNote,
+  onRemoveNote,
+  onNote,
 }: {
+  /** The notes on this message that only you see (runtime ADR-155 D1). */
+  notes?: Annotation[];
+  /** Who wrote a note: one of your pekos, or you. */
+  resolveNote?: (address: string) => ActorDisplay;
+  /** Remove one of them. */
+  onRemoveNote?: (id: string) => Promise<void>;
+  /** Write a note of your own on this message. */
+  onNote?: (text: string) => Promise<void>;
   item: ChatItem;
   /**
    * The message continues its author's run (`lib/messageRuns`): no face
@@ -256,6 +272,11 @@ function ChatMessage({
   const { t } = useTranslation();
   const yourName = useYourName();
   const text = event.content ?? "";
+  // The field for a note of your own, under the message while you write.
+  // You have one on a message: writing again replaces it.
+  const [noting, setNoting] = useState(false);
+  const editing = noting && !!onNote && !selecting;
+  const ownNote = notes?.find((n) => !n.label && resolveNote?.(n.by).isYou);
   // The quick bar on hover, and the menu a right-click opens. Neither
   // while picking, nor on a message still waiting to go.
   const actions = useMessageActions(
@@ -266,6 +287,7 @@ function ChatMessage({
       onReact: onReact ? (emoji) => onReact(emoji, false) : undefined,
       onForward,
       onSelect,
+      onNote: onNote ? () => setNoting(true) : undefined,
     },
     !!item.queued || !!selecting,
   );
@@ -353,6 +375,17 @@ function ChatMessage({
               ? t("chat.waitsSameNetwork")
               : t("chat.waitingFor", { name: waitingFor })}
           </p>
+        )}
+        {notes && notes.length > 0 && resolveNote && (
+          <MessageNotes
+            // The note you are changing is in the field below.
+            notes={editing && ownNote ? notes.filter((n) => n !== ownNote) : notes}
+            resolve={resolveNote}
+            onRemove={selecting ? undefined : onRemoveNote}
+          />
+        )}
+        {editing && onNote && (
+          <NoteInput initial={ownNote?.text} onSave={onNote} onClose={() => setNoting(false)} />
         )}
         {item.ask && card && (
           <QuestionCard
@@ -961,6 +994,10 @@ export default function Chat() {
   // engine tells it. It covers what this window is not streaming: a peko
   // on another computer, and a turn started somewhere else.
   const answeringLine = useAnsweringLine(logData?.channel);
+  // Runtime ADR-155: the notes on this chat's messages that only you
+  // see, as in any conversation of yours. A peko on this computer only:
+  // notes are kept by this computer's engine.
+  const notes = useAnnotations(runtimeId === "local" ? logData?.channel : undefined);
 
   // New DM rows (replies to queued messages, cron posts, approval
   // requests, stop markers) refresh the thread while it is open.
@@ -1577,6 +1614,8 @@ export default function Chat() {
   }, [displayItems]);
   const you = useYou();
   const yourName = you.name;
+  // Who wrote a note: one of your pekos on this computer, or you.
+  const noteAuthor = (address: string) => resolveActor(address, principals ?? [], null, you.name, you.handle);
   // What is picked, as the thread shows it now and in its order: each
   // message with its sender, time, whole text and files.
   // A peko has no handle of its own: it goes by its owner's and its name.
@@ -1937,6 +1976,14 @@ export default function Chat() {
                           : undefined
                       }
                       waitsForNetwork={!!hostWaits}
+                      notes={notes.on(item.msgId)}
+                      resolveNote={noteAuthor}
+                      onRemoveNote={notes.remove}
+                      onNote={
+                        runtimeId === "local" && logData?.channel && item.msgId && item.event.type !== "error"
+                          ? (text) => notes.add(item.msgId!, text)
+                          : undefined
+                      }
                     />
                     )}
                     </div>

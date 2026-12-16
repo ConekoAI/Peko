@@ -3,7 +3,7 @@ import { DayDivider, ThreadSkeleton } from "../components/chat/DayDivider";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { AlertCircle, Loader2, MessageCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, Eye, Loader2, MessageCircle, RefreshCw } from "lucide-react";
 import PersonChatHeader from "../components/PersonChatHeader";
 import MemberList from "../components/MemberList";
 import GroupProfileModal from "../components/modals/GroupProfileModal";
@@ -11,7 +11,13 @@ import GroupSettingsModal from "../components/modals/GroupSettingsModal";
 import { useGroupActions, type GroupAction } from "../lib/groupActions";
 import ChatSearch from "../components/chat/ChatSearch";
 import { useMessageJump } from "../lib/messageJump";
-import { markSeen } from "../lib/unread";
+import { markSeen, useLastActivity, useSitInMark } from "../lib/unread";
+import { useAnnotations } from "../hooks/useAnnotations";
+import { sendToPeko } from "../hooks/useForward";
+import SitInModal from "../components/modals/SitInModal";
+import CreatePrincipalModal from "../components/modals/CreatePrincipalModal";
+import type { AskAbout } from "../components/chat/AskPeko";
+import { pekoTitle } from "../lib/pekoIdentity";
 import { continuesRun, type RunPost } from "../lib/messageRuns";
 import { Trans, useTranslation } from "react-i18next";
 import ChannelHeader from "../components/ChannelHeader";
@@ -77,6 +83,11 @@ import {
  *
  * Posts can be picked to export or forward (issue #817), as messages in
  * a peko's chat can: the same bar, the same file, the same dialog.
+ *
+ * Runtime ADR-155: in a conversation you are in, a post shows the notes
+ * on it that only you see, you can write your own and ask one of your
+ * pekos about it, and a peko of yours can sit in. None of it is sent to
+ * the other people here.
  */
 /** Where the member list's open or closed state is kept. */
 const MEMBERS_KEY = "peko.memberList";
@@ -290,6 +301,31 @@ export default function ChannelView() {
     void jump(msgId);
   }
   const canPost = isMember || !!person;
+  // Runtime ADR-155: notes only you see, on a conversation you are in.
+  const notes = useAnnotations(canPost ? channelId : undefined);
+  const sitIn = useSitInMark(canPost ? channelId : undefined);
+  const [sitInOpen, setSitInOpen] = useState(false);
+  const [createPekoOpen, setCreatePekoOpen] = useState(false);
+  useEffect(() => setSitInOpen(false), [channelId]);
+  // "Ask a peko" on a post: your pekos on this computer, the one sitting
+  // in here first, else the one you talked with last.
+  const lastActivity = useLastActivity();
+  const principalsKey = (principals ?? []).map((p) => `${p.name}:${p.displayName ?? ""}`).join("|");
+  const ask = useMemo<Omit<AskAbout, "send"> | null>(() => {
+    const pekos = (principals ?? []).map((p) => ({ name: p.name, title: pekoTitle(p) }));
+    if (pekos.length === 0) return null;
+    const sitting = sitIn && (principals ?? []).find((p) => p.localId === sitIn.localId || p.name === sitIn.name);
+    const latest = [...pekos].sort(
+      (a, b) => (Date.parse(lastActivity[b.name] ?? "") || 0) - (Date.parse(lastActivity[a.name] ?? "") || 0),
+    )[0];
+    return {
+      pekos,
+      initial: sitting?.name ?? latest.name,
+      openChat: (peko) => navigate({ to: "/chat/$pekoName", params: { pekoName: peko } }),
+    };
+    // `principalsKey` says when the list changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [principalsKey, sitIn, lastActivity, navigate]);
   // Posts picked to export or forward (issue #817): any post you can
   // read, by its `msg_id`.
   const picking = useMessagePicking(channelId);
@@ -402,6 +438,11 @@ export default function ChannelView() {
   useEffect(() => {
     if (!asked || !membersKnown) return;
     setAsked(null);
+    // A chat with a person takes one request: who sits in.
+    if (asked === "sitIn" && (isMember || person)) {
+      setSitInOpen(true);
+      return;
+    }
     if (person) return;
     if (asked === "profile" || !isMember) setProfileOpen(true);
     else if (asked === "settings") setSettingsOpen(true);
@@ -410,6 +451,21 @@ export default function ChannelView() {
   }, [asked, membersKnown, isMember, person]);
   const searchField = (
     <div className="flex shrink-0 items-center gap-2">
+      {/* A tool on the conversation, not a change to it. Once a peko
+          sits in, the line under the name is the way to its dialog. */}
+      {canPost && !sitIn && (
+        <button
+          type="button"
+          onClick={() => setSitInOpen(true)}
+          aria-label={t("chat.sitIn.open")}
+          title={t("chat.sitIn.open")}
+          aria-haspopup="dialog"
+          className="btn-icon"
+          data-testid="sit-in-open"
+        >
+          <Eye className="size-4" />
+        </button>
+      )}
       <ConversationFiles key={channelId} onJump={jumpTo} messages={files} />
       <ChatSearch
         name={person ? personLabel(person) : (groupName ?? channelId)}
@@ -471,7 +527,13 @@ export default function ChannelView() {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-surface">
       {person ? (
-        <PersonChatHeader address={person.peer} name={personLabel(person)} search={searchField} />
+        <PersonChatHeader
+          address={person.peer}
+          name={personLabel(person)}
+          search={searchField}
+          sitIn={sitIn}
+          onSitIn={() => setSitInOpen(true)}
+        />
       ) : (
         <ChannelHeader
           channelId={channelId}
@@ -481,6 +543,8 @@ export default function ChannelView() {
           membersOpen={membersOpen}
           onToggleMembers={toggleMembers}
           search={searchField}
+          sitIn={sitIn}
+          onSitIn={() => setSitInOpen(true)}
         />
       )}
 
@@ -626,6 +690,25 @@ export default function ChannelView() {
                           ? () => picking.toggle(e.msg_id!)
                           : undefined
                       }
+                      notes={e.kind === "posted" ? notes.on(e.msg_id) : undefined}
+                      onRemoveNote={canPost ? notes.remove : undefined}
+                      onNote={
+                        canPost && e.kind === "posted" && e.msg_id && !e.board
+                          ? (text) => notes.add(e.msg_id!, text)
+                          : undefined
+                      }
+                      ask={
+                        canPost && ask && e.kind === "posted" && e.msg_id && !e.board
+                          ? {
+                              ...ask,
+                              send: (peko, text) =>
+                                sendToPeko(peko, "local", { text, attachments: [] }, {
+                                  channelId,
+                                  msgId: e.msg_id!,
+                                }),
+                            }
+                          : undefined
+                      }
                       selecting={picking.picking}
                       selection={
                         picked && e.kind === "posted" && e.msg_id && !e.board
@@ -739,6 +822,23 @@ export default function ChannelView() {
         }}
         onCancel={picking.closeForward}
         onForwarded={picking.forwarded}
+      />
+
+      <SitInModal
+        open={sitInOpen}
+        channelId={channelId}
+        person={person ? personLabel(person) : undefined}
+        members={membersData?.members ?? []}
+        onClose={() => setSitInOpen(false)}
+        onCreatePeko={() => setCreatePekoOpen(true)}
+      />
+      {/* The same New peko flow as the sidebar's, opened from the dialog
+          above when you have no peko that can sit in. With one made, the
+          dialog comes back: it is what you were here for. */}
+      <CreatePrincipalModal
+        open={createPekoOpen}
+        onClose={() => setCreatePekoOpen(false)}
+        onCreated={() => setSitInOpen(true)}
       />
 
       <ChannelInviteModal

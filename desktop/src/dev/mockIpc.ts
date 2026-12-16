@@ -319,13 +319,46 @@ const rinPost = (author: string, text: string, mins: number, id: string) => ({
   msg_id: id,
 });
 
+/**
+ * Runtime ADR-155: notes on messages that only you see, by conversation,
+ * and the peko sitting in on each. In the chat with Rin, aria sits in and
+ * has put an English line under what Rin wrote; one note is your own.
+ */
+type MockNote = { id: string; on: string; label?: string; text: string; by: string; byName?: string; at: string };
+const mockNotes: Record<string, { rev: number; annotations: MockNote[] }> = {
+  [RIN.channelId]: {
+    rev: 3,
+    annotations: [
+      { id: "ann_1", on: "r1", label: "English", text: "Are we still on for Thursday?", by: "principal:local:prin_aria", byName: "aria", at: ago(2899) },
+      {
+        id: "ann_2",
+        on: "r3",
+        label: "English",
+        text: "Great, see you then.\nThe meeting room is on the third floor.",
+        by: "principal:local:prin_aria",
+        byName: "aria",
+        at: ago(39),
+      },
+      { id: "ann_3", on: "r3", text: "Bring the printed slides too", by: "user:local:local", at: ago(30) },
+    ],
+  },
+};
+const mockSitIns: Record<string, { peko: { localId: string; name: string }; on: "others" | "all"; brief: string }> = {
+  [RIN.channelId]: {
+    peko: { localId: "prin_aria", name: "aria" },
+    on: "others",
+    brief: "Put an English translation under what Rin writes.",
+  },
+};
+const notesOf = (channel: string) => (mockNotes[channel] ??= { rev: 0, annotations: [] });
+
 function channelEvents(channelId: string) {
   if (channelId === RIN.channelId) {
     return [
       { kind: "created", channel: RIN.channelId, creator: "user:local", name: "dm", at: ago(3000) },
-      rinPost(RIN.peer, "Are we still on for Thursday?", 2900, "r1"),
+      rinPost(RIN.peer, "木曜日、まだ大丈夫？", 2900, "r1"),
       rinPost("user:local", "Yes. I'll bring the slides.", 2890, "r2"),
-      rinPost(RIN.peer, "Great, see you then.", 40, "r3"),
+      rinPost(RIN.peer, "よかった、じゃあその時に。\n会議室は3階です。", 40, "r3"),
       rinPost("user:local", "Running ten minutes late.", 2, "r4"),
     ];
   }
@@ -800,6 +833,64 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         react: { to: String(args.to), emoji: String(args.emoji), ...(args.remove ? { remove: true } : {}) },
       });
       return null;
+    // A copy each time, as the engine's answer is: the window keeps what it is given.
+    case "channel_annotations": {
+      const notes = notesOf(String(args.channelId));
+      return { rev: notes.rev, annotations: [...notes.annotations] };
+    }
+    case "channel_annotate": {
+      const notes = notesOf(String(args.channelId));
+      if (args.remove) {
+        const removed = notes.annotations.find((n) => n.id === args.id);
+        if (removed) {
+          notes.annotations = notes.annotations.filter((n) => n !== removed);
+          notes.rev += 1;
+        }
+        return { rev: notes.rev, removed: removed ?? null };
+      }
+      const annotation: MockNote = {
+        id: `ann_${Date.now()}`,
+        on: String(args.on),
+        ...(args.label ? { label: String(args.label) } : {}),
+        text: String(args.text),
+        by: "user:local:local",
+        at: new Date().toISOString(),
+      };
+      // Your note with the same label on the same message is replaced.
+      notes.annotations = [
+        ...notes.annotations.filter(
+          (n) => !(n.on === annotation.on && n.by === annotation.by && (n.label ?? "") === (annotation.label ?? "")),
+        ),
+        annotation,
+      ];
+      notes.rev += 1;
+      return { rev: notes.rev, annotation };
+    }
+    case "channel_sit_in": {
+      const sit = mockSitIns[String(args.channelId)];
+      return sit ? { ...sit } : { on: "off", brief: "" };
+    }
+    case "channel_sit_in_set": {
+      const channel = String(args.channelId);
+      const was = mockSitIns[channel];
+      if (args.on === "off") {
+        delete mockSitIns[channel];
+        return { on: "off", brief: was?.brief ?? "" };
+      }
+      const peko = args.principal ? pekos.find((p) => p.name === args.principal) : undefined;
+      // A member of the conversation does not sit in on it (the mock's groups hold aria and bolt).
+      if (peko && channel !== RIN.channelId && ["aria", "bolt"].includes(peko.name)) {
+        throw `\`${peko.name}\` is a member of this conversation; a member does not sit in on it.`;
+      }
+      const next = {
+        peko: peko ? { localId: peko.localId, name: peko.name } : was?.peko,
+        on: args.on as "others" | "all",
+        brief: typeof args.brief === "string" ? args.brief : (was?.brief ?? ""),
+      };
+      if (!next.peko) throw "Name the peko that sits in.";
+      mockSitIns[channel] = next as (typeof mockSitIns)[string];
+      return next;
+    }
     case "principal_log_watch_start":
       return 1;
     case "principal_usage": {
@@ -1041,7 +1132,7 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
             (!query.get("kind") || post.kind === query.get("kind")) &&
             (!words || `${post.title} ${post.body}`.toLowerCase().includes(words)),
         );
-        return { status: 200, body: JSON.stringify({ items }) };
+        return { status: 200, body: JSON.stringify({ posts: items, nextCursor: null }) };
       }
       if (args.resource !== "seeds") return null;
       return {
@@ -1094,7 +1185,30 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
           lastAt: ago(i === 0 ? 5 : 300),
         })),
         // A person sits among the pekos, by when they last wrote.
-        { channel: RIN.channelId, kind: "dm", peerKind: "user", peerHubId: RIN.account, unread: 0, marked: true, lastAt: ago(40) },
+        {
+          channel: RIN.channelId,
+          kind: "dm",
+          peerKind: "user",
+          peerHubId: RIN.account,
+          unread: 0,
+          marked: true,
+          lastAt: ago(40),
+          annotationsRev: notesOf(RIN.channelId).rev,
+          sitIn: mockSitIns[RIN.channelId]
+            ? { ...mockSitIns[RIN.channelId].peko, on: mockSitIns[RIN.channelId].on }
+            : null,
+        },
+        // Groups, for who sits in on them and their notes.
+        ...channels.map((c) => ({
+          channel: c.channelId,
+          kind: "group",
+          unread: 0,
+          marked: true,
+          annotationsRev: notesOf(c.channelId).rev,
+          sitIn: mockSitIns[c.channelId]
+            ? { ...mockSitIns[c.channelId].peko, on: mockSitIns[c.channelId].on }
+            : null,
+        })),
       ];
     case "person_dms":
       return [{ ...RIN, waiting: false }];

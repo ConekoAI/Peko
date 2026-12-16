@@ -427,6 +427,7 @@ describe("PrincipalSidebar", () => {
     expect(within(screen.getByTestId("chat-menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
       "Mark as read",
       "Profile",
+      "Have a peko sit in…",
       "Block",
       "Copy account ID",
     ]);

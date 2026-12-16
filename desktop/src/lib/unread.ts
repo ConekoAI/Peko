@@ -12,7 +12,7 @@
  */
 import { useSyncExternalStore } from "react";
 
-import { markRead as sendMarkRead, type ReadState } from "./api";
+import { markRead as sendMarkRead, type ReadState, type SitInMark } from "./api";
 
 type Counts = Record<string, number>;
 
@@ -45,6 +45,10 @@ let times: Record<string, string> = {};
 let channels: Record<string, string> = {};
 /** The newest time each conversation was reported seen from here. */
 let sent: Record<string, string> = {};
+/** Each conversation's notes revision (runtime ADR-155), by channel id. */
+let noteRevs: Record<string, number> = {};
+/** The peko sitting in on each conversation, by channel id. */
+let sitIns: Record<string, SitInMark> = {};
 /** Asks for the read state again; set by whoever fetches it. */
 let refresh: () => void = () => {};
 
@@ -77,7 +81,15 @@ export function setReadState(rows: ReadState[], pekos: KnownPeko[]) {
   const nextGroups: Counts = {};
   const nextChannels: Record<string, string> = {};
   const nextTimes: Record<string, string> = {};
+  const nextRevs: Record<string, number> = {};
+  const nextSitIns: Record<string, SitInMark> = {};
   for (const row of rows) {
+    if (row.annotationsRev) nextRevs[row.channel] = row.annotationsRev;
+    // The same peko sitting in the same way keeps its object, so nothing redraws.
+    if (row.sitIn) {
+      const was = sitIns[row.channel];
+      nextSitIns[row.channel] = was && sameSitIn(was, row.sitIn) ? was : row.sitIn;
+    }
     if (row.kind === "group") {
       nextChannels[row.channel] = row.channel;
       if (row.unread > 0) nextGroups[row.channel] = row.unread;
@@ -103,10 +115,46 @@ export function setReadState(rows: ReadState[], pekos: KnownPeko[]) {
   const sameTimes =
     Object.keys(times).length === Object.keys(nextTimes).length &&
     Object.keys(nextTimes).every((k) => times[k] === nextTimes[k]);
-  if (same(chats, nextChats) && same(groups, nextGroups) && sameTimes) return;
+  const sameNotes =
+    same(noteRevs, nextRevs) &&
+    Object.keys(sitIns).length === Object.keys(nextSitIns).length &&
+    Object.keys(nextSitIns).every((k) => sitIns[k] === nextSitIns[k]);
+  if (same(chats, nextChats) && same(groups, nextGroups) && sameTimes && sameNotes) return;
   chats = nextChats;
   groups = nextGroups;
   if (!sameTimes) times = nextTimes;
+  noteRevs = nextRevs;
+  sitIns = nextSitIns;
+  emit();
+}
+
+function sameSitIn(a: SitInMark, b: SitInMark): boolean {
+  return a.localId === b.localId && a.name === b.name && a.on === b.on;
+}
+
+/**
+ * A conversation's notes revision as the engine last gave it (runtime
+ * ADR-155): it goes up whenever a note there is written or removed. 0
+ * with none yet.
+ */
+export function useNotesRev(channel: string | undefined | null): number {
+  return useSyncExternalStore(subscribe, () => (channel ? (noteRevs[channel] ?? 0) : 0));
+}
+
+/** The peko of yours sitting in on a conversation, if one does. */
+export function useSitInMark(channel: string | undefined | null): SitInMark | null {
+  return useSyncExternalStore(subscribe, () => (channel ? (sitIns[channel] ?? null) : null));
+}
+
+/**
+ * You just set who sits in on `channel` (or no one): show it now. The
+ * next read state says the same.
+ */
+export function noteSitIn(channel: string, mark: SitInMark | null) {
+  const { [channel]: was, ...rest } = sitIns;
+  if (!mark && !was) return;
+  if (mark && was && sameSitIn(was, mark)) return;
+  sitIns = mark ? { ...rest, [channel]: mark } : rest;
   emit();
 }
 
@@ -247,6 +295,8 @@ export function resetUnread() {
   channels = {};
   times = {};
   sent = {};
+  noteRevs = {};
+  sitIns = {};
   refresh = () => {};
   localStorage.removeItem(LEGACY_KEY);
   localStorage.removeItem(ADOPTED_KEY);

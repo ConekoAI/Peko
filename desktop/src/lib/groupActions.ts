@@ -1,7 +1,11 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-/** What a group's menu in the rail asks its page to open. */
-export type GroupAction = "profile" | "settings" | "invite" | "leave";
+/**
+ * What a conversation's menu (a group's in the rail, a person's in the
+ * chat list) asks its page to open. `sitIn` is the one a chat with a
+ * person takes too.
+ */
+export type GroupAction = "profile" | "settings" | "invite" | "leave" | "sitIn";
 
 type Pending = { channelId: string; action: GroupAction; nonce: number };
 

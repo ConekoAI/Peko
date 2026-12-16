@@ -162,6 +162,7 @@ function GroupTile({
         </MenuItem>
         <MenuDivider />
         <MenuItem onClick={() => ask("invite")}>{t("sidebar.context.invite")}</MenuItem>
+        <MenuItem onClick={() => ask("sitIn")}>{t("chat.sitIn.openMenu")}</MenuItem>
         <MenuDivider />
         <MenuItem onClick={() => ask("profile")}>{t("sidebar.context.groupProfile")}</MenuItem>
         <MenuItem onClick={() => ask("settings")}>{t("channel.settings.title")}</MenuItem>

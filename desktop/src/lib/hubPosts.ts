@@ -102,15 +102,17 @@ export async function hubPosts(
   }
   if (res.status === 404) return NOT_HERE;
   if (!res.ok) throw new Error(t("errors.searchFailed", { status: res.status }));
-  let body: { items?: unknown; posts?: unknown };
+  // The hub answers `{ posts, nextCursor }`; `items` is read for a hub
+  // that names the list as its other lists do.
+  let body: { posts?: unknown; items?: unknown; nextCursor?: string | null };
   try {
     body = await hubJson(res, hubUrl);
   } catch {
     // A website at this address, with no hub API behind it.
     return NOT_HERE;
   }
-  const items = Array.isArray(body?.items) ? body.items : Array.isArray(body?.posts) ? body.posts : [];
-  return { available: true, posts: items.filter(isPost) };
+  const posts = Array.isArray(body?.posts) ? body.posts : Array.isArray(body?.items) ? body.items : [];
+  return { available: true, posts: posts.filter(isPost) };
 }
 
 /** An address to hand to the browser: http(s) only, whatever the hub sent. */

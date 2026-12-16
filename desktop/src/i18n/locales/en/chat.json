@@ -250,5 +250,38 @@
   "search": {
     "placeholder": "Search {{name}}",
     "empty": "No messages found"
+  },
+  "notes": {
+    "add": "Add a note",
+    "placeholder": "A note only you see",
+    "remove": "Remove note",
+    "whose": "{{name}}'s note, only you see it",
+    "yours": "Your note, only you see it"
+  },
+  "ask": {
+    "any": "Ask a peko",
+    "one": "Ask {{name}}",
+    "peko": "Peko",
+    "what": "What should {{name}} do with this message?",
+    "send": "Ask",
+    "asked": "Asked {{name}}.",
+    "openChat": "Open chat"
+  },
+  "sitIn": {
+    "open": "Have a peko sit in",
+    "openMenu": "Have a peko sit in…",
+    "sitting": "{{name}} is sitting in",
+    "title": "Sit in on this conversation",
+    "about": "A peko of yours reads this conversation as messages arrive and writes notes that only you see. It is not a member and posts nothing here. Each message it reads is one call to its model.",
+    "peko": "Peko",
+    "brief": "What it does here",
+    "exampleDm": "For example: put an English translation under what {{name}} writes.",
+    "exampleGroup": "For example: note anything that needs my answer.",
+    "when": "When",
+    "others": "Others' messages",
+    "all": "Every message",
+    "start": "Start sitting in",
+    "stop": "Stop sitting in",
+    "none": "You have no peko on this computer that can sit in here."
   }
 }

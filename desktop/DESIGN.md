@@ -87,7 +87,8 @@ with two dots for eyes. The runtime picks one at random for a new peko. A
 face can also be the owner's uploaded picture.
 
 - A face is always a circle (`rounded-full`), in one of the `PekoAvatar`
-  sizes: 24, 32, 44 or 48px.
+  sizes: 24, 32, 44 or 48px, and 16px where it stands beside a line of
+  small text (who wrote a note, who sits in).
 - New presets keep to that palette and style, at 512×512. No other
   illustration style appears anywhere in the product.
 - Don't tint, ring or badge a face with colour to tell pekos apart. The
@@ -314,6 +315,23 @@ A new component earns a class here when it appears a third time.
   are one run: the first shows the face, name and time, the rest only their
   text, their time in the face's place on hover (`lib/messageRuns`). A day
   change gets a date between two rules.
+- **Notes on a message** are yours alone, and read as an aside: quiet
+  lines under the message's text and files, before its reactions, in the
+  text's column. A line is its author's face at 16px, the label as a
+  `badge-neutral` when it has one, and the text in `fg-muted`, whole. No
+  bubble, no border, no fill. The face's tooltip says whose note it is
+  and that only you see it, and nothing else on screen repeats that. A
+  ghost `X` shows at the line's end on hover or focus. "Add a note" opens
+  a one-line field in the same place: Enter saves, Esc puts it away.
+- **A peko sitting in** on a conversation shows in its header, after the
+  line under the name: its face at 16px and "{name} is sitting in", which
+  opens the Sit in dialog. While nobody sits in, an eye button among the
+  header's tools opens it. A peko sitting in never shows as answering.
+- **Ask a peko** on a message is a `popover` under the message's row:
+  which peko, when there are several, one field for your own words, and
+  Ask. The app offers no ready-made requests, here or in the Sit in
+  dialog: what a peko does with a message is its owner's to say. An
+  empty field may show one example, as a placeholder.
 - **The composer** is one row: `+` (attach files, schedule) on the left,
   then the text, then emoji, the microphone and Send.
 - **A chat's header** ends with its search field (`ChatSearch`): a small

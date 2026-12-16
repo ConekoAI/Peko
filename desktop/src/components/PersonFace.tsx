@@ -13,7 +13,7 @@ import { usePekohubBundle } from "../hooks/useRuntimes";
 import { configuredHubUrl, hubPeople, hubPerson, personDmOpen, type HubPersonFace } from "../lib/api";
 import { pekoIdentity } from "../lib/pekoIdentity";
 
-type FaceSize = "sm" | "md" | "lg";
+type FaceSize = "xs" | "sm" | "md" | "lg";
 
 /** A person's PekoHub account ID from their address (`user:hub:<account>`), or the ID itself. */
 export function accountOf(address: string | null | undefined): string | null {

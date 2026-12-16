@@ -252,5 +252,38 @@
   "search": {
     "placeholder": "Cerca in {{name}}",
     "empty": "Nessun messaggio trovato"
+  },
+  "notes": {
+    "add": "Aggiungi una nota",
+    "placeholder": "Una nota che vedi solo tu",
+    "remove": "Rimuovi nota",
+    "whose": "Nota di {{name}}, la vedi solo tu",
+    "yours": "La tua nota, la vedi solo tu"
+  },
+  "ask": {
+    "any": "Chiedi a un peko",
+    "one": "Chiedi a {{name}}",
+    "peko": "Peko",
+    "what": "Cosa deve fare {{name}} con questo messaggio?",
+    "send": "Chiedi",
+    "asked": "Chiesto a {{name}}.",
+    "openChat": "Apri chat"
+  },
+  "sitIn": {
+    "open": "Fai assistere un peko",
+    "openMenu": "Fai assistere un peko…",
+    "sitting": "{{name}} sta assistendo",
+    "title": "Assisti a questa conversazione",
+    "about": "Un tuo peko legge questa conversazione man mano che arrivano i messaggi e scrive note che vedi solo tu. Non è un membro e qui non pubblica nulla. Ogni messaggio che legge è una chiamata al suo modello.",
+    "peko": "Peko",
+    "brief": "Cosa fa qui",
+    "exampleDm": "Per esempio: metti una traduzione in italiano sotto quello che scrive {{name}}.",
+    "exampleGroup": "Per esempio: annota tutto ciò che richiede una mia risposta.",
+    "when": "Quando",
+    "others": "Messaggi degli altri",
+    "all": "Ogni messaggio",
+    "start": "Inizia ad assistere",
+    "stop": "Smetti di assistere",
+    "none": "Non hai nessun peko su questo computer che possa assistere qui."
   }
 }

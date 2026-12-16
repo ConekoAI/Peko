@@ -248,5 +248,38 @@
   "search": {
     "placeholder": "{{name}} 검색",
     "empty": "메시지를 찾을 수 없습니다"
+  },
+  "notes": {
+    "add": "메모 추가",
+    "placeholder": "나만 보는 메모",
+    "remove": "메모 삭제",
+    "whose": "{{name}}의 메모, 나만 볼 수 있습니다",
+    "yours": "내 메모, 나만 볼 수 있습니다"
+  },
+  "ask": {
+    "any": "peko에게 묻기",
+    "one": "{{name}}에게 묻기",
+    "peko": "Peko",
+    "what": "{{name}}에게 이 메시지로 무엇을 맡길까요?",
+    "send": "묻기",
+    "asked": "{{name}}에게 물었습니다.",
+    "openChat": "채팅 열기"
+  },
+  "sitIn": {
+    "open": "peko 참관시키기",
+    "openMenu": "peko 참관시키기…",
+    "sitting": "{{name}} 참관 중",
+    "title": "이 대화 참관",
+    "about": "내 peko가 메시지가 도착할 때마다 이 대화를 읽고 나만 볼 수 있는 메모를 남깁니다. 멤버가 아니며 여기에 아무것도 올리지 않습니다. 메시지 하나를 읽을 때마다 모델을 한 번 호출합니다.",
+    "peko": "Peko",
+    "brief": "여기서 할 일",
+    "exampleDm": "예: {{name}}님이 쓴 글 아래에 한국어 번역을 달아 줘.",
+    "exampleGroup": "예: 내 답이 필요한 내용을 메모해 줘.",
+    "when": "시점",
+    "others": "다른 사람의 메시지",
+    "all": "모든 메시지",
+    "start": "참관 시작",
+    "stop": "참관 중지",
+    "none": "이 컴퓨터에는 여기서 참관할 수 있는 peko가 없습니다."
   }
 }

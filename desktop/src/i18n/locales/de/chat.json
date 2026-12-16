@@ -250,5 +250,38 @@
   "search": {
     "placeholder": "{{name}} durchsuchen",
     "empty": "Keine Nachrichten gefunden"
+  },
+  "notes": {
+    "add": "Notiz hinzufügen",
+    "placeholder": "Eine Notiz, die nur du siehst",
+    "remove": "Notiz entfernen",
+    "whose": "Notiz von {{name}}, nur du siehst sie",
+    "yours": "Deine Notiz, nur du siehst sie"
+  },
+  "ask": {
+    "any": "Einen Peko fragen",
+    "one": "{{name}} fragen",
+    "peko": "Peko",
+    "what": "Was soll {{name}} mit dieser Nachricht tun?",
+    "send": "Fragen",
+    "asked": "{{name}} gefragt.",
+    "openChat": "Chat öffnen"
+  },
+  "sitIn": {
+    "open": "Einen Peko mitlesen lassen",
+    "openMenu": "Einen Peko mitlesen lassen…",
+    "sitting": "{{name}} liest mit",
+    "title": "In dieser Unterhaltung mitlesen",
+    "about": "Einer deiner Pekos liest diese Unterhaltung mit, sobald Nachrichten eintreffen, und schreibt Notizen, die nur du siehst. Er ist kein Mitglied und postet hier nichts. Jede Nachricht, die er liest, ist ein Aufruf seines Modells.",
+    "peko": "Peko",
+    "brief": "Was er hier tut",
+    "exampleDm": "Zum Beispiel: Setze eine deutsche Übersetzung unter das, was {{name}} schreibt.",
+    "exampleGroup": "Zum Beispiel: Notiere alles, was meine Antwort braucht.",
+    "when": "Wann",
+    "others": "Nachrichten anderer",
+    "all": "Jede Nachricht",
+    "start": "Mitlesen starten",
+    "stop": "Mitlesen beenden",
+    "none": "Du hast auf diesem Computer keinen Peko, der hier mitlesen kann."
   }
 }

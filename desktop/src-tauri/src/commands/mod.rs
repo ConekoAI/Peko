@@ -1,3 +1,4 @@
+pub mod annotations;
 pub mod attachments;
 pub mod avatar;
 pub mod channel;
@@ -113,6 +114,10 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         channel::channel_board,
         channel::channel_post,
         channel::channel_react,
+        annotations::channel_annotations,
+        annotations::channel_annotate,
+        annotations::channel_sit_in,
+        annotations::channel_sit_in_set,
         channel::channel_create,
         channel::channel_invite,
         channel::channel_leave,

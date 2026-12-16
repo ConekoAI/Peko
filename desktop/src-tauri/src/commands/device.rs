@@ -350,6 +350,22 @@ pub struct ReadState {
     pub marked: bool,
     /// When the newest post here was written (RFC 3339); none yet if absent.
     pub last_at: Option<String>,
+    /// Goes up whenever a note on one of this conversation's messages is
+    /// written or removed (runtime ADR-155 D1); 0 with none yet.
+    pub annotations_rev: u64,
+    /// The peko of yours sitting in here, if one does (runtime ADR-155 D4).
+    pub sit_in: Option<SitInMark>,
+}
+
+/// A peko sitting in on a conversation, as the read state names it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SitInMark {
+    /// The peko's local id (`prin_…`).
+    pub local_id: String,
+    pub name: String,
+    /// `others` (what other people write) or `all` (yours too).
+    pub on: String,
 }
 
 fn read_state_from(value: &serde_json::Value) -> Result<Vec<ReadState>, String> {
@@ -375,6 +391,18 @@ fn read_state_from(value: &serde_json::Value) -> Result<Vec<ReadState>, String> 
                 unread: row.get("unread").and_then(|v| v.as_u64()).unwrap_or(0),
                 marked: row.get("read").is_some_and(|v| v.is_string()),
                 last_at: text(row, "last_at"),
+                annotations_rev: row
+                    .get("annotations_rev")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+                sit_in: row.get("sit_in").and_then(|sit| {
+                    let peko = sit.get("peko")?;
+                    Some(SitInMark {
+                        local_id: text(peko, "local_id")?,
+                        name: text(peko, "name")?,
+                        on: text(sit, "on").unwrap_or_else(|| "others".into()),
+                    })
+                }),
             })
         })
         .collect())
@@ -565,7 +593,8 @@ mod tests {
             {"channel": "dm_aa", "kind": "dm", "unread": 2, "read": "msg_1",
              "peer": {"address": "principal:local:prin_kit", "local_id": "prin_kit",
                       "hub_id": "c1e709c9", "kind": "principal", "registration": "private", "name": "kit"}},
-            {"channel": "dm_bb", "kind": "dm", "unread": 0,
+            {"channel": "dm_bb", "kind": "dm", "unread": 0, "annotations_rev": 3,
+             "sit_in": {"peko": {"local_id": "prin_kit", "name": "kit"}, "on": "others"},
              "peer": {"address": "user:hub:noah-id", "hub_id": "noah-id", "kind": "user", "registration": "private"}},
             {"channel": "chan_cc", "kind": "group", "unread": 5},
         ]});
@@ -576,6 +605,14 @@ mod tests {
         assert_eq!(rows[1].peer_kind.as_deref(), Some("user"));
         assert_eq!(rows[1].peer_hub_id.as_deref(), Some("noah-id"));
         assert!(!rows[1].marked);
+        // Notes and a peko sitting in (runtime ADR-155); absent on the others.
+        assert_eq!(rows[1].annotations_rev, 3);
+        let sit = rows[1].sit_in.as_ref().unwrap();
+        assert_eq!(
+            (sit.local_id.as_str(), sit.name.as_str(), sit.on.as_str()),
+            ("prin_kit", "kit", "others")
+        );
+        assert_eq!((rows[0].annotations_rev, rows[0].sit_in.clone()), (0, None));
         assert_eq!(
             (rows[2].kind.as_str(), rows[2].peer_kind.clone()),
             ("group", None)

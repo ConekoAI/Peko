@@ -94,7 +94,7 @@ beforeEach(() => {
   localStorage.clear();
   principalsMock.mockReturnValue([]);
   hubGetMock.mockImplementation(async (resource) =>
-    resource === "posts" ? answer(200, { items: [OFFER, REQUEST] }) : answer(200, {}),
+    resource === "posts" ? answer(200, { posts: [OFFER, REQUEST], nextCursor: null }) : answer(200, {}),
   );
 });
 
@@ -226,9 +226,15 @@ describe("Hub", () => {
   });
 
   it("says so when there are no posts yet", async () => {
-    hubGetMock.mockResolvedValue(answer(200, { items: [] }));
+    hubGetMock.mockResolvedValue(answer(200, { posts: [], nextCursor: null }));
     renderHub();
     expect(await screen.findByText("No posts yet.")).toBeInTheDocument();
+  });
+
+  it("reads a hub that names the list `items`, as its other lists are", async () => {
+    hubGetMock.mockResolvedValue(answer(200, { items: [REQUEST] }));
+    renderHub();
+    expect(await screen.findAllByTestId("hub-post-row")).toHaveLength(1);
   });
 
   it("searches seeds by name under Seeds", async () => {
@@ -240,7 +246,7 @@ describe("Hub", () => {
             items: [{ namespace: "peko", name: "briefing", version: "1.0.0", description: "Sends you what changed." }],
             total: 1,
           })
-        : answer(200, { items: [] }),
+        : answer(200, { posts: [], nextCursor: null }),
     );
     renderHub();
     fireEvent.click(screen.getByRole("tab", { name: "Seeds" }));
@@ -276,7 +282,7 @@ describe("Hub", () => {
             items: [],
             total: 1,
           })
-        : answer(200, { items: [] }),
+        : answer(200, { posts: [], nextCursor: null }),
     );
     renderHub();
     fireEvent.click(screen.getByRole("tab", { name: "People and pekos" }));
