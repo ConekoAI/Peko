@@ -24,6 +24,8 @@ import {
 } from "../../lib/api";
 import { groupMonogram } from "../../lib/format";
 import { markSeen, useGroupUnread } from "../../lib/unread";
+import { usePekoBeside } from "../../hooks/usePekoBeside";
+import { pekoTitle } from "../../lib/pekoIdentity";
 import { RailDivider, RailItem, RailPopover } from "./RailItem";
 
 export function useGroupDirectory() {
@@ -138,6 +140,8 @@ function GroupTile({
   // Something here you have not read (the engine's read mark).
   const unread = (useGroupUnread()[channelId] ?? 0) > 0;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // Your peko for this group, to open beside it.
+  const { peko } = usePekoBeside(channelId);
   // Open the group, then ask its page for what was chosen.
   function ask(action: GroupAction) {
     setMenu(null);
@@ -162,7 +166,9 @@ function GroupTile({
         </MenuItem>
         <MenuDivider />
         <MenuItem onClick={() => ask("invite")}>{t("sidebar.context.invite")}</MenuItem>
-        <MenuItem onClick={() => ask("sitIn")}>{t("chat.sitIn.openMenu")}</MenuItem>
+        {peko && (
+          <MenuItem onClick={() => ask("peko")}>{t("chat.panel.beside", { name: pekoTitle(peko) })}</MenuItem>
+        )}
         <MenuDivider />
         <MenuItem onClick={() => ask("profile")}>{t("sidebar.context.groupProfile")}</MenuItem>
         <MenuItem onClick={() => ask("settings")}>{t("channel.settings.title")}</MenuItem>

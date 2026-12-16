@@ -2556,6 +2556,7 @@ mod protocol_contract_tests {
             notice: None,
             from: None,
             proof: None,
+            about: None,
         }
     }
 

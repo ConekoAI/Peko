@@ -263,27 +263,37 @@
   "ask": {
     "any": "Perguntar a um peko",
     "one": "Perguntar a {{name}}",
-    "peko": "Peko",
-    "what": "O que {{name}} deve fazer com esta mensagem?",
-    "send": "Perguntar",
     "asked": "Perguntado a {{name}}.",
     "openChat": "Abrir conversa"
   },
   "sitIn": {
-    "open": "Fazer um peko acompanhar",
-    "openMenu": "Fazer um peko acompanhar…",
     "sitting": "{{name}} está acompanhando",
-    "title": "Acompanhar esta conversa",
-    "about": "Um peko seu lê esta conversa conforme as mensagens chegam e escreve notas que só você vê. Ele não é membro e não publica nada aqui. Cada mensagem que ele lê é uma chamada ao modelo dele.",
-    "peko": "Peko",
     "brief": "O que ele faz aqui",
     "exampleDm": "Por exemplo: coloque uma tradução em português abaixo do que {{name}} escreve.",
-    "exampleGroup": "Por exemplo: anote tudo o que precisar da minha resposta.",
-    "when": "Quando",
-    "others": "Mensagens dos outros",
-    "all": "Todas as mensagens",
-    "start": "Começar a acompanhar",
-    "stop": "Parar de acompanhar",
-    "none": "Você não tem nenhum peko neste computador que possa acompanhar aqui."
+    "exampleGroup": "Por exemplo: anote tudo o que precisar da minha resposta."
+  },
+  "panel": {
+    "open": "{{name}}, ao lado desta conversa",
+    "onlyYou": "Só você vê isto",
+    "another": "Usar outro peko aqui",
+    "openChat": "Abrir a conversa com {{name}}",
+    "reads": "Lê as novas mensagens daqui",
+    "readsHint": "{{name}} recebe cada nova mensagem quando ela chega e pode escrever notas abaixo dela. Cada mensagem é uma chamada ao modelo dele.",
+    "everyMessage": "Todas as mensagens, as minhas também",
+    "member": "{{name}} está neste grupo. Mencione-o lá e todos verão a resposta.",
+    "earlier": "Ver anteriores",
+    "placeholder": "Pergunte a {{name}} sobre esta conversa",
+    "about": "sobre {{chat}}",
+    "aboutOther": "sobre outra conversa",
+    "dropReference": "Tirar a mensagem",
+    "empty": "Nada aqui ainda. O que você pergunta a {{name}} fica entre vocês.",
+    "beside": "Abrir {{name}} ao lado desta conversa",
+    "yoursTitle": "Seu peko",
+    "yoursHint": "O peko ao lado de cada conversa. Você pode colocar outro ao lado de qualquer conversa.",
+    "yoursAuto": "Aquele com quem você falou por último"
+  },
+  "hubCard": {
+    "seed": "Semente",
+    "theirPage": "Página da pessoa"
   }
 }

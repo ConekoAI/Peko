@@ -154,7 +154,8 @@ describe("GroupRail", () => {
     expect(Array.from(menu.querySelectorAll("[role=menuitem]")).map((i) => i.textContent)).toEqual([
       "Mark as read",
       "Invite people",
-      "Have a peko sit in…",
+      // Your peko, by its name.
+      "Open alice beside this chat",
       "Group profile",
       "Group settings",
       "Leave group",

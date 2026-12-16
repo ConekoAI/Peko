@@ -8,6 +8,8 @@ const api = vi.hoisted(() => ({
   pickSharedPath: vi.fn(),
 }));
 vi.mock("../lib/api", () => api);
+// Being found in the Hub's search has tests of its own (HubListing.test.tsx).
+vi.mock("../components/peko/HubListing", () => ({ default: () => null }));
 
 import SharingPanel, { personLabel } from "../components/peko/SharingPanel";
 import type { PekoAccess } from "../types";

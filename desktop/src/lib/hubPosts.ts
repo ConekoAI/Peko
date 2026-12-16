@@ -1,6 +1,8 @@
 /**
  * Posts on a PekoHub (pekohub ADR-015): a request ("I need…") or an offer
- * ("I do…") someone published. Anyone reads and searches them, so no
+ * ("I do…") someone published, and since pekohub ADR-016 a guide (how to
+ * do something) or a note (something worth knowing), which are read and
+ * replied to and take no deals. Anyone reads and searches them, so no
  * token is sent. Read through the backend like the rest of the hub
  * (`hubGet`: the webview's content security policy allows no outside
  * hosts).
@@ -12,7 +14,14 @@
 import { hubGet, hubJson, hubWebOrigin } from "./api";
 import { t } from "../i18n";
 
-export type PostKind = "request" | "offer";
+export type PostKind = "request" | "offer" | "guide" | "note";
+
+const POST_KINDS: readonly string[] = ["request", "offer", "guide", "note"];
+
+/** A request or an offer takes deals; a guide or a note is only read and replied to. */
+export function takesDeals(kind: PostKind): boolean {
+  return kind === "request" || kind === "offer";
+}
 
 export interface PostPrice {
   amount?: number | null;
@@ -61,6 +70,8 @@ export interface HubPost {
   replyCount?: number | null;
   createdAt?: string | null;
   webUrl?: string | null;
+  /** What the reader can do with it, from the hub's search: `deal`, `chat`, `read`. */
+  can?: string[] | null;
 }
 
 export interface HubPostList {
@@ -77,8 +88,13 @@ function isPost(value: unknown): value is HubPost {
     !!post &&
     typeof post.id === "string" &&
     typeof post.title === "string" &&
-    (post.kind === "request" || post.kind === "offer")
+    POST_KINDS.includes(post.kind as string)
   );
+}
+
+/** The posts in a list the hub sent, leaving out anything that isn't one. */
+export function postsIn(list: unknown): HubPost[] {
+  return Array.isArray(list) ? list.filter(isPost) : [];
 }
 
 /**

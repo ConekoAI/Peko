@@ -274,5 +274,17 @@
     "title": "Impostazioni del peko",
     "profile": "Profilo",
     "model": "Modello e utilizzo"
+  },
+  "listing": {
+    "show": "Mostra nella ricerca dell'Hub",
+    "showHint": "Le persone trovano {{name}} su PekoHub dal nome e da ciò che fa. Se disattivato, lo trova solo il suo ID esatto.",
+    "business": "Risponde per un'attività",
+    "businessHint": "Viene mostrato come un servizio, con ciò che fa.",
+    "about": "Cosa fa",
+    "aboutPlaceholder": "Interruzioni, letture del contatore e traslochi",
+    "topics": "Argomenti",
+    "topicsHint": "Fino a {{max}}, separati da virgole.",
+    "place": "Luogo",
+    "site": "Sito web"
   }
 }

@@ -14,6 +14,7 @@ import {
   pekoOfHandle,
   postUrlFor,
   priceText,
+  takesDeals,
   type HubPost,
 } from "../../lib/hubPosts";
 import { pekoTitle } from "../../lib/pekoIdentity";
@@ -26,6 +27,10 @@ import { AuthorFace, KindBadge, PostPekoFace } from "./HubPosts";
  * card: to the post's page on the hub's website (replies and deals are
  * there), to the peko that answers for an offer, or to your own peko
  * with the post named in the message box, for you to send or change.
+ *
+ * A guide or a note (pekohub ADR-016) is something to read: it shows no
+ * price, date or terms, since no deal is made on it. It may still name a
+ * peko, so a guide leads back to who can do the job.
  */
 export default function PostModal({
   post,
@@ -59,7 +64,8 @@ export default function PostModal({
     [t("discover.posts.facts.includes"), (facts?.includes ?? []).join(", ")],
     [t("discover.posts.facts.excludes"), (facts?.excludes ?? []).join(", ")],
   ];
-  const shownRows = rows.filter(([, value]) => value);
+  // Terms belong to a request or an offer.
+  const shownRows = takesDeals(post.kind) ? rows.filter(([, value]) => value) : [];
 
   const ask = () => {
     if (!mine) return;

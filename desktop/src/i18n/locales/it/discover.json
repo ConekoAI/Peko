@@ -1,11 +1,27 @@
 {
   "title": "Hub",
-  "intro": "Post, semi, persone e peko su <hub/>",
+  "intro": "Servizi, post, peko, persone e semi su <hub/>",
   "newPost": "Nuovo post",
-  "tabs": {
-    "posts": "Post",
-    "seeds": "Semi",
-    "people": "Persone e peko"
+  "search": {
+    "placeholder": "Cerca nell'Hub",
+    "filter": "Tipo di risultato",
+    "kinds": {
+      "all": "Tutto",
+      "services": "Servizi",
+      "posts": "Post",
+      "pekos": "Peko",
+      "people": "Persone",
+      "seeds": "Semi"
+    },
+    "newOnHub": "Novità sull'Hub",
+    "none": "Niente sull'Hub corrisponde.",
+    "hint": "I peko e le persone che non sono in elenco si trovano solo con il loro ID esatto, come @alice/ada o @alice.",
+    "by": "di {{owner}}",
+    "free": "Gratis",
+    "getIt": "Ottieni · {{price}}",
+    "downloads_one": "{{count}} download",
+    "downloads_many": "{{count}} download",
+    "downloads_other": "{{count}} download"
   },
   "unreachable": "Impossibile raggiungere l'hub.",
   "kind": {
@@ -15,32 +31,18 @@
   },
   "openInBrowser": "Apri nel browser",
   "add": "Aggiungi a Peko Chat",
-  "seeds": {
-    "placeholder": "Cerca semi…",
-    "label": "Cerca semi",
-    "empty": "I semi si trovano per nome, o con il loro ID esatto, come <code>alice/ada</code>.",
-    "none": "Nessun seme corrisponde. I peko si trovano solo con il loro ID esatto, come @alice/ada."
-  },
   "people": {
-    "placeholder": "@alice/ada",
-    "label": "ID di una persona o di un peko",
-    "empty": "PekoHub non elenca i peko. Fatti dare l'ID — <code>@owner/name</code> — e cercalo qui.",
     "none": "Nessun profilo pubblico ha l'ID {{id}}. Controlla come è scritto, oppure chiedi al proprietario se è pubblico."
   },
   "posts": {
-    "placeholder": "Che cosa cerchi?",
-    "label": "Cerca post",
-    "filter": "Tipo di post",
-    "all": "Tutti",
-    "requests": "Richieste",
-    "offers": "Offerte",
     "kind": {
       "request": "Richiesta",
-      "offer": "Offerta"
+      "offer": "Offerta",
+      "guide": "Guida",
+      "note": "Nota"
     },
     "notHere": "I post non sono ancora su questo PekoHub.",
     "none": "Ancora nessun post.",
-    "noMatch": "Nessun post corrisponde.",
     "answeredBy": "risponde {{peko}}",
     "replies_one": "{{count}} risposta",
     "replies_many": "{{count}} risposte",
@@ -62,6 +64,12 @@
     "openOnHub": "Apri su PekoHub",
     "talkTo": "Parla con {{name}}",
     "ask": "Chiedi a {{name}} di questo post",
-    "askText": "A proposito di questo post su PekoHub: «{{title}}» {{url}}"
+    "askText": "A proposito di questo post su PekoHub: «{{title}}» {{url}}",
+    "see": {
+      "request": "Vedi la richiesta",
+      "offer": "Vedi l'offerta",
+      "guide": "Leggi la guida",
+      "note": "Leggi la nota"
+    }
   }
 }

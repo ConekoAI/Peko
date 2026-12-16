@@ -10,10 +10,6 @@ import { createPortal } from "react-dom";
  *
  * Something floating out of the card (its usage card) marks itself
  * `data-floating`, so a click there does not close it.
- *
- * `placement="under"` is for a card about a whole row (a message): it
- * hangs under the row's right end, over it when there is no room below,
- * and a click anywhere outside the card closes it, the row included.
  */
 export default function AnchoredCard({
   anchor,
@@ -21,10 +17,8 @@ export default function AnchoredCard({
   label,
   testId,
   className = "w-80",
-  placement = "beside",
   children,
 }: {
-  placement?: "beside" | "under";
   anchor: HTMLElement;
   onClose: () => void;
   label: string;
@@ -42,19 +36,6 @@ export default function AnchoredCard({
       const from = anchor.getBoundingClientRect();
       const box = ref.current?.getBoundingClientRect();
       if (!box) return;
-      if (placement === "under") {
-        const gap = 4;
-        const below = from.bottom + gap;
-        // Over the row, it clears the quick bar that floats on the row's top edge.
-        const top =
-          below + box.height <= window.innerHeight - 8
-            ? below
-            : Math.max(8, from.top - 20 - box.height);
-        // Its right edge where the row's quick bar ends.
-        const left = Math.max(8, Math.min(from.right - 12 - box.width, window.innerWidth - box.width - 8));
-        setAt({ left, top });
-        return;
-      }
       const gap = 8;
       const right = from.right + gap;
       const left =
@@ -75,13 +56,12 @@ export default function AnchoredCard({
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [anchor, placement]);
+  }, [anchor]);
 
   useEffect(() => {
     function onDown(e: MouseEvent) {
       const target = e.target as Element;
-      if (ref.current?.contains(target)) return;
-      if (placement === "beside" && anchor.contains(target)) return;
+      if (ref.current?.contains(target) || anchor.contains(target)) return;
       if (target.closest?.("[data-floating]")) return;
       close.current();
     }
@@ -94,7 +74,7 @@ export default function AnchoredCard({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [anchor, placement]);
+  }, [anchor]);
 
   return createPortal(
     <div

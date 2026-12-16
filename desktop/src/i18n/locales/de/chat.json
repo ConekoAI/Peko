@@ -261,27 +261,37 @@
   "ask": {
     "any": "Einen Peko fragen",
     "one": "{{name}} fragen",
-    "peko": "Peko",
-    "what": "Was soll {{name}} mit dieser Nachricht tun?",
-    "send": "Fragen",
     "asked": "{{name}} gefragt.",
     "openChat": "Chat öffnen"
   },
   "sitIn": {
-    "open": "Einen Peko mitlesen lassen",
-    "openMenu": "Einen Peko mitlesen lassen…",
     "sitting": "{{name}} liest mit",
-    "title": "In dieser Unterhaltung mitlesen",
-    "about": "Einer deiner Pekos liest diese Unterhaltung mit, sobald Nachrichten eintreffen, und schreibt Notizen, die nur du siehst. Er ist kein Mitglied und postet hier nichts. Jede Nachricht, die er liest, ist ein Aufruf seines Modells.",
-    "peko": "Peko",
     "brief": "Was er hier tut",
     "exampleDm": "Zum Beispiel: Setze eine deutsche Übersetzung unter das, was {{name}} schreibt.",
-    "exampleGroup": "Zum Beispiel: Notiere alles, was meine Antwort braucht.",
-    "when": "Wann",
-    "others": "Nachrichten anderer",
-    "all": "Jede Nachricht",
-    "start": "Mitlesen starten",
-    "stop": "Mitlesen beenden",
-    "none": "Du hast auf diesem Computer keinen Peko, der hier mitlesen kann."
+    "exampleGroup": "Zum Beispiel: Notiere alles, was meine Antwort braucht."
+  },
+  "panel": {
+    "open": "{{name}}, neben diesem Chat",
+    "onlyYou": "Nur du siehst das",
+    "another": "Hier einen anderen Peko verwenden",
+    "openChat": "Chat mit {{name}} öffnen",
+    "reads": "Liest neue Nachrichten hier",
+    "readsHint": "{{name}} bekommt jede neue Nachricht, sobald sie eintrifft, und kann Notizen darunter schreiben. Jede Nachricht ist ein Aufruf seines Modells.",
+    "everyMessage": "Jede Nachricht, auch meine",
+    "member": "{{name}} ist in dieser Gruppe. Erwähne ihn dort, dann sehen alle seine Antwort.",
+    "earlier": "Frühere ansehen",
+    "placeholder": "Frag {{name}} zu diesem Chat",
+    "about": "zu {{chat}}",
+    "aboutOther": "zu einem anderen Chat",
+    "dropReference": "Nachricht weglassen",
+    "empty": "Hier ist noch nichts. Was du {{name}} fragst, bleibt zwischen euch.",
+    "beside": "{{name}} neben diesem Chat öffnen",
+    "yoursTitle": "Dein Peko",
+    "yoursHint": "Der Peko neben jedem Chat. Du kannst neben jeden Chat einen anderen setzen.",
+    "yoursAuto": "Der, mit dem du zuletzt gesprochen hast"
+  },
+  "hubCard": {
+    "seed": "Seed",
+    "theirPage": "Zur Seite"
   }
 }

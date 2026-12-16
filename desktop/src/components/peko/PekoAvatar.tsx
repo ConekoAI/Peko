@@ -7,6 +7,8 @@ import { statusBadge, type PrincipalStatusValue } from "../../hooks/usePrincipal
 const SIZES = {
   // Beside a line of small text (who wrote a note, who sits in): one letter at most.
   xs: "h-4 w-4 text-2xs leading-none",
+  // Among a header's tools, the size of their icons' buttons.
+  ic: "h-5 w-5 text-2xs leading-none",
   sm: "h-6 w-6 text-2xs",
   md: "h-8 w-8 text-xs",
   lg: "h-12 w-12 text-base",
@@ -14,7 +16,7 @@ const SIZES = {
 } as const;
 
 /** The presence dot's width at each face size, in px. */
-const DOT = { xs: 6, sm: 8, md: 10, lg: 14, xl: 12 } as const;
+const DOT = { xs: 6, ic: 6, sm: 8, md: 10, lg: 14, xl: 12 } as const;
 
 /** The dot's fill: lime lives, grey is away (a ring, so it isn't told by colour alone). */
 const DOT_TONE: Record<Exclude<PrincipalStatusValue, "unknown">, string> = {
@@ -52,7 +54,8 @@ export default function PekoAvatar({
   const preset = avatarPreset(peko.avatar);
   const emoji = !hash && !preset && peko.avatar && !/^[\p{L}\p{N}]{1,3}$/u.test(peko.avatar);
   // The smallest face has room for one letter.
-  const letters = size === "xs" ? [...peko.initials][0] : peko.initials;
+  const tiny = size === "xs" || size === "ic";
+  const letters = tiny ? [...peko.initials][0] : peko.initials;
   const initials = <span>{letters}</span>;
   const face = (
     <span
@@ -77,7 +80,7 @@ export default function PekoAvatar({
         <Picture src={preset.src} />
       ) : (
         <span className={emoji ? "text-[1.35em] leading-none" : ""}>
-          {peko.avatar ? (emoji || size !== "xs" ? peko.avatar : [...peko.avatar][0]) : letters}
+          {peko.avatar ? (emoji || !tiny ? peko.avatar : [...peko.avatar][0]) : letters}
         </span>
       )}
     </span>

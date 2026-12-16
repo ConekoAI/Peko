@@ -89,6 +89,14 @@ describe("notes and sitting in: wire shape", () => {
         about: { channelId: "dm_x", msgId: "msg_1" },
       }),
     );
+    // About a whole chat: no message is named.
+    await principalSendStream("ada", "Summarise", 9, () => {}, "local", undefined, [], undefined, null, {
+      channelId: "dm_x",
+    });
+    expect(mockedInvoke).toHaveBeenLastCalledWith(
+      "principal_send_stream",
+      expect.objectContaining({ about: { channelId: "dm_x" } }),
+    );
     await principalSendStream("ada", "hello", 8, () => {});
     expect(mockedInvoke).toHaveBeenLastCalledWith(
       "principal_send_stream",

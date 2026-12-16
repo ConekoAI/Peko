@@ -183,15 +183,18 @@ pub struct StreamSend {
     pub about: Option<About>,
 }
 
-/// A message in another conversation that a message to one of your pekos
-/// is about (runtime ADR-155 D3): the turn is shown it, with its ids.
+/// What a message to one of your pekos is about (runtime ADR-155 D3,
+/// §2b): a conversation of yours, and one message in it when it names
+/// one. The turn is told which, and reads it from this computer's copy.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct About {
-    /// The conversation the message is in; you are a member of it.
+    /// The conversation; you are a member of it.
     pub channel_id: String,
-    /// The message's `msg_id`, as this computer holds it.
-    pub msg_id: String,
+    /// One message there, by its `msg_id` as this computer holds it;
+    /// none when the message is about the conversation as a whole.
+    #[serde(default)]
+    pub msg_id: Option<String>,
 }
 
 /// A note to write on a message, or one to remove (runtime ADR-155 D1).
@@ -246,10 +249,10 @@ fn stream_send_request(request_id: u64, send: StreamSend) -> serde_json::Value {
         request["reply_to"] = serde_json::Value::String(reply_to);
     }
     if let Some(about) = about {
-        request["about"] = serde_json::json!({
-            "channel_id": about.channel_id,
-            "msg_id": about.msg_id,
-        });
+        request["about"] = serde_json::json!({ "channel_id": about.channel_id });
+        if let Some(msg_id) = about.msg_id {
+            request["about"]["msg_id"] = serde_json::Value::String(msg_id);
+        }
     }
     request
 }
@@ -3736,6 +3739,13 @@ mod tests {
             serde_json::json!({"channel_id": "dm_x", "msg_id": "msg_1"})
         );
         assert_eq!(request["message"], "Translate this");
+
+        // About a whole conversation: no message is named.
+        let about: About =
+            serde_json::from_value(serde_json::json!({"channelId": "dm_x", "msgId": null}))
+                .unwrap();
+        let request = stream_send_request(9, send(Some(about)));
+        assert_eq!(request["about"], serde_json::json!({"channel_id": "dm_x"}));
     }
 
     /// Same pin for the non-streaming `principal_send` path — the

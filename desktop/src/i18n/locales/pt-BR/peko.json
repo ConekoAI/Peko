@@ -274,5 +274,17 @@
     "title": "Configurações do peko",
     "profile": "Perfil",
     "model": "Modelo e uso"
+  },
+  "listing": {
+    "show": "Mostrar na busca do Hub",
+    "showHint": "As pessoas encontram {{name}} no PekoHub pelo nome e pelo que ele faz. Desativado, só o ID exato o encontra.",
+    "business": "Ele responde por um negócio",
+    "businessHint": "Ele aparece como um serviço, com o que faz.",
+    "about": "O que ele faz",
+    "aboutPlaceholder": "Quedas de energia, leituras do medidor e mudanças",
+    "topics": "Tópicos",
+    "topicsHint": "Até {{max}}, separados por vírgulas.",
+    "place": "Local",
+    "site": "Site"
   }
 }

@@ -263,27 +263,37 @@
   "ask": {
     "any": "Preguntar a un peko",
     "one": "Preguntar a {{name}}",
-    "peko": "Peko",
-    "what": "¿Qué debe hacer {{name}} con este mensaje?",
-    "send": "Preguntar",
     "asked": "Preguntado a {{name}}.",
     "openChat": "Abrir chat"
   },
   "sitIn": {
-    "open": "Hacer que un peko asista",
-    "openMenu": "Hacer que un peko asista…",
     "sitting": "{{name}} está asistiendo",
-    "title": "Asistir a esta conversación",
-    "about": "Un peko tuyo lee esta conversación a medida que llegan los mensajes y escribe notas que solo ves tú. No es miembro y no publica nada aquí. Cada mensaje que lee es una llamada a su modelo.",
-    "peko": "Peko",
     "brief": "Qué hace aquí",
     "exampleDm": "Por ejemplo: pon una traducción al español debajo de lo que escribe {{name}}.",
-    "exampleGroup": "Por ejemplo: anota todo lo que necesite mi respuesta.",
-    "when": "Cuándo",
-    "others": "Mensajes de otros",
-    "all": "Todos los mensajes",
-    "start": "Empezar a asistir",
-    "stop": "Dejar de asistir",
-    "none": "No tienes ningún peko en este ordenador que pueda asistir aquí."
+    "exampleGroup": "Por ejemplo: anota todo lo que necesite mi respuesta."
+  },
+  "panel": {
+    "open": "{{name}}, junto a este chat",
+    "onlyYou": "Solo lo ves tú",
+    "another": "Usar otro peko aquí",
+    "openChat": "Abrir el chat de {{name}}",
+    "reads": "Lee los mensajes nuevos de aquí",
+    "readsHint": "{{name}} recibe cada mensaje nuevo cuando llega y puede escribir notas debajo. Cada mensaje es una llamada a su modelo.",
+    "everyMessage": "Todos los mensajes, también los míos",
+    "member": "{{name}} está en este grupo. Menciónalo allí y todos verán su respuesta.",
+    "earlier": "Ver anteriores",
+    "placeholder": "Pregunta a {{name}} sobre este chat",
+    "about": "sobre {{chat}}",
+    "aboutOther": "sobre otro chat",
+    "dropReference": "Quitar el mensaje",
+    "empty": "Aún no hay nada. Lo que le preguntes a {{name}} queda entre vosotros.",
+    "beside": "Abrir a {{name}} junto a este chat",
+    "yoursTitle": "Tu peko",
+    "yoursHint": "El peko que está junto a cada chat. Puedes poner otro junto a cualquier chat.",
+    "yoursAuto": "Aquel con el que hablaste por última vez"
+  },
+  "hubCard": {
+    "seed": "Semilla",
+    "theirPage": "Su página"
   }
 }

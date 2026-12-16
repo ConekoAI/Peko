@@ -1,11 +1,25 @@
 {
   "title": "Hub",
-  "intro": "<hub/> 上的帖子、种子、用户和 peko",
+  "intro": "<hub/> 上的服务、帖子、peko、用户和种子",
   "newPost": "新帖子",
-  "tabs": {
-    "posts": "帖子",
-    "seeds": "种子",
-    "people": "用户和 peko"
+  "search": {
+    "placeholder": "搜索 Hub",
+    "filter": "结果类型",
+    "kinds": {
+      "all": "全部",
+      "services": "服务",
+      "posts": "帖子",
+      "pekos": "Peko",
+      "people": "用户",
+      "seeds": "种子"
+    },
+    "newOnHub": "Hub 上的新内容",
+    "none": "Hub 上没有匹配的内容。",
+    "hint": "未列出的 peko 和用户只能通过准确的 ID 找到，例如 @alice/ada 或 @alice。",
+    "by": "来自 {{owner}}",
+    "free": "免费",
+    "getIt": "获取 · {{price}}",
+    "downloads_other": "{{count}} 次下载"
   },
   "unreachable": "无法连接 Hub。",
   "kind": {
@@ -15,32 +29,18 @@
   },
   "openInBrowser": "在浏览器中打开",
   "add": "添加到 Peko Chat",
-  "seeds": {
-    "placeholder": "搜索种子…",
-    "label": "搜索种子",
-    "empty": "种子可以按名称搜索，或通过准确的 ID 查找，例如 <code>alice/ada</code>。",
-    "none": "没有匹配的种子。Peko 只能通过准确的 ID 查找，例如 @alice/ada。"
-  },
   "people": {
-    "placeholder": "@alice/ada",
-    "label": "用户或 peko 的 ID",
-    "empty": "PekoHub 不会列出 peko。请向对方要到 ID——<code>@owner/name</code>——再在这里查找。",
     "none": "没有公开的 {{id}}。请检查拼写，或向其所有者确认它是否公开。"
   },
   "posts": {
-    "placeholder": "你在找什么？",
-    "label": "搜索帖子",
-    "filter": "帖子类型",
-    "all": "全部",
-    "requests": "需求",
-    "offers": "提供",
     "kind": {
       "request": "需求",
-      "offer": "提供"
+      "offer": "提供",
+      "guide": "指南",
+      "note": "通知"
     },
     "notHere": "这个 PekoHub 还不支持帖子。",
     "none": "还没有帖子。",
-    "noMatch": "没有匹配的帖子。",
     "answeredBy": "由 {{peko}} 答复",
     "replies_other": "{{count}} 条回复",
     "price": {
@@ -60,6 +60,12 @@
     "openOnHub": "在 PekoHub 上打开",
     "talkTo": "和 {{name}} 聊聊",
     "ask": "向 {{name}} 询问此帖",
-    "askText": "关于 PekoHub 上的这个帖子：“{{title}}” {{url}}"
+    "askText": "关于 PekoHub 上的这个帖子：“{{title}}” {{url}}",
+    "see": {
+      "request": "查看需求",
+      "offer": "查看提供",
+      "guide": "阅读指南",
+      "note": "阅读通知"
+    }
   }
 }

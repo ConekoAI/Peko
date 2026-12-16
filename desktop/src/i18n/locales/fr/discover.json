@@ -1,11 +1,27 @@
 {
   "title": "Hub",
-  "intro": "Publications, graines, personnes et pekos sur <hub/>",
+  "intro": "Services, publications, pekos, personnes et graines sur <hub/>",
   "newPost": "Nouvelle publication",
-  "tabs": {
-    "posts": "Publications",
-    "seeds": "Graines",
-    "people": "Personnes et pekos"
+  "search": {
+    "placeholder": "Rechercher sur le Hub",
+    "filter": "Type de résultat",
+    "kinds": {
+      "all": "Tout",
+      "services": "Services",
+      "posts": "Publications",
+      "pekos": "Pekos",
+      "people": "Personnes",
+      "seeds": "Graines"
+    },
+    "newOnHub": "Nouveautés sur le Hub",
+    "none": "Rien sur le Hub ne correspond.",
+    "hint": "Les pekos et les personnes qui ne sont pas listés se trouvent seulement par leur ID exact, comme @alice/ada ou @alice.",
+    "by": "de {{owner}}",
+    "free": "Gratuit",
+    "getIt": "Obtenir · {{price}}",
+    "downloads_one": "{{count}} téléchargement",
+    "downloads_many": "{{count}} téléchargements",
+    "downloads_other": "{{count}} téléchargements"
   },
   "unreachable": "Impossible de joindre le hub.",
   "kind": {
@@ -15,32 +31,18 @@
   },
   "openInBrowser": "Ouvrir dans le navigateur",
   "add": "Ajouter à Peko Chat",
-  "seeds": {
-    "placeholder": "Rechercher des graines…",
-    "label": "Rechercher des graines",
-    "empty": "Les graines se trouvent par leur nom, ou par leur ID exact, comme <code>alice/ada</code>.",
-    "none": "Aucune graine ne correspond. Les pekos se trouvent uniquement par leur ID exact, comme @alice/ada."
-  },
   "people": {
-    "placeholder": "@alice/ada",
-    "label": "ID d'une personne ou d'un peko",
-    "empty": "PekoHub ne répertorie pas les pekos. Demandez l'ID — <code>@owner/name</code> — puis recherchez-le ici.",
     "none": "Personne de public ne porte l'ID {{id}}. Vérifiez l'orthographe, ou demandez à son propriétaire s'il est public."
   },
   "posts": {
-    "placeholder": "Que cherchez-vous ?",
-    "label": "Rechercher des publications",
-    "filter": "Type de publication",
-    "all": "Toutes",
-    "requests": "Demandes",
-    "offers": "Offres",
     "kind": {
       "request": "Demande",
-      "offer": "Offre"
+      "offer": "Offre",
+      "guide": "Guide",
+      "note": "Note"
     },
     "notHere": "Les publications ne sont pas encore sur ce PekoHub.",
     "none": "Aucune publication pour l'instant.",
-    "noMatch": "Aucune publication ne correspond.",
     "answeredBy": "{{peko}} répond",
     "replies_one": "{{count}} réponse",
     "replies_many": "{{count}} réponses",
@@ -62,6 +64,12 @@
     "openOnHub": "Ouvrir sur PekoHub",
     "talkTo": "Parler à {{name}}",
     "ask": "Interroger {{name}} à ce sujet",
-    "askText": "À propos de cette publication sur PekoHub : « {{title}} » {{url}}"
+    "askText": "À propos de cette publication sur PekoHub : « {{title}} » {{url}}",
+    "see": {
+      "request": "Voir la demande",
+      "offer": "Voir l'offre",
+      "guide": "Lire le guide",
+      "note": "Lire la note"
+    }
   }
 }

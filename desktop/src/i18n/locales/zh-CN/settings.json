@@ -278,5 +278,10 @@
     "removing": "正在移除…",
     "unsentMessage": "发给其他电脑上 peko 的 {{count}} 条消息还没送达，因为那些电脑处于离线状态。现在移除这台电脑会丢失它们。等送达后再操作，或仍然移除。",
     "anyway": "仍然移除"
+  },
+  "listing": {
+    "title": "在 Hub 搜索中显示我",
+    "hint": "别人可以在 PekoHub 上按名字找到你。关闭后，只能用 @{{handle}} 找到你。",
+    "hintNoHandle": "别人可以在 PekoHub 上按名字找到你。关闭后，只能用你的确切 ID 找到你。"
   }
 }

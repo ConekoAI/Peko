@@ -3,7 +3,7 @@ import { DayDivider, ThreadSkeleton } from "../components/chat/DayDivider";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { AlertCircle, Eye, Loader2, MessageCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, Loader2, MessageCircle, RefreshCw } from "lucide-react";
 import PersonChatHeader from "../components/PersonChatHeader";
 import MemberList from "../components/MemberList";
 import GroupProfileModal from "../components/modals/GroupProfileModal";
@@ -11,13 +11,13 @@ import GroupSettingsModal from "../components/modals/GroupSettingsModal";
 import { useGroupActions, type GroupAction } from "../lib/groupActions";
 import ChatSearch from "../components/chat/ChatSearch";
 import { useMessageJump } from "../lib/messageJump";
-import { markSeen, useLastActivity, useSitInMark } from "../lib/unread";
+import { markSeen, useSitInMark } from "../lib/unread";
 import { useAnnotations } from "../hooks/useAnnotations";
-import { sendToPeko } from "../hooks/useForward";
-import SitInModal from "../components/modals/SitInModal";
-import CreatePrincipalModal from "../components/modals/CreatePrincipalModal";
-import type { AskAbout } from "../components/chat/AskPeko";
-import { pekoTitle } from "../lib/pekoIdentity";
+import { usePekoBeside } from "../hooks/usePekoBeside";
+import PekoPanel, { type PanelReference } from "../components/chat/PekoPanel";
+import PekoAvatar from "../components/peko/PekoAvatar";
+import { setPekoPanelOpen, usePekoChoices } from "../lib/pekoBeside";
+import { pekoIdentity, pekoTitle } from "../lib/pekoIdentity";
 import { continuesRun, type RunPost } from "../lib/messageRuns";
 import { Trans, useTranslation } from "react-i18next";
 import ChannelHeader from "../components/ChannelHeader";
@@ -85,12 +85,16 @@ import {
  * a peko's chat can: the same bar, the same file, the same dialog.
  *
  * Runtime ADR-155: in a conversation you are in, a post shows the notes
- * on it that only you see, you can write your own and ask one of your
- * pekos about it, and a peko of yours can sit in. None of it is sent to
- * the other people here.
+ * on it that only you see, and your peko stands beside the chat: its
+ * face among the header's tools opens your own conversation with it in a
+ * column on the right, where you ask it about this chat or one message
+ * of it, and switch on its reading new messages here. None of it is
+ * sent to the other people here.
  */
 /** Where the member list's open or closed state is kept. */
 const MEMBERS_KEY = "peko.memberList";
+/** Narrower than this, the peko's column lies over the conversation instead of squeezing it. */
+const PANEL_BESIDE_MIN = 800;
 
 export default function ChannelView() {
   const { t } = useTranslation();
@@ -304,28 +308,36 @@ export default function ChannelView() {
   // Runtime ADR-155: notes only you see, on a conversation you are in.
   const notes = useAnnotations(canPost ? channelId : undefined);
   const sitIn = useSitInMark(canPost ? channelId : undefined);
-  const [sitInOpen, setSitInOpen] = useState(false);
-  const [createPekoOpen, setCreatePekoOpen] = useState(false);
-  useEffect(() => setSitInOpen(false), [channelId]);
-  // "Ask a peko" on a post: your pekos on this computer, the one sitting
-  // in here first, else the one you talked with last.
-  const lastActivity = useLastActivity();
-  const principalsKey = (principals ?? []).map((p) => `${p.name}:${p.displayName ?? ""}`).join("|");
-  const ask = useMemo<Omit<AskAbout, "send"> | null>(() => {
-    const pekos = (principals ?? []).map((p) => ({ name: p.name, title: pekoTitle(p) }));
-    if (pekos.length === 0) return null;
-    const sitting = sitIn && (principals ?? []).find((p) => p.localId === sitIn.localId || p.name === sitIn.name);
-    const latest = [...pekos].sort(
-      (a, b) => (Date.parse(lastActivity[b.name] ?? "") || 0) - (Date.parse(lastActivity[a.name] ?? "") || 0),
-    )[0];
-    return {
-      pekos,
-      initial: sitting?.name ?? latest.name,
-      openChat: (peko) => navigate({ to: "/chat/$pekoName", params: { pekoName: peko } }),
-    };
-    // `principalsKey` says when the list changed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [principalsKey, sitIn, lastActivity, navigate]);
+  // Your peko beside this chat (§2b): the one you put here, else the one
+  // reading here, else yours. Its column is open or closed as you left it.
+  const beside = usePekoBeside(canPost ? channelId : undefined);
+  const panelPeko = canPost ? beside.peko : null;
+  // In a narrow window the column lies over the conversation: there it
+  // opens only when asked for, and a chat never opens covered by it.
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  useLayoutEffect(() => {
+    const el = pageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setNarrow(el.clientWidth > 0 && el.clientWidth < PANEL_BESIDE_MIN);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  const keptOpen = usePekoChoices().open;
+  const panelOpen = !!panelPeko && (narrow ? sheetOpen : keptOpen);
+  const setPanelOpen = (open: boolean) => (narrow ? setSheetOpen(open) : setPekoPanelOpen(open));
+  // The message the next thing you write to it is about, and the one you just asked about.
+  const [reference, setReference] = useState<PanelReference | null>(null);
+  const [askedOn, setAskedOn] = useState<{ msgId: string; name: string; title: string } | null>(null);
+  const panelInput = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    setReference(null);
+    setAskedOn(null);
+    setSheetOpen(false);
+  }, [channelId]);
   // Posts picked to export or forward (issue #817): any post you can
   // read, by its `msg_id`.
   const picking = useMessagePicking(channelId);
@@ -417,16 +429,44 @@ export default function ChannelView() {
       return true;
     }
   });
-  function toggleMembers() {
-    setMembersOpen((open) => {
-      try {
-        localStorage.setItem(MEMBERS_KEY, open ? "closed" : "open");
-      } catch {
-        // Private mode: the choice lasts until the app closes.
-      }
-      return !open;
-    });
+  function keepMembers(open: boolean) {
+    setMembersOpen(open);
+    try {
+      localStorage.setItem(MEMBERS_KEY, open ? "open" : "closed");
+    } catch {
+      // Private mode: the choice lasts until the app closes.
+    }
   }
+  // One column on the right at a time: the members, or your peko.
+  function toggleMembers() {
+    if (!membersOpen || panelOpen) setPanelOpen(false);
+    keepMembers(panelOpen ? true : !membersOpen);
+  }
+  function openPanel() {
+    // Beside the chat it takes the members' place; over it, it takes no one's.
+    if (!narrow) keepMembers(false);
+    setPanelOpen(true);
+    // The column is there on the next frame: write in it at once.
+    requestAnimationFrame(() => panelInput.current?.focus());
+  }
+  function togglePanel() {
+    if (panelOpen) setPanelOpen(false);
+    else openPanel();
+  }
+  // Cmd/Ctrl+J, beside Cmd/Ctrl+K (jump) and Cmd/Ctrl+F (search).
+  const canPanel = !!panelPeko;
+  useEffect(() => {
+    if (!canPanel) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "j" || e.defaultPrevented || e.isComposing) return;
+      e.preventDefault();
+      togglePanel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // `togglePanel` reads what is open now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canPanel, panelOpen, membersOpen, narrow]);
   // The group's card and its settings; its menu in the rail opens them too.
   const [profileOpen, setProfileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -438,9 +478,9 @@ export default function ChannelView() {
   useEffect(() => {
     if (!asked || !membersKnown) return;
     setAsked(null);
-    // A chat with a person takes one request: who sits in.
-    if (asked === "sitIn" && (isMember || person)) {
-      setSitInOpen(true);
+    // A chat with a person takes one request: your peko beside it.
+    if (asked === "peko") {
+      if (isMember || person) openPanel();
       return;
     }
     if (person) return;
@@ -448,22 +488,24 @@ export default function ChannelView() {
     else if (asked === "settings") setSettingsOpen(true);
     else if (asked === "invite") setInviteOpen(true);
     else setLeaveOpen(true);
+    // `openPanel` is the page's own closure.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked, membersKnown, isMember, person]);
   const searchField = (
     <div className="flex shrink-0 items-center gap-2">
-      {/* A tool on the conversation, not a change to it. Once a peko
-          sits in, the line under the name is the way to its dialog. */}
-      {canPost && !sitIn && (
+      {/* Your peko, beside this chat: its face opens and closes its column.
+          The face is plain; a peko reading here is said under the name. */}
+      {panelPeko && (
         <button
           type="button"
-          onClick={() => setSitInOpen(true)}
-          aria-label={t("chat.sitIn.open")}
-          title={t("chat.sitIn.open")}
-          aria-haspopup="dialog"
-          className="btn-icon"
-          data-testid="sit-in-open"
+          onClick={togglePanel}
+          aria-pressed={panelOpen}
+          aria-label={t("chat.panel.open", { name: pekoTitle(panelPeko) })}
+          title={t("chat.panel.open", { name: pekoTitle(panelPeko) })}
+          className={`btn-icon ${panelOpen ? "bg-brand-soft" : ""}`}
+          data-testid="peko-panel-toggle"
         >
-          <Eye className="size-4" />
+          <PekoAvatar peko={pekoIdentity(panelPeko)} size="ic" />
         </button>
       )}
       <ConversationFiles key={channelId} onJump={jumpTo} messages={files} />
@@ -525,14 +567,14 @@ export default function ChannelView() {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-surface">
+    <div ref={pageRef} className="flex h-full flex-col overflow-hidden bg-surface">
       {person ? (
         <PersonChatHeader
           address={person.peer}
           name={personLabel(person)}
           search={searchField}
           sitIn={sitIn}
-          onSitIn={() => setSitInOpen(true)}
+          onSitIn={openPanel}
         />
       ) : (
         <ChannelHeader
@@ -540,16 +582,18 @@ export default function ChannelView() {
           runtimeId={runtimeId}
           isMember={isMember}
           onOpenProfile={() => setProfileOpen(true)}
-          membersOpen={membersOpen}
+          membersOpen={membersOpen && !panelOpen}
           onToggleMembers={toggleMembers}
           search={searchField}
           sitIn={sitIn}
-          onSitIn={() => setSitInOpen(true)}
+          onSitIn={openPanel}
         />
       )}
 
-      {/* Under the header: the conversation, and a group's members beside it. */}
-      <div className="flex min-h-0 flex-1">
+      {/* Under the header: the conversation, and beside it a group's
+          members or your peko, never both. `relative`: in a narrow
+          window your peko's column lies over the conversation. */}
+      <div className="relative flex min-h-0 flex-1">
       {/* `relative`: the composer's drop overlay covers the whole conversation. */}
       <div className="relative flex min-w-0 flex-1 flex-col">
 
@@ -697,15 +741,26 @@ export default function ChannelView() {
                           ? (text) => notes.add(e.msg_id!, text)
                           : undefined
                       }
-                      ask={
-                        canPost && ask && e.kind === "posted" && e.msg_id && !e.board
+                      onAsk={
+                        panelPeko && e.kind === "posted" && e.msg_id && !e.board
+                          ? () => {
+                              setReference({
+                                msgId: e.msg_id!,
+                                author: directory.resolve(e.author).label,
+                                text: directory.named(e.text),
+                              });
+                              openPanel();
+                            }
+                          : undefined
+                      }
+                      askLabel={panelPeko ? t("chat.ask.one", { name: pekoTitle(panelPeko) }) : undefined}
+                      asked={
+                        askedOn && e.kind === "posted" && e.msg_id === askedOn.msgId
                           ? {
-                              ...ask,
-                              send: (peko, text) =>
-                                sendToPeko(peko, "local", { text, attachments: [] }, {
-                                  channelId,
-                                  msgId: e.msg_id!,
-                                }),
+                              name: askedOn.title,
+                              onOpenChat: () =>
+                                void navigate({ to: "/chat/$pekoName", params: { pekoName: askedOn.name } }),
+                              onDone: () => setAskedOn(null),
                             }
                           : undefined
                       }
@@ -824,23 +879,6 @@ export default function ChannelView() {
         onForwarded={picking.forwarded}
       />
 
-      <SitInModal
-        open={sitInOpen}
-        channelId={channelId}
-        person={person ? personLabel(person) : undefined}
-        members={membersData?.members ?? []}
-        onClose={() => setSitInOpen(false)}
-        onCreatePeko={() => setCreatePekoOpen(true)}
-      />
-      {/* The same New peko flow as the sidebar's, opened from the dialog
-          above when you have no peko that can sit in. With one made, the
-          dialog comes back: it is what you were here for. */}
-      <CreatePrincipalModal
-        open={createPekoOpen}
-        onClose={() => setCreatePekoOpen(false)}
-        onCreated={() => setSitInOpen(true)}
-      />
-
       <ChannelInviteModal
         open={inviteOpen}
         channel={channelId}
@@ -892,7 +930,23 @@ export default function ChannelView() {
         />
       )}
       </div>
-      {!person && membersOpen && (
+      {panelOpen && panelPeko && (
+        <PekoPanel
+          channelId={channelId}
+          person={person ? personLabel(person) : undefined}
+          members={membersData?.members ?? []}
+          peko={panelPeko}
+          pekos={beside.pekos}
+          sitIn={sitIn}
+          reference={reference}
+          onDropReference={() => setReference(null)}
+          onAsked={(msgId, peko) => setAskedOn({ msgId, ...peko })}
+          onClose={() => setPanelOpen(false)}
+          overlay={narrow}
+          inputRef={panelInput}
+        />
+      )}
+      {!person && membersOpen && !panelOpen && (
         <aside
           aria-label={t("channel.header.hideMembers")}
           className="w-72 shrink-0 overflow-y-auto border-l border-line bg-surface-raised"

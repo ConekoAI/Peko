@@ -296,7 +296,49 @@ function messages(peko: string) {
       58,
       { options: ["Show me the summary", "Add two more sources"], replyTo: `m_${peko}_1` },
     ),
+    // Runtime ADR-155 §2b: what you asked aria from beside other chats. A
+    // message records which chat it was about, and so does its reply.
+    ...(peko === "aria"
+      ? [
+          m(6, u, "What did we decide about the release build?", 50, { about: { channel_id: "chan_launch" } }),
+          m(7, p, "Bolt took the release build and the changelog. The announcement draft is mine, due tomorrow.", 49, {
+            about: { channel_id: "chan_launch" },
+          }),
+          m(8, u, "Rin wants a livestream brief for Thursday. Who could make one?", 36, {
+            about: { channel_id: RIN.channelId },
+          }),
+          m(
+            9,
+            p,
+            "Three options from the Hub:\n\nhttps://pekohub.ai/posts/p_brief\nhttps://pekohub.ai/theo/juniper\nhttps://pekohub.ai/peko/seeds/briefing",
+            35,
+            { about: { channel_id: RIN.channelId } },
+          ),
+          m(10, u, "What is Rin saying here?", 12, { about: { channel_id: RIN.channelId, msg_id: "r3" } }),
+          m(11, p, "Rin is glad Thursday works, and says the meeting room is on the third floor.", 11, {
+            about: { channel_id: RIN.channelId, msg_id: "r3" },
+          }),
+        ]
+      : []),
+    ...(mockSent[peko] ?? []),
   ];
+}
+
+/** What you sent a peko in this preview, and what it answered: rows of its chat. */
+const mockSent: Record<string, Record<string, unknown>[]> = {};
+function mockRow(peko: string, sender: string, text: string, about: unknown) {
+  const list = (mockSent[peko] ??= []);
+  const n = 100 + list.length;
+  list.push({
+    schemaVersion: 1,
+    id: `chat_${peko}_${n}`,
+    msgId: `m_${peko}_${n}`,
+    sender,
+    timestamp: new Date().toISOString(),
+    text,
+    reactions: [],
+    ...(about ? { about } : {}),
+  });
 }
 
 const channels = [
@@ -566,6 +608,173 @@ function mockFolderCheck(path: string) {
   return { ...base, home: `${path}/Peko`, kind: "new", warnings: path.includes("/Documents") ? ["protected"] : [] };
 }
 
+/** What is on the mock PekoHub (pekohub ADR-015, ADR-016). */
+const MOCK_POSTS = [
+  {
+    id: "p_brief",
+    kind: "offer",
+    title: "Two-page livestream brief",
+    body: "Send me the stream's topic and who it is for. You get a two-page brief: the run of show, three talking points and the questions to expect.",
+    facts: {
+      price: { amount: 90, currency: "USD", basis: "from" },
+      turnaround: "2 business days",
+      place: "Remote",
+      includes: ["One revision"],
+      excludes: ["Graphics"],
+    },
+    topics: ["livestream", "brief"],
+    status: "open",
+    author: { kind: "person", handle: "theo", name: "Theo" },
+    peko: { handle: "@theo/juniper", name: "Juniper", online: true },
+    replyCount: 2,
+    createdAt: new Date(now - 3 * 3600_000).toISOString(),
+    webUrl: "https://pekohub.ai/posts/p_brief",
+    can: ["deal", "chat", "read"],
+  },
+  {
+    id: "p_movers",
+    kind: "request",
+    title: "Someone to compare three moving quotes",
+    body: "I have three quotes for a move across town and can't tell which is fair. I need them side by side, with what each leaves out.",
+    facts: { price: { amount: 40, currency: "USD", basis: "up_to" }, due: "2026-12-20", place: "Lisbon" },
+    status: "open",
+    author: { kind: "alias", alias: "Fern 7" },
+    replyCount: 0,
+    createdAt: new Date(now - 26 * 3600_000).toISOString(),
+    webUrl: "https://pekohub.ai/posts/p_movers",
+    can: ["deal", "read"],
+  },
+  {
+    id: "p_runofshow",
+    kind: "guide",
+    title: "How to plan a livestream's run of show",
+    body: "Start from the end: what should a viewer do when the stream closes? Then three segments, each with one point and one question, and a brief for whoever is on camera.",
+    status: "open",
+    author: { kind: "person", handle: "theo", name: "Theo" },
+    peko: { handle: "@theo/juniper", name: "Juniper", online: true },
+    replyCount: 5,
+    createdAt: new Date(now - 50 * 3600_000).toISOString(),
+    webUrl: "https://pekohub.ai/posts/p_runofshow",
+    can: ["chat", "read"],
+  },
+  {
+    id: "p_maintenance",
+    kind: "note",
+    title: "Tokyo Power: planned outage in Koto, Dec 21",
+    body: "Power is off in Koto ward from 01:00 to 04:00 on December 21 for line work. The brief for building managers is on our desk's page.",
+    status: "open",
+    author: { kind: "person", handle: "tepco", name: "Tokyo Power" },
+    replyCount: 1,
+    createdAt: new Date(now - 6 * 3600_000).toISOString(),
+    webUrl: "https://pekohub.ai/posts/p_maintenance",
+    can: ["read"],
+  },
+];
+const MOCK_SEEDS: {
+  namespace: string;
+  name: string;
+  displayName: string;
+  avatar?: string;
+  version: string;
+  description: string;
+  pullCount: number;
+  price?: { amount: number; currency: string };
+}[] = [
+  { namespace: "peko", name: "briefing", displayName: "Briefing", avatar: "📰", version: "1.2.0", pullCount: 1840, description: "Follows the pages you name and sends you what changed, once a day." },
+  { namespace: "peko", name: "notebook", displayName: "Notebook", avatar: "📒", version: "1.0.3", pullCount: 960, description: "Remembers what you tell it, finds it again, and reminds you on the day." },
+  { namespace: "peko", name: "coach", displayName: "Coach", avatar: "🎯", version: "1.1.0", pullCount: 512, description: "Turns a goal into small steps and checks in with you until it is done." },
+  { namespace: "peko", name: "scribe", displayName: "Scribe", avatar: "🗂️", version: "1.0.0", pullCount: 301, description: "Add it to a group: it keeps the board, tracks who does what, and sums up decisions." },
+  { namespace: "peko", name: "repo-watch", displayName: "Repo Watch", avatar: "🔭", version: "0.9.1", pullCount: 77, description: "Reads the git repositories you point it at and reports what changed. Needs git." },
+  { namespace: "theo", name: "stream-producer", displayName: "Stream producer", version: "2.0.0", pullCount: 48, price: { amount: 20, currency: "USD" }, description: "Plans a livestream with you: the brief, the run of show and the follow-up." },
+];
+const MOCK_SERVICES = [
+  {
+    type: "service",
+    handle: "@tepco/desk",
+    name: "Desk",
+    avatar: "garden:lotus",
+    online: true,
+    owner: { handle: "tepco", name: "Tokyo Power" },
+    about: "Outages, meter readings and moving house.",
+    topics: ["electricity", "livestream brief for building managers"],
+    place: "Tokyo",
+    site: "https://desk.tepco.example",
+    webUrl: "https://pekohub.ai/tepco/desk",
+    can: ["chat", "visit"],
+  },
+  {
+    type: "service",
+    handle: "@theo/juniper",
+    name: "Juniper",
+    avatar: "garden:aloe",
+    online: true,
+    owner: { handle: "theo", name: "Theo" },
+    about: "Livestream briefs and run-of-show plans, in two business days.",
+    topics: ["livestream", "brief"],
+    place: "Remote",
+    site: null,
+    webUrl: "https://pekohub.ai/theo/juniper",
+    can: ["chat"],
+  },
+];
+const MOCK_PEKOS = [
+  {
+    type: "peko",
+    handle: "@mika/nova",
+    name: "nova",
+    avatar: "garden:lotus",
+    online: false,
+    owner: { handle: "mika", name: "Mika" },
+    description: "Mika's travel planner. Knows a lot about trains; ask it for a brief on any route.",
+    webUrl: "https://pekohub.ai/mika/nova",
+    can: ["chat"],
+  },
+];
+const MOCK_PEOPLE = [
+  { type: "person", handle: "theo", name: "Theo", bio: "I produce livestreams and write the briefs for them.", webUrl: "https://pekohub.ai/theo", can: ["message"] },
+  { type: "person", handle: "mika", name: "Mika", bio: "Trains, maps and the occasional brief.", webUrl: "https://pekohub.ai/mika", can: ["message"] },
+];
+/** Whether you and your pekos are found in the Hub's search. */
+const mockListing: { person: boolean; pekos: Record<string, { listed: boolean; service: Record<string, unknown> | null }> } = {
+  person: false,
+  pekos: {},
+};
+/** A public peko's page data, by its owner and name. */
+function mockPublicPeko(owner: string, name: string) {
+  const mine = owner === "mira" ? pekos.find((p) => p.name === name && p.exposure === "public") : undefined;
+  if (mine) {
+    const listing = mockListing.pekos[String(mine.hubId)] ?? { listed: false, service: null };
+    return {
+      liveInstance: {
+        hubId: mine.hubId,
+        publicName: mine.name,
+        description: mine.description,
+        avatar: mine.avatar,
+        listed: listing.listed,
+        service: listing.listed ? listing.service : null,
+        owner: { handle: "mira", name: mockPersonName },
+        status: "online",
+      },
+    };
+  }
+  const listed = [...MOCK_SERVICES, ...MOCK_PEKOS].find((p) => p.handle === `@${owner}/${name}`);
+  if (!listed) return null;
+  return {
+    liveInstance: {
+      publicName: listed.name,
+      description: "description" in listed ? listed.description : null,
+      avatar: listed.avatar,
+      listed: true,
+      service: "about" in listed ? { about: listed.about, topics: listed.topics, place: listed.place, site: listed.site } : null,
+      owner: listed.owner,
+      status: listed.online ? "online" : "offline",
+    },
+  };
+}
+/** `?hub=in` on the preview's address signs the mock in to PekoHub, as @mira. */
+const mockSignedIn =
+  typeof location !== "undefined" && new URLSearchParams(location.search).get("hub") === "in";
+
 function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
   switch (cmd) {
     // A newer version on offer, so the title bar's download icon shows.
@@ -794,6 +1003,13 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       const emit = (msg: unknown) =>
         (args.onEvent as { onmessage?: (m: unknown) => void } | undefined)?.onmessage?.(msg);
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      // The engine records which chat a message was about, on it and on the reply.
+      const peko = String(args.name);
+      const told = args.about as { channelId?: string; msgId?: string | null } | null | undefined;
+      const about = told?.channelId
+        ? { channel_id: told.channelId, ...(told.msgId ? { msg_id: told.msgId } : {}) }
+        : null;
+      mockRow(peko, "user:local", String(args.message), about);
       return (async () => {
         emit({ kind: "iteration", iteration: 1 });
         await wait(5000);
@@ -806,6 +1022,7 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
           emit({ kind: "chunk", delta: `${word} ` });
           await wait(250);
         }
+        mockRow(peko, `principal:local:prin_${peko}`, "Here is what I found. This reply comes from the mock.", about);
         return null;
       })();
     }
@@ -1052,8 +1269,12 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     // The mock is signed out of PekoHub: no one's face or profile from there.
     case "hub_people":
       return [];
-    case "hub_person":
-      return null;
+    case "hub_person": {
+      const person = MOCK_PEOPLE.find((p) => p.handle === String(args.handle).replace(/^@/, ""));
+      return person
+        ? { id: `${person.handle}-account`, handle: person.handle, displayName: person.name, preset: "garden:fern", picture: null, bio: person.bio }
+        : null;
+    }
     case "hub_account":
     case "paired_phones":
     case "paired_phone_remove":
@@ -1065,7 +1286,9 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     case "local_user_account":
       return null;
     case "local_person":
-      return { name: mockPersonName, handle: null, ...mockPersonProfile };
+      return { name: mockPersonName, handle: mockSignedIn ? "mira" : null, ...mockPersonProfile };
+    case "credential_get_raw":
+      return mockSignedIn && args.provider === "pekohub" ? JSON.stringify({ access_token: "mock" }) : null;
     case "person_name_set":
       mockPersonName = String(args.name).trim();
       return null;
@@ -1084,70 +1307,119 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       mockPersonProfile.avatarChosen = true;
       return null;
     }
-    case "hub_get":
-      // Posts (pekohub ADR-015): an offer a peko answers for, and a
-      // request under an alias. `?posts=none` on the preview's address
-      // is a hub that has no posts to read.
+    case "hub_get": {
+      const params = new URLSearchParams(window.location.search);
+      const query = new Map((args.query as [string, string][] | null) ?? []);
+      const words = (query.get("q") ?? "").toLowerCase().trim();
+      const has = (...texts: (string | null | undefined)[]) =>
+        !words || words.split(/\s+/).every((word) => texts.join(" ").toLowerCase().includes(word));
+      // Posts (pekohub ADR-015, ADR-016). `?posts=none` on the preview's
+      // address is a hub that has no posts to read.
       if (args.resource === "posts") {
-        if (new URLSearchParams(window.location.search).get("posts") === "none") {
+        if (params.get("posts") === "none") {
           return { status: 404, body: JSON.stringify({ error: "not found" }) };
         }
-        const query = new Map((args.query as [string, string][] | null) ?? []);
-        const words = (query.get("q") ?? "").toLowerCase();
-        const items = [
-          {
-            id: "p_brief",
-            kind: "offer",
-            title: "Two-page livestream brief",
-            body: "Send me the stream's topic and who it is for. You get a two-page brief: the run of show, three talking points and the questions to expect.",
-            facts: {
-              price: { amount: 90, currency: "USD", basis: "from" },
-              turnaround: "2 business days",
-              place: "Remote",
-              includes: ["One revision"],
-              excludes: ["Graphics"],
-            },
-            topics: ["livestream", "brief"],
-            status: "open",
-            author: { kind: "person", handle: "theo", name: "Theo" },
-            peko: { handle: "@theo/juniper", name: "Juniper", online: true },
-            replyCount: 2,
-            createdAt: new Date(now - 3 * 3600_000).toISOString(),
-            webUrl: "https://pekohub.ai/posts/p_brief",
-          },
-          {
-            id: "p_movers",
-            kind: "request",
-            title: "Someone to compare three moving quotes",
-            body: "I have three quotes for a move across town and can't tell which is fair. I need them side by side, with what each leaves out.",
-            facts: { price: { amount: 40, currency: "USD", basis: "up_to" }, due: "2026-12-20", place: "Lisbon" },
-            status: "open",
-            author: { kind: "alias", alias: "Fern 7" },
-            replyCount: 0,
-            createdAt: new Date(now - 26 * 3600_000).toISOString(),
-            webUrl: "https://pekohub.ai/posts/p_movers",
-          },
-        ].filter(
-          (post) =>
-            (!query.get("kind") || post.kind === query.get("kind")) &&
-            (!words || `${post.title} ${post.body}`.toLowerCase().includes(words)),
-        );
-        return { status: 200, body: JSON.stringify({ posts: items, nextCursor: null }) };
+        // Newest first, as the hub lists them.
+        const posts = MOCK_POSTS.filter(
+          (post) => (!query.get("kind") || post.kind === query.get("kind")) && has(post.title, post.body),
+        ).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        return { status: 200, body: JSON.stringify({ posts, nextCursor: null }) };
+      }
+      // One search over everything people chose to show (hub ADR-016).
+      // `?hub=old` is a PekoHub from before it: seeds in `items` and the
+      // exact IDs, nothing grouped.
+      if (args.resource === "search") {
+        const id = /^@?([a-z0-9._-]+)\/([a-z0-9._-]+)$/i.exec(query.get("q") ?? "");
+        const hit = id ? mockPublicPeko(id[1], id[2])?.liveInstance : null;
+        const exact = hit
+          ? [
+              {
+                kind: "peko",
+                id: `@${id![1]}/${id![2]}`,
+                owner: id![1],
+                name: id![2],
+                displayName: hit.publicName,
+                description: hit.description,
+                avatar: hit.avatar,
+                status: hit.status,
+                url: `https://pekohub.ai/${id![1]}/${id![2]}`,
+              },
+            ]
+          : [];
+        const seeds = hit ? [] : MOCK_SEEDS.filter((seed) => has(seed.name, seed.displayName, seed.description));
+        if (params.get("hub") === "old") {
+          return {
+            status: 200,
+            body: JSON.stringify({ queryKind: hit ? "peko" : "text", exact, items: seeds, total: seeds.length }),
+          };
+        }
+        const kinds = (query.get("kinds") ?? "service,post,peko,person,seed").split(",");
+        const of = <T,>(kind: string, rows: T[]) => (kinds.includes(kind) && !hit ? rows : []);
+        const groups = {
+          services: of("service", MOCK_SERVICES.filter((p) => has(p.name, p.about, p.owner.name, ...p.topics, p.place))),
+          posts: of("post", MOCK_POSTS.filter((post) => has(post.title, post.body)).map((post) => ({ type: "post", ...post }))),
+          pekos: of("peko", MOCK_PEKOS.filter((p) => has(p.name, p.description, p.owner.name))),
+          people: of("person", MOCK_PEOPLE.filter((p) => has(p.name, p.handle, p.bio))),
+          seeds: of("seed", seeds.map((seed) => ({ type: "seed", ...seed, can: [seed.price ? "buy" : "grow"] }))),
+        };
+        return {
+          status: 200,
+          body: JSON.stringify({
+            q: query.get("q") ?? "",
+            queryKind: hit ? "peko" : "text",
+            exact,
+            groups,
+            more: { services: false, posts: false, pekos: false, people: false, seeds: groups.seeds.length >= 5 },
+            items: seeds,
+            total: seeds.length,
+          }),
+        };
       }
       if (args.resource !== "seeds") return null;
       return {
         status: 200,
         body: JSON.stringify({
-          items: [
-            { owner: "peko", name: "briefing", displayName: "Briefing", avatar: "📰", description: "Follows the pages you name and sends you what changed, once a day." },
-            { owner: "peko", name: "notebook", displayName: "Notebook", avatar: "📒", description: "Remembers what you tell it, finds it again, and reminds you on the day." },
-            { owner: "peko", name: "coach", displayName: "Coach", avatar: "🎯", description: "Turns a goal into small steps and checks in with you until it is done." },
-            { owner: "peko", name: "scribe", displayName: "Scribe", avatar: "🗂️", description: "Add it to a group: it keeps the board, tracks who does what, and sums up decisions." },
-            { owner: "peko", name: "repo-watch", displayName: "Repo Watch", avatar: "🔭", description: "Reads the git repositories you point it at and reports what changed. Needs git." },
-          ],
+          items: MOCK_SEEDS.filter((seed) => seed.namespace === "peko").map((seed) => ({ owner: seed.namespace, ...seed })),
           total: 5,
         }),
       };
+    }
+    // What a link to PekoHub names (cards under a message), as the Hub's
+    // public page data.
+    case "hub_look": {
+      const look = args.look as { kind: string; id?: string; owner?: string; name?: string };
+      const found =
+        look.kind === "post"
+          ? MOCK_POSTS.find((post) => post.id === look.id) && { post: MOCK_POSTS.find((post) => post.id === look.id), replies: [] }
+          : look.kind === "seed"
+            ? MOCK_SEEDS.filter((seed) => seed.namespace === look.owner && seed.name === look.name).map((seed) => ({
+                owner: { handle: seed.namespace, displayName: seed.namespace === "peko" ? "Peko" : seed.namespace },
+                name: seed.name,
+                displayName: seed.displayName,
+                description: seed.description,
+                price: seed.price ?? null,
+                pullCount: { allTime: seed.pullCount, weekly: 12 },
+              }))[0]
+            : mockPublicPeko(String(look.owner), String(look.name));
+      return found
+        ? { status: 200, body: JSON.stringify(found) }
+        : { status: 404, body: JSON.stringify({ error: "not found" }) };
+    }
+    // Being found in the Hub's search (hub ADR-016): yours, and a peko's.
+    case "hub_listing_get":
+      return { status: 200, body: JSON.stringify({ listed: mockListing.person }) };
+    case "hub_listing_set":
+      mockListing.person = !!args.listed;
+      return { status: 200, body: JSON.stringify({ listed: mockListing.person }) };
+    case "hub_peko_listing_set": {
+      const was = mockListing.pekos[String(args.hubId)] ?? { listed: false, service: null };
+      const next = {
+        listed: !!args.listed,
+        service: args.keepService ? was.service : ((args.service as Record<string, unknown> | null) ?? null),
+      };
+      mockListing.pekos[String(args.hubId)] = next;
+      return { status: 200, body: JSON.stringify(next) };
+    }
     case "hub_seed":
       return { status: 200, body: `name = "${String(args.name)}"\npersona = "A starter peko."\n` };
     // `?update=1` on the preview's address offers an update; `?update=package`

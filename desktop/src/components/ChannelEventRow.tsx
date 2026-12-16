@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { ClipboardList, Clock, Minus, Plus } from "lucide-react";
 import type { Annotation, ChannelEvent } from "../lib/api";
 import RuntimeBadge from "./RuntimeBadge";
@@ -21,7 +21,7 @@ import { PageSendContext } from "./chat/pageSend";
 import NoticeLine from "./chat/NoticeLine";
 import RunTime from "./chat/RunTime";
 import { AskedLine, MessageNotes, NoteInput } from "./chat/MessageNotes";
-import AskPekoPopover, { type AskAbout, type AskablePeko } from "./chat/AskPeko";
+import HubLinkCards, { mayHoldLinks } from "./chat/HubLinkCards";
 
 /**
  * PR-2a: per-event row, extracted from `ChannelView.tsx` so the
@@ -67,7 +67,9 @@ export default function ChannelEventRow({
   notes,
   onRemoveNote,
   onNote,
-  ask,
+  onAsk,
+  askLabel,
+  asked,
 }: {
   /** The notes on this post that only you see (runtime ADR-155 D1). */
   notes?: Annotation[];
@@ -75,8 +77,15 @@ export default function ChannelEventRow({
   onRemoveNote?: (id: string) => Promise<void>;
   /** Write a note of your own on this post. */
   onNote?: (text: string) => Promise<void>;
-  /** Ask one of your pekos about this post (runtime ADR-155 D3); absent with no peko to ask. */
-  ask?: AskAbout;
+  /**
+   * Ask your peko about this post (runtime ADR-155 D3): its column opens
+   * beside the chat with this post over its input. Absent with no peko.
+   */
+  onAsk?: () => void;
+  /** What asking is called: "Ask aria". */
+  askLabel?: string;
+  /** You just asked a peko about this post: say so for a moment. */
+  asked?: { name: string; onOpenChat: () => void; onDone: () => void } | null;
   /**
    * The post continues its author's run (`lib/messageRuns`): no face or
    * name, its time beside it on hover.
@@ -129,12 +138,8 @@ export default function ChannelEventRow({
 }) {
   const { t } = useTranslation();
   const directory = useChannelDirectory(channelId ?? event.channel, people);
-  // Under the post while you use them: the field for a note of your own,
-  // the popover that asks a peko, and for a moment that it was asked.
-  const row = useRef<HTMLDivElement>(null);
+  // Under the post while you write it: the field for a note of your own.
   const [noting, setNoting] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const [asked, setAsked] = useState<AskablePeko | null>(null);
   // A post's quick bar on hover and the menu a right-click opens; neither
   // while picking.
   const actions = useMessageActions(
@@ -144,8 +149,8 @@ export default function ChannelEventRow({
       onReact: onReact ? (emoji) => onReact(emoji, false) : undefined,
       onForward,
       onSelect,
-      onAsk: ask ? () => setAsking(true) : undefined,
-      askLabel: ask?.pekos.length === 1 ? t("chat.ask.one", { name: ask.pekos[0].title }) : undefined,
+      onAsk,
+      askLabel,
       onNote: onNote ? () => setNoting(true) : undefined,
     },
     selecting,
@@ -183,7 +188,6 @@ export default function ChannelEventRow({
       }
       return (
         <div
-          ref={row}
           // While picking, the whole post is the target; the checkbox is
           // what a keyboard and a screen reader use.
           onClick={selection?.onToggle}
@@ -249,6 +253,8 @@ export default function ChannelEventRow({
                 <MessageAttachments attachments={event.attachments} />
               )}
             </PageSendContext.Provider>
+            {/* What its links to PekoHub name, as cards (hub ADR-016). */}
+            {mayHoldLinks(event.text) && <HubLinkCards text={event.text} />}
             {waitingFor && (
               <p
                 className="mt-0.5 flex items-center gap-1 text-2xs text-fg-subtle"
@@ -269,13 +275,7 @@ export default function ChannelEventRow({
             {editing && onNote && (
               <NoteInput initial={ownNote?.text} onSave={onNote} onClose={() => setNoting(false)} />
             )}
-            {asked && ask && (
-              <AskedLine
-                name={asked.title}
-                onOpenChat={() => ask.openChat(asked.name)}
-                onDone={() => setAsked(null)}
-              />
-            )}
+            {asked && <AskedLine name={asked.name} onOpenChat={asked.onOpenChat} onDone={asked.onDone} />}
             {reactions && reactions.length > 0 && (
               <ReactionChips
                 reactions={reactions}
@@ -302,17 +302,6 @@ export default function ChannelEventRow({
           </div>
           {actions.bar}
           {actions.menu}
-          {asking && ask && !selecting && row.current && (
-            <AskPekoPopover
-              anchor={row.current}
-              ask={ask}
-              onClose={() => setAsking(false)}
-              onAsked={(peko) => {
-                setAsking(false);
-                setAsked(peko);
-              }}
-            />
-          )}
         </div>
       );
     }

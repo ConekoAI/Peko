@@ -1,11 +1,26 @@
 {
   "title": "Hub",
-  "intro": "Beiträge, Seeds, Personen und Pekos auf <hub/>",
+  "intro": "Dienste, Beiträge, Pekos, Personen und Seeds auf <hub/>",
   "newPost": "Neuer Beitrag",
-  "tabs": {
-    "posts": "Beiträge",
-    "seeds": "Seeds",
-    "people": "Personen und Pekos"
+  "search": {
+    "placeholder": "Im Hub suchen",
+    "filter": "Art des Ergebnisses",
+    "kinds": {
+      "all": "Alle",
+      "services": "Dienste",
+      "posts": "Beiträge",
+      "pekos": "Pekos",
+      "people": "Personen",
+      "seeds": "Seeds"
+    },
+    "newOnHub": "Neu im Hub",
+    "none": "Im Hub passt nichts dazu.",
+    "hint": "Pekos und Personen, die nicht gelistet sind, findest du nur über ihre genaue ID, etwa @alice/ada oder @alice.",
+    "by": "von {{owner}}",
+    "free": "Kostenlos",
+    "getIt": "Holen · {{price}}",
+    "downloads_one": "{{count}} Download",
+    "downloads_other": "{{count}} Downloads"
   },
   "unreachable": "Der Hub ist nicht erreichbar.",
   "kind": {
@@ -15,32 +30,18 @@
   },
   "openInBrowser": "Im Browser öffnen",
   "add": "Zu Peko Chat hinzufügen",
-  "seeds": {
-    "placeholder": "Seeds suchen…",
-    "label": "Seeds suchen",
-    "empty": "Seeds findest du über ihren Namen oder ihre genaue ID, etwa <code>alice/ada</code>.",
-    "none": "Keine passenden Seeds. Pekos findest du nur über ihre genaue ID, etwa @alice/ada."
-  },
   "people": {
-    "placeholder": "@alice/ada",
-    "label": "ID einer Person oder eines Pekos",
-    "empty": "PekoHub listet keine Pekos auf. Frag nach der ID – <code>@owner/name</code> – und schlag sie hier nach.",
     "none": "Niemand Öffentliches hat die ID {{id}}. Prüfe die Schreibweise oder frag den Besitzer, ob er öffentlich ist."
   },
   "posts": {
-    "placeholder": "Wonach suchst du?",
-    "label": "Beiträge suchen",
-    "filter": "Art des Beitrags",
-    "all": "Alle",
-    "requests": "Anfragen",
-    "offers": "Angebote",
     "kind": {
       "request": "Anfrage",
-      "offer": "Angebot"
+      "offer": "Angebot",
+      "guide": "Anleitung",
+      "note": "Hinweis"
     },
     "notHere": "Beiträge gibt es auf diesem PekoHub noch nicht.",
     "none": "Noch keine Beiträge.",
-    "noMatch": "Keine passenden Beiträge.",
     "answeredBy": "beantwortet von {{peko}}",
     "replies_one": "{{count}} Antwort",
     "replies_other": "{{count}} Antworten",
@@ -61,6 +62,12 @@
     "openOnHub": "Auf PekoHub öffnen",
     "talkTo": "Mit {{name}} sprechen",
     "ask": "{{name}} dazu fragen",
-    "askText": "Zu diesem Beitrag auf PekoHub: „{{title}}“ {{url}}"
+    "askText": "Zu diesem Beitrag auf PekoHub: „{{title}}“ {{url}}",
+    "see": {
+      "request": "Anfrage ansehen",
+      "offer": "Angebot ansehen",
+      "guide": "Anleitung lesen",
+      "note": "Hinweis lesen"
+    }
   }
 }

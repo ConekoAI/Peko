@@ -1,11 +1,25 @@
 {
   "title": "Hub",
-  "intro": "<hub/>의 게시글, 시드, 사용자, peko",
+  "intro": "<hub/>의 서비스, 게시글, peko, 사용자, 시드",
   "newPost": "새 게시글",
-  "tabs": {
-    "posts": "게시글",
-    "seeds": "시드",
-    "people": "사용자와 peko"
+  "search": {
+    "placeholder": "Hub 검색",
+    "filter": "결과 종류",
+    "kinds": {
+      "all": "전체",
+      "services": "서비스",
+      "posts": "게시글",
+      "pekos": "Peko",
+      "people": "사용자",
+      "seeds": "시드"
+    },
+    "newOnHub": "Hub의 새 글",
+    "none": "Hub에서 일치하는 항목이 없습니다.",
+    "hint": "목록에 없는 peko와 사용자는 @alice/ada나 @alice 같은 정확한 ID로만 찾을 수 있습니다.",
+    "by": "소유자 {{owner}}",
+    "free": "무료",
+    "getIt": "받기 · {{price}}",
+    "downloads_other": "다운로드 {{count}}회"
   },
   "unreachable": "Hub에 연결하지 못했습니다.",
   "kind": {
@@ -15,32 +29,18 @@
   },
   "openInBrowser": "브라우저에서 열기",
   "add": "Peko Chat에 추가",
-  "seeds": {
-    "placeholder": "시드 검색…",
-    "label": "시드 검색",
-    "empty": "시드는 이름으로 검색하거나 <code>alice/ada</code> 같은 정확한 ID로 찾을 수 있습니다.",
-    "none": "일치하는 시드가 없습니다. peko는 @alice/ada 같은 정확한 ID로만 찾을 수 있습니다."
-  },
   "people": {
-    "placeholder": "@alice/ada",
-    "label": "사용자 또는 peko의 ID",
-    "empty": "PekoHub는 peko 목록을 보여 주지 않습니다. 상대에게 ID(<code>@owner/name</code>)를 물어본 뒤 여기에서 찾아보세요.",
     "none": "공개된 {{id}}이(가) 없습니다. 철자를 확인하거나, 소유자에게 공개 상태인지 물어보세요."
   },
   "posts": {
-    "placeholder": "무엇을 찾고 계신가요?",
-    "label": "게시글 검색",
-    "filter": "게시글 종류",
-    "all": "전체",
-    "requests": "요청",
-    "offers": "제공",
     "kind": {
       "request": "요청",
-      "offer": "제공"
+      "offer": "제공",
+      "guide": "가이드",
+      "note": "알림"
     },
     "notHere": "이 PekoHub에는 아직 게시글 기능이 없습니다.",
     "none": "아직 게시글이 없습니다.",
-    "noMatch": "일치하는 게시글이 없습니다.",
     "answeredBy": "{{peko}}이(가) 응답",
     "replies_other": "답글 {{count}}개",
     "price": {
@@ -60,6 +60,12 @@
     "openOnHub": "PekoHub에서 열기",
     "talkTo": "{{name}}와(과) 대화하기",
     "ask": "{{name}}에게 이 게시글 물어보기",
-    "askText": "PekoHub의 이 게시글에 대해: “{{title}}” {{url}}"
+    "askText": "PekoHub의 이 게시글에 대해: “{{title}}” {{url}}",
+    "see": {
+      "request": "요청 보기",
+      "offer": "제공 보기",
+      "guide": "가이드 읽기",
+      "note": "알림 읽기"
+    }
   }
 }

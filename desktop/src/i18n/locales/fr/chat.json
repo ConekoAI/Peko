@@ -263,27 +263,37 @@
   "ask": {
     "any": "Demander à un peko",
     "one": "Demander à {{name}}",
-    "peko": "Peko",
-    "what": "Que doit faire {{name}} de ce message ?",
-    "send": "Demander",
     "asked": "Demandé à {{name}}.",
     "openChat": "Ouvrir la discussion"
   },
   "sitIn": {
-    "open": "Faire assister un peko",
-    "openMenu": "Faire assister un peko…",
     "sitting": "{{name}} assiste",
-    "title": "Assister à cette conversation",
-    "about": "Un de vos pekos lit cette conversation à mesure que les messages arrivent et écrit des notes que vous seul voyez. Il n'est pas membre et ne publie rien ici. Chaque message qu'il lit est un appel à son modèle.",
-    "peko": "Peko",
     "brief": "Ce qu'il fait ici",
     "exampleDm": "Par exemple : mets une traduction en français sous ce qu'écrit {{name}}.",
-    "exampleGroup": "Par exemple : note tout ce qui attend ma réponse.",
-    "when": "Quand",
-    "others": "Messages des autres",
-    "all": "Tous les messages",
-    "start": "Commencer à assister",
-    "stop": "Arrêter d'assister",
-    "none": "Vous n'avez aucun peko sur cet ordinateur qui puisse assister ici."
+    "exampleGroup": "Par exemple : note tout ce qui attend ma réponse."
+  },
+  "panel": {
+    "open": "{{name}}, à côté de cette discussion",
+    "onlyYou": "Vous seul voyez ceci",
+    "another": "Utiliser un autre peko ici",
+    "openChat": "Ouvrir la discussion avec {{name}}",
+    "reads": "Lit les nouveaux messages ici",
+    "readsHint": "{{name}} reçoit chaque nouveau message à son arrivée et peut écrire des notes dessous. Chaque message est un appel à son modèle.",
+    "everyMessage": "Tous les messages, les miens aussi",
+    "member": "{{name}} est dans ce groupe. Mentionnez-le là-bas et tout le monde verra sa réponse.",
+    "earlier": "Voir plus tôt",
+    "placeholder": "Demandez à {{name}} à propos de cette discussion",
+    "about": "à propos de {{chat}}",
+    "aboutOther": "à propos d'une autre discussion",
+    "dropReference": "Retirer le message",
+    "empty": "Rien ici pour l'instant. Ce que vous demandez à {{name}} reste entre vous.",
+    "beside": "Ouvrir {{name}} à côté de cette discussion",
+    "yoursTitle": "Votre peko",
+    "yoursHint": "Le peko à côté de chaque discussion. Vous pouvez en placer un autre à côté de n'importe laquelle.",
+    "yoursAuto": "Celui à qui vous avez parlé en dernier"
+  },
+  "hubCard": {
+    "seed": "Graine",
+    "theirPage": "Sa page"
   }
 }

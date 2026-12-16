@@ -280,5 +280,10 @@
     "removing": "Removendo…",
     "unsentMessage": "{{count}} mensagem(ns) para pekos de outros computadores ainda não chegaram porque esses computadores estão offline. Remover este computador agora as perde. Espere até serem entregues ou remova mesmo assim.",
     "anyway": "Remover mesmo assim"
+  },
+  "listing": {
+    "title": "Mostrar-me na busca do Hub",
+    "hint": "As pessoas encontram você no PekoHub pelo seu nome. Desativado, só @{{handle}} encontra você.",
+    "hintNoHandle": "As pessoas encontram você no PekoHub pelo seu nome. Desativado, só o seu ID exato encontra você."
   }
 }

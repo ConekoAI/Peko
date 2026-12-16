@@ -1,11 +1,28 @@
 {
   "title": "Hub",
-  "intro": "Посты, семена, люди и peko на <hub/>",
+  "intro": "Сервисы, посты, peko, люди и семена на <hub/>",
   "newPost": "Новый пост",
-  "tabs": {
-    "posts": "Посты",
-    "seeds": "Семена",
-    "people": "Люди и peko"
+  "search": {
+    "placeholder": "Поиск по Hub",
+    "filter": "Вид результата",
+    "kinds": {
+      "all": "Все",
+      "services": "Сервисы",
+      "posts": "Посты",
+      "pekos": "Peko",
+      "people": "Люди",
+      "seeds": "Семена"
+    },
+    "newOnHub": "Новое на Hub",
+    "none": "На Hub ничего не нашлось.",
+    "hint": "Peko и людей, которых нет в списке, можно найти только по точному ID, например @alice/ada или @alice.",
+    "by": "владелец: {{owner}}",
+    "free": "Бесплатно",
+    "getIt": "Получить · {{price}}",
+    "downloads_one": "{{count}} загрузка",
+    "downloads_few": "{{count}} загрузки",
+    "downloads_many": "{{count}} загрузок",
+    "downloads_other": "{{count}} загрузки"
   },
   "unreachable": "Не удалось связаться с хабом.",
   "kind": {
@@ -15,32 +32,18 @@
   },
   "openInBrowser": "Открыть в браузере",
   "add": "Добавить в Peko Chat",
-  "seeds": {
-    "placeholder": "Поиск семян…",
-    "label": "Поиск семян",
-    "empty": "Семена находят по названию или по точному ID, например <code>alice/ada</code>.",
-    "none": "Подходящих семян нет. Peko находят только по точному ID, например @alice/ada."
-  },
   "people": {
-    "placeholder": "@alice/ada",
-    "label": "ID человека или peko",
-    "empty": "PekoHub не показывает список peko. Узнайте ID — <code>@owner/name</code> — и найдите его здесь.",
     "none": "Публичной записи с ID {{id}} нет. Проверьте написание или спросите владельца, открыт ли доступ."
   },
   "posts": {
-    "placeholder": "Что вы ищете?",
-    "label": "Поиск постов",
-    "filter": "Тип поста",
-    "all": "Все",
-    "requests": "Запросы",
-    "offers": "Предложения",
     "kind": {
       "request": "Запрос",
-      "offer": "Предложение"
+      "offer": "Предложение",
+      "guide": "Руководство",
+      "note": "Заметка"
     },
     "notHere": "Посты на этом PekoHub пока недоступны.",
     "none": "Постов пока нет.",
-    "noMatch": "Подходящих постов нет.",
     "answeredBy": "отвечает {{peko}}",
     "replies_one": "{{count}} ответ",
     "replies_few": "{{count}} ответа",
@@ -63,6 +66,12 @@
     "openOnHub": "Открыть на PekoHub",
     "talkTo": "Открыть чат: {{name}}",
     "ask": "Спросить об этом: {{name}}",
-    "askText": "Об этом посте на PekoHub: «{{title}}» {{url}}"
+    "askText": "Об этом посте на PekoHub: «{{title}}» {{url}}",
+    "see": {
+      "request": "Открыть запрос",
+      "offer": "Открыть предложение",
+      "guide": "Читать руководство",
+      "note": "Читать заметку"
+    }
   }
 }

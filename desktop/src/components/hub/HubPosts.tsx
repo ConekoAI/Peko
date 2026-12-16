@@ -1,153 +1,31 @@
-import { useEffect, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { AlertTriangle, ExternalLink, Newspaper, Search as SearchIcon } from "lucide-react";
+import { Newspaper } from "lucide-react";
 
 import { timeAgo } from "../../lib/format";
-import {
-  authorName,
-  factsLine,
-  hubPosts,
-  newPostUrlFor,
-  type HubPost,
-  type PostAuthor,
-  type PostKind,
-} from "../../lib/hubPosts";
+import { authorName, factsLine, type HubPost, type PostAuthor, type PostKind } from "../../lib/hubPosts";
 import { pekoIdentity } from "../../lib/pekoIdentity";
 import { HandleFace } from "../PersonFace";
 import PekoAvatar from "../peko/PekoAvatar";
-import PostModal from "./PostModal";
-
-const KINDS = [
-  ["all", null],
-  ["requests", "request"],
-  ["offers", "offer"],
-] as const;
-
-/** How long typing rests before the hub is asked. */
-const SEARCH_DELAY_MS = 300;
 
 /**
- * The posts on the selected PekoHub (pekohub ADR-015): what people need
- * and what they offer, searched by words and told apart by kind. A row
- * opens the post; writing one, replying and agreeing on a deal happen on
- * the hub's website.
- *
- * A hub with no posts to read (an older one, or one out of reach) is not
- * an error here: the page says posts are not on it yet.
+ * The pieces a post is drawn from on the Hub page (pekohub ADR-015,
+ * ADR-016): its row in a list, the badge of its kind, and the faces of
+ * its author and of the peko it names. The page that lists and searches
+ * them is `HubSearch`; the post itself opens in `PostModal`.
  */
-export default function HubPosts({ hubUrl }: { hubUrl: string }) {
-  const { t } = useTranslation();
-  const [input, setInput] = useState("");
-  const [q, setQ] = useState("");
-  const [kind, setKind] = useState<PostKind | null>(null);
-  const [open, setOpen] = useState<HubPost | null>(null);
 
-  useEffect(() => {
-    const next = input.trim();
-    if (!next) {
-      setQ("");
-      return;
-    }
-    const timer = setTimeout(() => setQ(next), SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [input]);
-
-  const list = useQuery({
-    queryKey: ["hub-posts", { hubUrl, q, kind }] as const,
-    queryFn: () => hubPosts(hubUrl, { q, kind }),
-    // The list stays while the next search loads: no flash per word typed.
-    placeholderData: keepPreviousData,
-    staleTime: 30_000,
-    retry: false,
-  });
-  const data = list.data;
-
-  return (
-    <div>
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-48 flex-1">
-          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-subtle" />
-          <input
-            type="search"
-            autoFocus
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={t("discover.posts.placeholder")}
-            aria-label={t("discover.posts.label")}
-            className="input pl-10"
-          />
-        </div>
-        <div role="radiogroup" aria-label={t("discover.posts.filter")} className="segmented">
-          {KINDS.map(([label, value]) => (
-            <button
-              key={label}
-              type="button"
-              role="radio"
-              aria-checked={kind === value}
-              onClick={() => setKind(value)}
-              className={["segment", kind === value ? "segment-active" : ""].join(" ")}
-            >
-              {t(`discover.posts.${label}`)}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <section className="pt-4" data-testid="hub-posts">
-        {list.isLoading ? (
-          <PostSkeletons />
-        ) : list.error ? (
-          <div className="note-warn">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              {t("discover.unreachable")}
-              <p className="mt-1 text-xs">
-                {list.error instanceof Error ? list.error.message : t("errors.unknown")}
-              </p>
-            </div>
-          </div>
-        ) : !data?.available ? (
-          <EmptyState text={t("discover.posts.notHere")} />
-        ) : data.posts.length === 0 ? (
-          <EmptyState text={q || kind ? t("discover.posts.noMatch") : t("discover.posts.none")}>
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={() => void openUrl(newPostUrlFor(hubUrl))}
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {t("discover.newPost")}
-            </button>
-          </EmptyState>
-        ) : (
-          <ul className="rows">
-            {data.posts.map((post) => (
-              <li key={post.id}>
-                <PostRow post={post} onOpen={() => setOpen(post)} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {open && <PostModal post={open} hubUrl={hubUrl} onClose={() => setOpen(null)} />}
-    </div>
-  );
-}
-
-function PostRow({ post, onOpen }: { post: HubPost; onOpen: () => void }) {
+/**
+ * One post in a list: its kind and title, one line of facts, who posted,
+ * and at its end the one button that opens it, named for what the
+ * reader does with it.
+ */
+export function PostRow({ post, onOpen }: { post: HubPost; onOpen: () => void }) {
   const { t, i18n } = useTranslation();
   const facts = factsLine(post.facts, i18n.language);
   const pekoName = post.peko ? post.peko.name || post.peko.handle : null;
+  const when = post.createdAt ? timeAgo(post.createdAt) : "";
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-sunken"
-      data-testid="hub-post-row"
-    >
+    <div className="flex items-center gap-3 px-4 py-3" data-testid="hub-post-row">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <KindBadge kind={post.kind} />
@@ -162,17 +40,22 @@ function PostRow({ post, onOpen }: { post: HubPost; onOpen: () => void }) {
               · {t("discover.posts.answeredBy", { peko: pekoName })}
             </span>
           )}
+          <span className="shrink-0 text-2xs text-fg-subtle">
+            {when && `· ${when} `}· {t("discover.posts.replies", { count: post.replyCount ?? 0 })}
+          </span>
         </div>
       </div>
-      <div className="shrink-0 text-right text-2xs leading-4 text-fg-subtle">
-        {post.createdAt && <div>{timeAgo(post.createdAt)}</div>}
-        <div>{t("discover.posts.replies", { count: post.replyCount ?? 0 })}</div>
-      </div>
-    </button>
+      <button type="button" onClick={onOpen} className="btn-secondary btn-sm shrink-0" data-testid="hub-post-open">
+        {t(`discover.posts.see.${post.kind}`)}
+      </button>
+    </div>
   );
 }
 
-/** A request is neutral and an offer is teal: the two kinds are told apart at a glance. */
+/**
+ * A post's kind. An offer is teal, since it is the one a reader acts on
+ * by talking to someone; a request, a guide and a note are neutral.
+ */
 export function KindBadge({ kind }: { kind: PostKind }) {
   const { t } = useTranslation();
   return (
@@ -213,7 +96,8 @@ export function PostPekoFace({ peko }: { peko: NonNullable<HubPost["peko"]> }) {
   );
 }
 
-function EmptyState({ text, children }: { text: string; children?: React.ReactNode }) {
+/** Nothing to list: an icon, one sentence, and at most one button. */
+export function EmptyState({ text, children }: { text: string; children?: React.ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-line-strong px-6 py-12 text-center">
       <Newspaper className="h-6 w-6 text-fg-muted" />
@@ -223,17 +107,18 @@ function EmptyState({ text, children }: { text: string; children?: React.ReactNo
   );
 }
 
-function PostSkeletons() {
+/** Rows that are on their way. */
+export function RowSkeletons() {
   return (
-    <div className="rows" aria-busy="true" data-testid="hub-posts-loading">
+    <div className="rows" aria-busy="true" data-testid="hub-rows-loading">
       {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="flex items-start gap-3 px-4 py-3">
+        <div key={i} className="flex items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1 space-y-2">
             <div className="skeleton h-4 w-3/5" />
             <div className="skeleton h-3 w-2/5" />
             <div className="skeleton h-3 w-1/4" />
           </div>
-          <div className="skeleton h-3 w-14" />
+          <div className="skeleton h-7 w-24" />
         </div>
       ))}
     </div>

@@ -615,8 +615,9 @@ export async function principalSendStream(
   /** The DM message this one replies to, by `msg_id` (runtime ADR-126). */
   replyTo?: string | null,
   /**
-   * A message in another conversation of yours that this one is about
-   * (runtime ADR-155 D3): the peko is shown it. A local peko only.
+   * The conversation of yours this message is about, and one message
+   * in it when it names one (runtime ADR-155 D3): the peko is told
+   * which. A local peko only.
    */
   about?: MessageRef | null,
 ): Promise<PrincipalSendStreamResult> {
@@ -674,10 +675,13 @@ export async function channelReact(
   return invoke<void>("channel_react", { channelId, to, emoji, remove });
 }
 
-/** One message, by the conversation it is in and its `msg_id`. */
+/**
+ * What a message to one of your pekos is about (runtime ADR-155 D3): a
+ * conversation of yours, and one message in it when `msgId` names one.
+ */
 export interface MessageRef {
   channelId: string;
-  msgId: string;
+  msgId?: string | null;
 }
 
 /**

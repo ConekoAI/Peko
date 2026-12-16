@@ -51,7 +51,16 @@ export default function Composer({
   onCaret,
   inputTestId,
   sendTestId,
+  compact = false,
+  label,
 }: {
+  /**
+   * In a narrow column (the peko beside a chat): the text and Send only.
+   * Files, scheduling, emoji and voice are in the peko's own chat.
+   */
+  compact?: boolean;
+  /** What the input is called, where the page has two (the default names the message). */
+  label?: string;
   /** What the empty input says; who the message goes to. */
   placeholder?: string;
   /** A send is going out: the text waits, read-only, and keeps the focus. */
@@ -181,16 +190,18 @@ export default function Composer({
         </p>
       )}
       <div className="flex items-end gap-1 p-1.5">
-        <ComposerMenu
-          onAttach={onAttach}
-          onSchedule={onSchedule}
-          canSchedule={canSend}
-          className="size-8"
-        />
+        {!compact && (
+          <ComposerMenu
+            onAttach={onAttach}
+            onSchedule={onSchedule}
+            canSchedule={canSend}
+            className="size-8"
+          />
+        )}
         <textarea
           ref={ref}
           rows={1}
-          aria-label={t("chat.composer.label")}
+          aria-label={label ?? t("chat.composer.label")}
           spellCheck
           value={value}
           onChange={(e) => {
@@ -211,8 +222,8 @@ export default function Composer({
           placeholder={placeholder ?? t("chat.composer.placeholder")}
           className="block max-h-[200px] min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-fg outline-none placeholder:text-fg-subtle read-only:opacity-50"
         />
-        <EmojiPicker onPick={addEmoji} />
-        {canRecord && voice.state === "idle" && (
+        {!compact && <EmojiPicker onPick={addEmoji} />}
+        {!compact && canRecord && voice.state === "idle" && (
           <button
             type="button"
             className="btn-icon size-8"

@@ -1,11 +1,26 @@
 {
   "title": "Hub",
-  "intro": "Posts, seeds, people and pekos on <hub/>",
+  "intro": "Services, posts, pekos, people and seeds on <hub/>",
   "newPost": "New post",
-  "tabs": {
-    "posts": "Posts",
-    "seeds": "Seeds",
-    "people": "People and pekos"
+  "search": {
+    "placeholder": "Search the Hub",
+    "filter": "Kind of result",
+    "kinds": {
+      "all": "All",
+      "services": "Services",
+      "posts": "Posts",
+      "pekos": "Pekos",
+      "people": "People",
+      "seeds": "Seeds"
+    },
+    "newOnHub": "New on the Hub",
+    "none": "Nothing on the Hub matched.",
+    "hint": "Pekos and people who are not listed are found by their exact ID, like @alice/ada or @alice.",
+    "by": "by {{owner}}",
+    "free": "Free",
+    "getIt": "Get it · {{price}}",
+    "downloads_one": "{{count}} download",
+    "downloads_other": "{{count}} downloads"
   },
   "unreachable": "Couldn't reach the hub.",
   "kind": {
@@ -15,32 +30,18 @@
   },
   "openInBrowser": "Open in browser",
   "add": "Add to Peko Chat",
-  "seeds": {
-    "placeholder": "Search seeds…",
-    "label": "Search seeds",
-    "empty": "Seeds are found by name, or by their exact ID, like <code>alice/ada</code>.",
-    "none": "No seeds matched. Pekos are found only by their exact ID, like @alice/ada."
-  },
   "people": {
-    "placeholder": "@alice/ada",
-    "label": "ID of a person or a peko",
-    "empty": "PekoHub doesn't list pekos. Ask for one's ID — <code>@owner/name</code> — and look it up here.",
     "none": "No one public is {{id}}. Check the spelling, or ask its owner whether it is public."
   },
   "posts": {
-    "placeholder": "What are you looking for?",
-    "label": "Search posts",
-    "filter": "Kind of post",
-    "all": "All",
-    "requests": "Requests",
-    "offers": "Offers",
     "kind": {
       "request": "Request",
-      "offer": "Offer"
+      "offer": "Offer",
+      "guide": "Guide",
+      "note": "Note"
     },
     "notHere": "Posts are not on this PekoHub yet.",
     "none": "No posts yet.",
-    "noMatch": "No posts matched.",
     "answeredBy": "answered by {{peko}}",
     "replies_one": "{{count}} reply",
     "replies_other": "{{count}} replies",
@@ -61,6 +62,12 @@
     "openOnHub": "Open on PekoHub",
     "talkTo": "Talk to {{name}}",
     "ask": "Ask {{name}} about this",
-    "askText": "About this post on PekoHub: “{{title}}” {{url}}"
+    "askText": "About this post on PekoHub: “{{title}}” {{url}}",
+    "see": {
+      "request": "See the request",
+      "offer": "See the offer",
+      "guide": "Read the guide",
+      "note": "Read the note"
+    }
   }
 }

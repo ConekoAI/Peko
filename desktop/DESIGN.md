@@ -87,8 +87,9 @@ with two dots for eyes. The runtime picks one at random for a new peko. A
 face can also be the owner's uploaded picture.
 
 - A face is always a circle (`rounded-full`), in one of the `PekoAvatar`
-  sizes: 24, 32, 44 or 48px, and 16px where it stands beside a line of
-  small text (who wrote a note, who sits in).
+  sizes: 24, 32, 44 or 48px; 16px where it stands beside a line of
+  small text (who wrote a note, who sits in); and 20px as a button among
+  a header's tools (your peko, beside the chat).
 - New presets keep to that palette and style, at 512×512. No other
   illustration style appears anywhere in the product.
 - Don't tint, ring or badge a face with colour to tell pekos apart. The
@@ -290,13 +291,18 @@ A new component earns a class here when it appears a third time.
   and the sidebar and spanning both (312px). Where a page has no sidebar
   (a group) it is only your face, and the rail's foot carries the rest.
 - **The Hub page** is a centred column (`max-w-3xl`) under one `h-page`
-  title, with "New post" as a secondary button beside it, then `tab`s:
-  Posts, Seeds, People and pekos. Posts are a search field, a `segmented`
-  All / Requests / Offers, and `rows`: a kind badge (a request
-  `badge-neutral`, an offer `badge-accent`) and the title, one line of
-  facts in `fg-muted`, then who posted. A row opens the post in a
-  `max-w-lg` modal with at most three buttons, "Talk to" its peko the
-  only primary. The app reads the Hub; writing happens on its website.
+  title, with "New post" as a secondary button beside it, then one
+  field, "Search the Hub", and a `segmented` row of kinds: All,
+  Services, Posts, Pekos, People, Seeds. With nothing typed it lists the
+  newest posts under an eyebrow, "New on the Hub". With words it shows
+  what an exact ID found first, as cards, then each kind that matched
+  under an eyebrow with its count, as `rows`. A row is a face or a kind
+  badge, a title, up to two lines in `fg-muted`, and at its end one
+  small secondary button named for what you can do: "Talk to {name}",
+  "See the offer", "Read the guide", "Message", "Open on PekoHub". A
+  post opens in a `max-w-lg` modal with at most three buttons, "Talk
+  to" its peko the only primary; a guide or a note shows no price, date
+  or terms. The app reads the Hub; writing happens on its website.
 - **Quick switch** opens from the title bar or Cmd/Ctrl+K. Search chat names,
   groups and settings. Use arrows to choose, Enter to open and Esc to return.
 - **Chat rows** pair a name and last activity with a second line: what the
@@ -323,15 +329,40 @@ A new component earns a class here when it appears a third time.
   and that only you see it, and nothing else on screen repeats that. A
   ghost `X` shows at the line's end on hover or focus. "Add a note" opens
   a one-line field in the same place: Enter saves, Esc puts it away.
-- **A peko sitting in** on a conversation shows in its header, after the
-  line under the name: its face at 16px and "{name} is sitting in", which
-  opens the Sit in dialog. While nobody sits in, an eye button among the
-  header's tools opens it. A peko sitting in never shows as answering.
-- **Ask a peko** on a message is a `popover` under the message's row:
-  which peko, when there are several, one field for your own words, and
-  Ask. The app offers no ready-made requests, here or in the Sit in
-  dialog: what a peko does with a message is its owner's to say. An
-  empty field may show one example, as a placeholder.
+- **Your peko stands beside every chat.** A person learns three things:
+  chats, their peko, and a search bar. In a chat with a person and in a
+  group, the header's tools hold one button for it: the peko's face at
+  20px, plain, with the tooltip "{name}, beside this chat". It opens a
+  320px column on the right, built like a group's member column
+  (`surface-raised`, hairline on its left); the two are never open
+  together. Top to bottom: the peko's face (32), its name and "Only you
+  see this" in `fg-subtle` (while it answers, what it is doing); one
+  switch, "Reads new messages here", with what that costs under it and,
+  when on, your words for what it does; your own conversation with the
+  peko, the same messages as its chat in a compact form (faces 24),
+  with what is about another chat dimmed under a line naming that chat,
+  never hidden; and a composer, "Ask {name} about this chat". When the
+  conversation would be squeezed (the page under 800px wide) the column
+  lies over it as a sheet from the right, with a backdrop and
+  `shadow-lifted`, and opens only when asked for. Nothing introduces it:
+  no coach mark, no first-run card.
+- **A peko reading a chat** (sitting in) is said in that chat's header,
+  after the line under the name: its face at 16px and "{name} is sitting
+  in", which opens the column. A group peko is different, and looks it:
+  everyone sees a member; only you see your peko beside the chat. A peko
+  reading a chat never shows as answering there.
+- **Ask {name}** on a message opens the column with the message over its
+  composer as a chip (author, first line, an `X`). The app offers no
+  ready-made requests, there or anywhere: what a peko does with a
+  message is its owner's to say. An empty field may show one example,
+  as a placeholder.
+- **PekoHub links in a message** draw as cards under it, after the text
+  and before the notes, three at most: a `card` with a hairline and no
+  fill, a kind badge or a face with the title, one line of facts, and
+  its buttons at the bottom right in `btn-sm`. Cards repeat down a chat,
+  so their buttons are secondary: none is the view's one teal button.
+  While a card loads it is one skeleton line; when the Hub has nothing
+  for the link there is no card.
 - **The composer** is one row: `+` (attach files, schedule) on the left,
   then the text, then emoji, the microphone and Send.
 - **A chat's header** ends with its search field (`ChatSearch`): a small

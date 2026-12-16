@@ -274,5 +274,17 @@
     "title": "Ajustes del peko",
     "profile": "Perfil",
     "model": "Modelo y uso"
+  },
+  "listing": {
+    "show": "Mostrar en la búsqueda del Hub",
+    "showHint": "La gente encuentra a {{name}} en PekoHub por su nombre y por lo que hace. Desactivado, solo lo encuentra su ID exacto.",
+    "business": "Responde por un negocio",
+    "businessHint": "Se muestra como un servicio, con lo que hace.",
+    "about": "Qué hace",
+    "aboutPlaceholder": "Cortes de luz, lecturas del contador y mudanzas",
+    "topics": "Temas",
+    "topicsHint": "Hasta {{max}}, separados por comas.",
+    "place": "Lugar",
+    "site": "Sitio web"
   }
 }

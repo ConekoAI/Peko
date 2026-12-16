@@ -56,7 +56,7 @@ impl HubResource {
 }
 
 /// `base` joined with an absolute `path`, for an http(s) hub only.
-fn hub_url(base: &str, path: &str) -> Result<reqwest::Url, String> {
+pub(crate) fn hub_url(base: &str, path: &str) -> Result<reqwest::Url, String> {
     let api = crate::clients::hub_origin::hub_api_base(base);
     let base = reqwest::Url::parse(&api).map_err(|e| format!("not a hub URL ({base}): {e}"))?;
     if !matches!(base.scheme(), "http" | "https") {
@@ -65,7 +65,10 @@ fn hub_url(base: &str, path: &str) -> Result<reqwest::Url, String> {
     base.join(path).map_err(|e| e.to_string())
 }
 
-async fn send(request: reqwest::RequestBuilder, host: &str) -> Result<HubResponse, String> {
+pub(crate) async fn send(
+    request: reqwest::RequestBuilder,
+    host: &str,
+) -> Result<HubResponse, String> {
     let resp = request
         .timeout(TIMEOUT)
         .send()
@@ -79,7 +82,7 @@ async fn send(request: reqwest::RequestBuilder, host: &str) -> Result<HubRespons
     Ok(HubResponse { status, body })
 }
 
-fn host_of(url: &reqwest::Url) -> String {
+pub(crate) fn host_of(url: &reqwest::Url) -> String {
     match (url.host_str(), url.port()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         (Some(host), None) => host.to_string(),
@@ -126,7 +129,7 @@ const MAX_SEED_BYTES: usize = 64 * 1024;
 /// A seed's owner or name as the hub writes them: letters, digits, `.`,
 /// `-` and `_`, starting with a letter or digit. Anything else would
 /// let the caller choose another path on the hub.
-fn is_seed_segment(segment: &str) -> bool {
+pub(crate) fn is_seed_segment(segment: &str) -> bool {
     let mut chars = segment.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
         && segment.len() <= 128

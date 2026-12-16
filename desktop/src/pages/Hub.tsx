@@ -1,23 +1,17 @@
-import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink } from "lucide-react";
 
-import HubLookup from "../components/hub/HubLookup";
-import HubPosts from "../components/hub/HubPosts";
+import HubSearch from "../components/hub/HubSearch";
 import { useSettings } from "../hooks/useSettings";
 import { resolveHubUrl } from "../lib/discovery";
 import { newPostUrlFor } from "../lib/hubPosts";
 
-const TABS = ["posts", "seeds", "people"] as const;
-type Tab = (typeof TABS)[number];
-
 /**
- * The Hub: what is on the selected PekoHub, read from inside the app.
- *
- * - Posts: what people need and what they offer (pekohub ADR-015).
- * - Seeds: what a peko grows from, searched by name.
- * - People and pekos: found only by their exact ID (pekohub ADR-009).
+ * The Hub: what is on the selected PekoHub, read from inside the app,
+ * under one search field (pekohub ADR-016). It finds services, posts,
+ * pekos, people and seeds that their owners chose to show, and anyone
+ * or anything by its exact ID.
  *
  * The app reads; writing a post, replying and making a deal happen on
  * the hub's website, which "New post" and each post open in the browser.
@@ -27,7 +21,6 @@ export default function Hub() {
   const { t } = useTranslation();
   const { data: settings } = useSettings();
   const hubUrl = resolveHubUrl(settings?.find((s) => s.key === "pekohub.base_url")?.value);
-  const [tab, setTab] = useState<Tab>("posts");
 
   return (
     <div className="h-full overflow-y-auto">
@@ -52,30 +45,9 @@ export default function Hub() {
           </button>
         </header>
 
-        <div role="tablist" aria-label={t("discover.title")} className="mt-3 flex gap-5 border-b border-line">
-          {TABS.map((name) => (
-            <button
-              key={name}
-              type="button"
-              role="tab"
-              id={`hub-tab-${name}`}
-              aria-selected={tab === name}
-              aria-controls="hub-panel"
-              onClick={() => setTab(name)}
-              className={["tab", tab === name ? "tab-active" : ""].join(" ")}
-            >
-              {t(`discover.tabs.${name}`)}
-            </button>
-          ))}
-        </div>
-
-        <div role="tabpanel" id="hub-panel" aria-labelledby={`hub-tab-${tab}`} className="pt-5">
-          {tab === "posts" ? (
-            <HubPosts hubUrl={hubUrl} />
-          ) : (
-            // Each tab keeps its own search: a seed's name is no one's ID.
-            <HubLookup key={tab} scope={tab} hubUrl={hubUrl} />
-          )}
+        <div className="pt-5">
+          {/* A different hub is a different search. */}
+          <HubSearch key={hubUrl} hubUrl={hubUrl} />
         </div>
       </div>
     </div>

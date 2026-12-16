@@ -2,10 +2,10 @@ import { useEffect, useSyncExternalStore } from "react";
 
 /**
  * What a conversation's menu (a group's in the rail, a person's in the
- * chat list) asks its page to open. `sitIn` is the one a chat with a
- * person takes too.
+ * chat list) asks its page to open. `peko` (your peko's column beside
+ * the chat) is the one a chat with a person takes too.
  */
-export type GroupAction = "profile" | "settings" | "invite" | "leave" | "sitIn";
+export type GroupAction = "profile" | "settings" | "invite" | "leave" | "peko";
 
 type Pending = { channelId: string; action: GroupAction; nonce: number };
 

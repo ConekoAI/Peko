@@ -3,7 +3,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
-import { channelPost, personDms, personGroups, principalSendStream, type MessageRef } from "../lib/api";
+import { channelPost, personDms, personGroups, principalSendStream } from "../lib/api";
 import { rethrowAsChannelError } from "../lib/channelErrors";
 import { personLabel } from "../lib/people";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
@@ -190,17 +190,8 @@ export function useForwardTo(): (
  * Send one message to a peko whose chat is not open. Settles when the
  * peko has it (the first thing its turn reports) or when the send ends,
  * whichever is first; rejects if the send fails before either.
- *
- * `about` names a message in another conversation of yours that this one
- * is about (runtime ADR-155 D3). The engine refuses a message it does
- * not hold before anything is posted, so that rejects here.
  */
-export async function sendToPeko(
-  peko: string,
-  runtimeId: string,
-  part: ForwardPart,
-  about?: MessageRef,
-): Promise<void> {
+async function sendToPeko(peko: string, runtimeId: string, part: ForwardPart): Promise<void> {
   let taken: () => void = () => {};
   const first = new Promise<void>((resolve) => {
     taken = resolve;
@@ -213,9 +204,6 @@ export async function sendToPeko(
     runtimeId,
     undefined,
     part.attachments,
-    undefined,
-    undefined,
-    about,
   );
   await Promise.race([first, done]);
   // A turn that fails later says so in the peko's own chat.

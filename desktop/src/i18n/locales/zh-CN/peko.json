@@ -272,5 +272,17 @@
     "title": "peko 设置",
     "profile": "资料",
     "model": "模型与用量"
+  },
+  "listing": {
+    "show": "在 Hub 搜索中显示",
+    "showHint": "别人可以在 PekoHub 上按名称和它做的事找到 {{name}}。关闭后，只能用它的确切 ID 找到。",
+    "business": "它代表一家企业应答",
+    "businessHint": "它会作为一项服务显示，并说明它做什么。",
+    "about": "它做什么",
+    "aboutPlaceholder": "停电、抄表和搬家",
+    "topics": "主题",
+    "topicsHint": "最多 {{max}} 个，用逗号分隔。",
+    "place": "地点",
+    "site": "网站"
   }
 }
