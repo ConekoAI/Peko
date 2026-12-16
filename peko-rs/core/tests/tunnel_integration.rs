@@ -255,6 +255,7 @@ async fn register_test_principal(
             metadata: None,
             avatar: None,
             display_name: None,
+            description: None,
         },
     };
     write

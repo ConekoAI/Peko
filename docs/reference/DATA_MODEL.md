@@ -1001,6 +1001,12 @@ directory at first contact and in the hourly refresh). `ChannelInfo`
 `people[].display_name` and the phone's conversation and author names use
 it; the handle stays in `name` and in every mention and address.
 
+Its bio (`[identity] description`, at most 300 characters) crosses the same
+way since 2026-12-15: `description` in `instance_announce` (always sent,
+`null` when none; sent again when it changes). PekoHub keeps it and answers
+it with the name, in the clear, so a peko's profile on another computer
+shows it.
+
 IPC `PrincipalRename { name, new_name }` (local owner; `stable`) answers
 `principal_renamed { old_name, principal }` or an error: `[busy]` while the
 peko's setup hasn't finished, its main-session turn runs, or it is

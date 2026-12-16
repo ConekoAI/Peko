@@ -133,6 +133,7 @@
       "capabilities": [
         "chat"
       ],
+      "description": "Keeps the lab notes in order.",
       "displayName": "Ada",
       "exposure": "public",
       "id": "inst-1",

@@ -162,6 +162,14 @@ pub struct InstanceAnnouncePayload {
     /// what it has when a runtime that predates it sends none.
     #[serde(default)]
     pub display_name: Option<String>,
+    /// The peko's bio (`[identity] description`), so its profile reads the
+    /// same on another computer as on its own. Always sent, `null` when
+    /// none, so clearing it reaches Hub; a Hub that predates the field
+    /// ignores it, and Hub keeps what it has when a runtime that predates
+    /// it sends none. Hub stores it in the clear and shows it to whoever
+    /// may look the peko up, as it does the name and the picture.
+    #[serde(default)]
+    pub description: Option<String>,
     // B5 cleanup: `runtime_direct_endpoint` and `transport_preference`
     // were retired — direct cross-runtime transport was removed (all
     // cross-runtime traffic flows through the tunnel relay, not a
@@ -1880,6 +1888,7 @@ mod tests {
                 metadata: Some(metadata),
                 avatar: None,
                 display_name: None,
+                description: None,
                 // B5: `runtime_direct_endpoint` and `transport_preference`
                 // fields dropped from payload.
             },
@@ -1939,6 +1948,7 @@ mod tests {
                 metadata: None,
                 avatar: None,
                 display_name: None,
+                description: None,
                 // B5: `runtime_direct_endpoint` field dropped from payload.
             },
         };
@@ -1984,6 +1994,7 @@ mod tests {
                 metadata: None,
                 avatar: None,
                 display_name: None,
+                description: None,
                 // B5: `runtime_direct_endpoint` field dropped from payload.
             },
         };
@@ -2029,6 +2040,7 @@ mod tests {
                     metadata: None,
                     avatar: avatar.map(str::to_string),
                     display_name: Some("Remy".to_string()),
+                    description: None,
                 },
             };
             let json: serde_json::Value = serde_json::from_slice(&msg.to_bytes().unwrap()).unwrap();
@@ -2065,6 +2077,7 @@ mod tests {
                 metadata: None,
                 avatar: None,
                 display_name: None,
+                description: None,
             },
         };
         let bytes = msg.to_bytes().unwrap();
@@ -2102,6 +2115,7 @@ mod tests {
                 metadata: None,
                 avatar: None,
                 display_name: None,
+                description: None,
             },
         };
         let json = String::from_utf8(msg.to_bytes().unwrap()).unwrap();
@@ -2138,6 +2152,7 @@ mod tests {
                 metadata: None,
                 avatar: None,
                 display_name: None,
+                description: None,
                 // B5: `runtime_direct_endpoint` field dropped from payload.
             },
         };

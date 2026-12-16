@@ -419,6 +419,7 @@ fn samples() -> Vec<TunnelMessage> {
                 metadata: Some(serde_json::Map::new()),
                 avatar: Some("🦉".into()),
                 display_name: Some("Ada".into()),
+                description: Some("Keeps the lab notes in order.".into()),
             },
         },
         TunnelMessage::InstanceHeartbeat {
