@@ -3479,6 +3479,149 @@ impl ChannelStore {
         marks.save(&chan_dir).await
     }
 
+    // -----------------------------------------------------------------
+    // Annotations (ADR-155 D1): kept here, never in the log
+    // -----------------------------------------------------------------
+
+    /// `channel`'s annotations and their revision. See
+    /// [`crate::annotations`].
+    pub async fn annotations(
+        &self,
+        channel: &ChannelId,
+    ) -> Result<crate::annotations::ChannelAnnotations> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        crate::annotations::ChannelAnnotations::load(&chan_dir).await
+    }
+
+    /// Write an annotation on a message this copy holds. One author has
+    /// one per label on a message: writing it again replaces it.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Adapter`] when this copy does not hold the message
+    /// `write.on`, when it is not a message (a reaction), or when a limit
+    /// is passed.
+    pub async fn annotate(
+        &self,
+        channel: &ChannelId,
+        write: crate::annotations::AnnotationWrite,
+    ) -> Result<crate::annotations::Annotation> {
+        match self.post_by_id(channel, &write.on).await? {
+            Some(ev) if ev.is_message() => {}
+            Some(_) => {
+                return Err(ChannelError::Adapter(format!(
+                    "`{}` is a reaction, not a message",
+                    write.on
+                )))
+            }
+            None => {
+                return Err(ChannelError::Adapter(format!(
+                    "this computer holds no message `{}` in {}",
+                    write.on,
+                    channel.as_str()
+                )))
+            }
+        }
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        let path = crate::annotations::ChannelAnnotations::path_in(&chan_dir);
+        let _guard = lock_beside(&path).await?;
+        let mut all = crate::annotations::ChannelAnnotations::load(&chan_dir).await?;
+        let stored = all
+            .put(write, &chrono::Utc::now().to_rfc3339())
+            .map_err(ChannelError::Adapter)?;
+        all.save(&chan_dir).await?;
+        Ok(stored)
+    }
+
+    /// Remove one annotation; the one removed, if there was one.
+    pub async fn remove_annotation(
+        &self,
+        channel: &ChannelId,
+        which: &crate::annotations::AnnotationRef,
+    ) -> Result<Option<crate::annotations::Annotation>> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        let path = crate::annotations::ChannelAnnotations::path_in(&chan_dir);
+        let _guard = lock_beside(&path).await?;
+        let mut all = crate::annotations::ChannelAnnotations::load(&chan_dir).await?;
+        let removed = all.remove(which).map_err(ChannelError::Adapter)?;
+        if removed.is_some() {
+            all.save(&chan_dir).await?;
+        }
+        Ok(removed)
+    }
+
+    // -----------------------------------------------------------------
+    // Sitting in (ADR-155 D4): kept here, never on the roster
+    // -----------------------------------------------------------------
+
+    /// The peko sitting in on `channel`, if one does. See
+    /// [`crate::sit_in`].
+    pub async fn sit_in(&self, channel: &ChannelId) -> Result<Option<crate::sit_in::SitIn>> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        crate::sit_in::SitIn::load(&chan_dir).await
+    }
+
+    /// Set who sits in on `channel` (`None`: no one).
+    pub async fn set_sit_in(
+        &self,
+        channel: &ChannelId,
+        state: Option<crate::sit_in::SitIn>,
+    ) -> Result<()> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        let _guard = lock_beside(&crate::sit_in::SitIn::path_in(&chan_dir)).await?;
+        match state {
+            Some(state) => state.save(&chan_dir).await,
+            None => crate::sit_in::SitIn::clear(&chan_dir).await,
+        }
+    }
+
+    /// Move the sit-in cursor of `channel` forward to `cursor`, and record
+    /// `session`, when `principal` still sits in there. `false` when it no
+    /// longer does.
+    pub async fn advance_sit_in(
+        &self,
+        channel: &ChannelId,
+        principal: &str,
+        cursor: u64,
+        session: Option<&str>,
+    ) -> Result<bool> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        let _guard = lock_beside(&crate::sit_in::SitIn::path_in(&chan_dir)).await?;
+        let Some(mut state) = crate::sit_in::SitIn::load(&chan_dir).await? else {
+            return Ok(false);
+        };
+        if state.principal != principal {
+            return Ok(false);
+        }
+        state.cursor = state.cursor.max(cursor);
+        if let Some(session) = session {
+            state.session = Some(session.to_string());
+        }
+        state.save(&chan_dir).await?;
+        Ok(true)
+    }
+
+    /// Every conversation of this computer's person a peko sits in on.
+    pub async fn sit_ins(&self) -> Result<Vec<(ChannelId, crate::sit_in::SitIn)>> {
+        let mut out = Vec::new();
+        for (channel, _) in self.person_channels().await? {
+            if let Ok(Some(state)) = self.sit_in(&channel).await {
+                out.push((channel, state));
+            }
+        }
+        Ok(out)
+    }
+
+    /// How many lines `channel`'s log holds: where a peko that starts
+    /// sitting in now begins.
+    pub async fn log_len(&self, channel: &ChannelId) -> Result<u64> {
+        let tier = self.resolve_tier(channel).await?;
+        Ok(self
+            .read_events(tier, channel, &Checkpoint::zero())
+            .await?
+            .len() as u64)
+    }
+
     /// ADR-108 D4: every event appended to any channel of this store, and
     /// every move of the person's read mark, from now on.
     pub fn subscribe_all(&self) -> broadcast::Receiver<StoreSignal> {
@@ -5997,6 +6140,63 @@ impl ChannelPort for ChannelStore {
         mark: TaskId,
     ) -> Result<()> {
         ChannelStore::advance_read_mark(self, channel, session_key, mark).await
+    }
+
+    async fn person_channels(&self) -> Result<Vec<(ChannelId, ConversationKind)>> {
+        ChannelStore::person_channels(self).await
+    }
+
+    async fn sit_in(&self, channel: &ChannelId) -> Result<Option<crate::sit_in::SitIn>> {
+        ChannelStore::sit_in(self, channel).await
+    }
+
+    async fn set_sit_in(
+        &self,
+        channel: &ChannelId,
+        state: Option<crate::sit_in::SitIn>,
+    ) -> Result<()> {
+        ChannelStore::set_sit_in(self, channel, state).await
+    }
+
+    async fn advance_sit_in(
+        &self,
+        channel: &ChannelId,
+        principal: &str,
+        cursor: u64,
+        session: Option<&str>,
+    ) -> Result<bool> {
+        ChannelStore::advance_sit_in(self, channel, principal, cursor, session).await
+    }
+
+    async fn sit_ins(&self) -> Result<Vec<(ChannelId, crate::sit_in::SitIn)>> {
+        ChannelStore::sit_ins(self).await
+    }
+
+    async fn log_len(&self, channel: &ChannelId) -> Result<u64> {
+        ChannelStore::log_len(self, channel).await
+    }
+
+    async fn annotations(
+        &self,
+        channel: &ChannelId,
+    ) -> Result<crate::annotations::ChannelAnnotations> {
+        ChannelStore::annotations(self, channel).await
+    }
+
+    async fn annotate(
+        &self,
+        channel: &ChannelId,
+        write: crate::annotations::AnnotationWrite,
+    ) -> Result<crate::annotations::Annotation> {
+        ChannelStore::annotate(self, channel, write).await
+    }
+
+    async fn remove_annotation(
+        &self,
+        channel: &ChannelId,
+        which: &crate::annotations::AnnotationRef,
+    ) -> Result<Option<crate::annotations::Annotation>> {
+        ChannelStore::remove_annotation(self, channel, which).await
     }
 
     async fn attention(

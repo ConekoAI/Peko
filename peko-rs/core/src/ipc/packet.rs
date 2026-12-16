@@ -47,6 +47,18 @@ pub struct SendAs {
     pub name: Option<String>,
 }
 
+/// A message in another conversation that a message to one's own peko is
+/// about (ADR-155 D3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct About {
+    /// The conversation the message is in; the sender must be a member.
+    pub channel_id: String,
+    /// The message's `msg_id`, as this computer's copy of that
+    /// conversation holds it.
+    pub msg_id: String,
+}
+
 /// What a scheduled message is sent to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -855,6 +867,14 @@ pub enum RequestPacket {
         /// replies to. The turn reads the start of that message with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<String>,
+        /// ADR-155 D3: a message in another conversation the sender is a
+        /// member of, which this message is about. The turn is shown it
+        /// (author, time, text, from this computer's copy) with its ids.
+        /// Only the owner's own message may carry it; a message this
+        /// computer does not hold, or a conversation the owner is not in,
+        /// is an error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<About>,
     },
 
     /// Streaming principal send. The daemon emits a sequence of
@@ -892,6 +912,14 @@ pub enum RequestPacket {
         /// replies to. The turn reads the start of that message with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<String>,
+        /// ADR-155 D3: a message in another conversation the sender is a
+        /// member of, which this message is about. The turn is shown it
+        /// (author, time, text, from this computer's copy) with its ids.
+        /// Only the owner's own message may carry it; a message this
+        /// computer does not hold, or a conversation the owner is not in,
+        /// is an error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<About>,
     },
 
     /// Soft-stop the run bound to a (principal, peer) thread.
@@ -2014,6 +2042,65 @@ pub enum RequestPacket {
     #[serde(rename = "channel_activity")]
     ChannelActivity { request_id: u64 },
 
+    /// ADR-155 D1: the annotations kept on `channel_id`'s messages for
+    /// the owner: notes written by the owner's pekos or by the owner,
+    /// kept on this computer and sent to no one. The person must be a
+    /// member of the conversation. Local callers only. Answered with
+    /// `ChannelAnnotationsResult`. A client learns that they changed
+    /// from `annotations_rev` in `channel_read_state`.
+    #[serde(rename = "channel_annotations")]
+    ChannelAnnotations { request_id: u64, channel_id: String },
+
+    /// ADR-155 D4: which peko sits in on `channel_id`, a conversation
+    /// the person is a member of: whose messages start its turns, and the
+    /// owner's words for it. Local callers only. Answered with
+    /// `ChannelSitInResult`.
+    #[serde(rename = "channel_sit_in")]
+    ChannelSitIn { request_id: u64, channel_id: String },
+
+    /// ADR-155 D4: the owner has one of their pekos sit in on
+    /// `channel_id`, changes it, or ends it. `principal` is the peko's
+    /// local id or name (left out: the one already sitting in). `on` is
+    /// `others` (each message someone other than the owner writes starts
+    /// a turn), `all` (the owner's too) or `off` (it ends). `brief` is
+    /// the owner's words for those turns (left out: what was kept stays).
+    /// One peko sits in on a conversation: another replaces it. The peko
+    /// is not a member, posts nothing there, and the conversation's other
+    /// computers are told nothing. Local callers only. Answered with
+    /// `ChannelSitInResult`.
+    #[serde(rename = "channel_sit_in_set")]
+    ChannelSitInSet {
+        request_id: u64,
+        channel_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        principal: Option<String>,
+        on: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        brief: Option<String>,
+    },
+
+    /// ADR-155 D1: the owner writes or removes an annotation themself.
+    /// To write: `on` (a message's `msg_id`) and `text`, with an optional
+    /// `label`; the owner has one annotation per label on a message, and
+    /// writing it again replaces it. To remove: `remove: true` with `id`
+    /// (any author's annotation) or with `on` and `label` (the owner's
+    /// own). Local callers only. Answered with `ChannelAnnotated`.
+    #[serde(rename = "channel_annotate")]
+    ChannelAnnotate {
+        request_id: u64,
+        channel_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+
     /// Keep a message and send it at `deliver_at`, the way
     /// `principal_send_stream` (a peko) or `channel_post` (a channel)
     /// would send it then. Only the engine's own computer may schedule.
@@ -2240,7 +2327,11 @@ impl RequestPacket {
             | Self::SecurityDecide { request_id, .. }
             | Self::ChannelMarkRead { request_id, .. }
             | Self::ChannelReadState { request_id }
-            | Self::ChannelActivity { request_id } => *request_id,
+            | Self::ChannelActivity { request_id }
+            | Self::ChannelAnnotations { request_id, .. }
+            | Self::ChannelAnnotate { request_id, .. }
+            | Self::ChannelSitIn { request_id, .. }
+            | Self::ChannelSitInSet { request_id, .. } => *request_id,
         }
     }
 
@@ -2785,6 +2876,38 @@ pub struct ChannelReadInfo {
     /// conversation with no post yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_at: Option<String>,
+    /// ADR-155 D1: the revision of the conversation's annotations. It
+    /// goes up by one with every annotation written, replaced or
+    /// removed; a client that shows them reads `channel_annotations`
+    /// again when it differs from the one it holds. Absent (0) while
+    /// none was ever written.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub annotations_rev: u64,
+    /// ADR-155 D4: the peko sitting in on this conversation, and whose
+    /// messages start its turns. Absent when none does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sit_in: Option<ChannelSitInInfo>,
+}
+
+/// The peko sitting in on a conversation (ADR-155 D4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChannelSitInInfo {
+    pub peko: SitInPeko,
+    /// `others` or `all`.
+    pub on: String,
+}
+
+/// A peko of this computer's person, by local id and name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SitInPeko {
+    pub local_id: String,
+    pub name: String,
+}
+
+fn is_zero_u64(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3298,6 +3421,43 @@ pub enum ResponsePacket {
     ChannelActivityResult {
         request_id: u64,
         channels: Vec<peko_channel::AnsweringEntry>,
+    },
+
+    /// Response to `ChannelSitIn` and `ChannelSitInSet` (ADR-155 D4): the
+    /// peko sitting in on the conversation (absent when none does), `on`
+    /// (`others`, `all`, or `off` when none does) and the owner's words.
+    #[serde(rename = "channel_sit_in_result")]
+    ChannelSitInResult {
+        request_id: u64,
+        channel: peko_protocol::channel::ChannelId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peko: Option<SitInPeko>,
+        on: String,
+        brief: String,
+    },
+
+    /// Response to `ChannelAnnotations` (ADR-155 D1): the conversation's
+    /// annotations, oldest first, and their revision.
+    #[serde(rename = "channel_annotations_result")]
+    ChannelAnnotationsResult {
+        request_id: u64,
+        channel: peko_protocol::channel::ChannelId,
+        rev: u64,
+        annotations: Vec<peko_channel::Annotation>,
+    },
+
+    /// Response to `ChannelAnnotate` (ADR-155 D1): the annotation as
+    /// stored, or the one removed (both absent when there was none to
+    /// remove), and the revision after the change.
+    #[serde(rename = "channel_annotated")]
+    ChannelAnnotated {
+        request_id: u64,
+        channel: peko_protocol::channel::ChannelId,
+        rev: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        annotation: Option<peko_channel::Annotation>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        removed: Option<peko_channel::Annotation>,
     },
 
     /// Response to `ChannelSetWake`: the policy now stored.
@@ -5292,7 +5452,10 @@ impl ResponsePacket {
             | Self::IdentityCodeResult { request_id, .. }
             | Self::ChannelReadMarked { request_id, .. }
             | Self::ChannelReadStateResult { request_id, .. }
-            | Self::ChannelActivityResult { request_id, .. } => *request_id,
+            | Self::ChannelActivityResult { request_id, .. }
+            | Self::ChannelAnnotationsResult { request_id, .. }
+            | Self::ChannelAnnotated { request_id, .. }
+            | Self::ChannelSitInResult { request_id, .. } => *request_id,
         }
     }
 
@@ -5432,6 +5595,9 @@ impl ResponsePacket {
             Self::ChannelReadMarked { .. } => "ChannelReadMarked",
             Self::ChannelReadStateResult { .. } => "ChannelReadStateResult",
             Self::ChannelActivityResult { .. } => "ChannelActivityResult",
+            Self::ChannelAnnotationsResult { .. } => "ChannelAnnotationsResult",
+            Self::ChannelAnnotated { .. } => "ChannelAnnotated",
+            Self::ChannelSitInResult { .. } => "ChannelSitInResult",
         }
     }
 
@@ -5484,6 +5650,7 @@ mod tests {
             send_as: None,
             answers: None,
             reply_to: None,
+            about: None,
         };
 
         let bytes = req.to_bytes().unwrap();
@@ -7344,6 +7511,59 @@ mod tests {
         assert!(!serde_json::to_string(&row).unwrap().contains("attachments"));
     }
 
+    /// ADR-155 D3: `about` rides both sends, and is absent from the wire
+    /// when a message is about nothing else.
+    #[test]
+    fn a_send_may_be_about_a_message_elsewhere() {
+        for ty in ["principal_send", "principal_send_stream"] {
+            let raw = format!(
+                r#"{{"type":"{ty}","request_id":1,"name":"juno","message":"what does this say?","about":{{"channel_id":"dm_x","msg_id":"msg_1"}}}}"#
+            );
+            let req: RequestPacket = serde_json::from_str(&raw).unwrap();
+            let (RequestPacket::PrincipalSend { about, .. }
+            | RequestPacket::PrincipalSendStream { about, .. }) = &req
+            else {
+                panic!("wrong variant");
+            };
+            assert_eq!(
+                about.as_ref(),
+                Some(&About {
+                    channel_id: "dm_x".into(),
+                    msg_id: "msg_1".into()
+                })
+            );
+            assert!(serde_json::to_string(&req)
+                .unwrap()
+                .contains(r#""about":{"channel_id":"dm_x","msg_id":"msg_1"}"#));
+        }
+        let plain: RequestPacket = serde_json::from_str(
+            r#"{"type":"principal_send_stream","request_id":1,"name":"juno","message":"hi"}"#,
+        )
+        .unwrap();
+        assert!(!serde_json::to_string(&plain).unwrap().contains("about"));
+        // A read-state row without annotations says nothing of them.
+        let row = ChannelReadInfo {
+            channel: peko_protocol::channel::ChannelId::parse("chan_aaaaaaaa").unwrap(),
+            kind: peko_protocol::channel::ConversationKind::Group,
+            peer: None,
+            unread: 0,
+            read: None,
+            last_at: None,
+            annotations_rev: 0,
+            sit_in: None,
+        };
+        assert!(!serde_json::to_string(&row)
+            .unwrap()
+            .contains("annotations_rev"));
+        let row = ChannelReadInfo {
+            annotations_rev: 4,
+            ..row
+        };
+        assert!(serde_json::to_string(&row)
+            .unwrap()
+            .contains(r#""annotations_rev":4"#));
+    }
+
     #[test]
     fn test_principal_send_request_roundtrip() {
         let req = RequestPacket::PrincipalSend {
@@ -7355,6 +7575,7 @@ mod tests {
             send_as: None,
             answers: None,
             reply_to: None,
+            about: None,
         };
         let bytes = req.to_bytes().unwrap();
         let decoded = RequestPacket::from_bytes(&bytes).unwrap();
@@ -7389,6 +7610,7 @@ mod tests {
             send_as: None,
             answers: None,
             reply_to: None,
+            about: None,
         };
         let bytes = req.to_bytes().unwrap();
         let decoded = RequestPacket::from_bytes(&bytes).unwrap();
@@ -7980,6 +8202,7 @@ mod tests {
             send_as: None,
             answers: None,
             reply_to: None,
+            about: None,
         };
         assert_eq!(req_send.request_id(), 1);
 

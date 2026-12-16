@@ -1,5 +1,23 @@
 {
   "$defs": {
+    "About": {
+      "description": "A message in another conversation that a message to one's own peko is\nabout (ADR-155 D3).",
+      "properties": {
+        "channel_id": {
+          "description": "The conversation the message is in; the sender must be a member.",
+          "type": "string"
+        },
+        "msg_id": {
+          "description": "The message's `msg_id`, as this computer's copy of that\nconversation holds it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel_id",
+        "msg_id"
+      ],
+      "type": "object"
+    },
     "AccessKnown": {
       "description": "Someone a peko has talked with, who could be given a section.",
       "properties": {
@@ -169,6 +187,49 @@
           "type": "object"
         }
       ]
+    },
+    "Annotation": {
+      "description": "One annotation: a note on the message `on`.",
+      "properties": {
+        "at": {
+          "description": "When it was written or last replaced (RFC 3339).",
+          "type": "string"
+        },
+        "by": {
+          "description": "Its author's address on this computer (`principal:local:<id>` for\na peko, `user:local:local` for the owner).",
+          "type": "string"
+        },
+        "by_name": {
+          "description": "Its author's name when it was written.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Stable id (`ann_…`), kept when the annotation is replaced.",
+          "type": "string"
+        },
+        "label": {
+          "description": "A few words saying what the text is (\"English\", \"Note\"); empty\nwhen none was given.",
+          "type": "string"
+        },
+        "on": {
+          "description": "The `msg_id` of the message it is on.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "on",
+        "text",
+        "by",
+        "at"
+      ],
+      "type": "object"
     },
     "AnsweringEntry": {
       "description": "One peko answering in one conversation.",
@@ -2325,6 +2386,17 @@
         {
           "description": "Non-streaming principal send. Returns a single `PrincipalSent`\nresponse with the root agent's final answer.\n\nADR-057: the sender's identity is derived server-side from the\nconnection (`CallerContext::attribution_subject`) — no `user`\nfield on the wire.",
           "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/About"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ADR-155 D3: a message in another conversation the sender is a\nmember of, which this message is about. The turn is shown it\n(author, time, text, from this computer's copy) with its ids.\nOnly the owner's own message may carry it; a message this\ncomputer does not hold, or a conversation the owner is not in,\nis an error."
+            },
             "answers": {
               "anyOf": [
                 {
@@ -2397,6 +2469,17 @@
         {
           "description": "Streaming principal send. The daemon emits a sequence of\n`PrincipalSentChunk` deltas as the root agent agent's response\nunfolds, followed by exactly one `PrincipalSentDone` carrying\nthe full final answer (identical content to what\n`PrincipalSend` would have returned). Wire-compatible with the\n`principal_send` request shape so the desktop Chat can opt in\nto streaming without changing the root agent's behavior.",
           "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/About"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ADR-155 D3: a message in another conversation the sender is a\nmember of, which this message is about. The turn is shown it\n(author, time, text, from this computer's copy) with its ids.\nOnly the owner's own message may carry it; a message this\ncomputer does not hold, or a conversation the owner is not in,\nis an error."
+            },
             "answers": {
               "anyOf": [
                 {
@@ -5272,6 +5355,141 @@
           "type": "object"
         },
         {
+          "description": "ADR-155 D1: the annotations kept on `channel_id`'s messages for\nthe owner: notes written by the owner's pekos or by the owner,\nkept on this computer and sent to no one. The person must be a\nmember of the conversation. Local callers only. Answered with\n`ChannelAnnotationsResult`. A client learns that they changed\nfrom `annotations_rev` in `channel_read_state`.",
+          "properties": {
+            "channel_id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_annotations",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-155 D4: which peko sits in on `channel_id`, a conversation\nthe person is a member of: whose messages start its turns, and the\nowner's words for it. Local callers only. Answered with\n`ChannelSitInResult`.",
+          "properties": {
+            "channel_id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_sit_in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-155 D4: the owner has one of their pekos sit in on\n`channel_id`, changes it, or ends it. `principal` is the peko's\nlocal id or name (left out: the one already sitting in). `on` is\n`others` (each message someone other than the owner writes starts\na turn), `all` (the owner's too) or `off` (it ends). `brief` is\nthe owner's words for those turns (left out: what was kept stays).\nOne peko sits in on a conversation: another replaces it. The peko\nis not a member, posts nothing there, and the conversation's other\ncomputers are told nothing. Local callers only. Answered with\n`ChannelSitInResult`.",
+          "properties": {
+            "brief": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "channel_id": {
+              "type": "string"
+            },
+            "on": {
+              "type": "string"
+            },
+            "principal": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_sit_in_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel_id",
+            "on"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-155 D1: the owner writes or removes an annotation themself.\nTo write: `on` (a message's `msg_id`) and `text`, with an optional\n`label`; the owner has one annotation per label on a message, and\nwriting it again replaces it. To remove: `remove: true` with `id`\n(any author's annotation) or with `on` and `label` (the owner's\nown). Local callers only. Answered with `ChannelAnnotated`.",
+          "properties": {
+            "channel_id": {
+              "type": "string"
+            },
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "on": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "remove": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "channel_annotate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel_id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Keep a message and send it at `deliver_at`, the way\n`principal_send_stream` (a peko) or `channel_post` (a channel)\nwould send it then. Only the engine's own computer may schedule.\nThe engine copies the attached files when it takes the request,\nso they may change or go afterwards. A message whose time passed\nwhile the engine was off is sent when it starts. Answered with\n`ScheduledSaved`.",
           "properties": {
             "attachments": {
@@ -6033,6 +6251,12 @@
     "ChannelReadInfo": {
       "description": "The person's read state in one conversation (ADR-108 D5).",
       "properties": {
+        "annotations_rev": {
+          "description": "ADR-155 D1: the revision of the conversation's annotations. It\ngoes up by one with every annotation written, replaced or\nremoved; a client that shows them reads `channel_annotations`\nagain when it differs from the one it holds. Absent (0) while\nnone was ever written.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "channel": {
           "$ref": "#/$defs/ChannelId"
         },
@@ -6065,6 +6289,17 @@
             "null"
           ]
         },
+        "sit_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelSitInInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-155 D4: the peko sitting in on this conversation, and whose\nmessages start its turns. Absent when none does."
+        },
         "unread": {
           "description": "Posts after the mark that the person did not write.",
           "format": "uint",
@@ -6076,6 +6311,23 @@
         "channel",
         "kind",
         "unread"
+      ],
+      "type": "object"
+    },
+    "ChannelSitInInfo": {
+      "description": "The peko sitting in on a conversation (ADR-155 D4).",
+      "properties": {
+        "on": {
+          "description": "`others` or `all`.",
+          "type": "string"
+        },
+        "peko": {
+          "$ref": "#/$defs/SitInPeko"
+        }
+      },
+      "required": [
+        "peko",
+        "on"
       ],
       "type": "object"
     },
@@ -10294,6 +10546,17 @@
         {
           "description": "Non-streaming principal send. Returns a single `PrincipalSent`\nresponse with the root agent's final answer.\n\nADR-057: the sender's identity is derived server-side from the\nconnection (`CallerContext::attribution_subject`) — no `user`\nfield on the wire.",
           "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/About"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ADR-155 D3: a message in another conversation the sender is a\nmember of, which this message is about. The turn is shown it\n(author, time, text, from this computer's copy) with its ids.\nOnly the owner's own message may carry it; a message this\ncomputer does not hold, or a conversation the owner is not in,\nis an error."
+            },
             "answers": {
               "anyOf": [
                 {
@@ -10367,6 +10630,17 @@
         {
           "description": "Streaming principal send. The daemon emits a sequence of\n`PrincipalSentChunk` deltas as the root agent agent's response\nunfolds, followed by exactly one `PrincipalSentDone` carrying\nthe full final answer (identical content to what\n`PrincipalSend` would have returned). Wire-compatible with the\n`principal_send` request shape so the desktop Chat can opt in\nto streaming without changing the root agent's behavior.",
           "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/About"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ADR-155 D3: a message in another conversation the sender is a\nmember of, which this message is about. The turn is shown it\n(author, time, text, from this computer's copy) with its ids.\nOnly the owner's own message may carry it; a message this\ncomputer does not hold, or a conversation the owner is not in,\nis an error."
+            },
             "answers": {
               "anyOf": [
                 {
@@ -13338,6 +13612,145 @@
           "x-stability": "stable"
         },
         {
+          "description": "ADR-155 D1: the annotations kept on `channel_id`'s messages for\nthe owner: notes written by the owner's pekos or by the owner,\nkept on this computer and sent to no one. The person must be a\nmember of the conversation. Local callers only. Answered with\n`ChannelAnnotationsResult`. A client learns that they changed\nfrom `annotations_rev` in `channel_read_state`.",
+          "properties": {
+            "channel_id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_annotations",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-155 D4: which peko sits in on `channel_id`, a conversation\nthe person is a member of: whose messages start its turns, and the\nowner's words for it. Local callers only. Answered with\n`ChannelSitInResult`.",
+          "properties": {
+            "channel_id": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_sit_in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-155 D4: the owner has one of their pekos sit in on\n`channel_id`, changes it, or ends it. `principal` is the peko's\nlocal id or name (left out: the one already sitting in). `on` is\n`others` (each message someone other than the owner writes starts\na turn), `all` (the owner's too) or `off` (it ends). `brief` is\nthe owner's words for those turns (left out: what was kept stays).\nOne peko sits in on a conversation: another replaces it. The peko\nis not a member, posts nothing there, and the conversation's other\ncomputers are told nothing. Local callers only. Answered with\n`ChannelSitInResult`.",
+          "properties": {
+            "brief": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "channel_id": {
+              "type": "string"
+            },
+            "on": {
+              "type": "string"
+            },
+            "principal": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_sit_in_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel_id",
+            "on"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-155 D1: the owner writes or removes an annotation themself.\nTo write: `on` (a message's `msg_id`) and `text`, with an optional\n`label`; the owner has one annotation per label on a message, and\nwriting it again replaces it. To remove: `remove: true` with `id`\n(any author's annotation) or with `on` and `label` (the owner's\nown). Local callers only. Answered with `ChannelAnnotated`.",
+          "properties": {
+            "channel_id": {
+              "type": "string"
+            },
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "on": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "remove": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "channel_annotate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "Keep a message and send it at `deliver_at`, the way\n`principal_send_stream` (a peko) or `channel_post` (a channel)\nwould send it then. Only the engine's own computer may schedule.\nThe engine copies the attached files when it takes the request,\nso they may change or go afterwards. A message whose time passed\nwhile the engine was off is sent when it starts. Answered with\n`ScheduledSaved`.",
           "properties": {
             "attachments": {
@@ -15121,6 +15534,135 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "Response to `ChannelSitIn` and `ChannelSitInSet` (ADR-155 D4): the\npeko sitting in on the conversation (absent when none does), `on`\n(`others`, `all`, or `off` when none does) and the owner's words.",
+          "properties": {
+            "brief": {
+              "type": "string"
+            },
+            "channel": {
+              "$ref": "#/$defs/ChannelId"
+            },
+            "on": {
+              "type": "string"
+            },
+            "peko": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SitInPeko"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_sit_in_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "on",
+            "brief"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Response to `ChannelAnnotations` (ADR-155 D1): the conversation's\nannotations, oldest first, and their revision.",
+          "properties": {
+            "annotations": {
+              "items": {
+                "$ref": "#/$defs/Annotation"
+              },
+              "type": "array"
+            },
+            "channel": {
+              "$ref": "#/$defs/ChannelId"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_annotations_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "rev",
+            "annotations"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Response to `ChannelAnnotate` (ADR-155 D1): the annotation as\nstored, or the one removed (both absent when there was none to\nremove), and the revision after the change.",
+          "properties": {
+            "annotation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Annotation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "channel": {
+              "$ref": "#/$defs/ChannelId"
+            },
+            "removed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Annotation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_annotated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "rev"
+          ],
+          "type": "object",
+          "x-stability": "internal"
         },
         {
           "description": "Response to `ChannelSetWake`: the policy now stored.",
@@ -18486,6 +19028,22 @@
       "required": [
         "name",
         "kind"
+      ],
+      "type": "object"
+    },
+    "SitInPeko": {
+      "description": "A peko of this computer's person, by local id and name.",
+      "properties": {
+        "local_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "local_id",
+        "name"
       ],
       "type": "object"
     },

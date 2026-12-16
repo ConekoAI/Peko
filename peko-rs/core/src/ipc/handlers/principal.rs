@@ -733,6 +733,7 @@ impl RequestHandler for PrincipalHandler {
                 send_as,
                 answers,
                 reply_to,
+                about,
             } => {
                 // ADR-134 D10: words that came with an `owner` API key are
                 // marked, so they cannot widen access without a card.
@@ -748,6 +749,7 @@ impl RequestHandler for PrincipalHandler {
                             attachments,
                             answers,
                             reply_to,
+                            about,
                             override_model,
                             send_as,
                             host,
@@ -767,6 +769,7 @@ impl RequestHandler for PrincipalHandler {
                 send_as,
                 answers,
                 reply_to,
+                about,
             } => {
                 // ADR-134 D10: words that came with an `owner` API key are
                 // marked, so they cannot widen access without a card.
@@ -782,6 +785,7 @@ impl RequestHandler for PrincipalHandler {
                             attachments,
                             answers,
                             reply_to,
+                            about,
                             override_model,
                             send_as,
                             host,
@@ -3231,6 +3235,7 @@ async fn run_principal_send(
     attachment_paths: Vec<String>,
     answers: Option<peko_protocol::channel::Answers>,
     reply_to: Option<String>,
+    about: Option<crate::ipc::packet::About>,
     override_model: Option<String>,
     send_as: Option<crate::ipc::packet::SendAs>,
     host: &dyn PrincipalHost,
@@ -3356,6 +3361,43 @@ async fn run_principal_send(
     // `drive_principal_ingress`. The IPC ingress differs from
     // `receive_streaming` only in how it formats the outcome — same
     // wire-format prefixes preserved below.
+    // ADR-155 D3: the owner points their own peko at a message in another
+    // conversation they are in. The turn is shown that message as this
+    // computer holds it; anything else is refused before a word is posted.
+    let about_note = match &about {
+        None => None,
+        Some(_) if send_as.is_some() || !caller.is_local() || !owner_view => {
+            return refuse_send(
+                sink,
+                request_id,
+                "only a peko's owner, on this computer, can point it at a message in another \
+                 conversation"
+                    .to_string(),
+            )
+            .await;
+        }
+        Some(about) => {
+            let Some(port) = host.principal_manager().channel_port() else {
+                return refuse_send(
+                    sink,
+                    request_id,
+                    "conversations are unavailable on this computer".to_string(),
+                )
+                .await;
+            };
+            match crate::principal::owner_conversations::about_note(
+                port.as_ref(),
+                &principal.id.0,
+                &about.channel_id,
+                &about.msg_id,
+            )
+            .await
+            {
+                Ok(note) => Some(note),
+                Err(reason) => return refuse_send(sink, request_id, reason).await,
+            }
+        }
+    };
     // ADR-114 D1: answers travel with their readable text, which is
     // what the peko's turn reads.
     if answers.is_some() && message.trim().is_empty() {
@@ -3398,6 +3440,7 @@ async fn run_principal_send(
             &attachments,
             answers.as_ref(),
             reply_to.as_deref(),
+            about_note.as_deref(),
             IngressMode::Interactive,
         )
         .await;
@@ -3671,6 +3714,11 @@ async fn run_principal_send(
     };
     // ADR-143 D6: the owner's `Incoming` hooks' note rides beside it.
     let message = hook_note.noted(&message);
+    // ADR-155 D3: so does the message the owner pointed at.
+    let message = match &about_note {
+        Some(note) => format!("{message}\n\n{note}"),
+        None => message,
+    };
     let message_for_task =
         crate::principal::attachments::turn_text(&message, &principal.workspace_path, &attachments);
     let media_for_task =

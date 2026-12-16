@@ -589,6 +589,7 @@ mod tests {
             send_as: None,
             answers: None,
             reply_to: None,
+            about: None,
         };
         let bytes = packet.to_bytes().unwrap();
         assert!(bytes.len() > 2048 && bytes.len() <= peko_protocol::ipc::MAX_PACKET_SIZE);

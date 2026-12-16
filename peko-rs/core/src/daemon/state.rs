@@ -1011,6 +1011,20 @@ impl AppState {
             }));
         }
 
+        // ADR-155 D4: the watchers of the conversations a peko sits in on.
+        // Started and stopped through the manager, which the `Channel`
+        // tool and the IPC handler both reach.
+        {
+            let supervisor = Arc::new(crate::daemon::sit_in::SitInSupervisor::new(
+                channel_port.clone(),
+                Arc::clone(&principal_manager),
+                Some(Arc::clone(&streaming_runs)),
+            ));
+            principal_manager.set_sit_in_hook(Arc::new(move |channel| {
+                supervisor.changed(channel);
+            }));
+        }
+
         // ADR-143 D6: a held post the owner lets through is delivered as
         // though it had just arrived: in a group through its responder,
         // otherwise as a direct message.

@@ -32,6 +32,7 @@ pub const ACCESS_TOOL_NAME: &str = "Access";
 /// Tools whose results carry words someone other than the driver wrote.
 const READERS: &[&str] = &[
     "Fetch",
+    "Hub",
     "Browser",
     "ChannelRead",
     "Session",

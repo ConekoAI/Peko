@@ -3438,6 +3438,8 @@ channels.
   read_marks.json # per-session digest read positions (HashMap<session-id, TaskId>)
   attention.json  # per-session waiting lists (HashMap<session-id, [AttentionItem]>)
   board_check_ins.json # per-principal fired board check-ins (HashMap<principal-id, ["<item>@<check_at>"]>, ADR-101 D6)
+  annotations.json # notes on messages for the owner ({rev, annotations: [Annotation]}, ADR-155 D1); never sent anywhere
+  sit_in.json     # the peko sitting in ({principal, on, brief, session?, cursor, since}, ADR-155 D4); never sent anywhere
   post_counts.json # groups: this computer's count of its own posts ({"<device>": n}, ADR-150 D4)
   roster.json     # groups with a roster chain: {"links": [RosterLink]} (ADR-150 D2)
 ```
@@ -3498,6 +3500,44 @@ written under a `FileLock` (`<file>.lock`) held across load → save.
 `board_check_ins.json` keeps, per principal, the check-ins that already
 brought one of its board items back (a check-in fires once); the writer
 prunes it to items whose check-in is still due.
+
+`annotations.json` (ADR-155 D1) holds the notes kept on the conversation's
+messages for the owner:
+
+```json
+{ "rev": 3,
+  "annotations": [
+    { "id": "ann_<32 hex>", "on": "msg_<id>", "label": "English", "text": "Hello",
+      "by": "principal:local:prin_x", "by_name": "Ada", "at": "2026-12-16T10:00:00+00:00" } ] }
+```
+
+An annotation is written by one of the owner's pekos (`Annotate`) or by the
+owner (IPC `channel_annotate`); `by` is the author's address on this computer
+(`user:local:local` for the owner), `label` is omitted when empty. One author
+has one annotation per label on a message (a rewrite replaces it and keeps its
+`id`) and at most 8 on one message; text is at most 2,000 characters, a label
+24. `rev` goes up by one with every write, replacement or removal. The file is
+written under a `FileLock` like the read marks. It is **not part of the log**:
+an annotation is not a post, is not signed, mirrored or served as history, and
+no tunnel frame carries it; it stays on the computer it was written on (ADR-155
+§4 leaves carrying it to the owner's other computers open).
+
+`sit_in.json` (ADR-155 D4) exists while one of the owner's pekos sits in on
+the conversation without being a member of it:
+
+```json
+{ "principal": "prin_x", "on": "others", "brief": "Translate what Jun writes.",
+  "session": "<session id>", "cursor": 42, "since": "2026-12-16T10:00:00Z" }
+```
+
+`on` is `others` (every message but the owner's starts a turn) or `all`;
+`brief` is the owner's words for those turns (at most 4,000 characters);
+`session` is the peko's session in this conversation's compartment, recorded at
+its first turn; `cursor` counts the log lines turns have been started for (set
+to the log's length when sitting in starts, so history starts nothing). Removing
+the file ends it. Like `annotations.json` it is this computer's own: it is not
+part of the roster, the roster chain, `members.json` or `meta.json`, and no
+tunnel frame carries it.
 
 Shared-tier channels (PR-3d `pin_to_shared`) use the same layout
 under `<shared_dir>/channels/<channel_id>/`.
@@ -5397,6 +5437,8 @@ Quick-reference table of all primitive types used across formats.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| Unreleased | 2026-12-16 | ADR-155 D4: channels keep `sit_in.json` (§5¾.1); IPC `channel_sit_in { channel_id }` and `channel_sit_in_set { channel_id, principal?, on, brief? }` → `channel_sit_in_result { channel, peko?: {local_id, name}, on, brief }` (local callers, the person a member); `channel_read_state_result` rows gain `sit_in: {peko: {local_id, name}, on}`; `Channel` gains `sit` and `conversations`. ADR-156: built-in `Hub` (35 built-ins). |
+| Unreleased | 2026-12-16 | ADR-155 D1–D3: channels keep `annotations.json` (§5¾.1); IPC `channel_annotations { channel_id }` → `channel_annotations_result { channel, rev, annotations }` and `channel_annotate { channel_id, on?, label?, text?, remove?, id? }` → `channel_annotated { channel, rev, annotation?, removed? }` (local callers, the person a member); `channel_read_state_result` rows gain `annotations_rev`; `principal_send(_stream)` gain `about: { channel_id, msg_id }` (the owner's own message only), shown to the turn as an `<about-message>` block; `ChannelRead` gives owner runs each post's `annotations` and reads conversations the owner is in without the peko. |
 | Unreleased | 2026-11-25 | ADR-126: `posted` events gain optional `react` (§5¾.2⅞⁻⁻⁻⁻); `PrincipalLogMessage` gains `reply_to` and `reactions`; `channel_peek_result` gains `reactions`; `principal_send(_stream)` gain `reply_to`; `channel_post` gains `reply_to` and `react`; device verb `react`; `read_marks.json` keys `reactions:<session key>`. |
 | 0.5.0 | 2026-11-23 | ADR-114: `posted` events gain optional `ask` and `answers` (§5¾.2⅞⁻⁻ `ask`); `PrincipalLogMessage` gains `msg_id`, `ask`, `answers`; `principal_sent_done` gains `ask`; `principal_send(_stream)`, `channel_post`, and the phone `post` verb take `answers`. |
 | 0.1.0 | 2026-11-09 | IPC `channel_undelivered { channel }` → `channel_undelivered_result { channel, msg_ids }`: posts of a conversation still in the outbox for a member on another runtime, by `msg_id`, oldest first (members only). |

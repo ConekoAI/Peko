@@ -208,11 +208,13 @@ pub(crate) fn builtin_tools(backends: &Backends, fakes: &Fakes) -> Vec<Arc<dyn T
             backends.sessions_dir.clone(),
         )),
         Arc::new(AskTool::new(backends.channels.clone())),
+        Arc::new(AnnotateTool::new(backends.channels.clone())),
         Arc::new(FetchTool::new()),
         Arc::new(crate::tools::builtin::SecretTool::new()),
         Arc::new(crate::tools::builtin::BrowserTool::new()),
         Arc::new(crate::tools::builtin::ComputerTool::new()),
         Arc::new(crate::tools::builtin::MachinesTool::new()),
+        Arc::new(crate::tools::builtin::HubTool::new()),
         Arc::new(channel::contacts::ContactsTool::new(
             backends.channels.clone(),
             Weak::new(),
@@ -253,6 +255,8 @@ pub(crate) struct ToolHarness {
     pub audit: Arc<Observability>,
     pub cron: Arc<FileCronRuntime>,
     pub channels: Arc<dyn ChannelPort>,
+    /// The same store, for what only the concrete store does.
+    pub store: Arc<ChannelStore>,
     /// Keeps `ModelList`'s weak catalog handle alive.
     _models: Arc<peko_providers::catalog::ModelCatalog>,
     pub fakes: Fakes,
@@ -292,10 +296,11 @@ impl ToolHarness {
             ),
             Some(audit.clone()),
         ));
-        let channels: Arc<dyn ChannelPort> = Arc::new(ChannelStore::new(ChannelConfig {
+        let store = Arc::new(ChannelStore::new(ChannelConfig {
             runtime_dir: root.path().join("runtime"),
             shared_dir: None,
         }));
+        let channels: Arc<dyn ChannelPort> = store.clone();
         let models =
             peko_providers::catalog::ModelCatalog::load_or_init(&root.path().join("models.toml"))
                 .await
@@ -360,9 +365,45 @@ impl ToolHarness {
             audit,
             cron: backends.cron,
             channels,
+            store,
             _models: models,
             fakes,
             _root: root,
+        }
+    }
+
+    /// A DM between this computer's person and the person `account`
+    /// (`user:hub:<account>`), which no peko is a member of, and that
+    /// person. The harness peko is recorded as the local person's.
+    pub(crate) async fn person_dm(&self, account: &str) -> (ChannelId, peko_subject::ActorRef) {
+        let me = peko_subject::ActorRef::User("local".into());
+        crate::security::owners::register(PRINCIPAL, &me);
+        let peer: peko_subject::ActorRef = format!("user:hub:{account}").parse().expect("actor");
+        let channel =
+            peko_channel::dm_channel_id("user:hub:harness-me", &format!("user:hub:{account}"));
+        self.store
+            .ensure_human_dm(&me, &peer, &channel, &format!("dm-{account}"), "harness-me")
+            .await
+            .expect("person dm");
+        (channel, peer)
+    }
+
+    /// Post `text` to `channel` as `author`; the post's `msg_id`.
+    pub(crate) async fn post_as(
+        &self,
+        channel: &ChannelId,
+        author: &peko_subject::ActorRef,
+        text: &str,
+    ) -> String {
+        match self
+            .store
+            .post_with_event(channel, author, peko_channel::PostMsg::root(text))
+            .await
+            .expect("post")
+            .1
+        {
+            peko_channel::ChannelEvent::Posted { msg_id, .. } => msg_id.expect("msg_id"),
+            other => panic!("not a post: {other:?}"),
         }
     }
 
@@ -615,6 +656,14 @@ mod tests {
                 json!({"questions":[{"text":"Which day?"}]}),
                 "no one to ask",
             ),
+            // The default caller works in the internal tree, where there
+            // is no conversation to default to (its success path is
+            // covered in `channel::annotate`).
+            (
+                "Annotate",
+                json!({"on":"msg_0", "text":"note"}),
+                "name one with `channel`",
+            ),
             (
                 "Fetch",
                 json!({"url":"http://127.0.0.1:9/"}),
@@ -643,6 +692,13 @@ mod tests {
                 "Machines",
                 json!({"action":"list"}),
                 "cannot be used from here",
+            ),
+            // Refused before anything is sent (calls through a listener
+            // are covered in `hub`).
+            (
+                "Hub",
+                json!({"method":"GET", "path":"/v1/me/devices"}),
+                "does not reach",
             ),
         ];
 

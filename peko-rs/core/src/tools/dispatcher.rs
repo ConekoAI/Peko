@@ -965,6 +965,23 @@ impl ToolDispatcher {
             let text = format!("Error: {reason}");
             return Ok(Dispatched::refused(text, Outcome::FloorDenied));
         }
+        // ADR-155 D4: a turn sitting in on a conversation is not a member
+        // of it. The runtime gives it three things there whatever the
+        // access rules for the author say, and never a post into it.
+        let sit_in = crate::principal::sit_in::allowance(
+            &principal_id.0,
+            call.session_id.as_deref(),
+            &stamp,
+            &tool_name,
+            &call.params,
+        );
+        if sit_in == crate::principal::sit_in::Allowance::NotAMember {
+            let reason = crate::principal::sit_in::NOT_A_MEMBER;
+            self.emit_floor_denial(call, &stamp, reason).await;
+            let text = format!("Error: {reason}");
+            return Ok(Dispatched::refused(text, Outcome::FloorDenied));
+        }
+        let sits_in = sit_in == crate::principal::sit_in::Allowance::Allowed;
         // ADR-134 D6: the call's resources, as matrix cells name them.
         let resources = crate::security::matrix::resource_keys(
             &tool_name,
@@ -1078,7 +1095,7 @@ impl ToolDispatcher {
         // and waits for the owner's own decision, whatever `ACCESS.toml`
         // lists (ADR-100 D2, ADR-120 D5).
         let owner_task = crate::security::floor::is_owner_task(&tool_name, &call.params);
-        if let Some((reason, grant)) = (!owner_task)
+        if let Some((reason, grant)) = (!owner_task && !sits_in)
             .then(|| {
                 crate::security::floor::unlisted_tool(
                     &stamp,
@@ -1098,7 +1115,9 @@ impl ToolDispatcher {
         }
         // ADR-134 D4: a part's own cell (`Workflow:triage`, `Channel:invite`)
         // decides past the tool's.
-        if let (false, true, Some(reach)) = (owner_task, stamp.is_untrusted(), reach.as_ref()) {
+        if let (false, true, Some(reach)) =
+            (owner_task || sits_in, stamp.is_untrusted(), reach.as_ref())
+        {
             if let Some(refused) = self
                 .part_check(call, &stamp, &gated, reach, &tool_name, &resources)
                 .await
@@ -1440,6 +1459,7 @@ impl ToolDispatcher {
             || (!listed_file_call
                 && !allowed_outright
                 && !note_to_owner
+                && !sits_in
                 && !hook_call
                 && crate::security::judge::needs_review(&stamp, &tool_name, &params))
         {

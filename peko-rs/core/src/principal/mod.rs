@@ -68,9 +68,11 @@ pub mod setup_status;
 // `seen_models.json` persistence + the `PrincipalContext::mark_model_seen`
 // helper that powers the first-use-per-model audit-warning UX.
 pub mod former_names;
+pub(crate) mod owner_conversations;
 pub mod owner_name;
 pub mod owner_word;
 pub mod seen_models;
+pub(crate) mod sit_in;
 pub mod stopped_view;
 pub mod stops;
 pub(crate) mod trust;

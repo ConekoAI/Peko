@@ -28,6 +28,9 @@ pub const EXEMPT_TOOLS: &[&str] = &[
     // delegated it (ADR-114 D2): they ride a reply that is reviewed
     // already, and an answer carries no authority.
     "Ask",
+    // Writes a note for the owner on this computer (ADR-155 D2): it
+    // reaches no one else, and the tool itself holds who may write one.
+    "Annotate",
     // Stops the visitor the run acts for (ADR-133 D2): it reaches
     // nothing, and the owner reviews every stop afterwards.
     "Access",

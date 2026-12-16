@@ -819,6 +819,94 @@ pub trait ChannelPort: Send + Sync + 'static {
         Ok(())
     }
 
+    /// ADR-155 D4: the peko sitting in on `channel`, if one does (see
+    /// [`crate::sit_in`]). Kept on this computer; never on the roster and
+    /// never sent anywhere. The default keeps none.
+    async fn sit_in(&self, channel: &ChannelId) -> Result<Option<crate::sit_in::SitIn>> {
+        let _ = channel;
+        Ok(None)
+    }
+
+    /// Set who sits in on `channel` (`None`: no one). Adapters without
+    /// persistence refuse.
+    async fn set_sit_in(
+        &self,
+        channel: &ChannelId,
+        state: Option<crate::sit_in::SitIn>,
+    ) -> Result<()> {
+        let _ = (channel, state);
+        Err(ChannelError::Adapter(
+            "this channel port keeps no sit-in state".into(),
+        ))
+    }
+
+    /// Move `principal`'s sit-in cursor on `channel` forward and record
+    /// its session; `false` when it no longer sits in there.
+    async fn advance_sit_in(
+        &self,
+        channel: &ChannelId,
+        principal: &str,
+        cursor: u64,
+        session: Option<&str>,
+    ) -> Result<bool> {
+        let _ = (channel, principal, cursor, session);
+        Ok(false)
+    }
+
+    /// Every conversation of this computer's person a peko sits in on.
+    async fn sit_ins(&self) -> Result<Vec<(ChannelId, crate::sit_in::SitIn)>> {
+        Ok(Vec::new())
+    }
+
+    /// Every conversation this computer's person is a member of (their
+    /// direct messages and groups), with its kind. The default knows none.
+    async fn person_channels(&self) -> Result<Vec<(ChannelId, ConversationKind)>> {
+        Ok(Vec::new())
+    }
+
+    /// How many lines `channel`'s log holds on this computer.
+    async fn log_len(&self, channel: &ChannelId) -> Result<u64> {
+        Ok(self
+            .peek_with_ids(channel, &Checkpoint::default())
+            .await?
+            .len() as u64)
+    }
+
+    /// ADR-155 D1: `channel`'s annotations with their revision, as this
+    /// computer keeps them (see [`crate::annotations`]). They are not
+    /// posts and never leave this computer. The default keeps none.
+    async fn annotations(
+        &self,
+        channel: &ChannelId,
+    ) -> Result<crate::annotations::ChannelAnnotations> {
+        let _ = channel;
+        Ok(crate::annotations::ChannelAnnotations::default())
+    }
+
+    /// Write an annotation on a message this copy holds; one author has
+    /// one per label on a message, and writing it again replaces it.
+    /// Adapters without persistence refuse.
+    async fn annotate(
+        &self,
+        channel: &ChannelId,
+        write: crate::annotations::AnnotationWrite,
+    ) -> Result<crate::annotations::Annotation> {
+        let _ = (channel, write);
+        Err(ChannelError::Adapter(
+            "this channel port keeps no annotations".into(),
+        ))
+    }
+
+    /// Remove one annotation; the one removed, if there was one.
+    async fn remove_annotation(
+        &self,
+        channel: &ChannelId,
+        which: &crate::annotations::AnnotationRef,
+    ) -> Result<Option<crate::annotations::Annotation>> {
+        let _ = (channel, which);
+        Ok(None)
+    }
+
     /// Posts by other principals on `channel` that `session_key` has
     /// been shown but not handled (see [`crate::attention`]). The
     /// default impl returns none, for adapters without persistence.

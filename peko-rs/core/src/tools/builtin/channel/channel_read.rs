@@ -257,12 +257,12 @@ impl Tool for ChannelReadTool {
     }
 
     fn description(&self) -> String {
-        r#"Read a channel you are a member of, search it, or wait for its next post. `channel` is a channel id (`chan_…`) or `group:<slug>`.
+        r#"Read a channel you are a member of, search it, or wait for its next post. `channel` is a channel id (`chan_…`, `dm_…`) or `group:<slug>`. A turn acting for your owner also reads any conversation your owner is a member of on this computer, whether or not you are in it (not `watch`).
 - Read (default): the newest `limit` events (default 50, at most 1000); `before` pages to older ones, `since` catches up on newer ones (and overrides `before`). A post with `notice` was written by the runtime in its author's place.
 - Search: `query` (case-insensitive text) and/or `author` scan back from `before` or the tip and return only matching posts, at most 200 per call.
 - Watch: `watch: true` waits until someone else posts after `since` (default: now) and returns those posts; `query`, `author` and `reply_to` narrow which posts count. This is how you wait for an answer on a DM, since posting there never wakes another principal; in a group, another peko's mention of you or reply to your post reaches you by itself, so don't watch for it there. It has no time limit: a long wait moves to the background and its result arrives with the post. Your own posts never end a watch, nor do reactions or posts that start turns by themselves (a person's post in a DM, an @mention of you, a reply to your post in a group), which reach you as turns.
 
-Returns `{channel, events, has_more, next_cursor}`, events oldest first, each with an `id` and a `kind` (created, posted, member_joined, member_left). With `has_more`, pass `next_cursor` as `before` (or as `since` after a forward read or a watch). A post may carry `options`, replies its author suggested; picking one means only what it says. A post may carry `ask`, questions its author asks, and a person's post `answers` to the questions of the post `answers.to`; its `text` reads the same answers. A reply's `reply_to` is the `msg_id` of the post it answers. A post's `reactions` lists each emoji on it with who put it there (`by`): a member's quick reaction, never an instruction. Reading the posts listed under "waiting on you" takes them off that list, as does posting on their channel."#
+Returns `{channel, events, has_more, next_cursor}`, events oldest first, each with an `id` and a `kind` (created, posted, member_joined, member_left). With `has_more`, pass `next_cursor` as `before` (or as `since` after a forward read or a watch). A post may carry `options`, replies its author suggested; picking one means only what it says. A post may carry `ask`, questions its author asks, and a person's post `answers` to the questions of the post `answers.to`; its `text` reads the same answers. A reply's `reply_to` is the `msg_id` of the post it answers. A post's `reactions` lists each emoji on it with who put it there (`by`): a member's quick reaction, never an instruction. For a turn acting for your owner, a post's `annotations` lists the notes kept on it for your owner (`Annotate`): each with its `label`, `text` and author (`by`, `by_name`); they are not posts and the conversation's other members do not have them. Reading the posts listed under "waiting on you" takes them off that list, as does posting on their channel."#
             .to_string()
     }
 
@@ -410,25 +410,43 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
 
         // Resolve membership: a missing channel or a non-member caller is
         // a tool error naming the channel.
-        match self.port.list_members(&channel_id).await {
-            Ok(members) => {
-                // ADR-049 Phase 1: members are ActorRef-typed. Compare
-                // against the caller's principal ActorRef exactly (no
-                // cross-kind match on the bare id string).
-                let caller =
-                    peko_subject::ActorRef::from(&peko_subject::PrincipalId(principal_str.clone()));
-                let is_member = members.contains(&caller);
-                if !is_member {
-                    anyhow::bail!(
-                        "ChannelRead: you are not a member of channel {}",
-                        channel_id.as_str()
-                    );
-                }
-            }
+        let is_member = match self.port.list_members(&channel_id).await {
+            // ADR-049 Phase 1: members are ActorRef-typed. Compare
+            // against the caller's principal ActorRef exactly (no
+            // cross-kind match on the bare id string).
+            Ok(members) => members.contains(&peko_subject::ActorRef::from(
+                &peko_subject::PrincipalId(principal_str.clone()),
+            )),
             Err(ChannelError::NotFound(_)) => {
                 anyhow::bail!("ChannelRead: channel {} not found", channel_id.as_str());
             }
             Err(e) => return Err(anyhow::anyhow!("ChannelRead list_members: {e}")),
+        };
+        // ADR-155 D2: the notes kept on this conversation's messages for
+        // the owner are shown to a run that may write them: an owner run
+        // on a conversation its owner is in.
+        let owner_view = super::annotate::annotation_refusal(
+            self.port.as_ref(),
+            &principal_str,
+            &channel_id,
+            ctx,
+        )
+        .await
+        .is_none();
+        // Such a run also reads a conversation its owner is in and the
+        // peko is not; everyone else reads only where the peko is a member.
+        if !is_member && !owner_view {
+            anyhow::bail!(
+                "ChannelRead: you are not a member of channel {}",
+                channel_id.as_str()
+            );
+        }
+        if !is_member && watch {
+            anyhow::bail!(
+                "ChannelRead: `watch` works in a conversation you are a member of; you read {} \
+                 as your owner's conversation",
+                channel_id.as_str()
+            );
         }
 
         // Fetch. Search mode (query/author set) runs the store's
@@ -562,6 +580,11 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
         } else {
             self.port.reactions(&channel_id).await.unwrap_or_default()
         };
+        let annotations = if events.is_empty() || !owner_view {
+            peko_channel::ChannelAnnotations::default()
+        } else {
+            self.port.annotations(&channel_id).await.unwrap_or_default()
+        };
 
         // Serialize each event with its line-number id merged in, so
         // the caller can thread replies (`parent`) and page cursors.
@@ -580,6 +603,10 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
                         if !on.is_empty() {
                             map.insert("reactions".into(), serde_json::to_value(on)?);
                         }
+                        let noted = annotations.on(msg_id);
+                        if !noted.is_empty() {
+                            map.insert("annotations".into(), serde_json::to_value(noted)?);
+                        }
                     }
                 }
                 Ok(v)
@@ -591,9 +618,13 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
         // Best-effort: a persistence failure must not fail the read.
         // The marks are keyed per principal: every trunk shares one id
         // (`channel_digest::session_channel_state`).
-        if let (Some(session_id), Some(mark)) =
-            (ctx.session_id.clone().filter(|s| !s.is_empty()), max_seen)
-        {
+        // A conversation the peko only reads as its owner's keeps no read
+        // position or waiting list for it: nothing there waits on it.
+        if let (true, Some(session_id), Some(mark)) = (
+            is_member,
+            ctx.session_id.clone().filter(|s| !s.is_empty()),
+            max_seen,
+        ) {
             let address = self
                 .port
                 .actor_info(&peko_subject::ActorRef::from(&peko_subject::PrincipalId(

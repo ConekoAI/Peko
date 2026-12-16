@@ -160,6 +160,20 @@ fn try_peer_child_agent_config(
     ))
 }
 
+/// The `AgentConfig` of a turn sitting in on a conversation (ADR-155
+/// D4): no role of the peko's, only [`crate::principal::sit_in::FRAME`].
+fn sit_in_agent_config(config: &PrincipalConfig, workspace_path: &std::path::Path) -> AgentConfig {
+    let prompt = crate::principal::agent_prompt::AgentPrompt {
+        name: "sit-in".to_string(),
+        path: std::path::PathBuf::new(),
+        frontmatter: crate::principal::agent_prompt::AgentPromptFrontmatter::default(),
+        body: crate::principal::sit_in::FRAME.to_string(),
+    };
+    let mut agent_config = build_agent_config(&prompt, config.preferred_model_id.clone());
+    agent_config.name = peer_child_session_agent_name(config, workspace_path);
+    agent_config
+}
+
 fn role_agent_config(
     role: &str,
     prompt: &crate::principal::agent_prompt::AgentPrompt,
@@ -613,6 +627,11 @@ impl PeerChildTurns {
     /// time it parks the visitor is told, once, in the conversation, when
     /// the peko answers again. Their posts meanwhile wait with the run.
     async fn note_budget_park(&self, session_id: &str, stamp: &peko_tools_core::ActingFor) {
+        // ADR-155 D4: a peko sitting in writes nothing into the
+        // conversation, the runtime's notices included.
+        if crate::principal::sit_in::session_channel(&self.principal_id.0, session_id).is_some() {
+            return;
+        }
         let Some(principal) = self.live.as_ref().and_then(|l| l.principal.upgrade()) else {
             return;
         };
@@ -1244,6 +1263,7 @@ impl PeerChildTurns {
         &self,
         binding_role: Option<&str>,
         in_group: bool,
+        sits_in: bool,
     ) -> Result<SubagentExecutor> {
         let Some(live) = &self.live else {
             return Ok(self.executor.clone());
@@ -1255,12 +1275,16 @@ impl PeerChildTurns {
         let (agent_config, model, max_running_agents) = {
             let config = principal.config.read().await;
             (
-                try_peer_child_agent_config(
-                    &config,
-                    &principal.workspace_path,
-                    binding_role,
-                    in_group,
-                ),
+                if sits_in {
+                    Ok(sit_in_agent_config(&config, &principal.workspace_path))
+                } else {
+                    try_peer_child_agent_config(
+                        &config,
+                        &principal.workspace_path,
+                        binding_role,
+                        in_group,
+                    )
+                },
                 config.preferred_model_id.clone(),
                 config.governance.max_running_agents,
             )
@@ -1382,12 +1406,22 @@ impl PeerChildTurns {
         let reviewed_channel = conversation_channel
             .as_deref()
             .and_then(peko_channel::ChannelId::parse);
-        let binding_role = self.binding_role(conversation_channel.as_deref()).await;
-        let in_group = self.in_group(conversation_channel.as_deref()).await;
+        // ADR-155 D4: a turn sitting in on a conversation is no reply to
+        // anyone: its final text is posted nowhere, so there is nothing to
+        // review, and it runs the role of a task handed over.
+        let sits_in =
+            crate::principal::sit_in::session_channel(&self.principal_id.0, session_id).is_some();
+        let binding_role = if sits_in {
+            None
+        } else {
+            self.binding_role(conversation_channel.as_deref()).await
+        };
+        let in_group = !sits_in && self.in_group(conversation_channel.as_deref()).await;
         // ADR-078 D7: when the policy reviews replies, a reply to anyone
         // but the owner is held back from live streaming until reviewed.
         let gate = self.executor.tooling().dispatcher().policy_gate();
-        let review_reply = !acting_for.is_owner()
+        let review_reply = !sits_in
+            && !acting_for.is_owner()
             && gate.is_some()
             && self
                 .executor
@@ -1398,7 +1432,12 @@ impl PeerChildTurns {
         let reviewed_stamp = acting_for.clone();
         // ADR-140: while this turn runs, the conversation shows that this
         // peko is answering, and in a word what it is doing.
+        // A peko sitting in is not a member: the conversation is not shown
+        // that it works, so nothing about its turn leaves this computer.
         let answering = conversation_channel.as_deref().and_then(|channel| {
+            if sits_in {
+                return None;
+            }
             let board = self.channel_port.as_ref()?.answering()?;
             Some(Arc::new(board.begin(channel, &self.principal_id.0)))
         });
@@ -1444,7 +1483,7 @@ impl PeerChildTurns {
             ..ExecutionConfig::default()
         };
         let executor = self
-            .turn_executor(binding_role.as_deref(), in_group)
+            .turn_executor(binding_role.as_deref(), in_group, sits_in)
             .await?;
         // ADR-143 D2, D7: the turn begins; `BeforeTurn` runs once, however
         // many model calls the turn then makes.
@@ -1753,6 +1792,7 @@ pub(crate) fn sessions_dir_for_workspace(workspace: &str) -> Option<std::path::P
 fn render_self_position(
     metas: &[peko_session::metadata::SessionMetadata],
     session_id: peko_session::id::SessionId,
+    sits_in: bool,
 ) -> Option<String> {
     let meta = metas.iter().find(|m| m.session_id == session_id)?;
     if meta.parent_session_id.is_none() {
@@ -1760,6 +1800,12 @@ fn render_self_position(
     }
     let path = peko_session::path::compute_path(metas, session_id);
     match crate::principal::conversation::binding(meta) {
+        // ADR-155 D4: a sit-in session posts nothing; each of its turns
+        // is told what reaches whom.
+        Some(crate::principal::conversation::Conversation::Channel(_)) if sits_in => Some(format!(
+            "your position: `{path}` — a session sitting in on a conversation you are not a \
+             member of"
+        )),
         // The channel is the context's `conversation channel:` line.
         Some(crate::principal::conversation::Conversation::Channel(_)) => Some(format!(
             "your position: `{path}` — conversation session\n{DELIVERY_FACTS}"
@@ -1827,7 +1873,10 @@ impl crate::tools::prompt_sections::PromptSectionProvider for SelfPositionSessio
             .await
             .unwrap_or_default();
 
-        render_self_position(&metas, session_id)
+        let sits_in =
+            crate::principal::sit_in::session_channel(&input.principal_id, &input.session_id)
+                .is_some();
+        render_self_position(&metas, session_id, sits_in)
     }
 }
 
@@ -2553,16 +2602,16 @@ mod tests {
                 .provider_for_cost_estimate()
                 .map(|p| p.thinking_effort())
         };
-        let before = turns.turn_executor(None, false).await.unwrap();
+        let before = turns.turn_executor(None, false, false).await.unwrap();
         assert_eq!(effort(&before), Some(ThinkingEffort::None));
 
         let mut entry = llm.catalog().get("mock").await.unwrap();
         entry.effort = Some(ThinkingEffort::High);
         llm.catalog().upsert(entry).await.unwrap();
-        let after = turns.turn_executor(None, false).await.unwrap();
+        let after = turns.turn_executor(None, false, false).await.unwrap();
         assert_eq!(effort(&after), Some(ThinkingEffort::High));
         // Unchanged, the provider is kept.
-        let again = turns.turn_executor(None, false).await.unwrap();
+        let again = turns.turn_executor(None, false, false).await.unwrap();
         assert!(Arc::ptr_eq(
             again.provider_for_cost_estimate().unwrap(),
             after.provider_for_cost_estimate().unwrap()
@@ -3558,7 +3607,7 @@ mod tests {
     fn a_conversation_session_is_told_what_reaches_the_conversation() {
         let (_, local_user, _, mut metas) = position_tree();
         metas[1].channel_id = Some("dm_x".into());
-        let rendered = render_self_position(&metas, local_user).expect("has a position");
+        let rendered = render_self_position(&metas, local_user, false).expect("has a position");
         assert!(
             rendered.starts_with("your position: `sess:/local-user` — conversation session\n"),
             "{rendered}"
@@ -3576,7 +3625,7 @@ mod tests {
     #[test]
     fn self_position_trunk_renders_root_session() {
         let (trunk, _, _, metas) = position_tree();
-        let rendered = render_self_position(&metas, trunk).expect("trunk has a position");
+        let rendered = render_self_position(&metas, trunk, false).expect("trunk has a position");
         assert_eq!(
             rendered, "your position: `sess:/` — root session (the principal's trunk)",
             "got: {rendered}"
@@ -3586,7 +3635,8 @@ mod tests {
     #[test]
     fn self_position_peer_child_renders_path_and_peer() {
         let (_, local_user, _, metas) = position_tree();
-        let rendered = render_self_position(&metas, local_user).expect("peer child has a position");
+        let rendered =
+            render_self_position(&metas, local_user, false).expect("peer child has a position");
         assert_eq!(
             rendered, "your position: `sess:/local-user` — spawned child session",
             "got: {rendered}"
@@ -3596,7 +3646,8 @@ mod tests {
     #[test]
     fn self_position_spawned_child_renders_nested_path() {
         let (_, _, task, metas) = position_tree();
-        let rendered = render_self_position(&metas, task).expect("spawned child has a position");
+        let rendered =
+            render_self_position(&metas, task, false).expect("spawned child has a position");
         assert!(
             !rendered.contains("what reaches this conversation"),
             "{rendered}"
@@ -3611,6 +3662,6 @@ mod tests {
     fn self_position_unknown_session_renders_nothing() {
         let (_, _, _, metas) = position_tree();
         let ghost = peko_session::id::SessionId::new();
-        assert_eq!(render_self_position(&metas, ghost), None);
+        assert_eq!(render_self_position(&metas, ghost, false), None);
     }
 }

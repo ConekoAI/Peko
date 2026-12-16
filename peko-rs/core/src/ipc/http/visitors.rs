@@ -769,6 +769,7 @@ impl VisitorDoor {
             }),
             answers,
             reply_to,
+            about: None,
         };
         let (tx, mut rx) = mpsc::channel(super::SINK_DEPTH);
         let host = Arc::clone(&self.host);

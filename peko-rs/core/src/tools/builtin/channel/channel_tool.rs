@@ -168,6 +168,20 @@ impl ChannelTool {
                 json!({"type":"object", "properties":{"channel": channel},
                     "required":["channel"], "additionalProperties":false}),
             ),
+            (
+                "sit",
+                json!({"type":"object", "properties":{
+                    "channel": channel,
+                    "on":{"type":"string", "enum":["others", "all", "off"],
+                        "description":"others (default): each message someone other than your owner writes there starts a turn of yours; all: your owner's messages too; off: you stop sitting in."},
+                    "brief":{"type":"string", "maxLength":4000,
+                        "description":"Your owner's words for what you do there, as they said them; each of those turns is shown it. Left out, the words already kept stay."}
+                }, "required":["channel"], "additionalProperties":false}),
+            ),
+            (
+                "conversations",
+                json!({"type":"object", "properties":{}, "additionalProperties":false}),
+            ),
         ])
     }
 
@@ -453,6 +467,17 @@ impl ChannelTool {
     }
 }
 
+/// What `sit` answers: who sits in on `channel` now.
+fn sit_in_json(channel: &ChannelId, view: &crate::principal::sit_in::SitInView) -> Value {
+    json!({
+        "channel": channel.as_str(),
+        "sitting_in": view.peko.is_some(),
+        "peko": view.peko.as_ref().map(|(_, name)| name),
+        "on": view.on,
+        "brief": view.brief,
+    })
+}
+
 /// One board item as tools and clients see it: its short id.
 fn item_json(item: &peko_channel::BoardItem) -> Value {
     let mut v = json!(item);
@@ -492,6 +517,16 @@ impl Tool for ChannelTool {
          group's ID.\n\
          - `info`: a channel's kind, members, owner, admins and board, and your wake policy, \
          role and how many wakes by other pekos are spent.\n\
+         - `conversations`: your owner's conversations on this computer (their direct messages \
+         with people, their groups), each with its id, who is in it, whether you are a member, \
+         and which peko sits in. Only in a turn acting for your owner.\n\
+         - `sit`: you sit in on a conversation your owner is in and you are not a member of. \
+         Each message written there then starts a turn of yours with that message, acting for \
+         its author at a visitor's standing. That turn can read the conversation, write \
+         annotations on its messages (`Annotate`) and write to your owner; nothing it writes \
+         is posted there, and the people in it are told nothing. `brief` keeps your owner's \
+         words for those turns. One peko sits in on a conversation at a time; `on: off` ends \
+         it. Only in a turn acting for your owner. Each message costs one turn of your budget.\n\
          Only the owner decides create, invite, admin, remove, register, link, join, role, and \
          wake human: a run acting for anyone else waits for the owner's approval, and a \
          visitor's run never removes anyone."
@@ -703,6 +738,88 @@ impl Tool for ChannelTool {
                          computer must be online). Contacts list shows the group then."
                     },
                 }))
+            }
+            Some("sit") => {
+                anyhow::ensure!(
+                    stamp.is_owner(),
+                    "Channel: sit: where you sit in is your owner's to say; only a turn acting \
+                     for your owner sets it"
+                );
+                let channel = self.channel_arg(&params, &stamp).await?;
+                let view = crate::principal::sit_in::set(
+                    self.port.as_ref(),
+                    &channel,
+                    Some(&id.0),
+                    params["on"].as_str(),
+                    params["brief"].as_str(),
+                )
+                .await
+                .map_err(|reason| anyhow::anyhow!("Channel: sit: {reason}"))?;
+                // The engine starts or stops the conversation's watcher.
+                if let Ok(manager) = self.manager() {
+                    manager.sit_in_changed(Some(&channel));
+                }
+                Ok(sit_in_json(&channel, &view))
+            }
+            Some("conversations") => {
+                anyhow::ensure!(
+                    stamp.is_owner(),
+                    "Channel: conversations: your owner's conversations are listed only for a \
+                     turn acting for your owner"
+                );
+                anyhow::ensure!(
+                    crate::principal::owner_conversations::belongs_to_local_owner(
+                        self.port.as_ref(),
+                        &id.0
+                    ),
+                    "Channel: conversations: this computer's person is not your owner"
+                );
+                let me = ActorRef::from(&id);
+                let mine = self
+                    .port
+                    .actor_info(&crate::principal::owner_conversations::local_owner())
+                    .await
+                    .identity_key;
+                let mut out = Vec::new();
+                for (channel, kind) in self.port.person_channels().await? {
+                    let with: Vec<Value> = self
+                        .port
+                        .participants(&channel)
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|p| p.identity_key != mine)
+                        .map(|p| {
+                            json!({
+                                "address": p.address,
+                                "name": crate::principal::owner_conversations::shown_name(&p),
+                            })
+                        })
+                        .collect();
+                    let member = self
+                        .port
+                        .list_members(&channel)
+                        .await
+                        .is_ok_and(|members| members.contains(&me));
+                    let view = crate::principal::sit_in::view(self.port.as_ref(), &channel).await;
+                    let mut row = json!({
+                        "channel": channel.as_str(),
+                        "kind": kind,
+                        "with": with,
+                        "you_are_member": member,
+                    });
+                    if kind == ConversationKind::Group {
+                        if let Ok(membership) = self.port.membership(&channel).await {
+                            row["name"] = json!(membership.name);
+                        }
+                    }
+                    if let Some((local_id, name)) = view.peko {
+                        row["sitting_in"] =
+                            json!({"peko": name, "local_id": local_id, "on": view.on});
+                    }
+                    out.push(row);
+                }
+                Ok(json!({ "conversations": out }))
             }
             Some("leave") => {
                 let channel = self.channel_arg(&params, &stamp).await?;

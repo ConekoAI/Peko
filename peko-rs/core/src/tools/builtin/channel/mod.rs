@@ -18,6 +18,7 @@
 //! ADR-066 P2: no capability gate — the membership check at the
 //! port call site is the boundary; these tools do not gate further.
 
+pub mod annotate;
 pub mod ask;
 pub mod attach;
 pub mod block;
@@ -27,6 +28,7 @@ pub mod channel_tool;
 pub mod contacts;
 pub(crate) mod invite_links;
 pub mod suggest;
+pub use annotate::{AnnotateTool, ANNOTATE_TOOL_NAME};
 pub use ask::{AskTool, ASK_TOOL_NAME};
 pub use attach::{AttachTool, ATTACH_TOOL_NAME};
 pub use block::{BlockTool, BLOCK_TOOL_NAME};

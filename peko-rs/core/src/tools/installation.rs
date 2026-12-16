@@ -4,7 +4,7 @@
 
 use crate::common::paths::PathResolver;
 use crate::tools::builtin::{
-    channel, messaging, AgentCatalogTool, AskTool, AsyncTool, AttachTool, BashTool,
+    channel, messaging, AgentCatalogTool, AnnotateTool, AskTool, AsyncTool, AttachTool, BashTool,
     CallerAwareSessionTool, ChannelReadTool, EditTool, FetchTool, GlobTool, GrepTool,
     ModelCallTool, ModelListTool, PlanTool, ReadTool, SecretTool, SkillTool, SuggestTool, TaskTool,
     ToolLogTool, WorkflowTool, WriteTool,
@@ -55,8 +55,8 @@ macro_rules! builtin_manifest {
 builtin_manifest! {
     RUNTIME_TOOL_NAMES: Runtime, Runtime, false => [
         "Bash", "Read", "Write", "Edit", "Glob", "Grep",
-        "Cron", "ChannelRead", "Attach", "Suggest", "Ask", "Fetch", "Secret", "Browser",
-        "Computer", "Machines"
+        "Cron", "ChannelRead", "Attach", "Suggest", "Ask", "Annotate", "Fetch", "Secret",
+        "Browser", "Computer", "Machines", "Hub"
     ];
     DAEMON_TOOL_NAMES: Runtime, Daemon, false => ["ModelCall", "Workflow"];
     DAEMON_CALLER_TOOL_NAMES: Runtime, Daemon, true => ["Session", "Agent"];
@@ -162,6 +162,8 @@ pub async fn install_runtime(
         Arc::new(SuggestTool::new(channel_port.clone())),
         // ADR-114 D2 — questions that wait for an answer.
         Arc::new(AskTool::new(channel_port.clone())),
+        // ADR-155 D2 — a note on one message, for the owner.
+        Arc::new(AnnotateTool::new(channel_port.clone())),
         // ADR-103 — one public web page or text file by URL.
         Arc::new(FetchTool::new()),
         // ADR-116 — ask the owner for a secret, kept in the vault.
@@ -172,6 +174,8 @@ pub async fn install_runtime(
         Arc::new(crate::tools::builtin::ComputerTool::new()),
         // ADR-145 — the owner's other computers, which may lend tools.
         Arc::new(crate::tools::builtin::MachinesTool::new()),
+        // ADR-156 — one signed call to PekoHub, as the owner.
+        Arc::new(crate::tools::builtin::HubTool::new()),
     ];
 
     install_defaults(

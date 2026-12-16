@@ -14,6 +14,7 @@ pub(crate) mod cron_engine;
 pub(crate) mod cron_runtime;
 pub(crate) mod lending;
 pub(crate) mod scheduled;
+pub(crate) mod sit_in;
 pub(crate) mod state;
 
 use crate::daemon::cron_engine::CronEngine;
@@ -198,6 +199,14 @@ impl Daemon {
         .map_err(|e| anyhow::anyhow!("Failed to create AppState: {e}"))?;
         // ADR-145: tools lent between the owner's computers.
         crate::daemon::lending::install(&app_state);
+        // ADR-156: calls to PekoHub as the owner, signed as this computer.
+        crate::tunnel::hub_call::install(std::sync::Arc::new(
+            crate::tunnel::hub_call::HubCaller::new(
+                app_state.path_resolver.clone(),
+                app_state.runtime_identity.runtime_did.clone(),
+                std::sync::Arc::clone(&app_state.runtime_signing_key),
+            ),
+        ));
 
         // ADR-121 D4: the HTTP door's refusals stop the engine before
         // anything listens.
@@ -646,6 +655,8 @@ async fn wait_for_shutdown_signal() -> std::io::Result<()> {
 async fn spawn_channel_subscribers(
     app_state: &crate::daemon::state::AppState,
 ) -> Vec<tokio::task::JoinHandle<()>> {
+    // ADR-155 D4: the conversations a peko sits in on get their watchers.
+    app_state.principal_manager().sit_in_changed(None);
     app_state.channel_binding_supervisor().spawn_all().await
 }
 

@@ -124,7 +124,7 @@ mod tests {
         #[test]
         fn every_variant_carries_its_mark() {
             let doc: Value = serde_json::from_str(&generate_text()).unwrap();
-            for (name, count) in [("RequestPacket", 170), ("ResponsePacket", 132)] {
+            for (name, count) in [("RequestPacket", 174), ("ResponsePacket", 135)] {
                 let variants = doc["$defs"][name]["oneOf"].as_array().unwrap();
                 assert_eq!(variants.len(), count, "{name} variants");
                 for v in variants {
@@ -183,6 +183,7 @@ mod tests {
                     }),
                     answers: None,
                     reply_to: None,
+                    about: None,
                 },
                 RequestPacket::PrincipalSendStream {
                     request_id: 3,
@@ -193,6 +194,10 @@ mod tests {
                     send_as: None,
                     answers: None,
                     reply_to: None,
+                    about: Some(crate::ipc::packet::About {
+                        channel_id: "dm_0000".into(),
+                        msg_id: "msg_1".into(),
+                    }),
                 },
                 // Built from its wire form: it has many optional fields.
                 serde_json::from_value(json!({

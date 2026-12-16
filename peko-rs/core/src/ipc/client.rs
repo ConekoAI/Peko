@@ -581,6 +581,7 @@ impl DaemonClient {
             send_as: None,
             answers: None,
             reply_to: None,
+            about: None,
         };
         self.send_request(packet).await
     }
@@ -622,6 +623,7 @@ impl DaemonClient {
             send_as,
             answers: None,
             reply_to,
+            about: None,
         };
         self.send_request(packet).await
     }

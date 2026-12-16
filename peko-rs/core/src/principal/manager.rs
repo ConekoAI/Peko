@@ -149,6 +149,10 @@ impl std::fmt::Display for IngressError {
 
 impl std::error::Error for IngressError {}
 
+/// What the daemon does when who sits in on a conversation changed
+/// (ADR-155 D4); `None` asks it to look at every conversation.
+pub(crate) type SitInHook = Arc<dyn Fn(Option<peko_channel::ChannelId>) + Send + Sync>;
+
 /// Owns all Principals in a runtime.
 pub struct PrincipalManager {
     /// The manager's own `Arc`, once [`Self::install_policy_gate`] binds
@@ -224,6 +228,9 @@ pub struct PrincipalManager {
     /// manager first, so this is a post-construction install behind
     /// interior mutability, not a builder arg).
     dm_subscriber_hook: std::sync::RwLock<Option<crate::principal::peer_dm::PeerDmSubscriberHook>>,
+    /// ADR-155 D4: told when who sits in on a conversation changed
+    /// (`None`: start every watcher, at boot). The daemon installs it.
+    sit_in_hook: std::sync::RwLock<Option<SitInHook>>,
     /// Optional shared vault. Without one, identity creation opens the configured runtime vault.
     identity_vault: Option<Arc<crate::common::vault::Vault>>,
 }
@@ -284,6 +291,7 @@ impl PrincipalManager {
             channel_port: Some(channel_port),
             idle_detector: None,
             dm_subscriber_hook: std::sync::RwLock::new(None),
+            sit_in_hook: std::sync::RwLock::new(None),
             identity_vault: None,
         }
     }
@@ -502,6 +510,25 @@ impl PrincipalManager {
             .dm_subscriber_hook
             .write()
             .expect("dm_subscriber_hook lock poisoned") = Some(hook);
+    }
+
+    /// ADR-155 D4: install what starts and stops the watchers of the
+    /// conversations a peko sits in on.
+    pub(crate) fn set_sit_in_hook(&self, hook: SitInHook) {
+        *self.sit_in_hook.write().expect("sit_in_hook lock poisoned") = Some(hook);
+    }
+
+    /// ADR-155 D4: who sits in on `channel` changed (`None`: look at every
+    /// conversation, as at boot). A no-op without the daemon's hook.
+    pub(crate) fn sit_in_changed(&self, channel: Option<&peko_channel::ChannelId>) {
+        let hook = self
+            .sit_in_hook
+            .read()
+            .expect("sit_in_hook lock poisoned")
+            .clone();
+        if let Some(hook) = hook {
+            hook(channel.cloned());
+        }
     }
 
     /// Start the live subscriber for a channel `principal` created or
@@ -1636,6 +1663,7 @@ impl PrincipalManager {
         attachments: &[peko_protocol::channel::Attachment],
         answers: Option<&peko_protocol::channel::Answers>,
         reply_to: Option<&str>,
+        about: Option<&str>,
         mode: IngressMode,
     ) -> Result<IngressOutcome, IngressError> {
         let turns = self
@@ -1721,6 +1749,12 @@ impl PrincipalManager {
             _ => message,
         };
         let hooked = verdict.noted(message);
+        // ADR-155 D3: the message the owner pointed at, as the runtime
+        // read it, rides beside the owner's own words.
+        let hooked = match about {
+            Some(note) => format!("{hooked}\n\n{note}"),
+            None => hooked,
+        };
         let message = hooked.as_str();
 
         // ADR-123 D2: the owner writing where their hand paused a run on
@@ -2111,6 +2145,7 @@ impl PrincipalManager {
                 &peer,
                 &ctx.message,
                 &[],
+                None,
                 None,
                 None,
                 IngressMode::Interactive,

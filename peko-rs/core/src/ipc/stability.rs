@@ -22,7 +22,14 @@
 //! and older readers ignore it (ADR-126's `reply_to` on `principal_send`,
 //! `principal_send_stream` and `channel_post`, `react` on `channel_post`,
 //! and `reactions` on `principal_log` rows and `channel_peek_result`;
-//! ADR-127's `seed_from` on `principal_create`).
+//! ADR-127's `seed_from` on `principal_create`; ADR-155's `about` on
+//! `principal_send` and `principal_send_stream`, and `annotations_rev`
+//! and `sit_in` on `channel_read_state_result` rows).
+//!
+//! ADR-155's own requests (`channel_annotations`, `channel_annotate`,
+//! `channel_sit_in`, `channel_sit_in_set`) are `Internal` while that ADR
+//! is proposed: annotations do not follow the owner to their other
+//! computers yet, and that may change their shape.
 
 /// What a wire type promises about change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +80,8 @@ pub const REQUESTS: &[(&str, Stability)] = &[
     ("browser", Stable),
     ("channel_activity", Stable),
     ("channel_admin", Stable),
+    ("channel_annotate", Internal),
+    ("channel_annotations", Internal),
     ("channel_block_person", Stable),
     ("channel_blocked", Stable),
     ("channel_board", Stable),
@@ -109,6 +118,8 @@ pub const REQUESTS: &[(&str, Stability)] = &[
     ("channel_remove", Stable),
     ("channel_rename", Stable),
     ("channel_set_wake", Internal),
+    ("channel_sit_in", Internal),
+    ("channel_sit_in_set", Internal),
     ("channel_transfer", Stable),
     ("channel_undelivered", Internal),
     ("channel_wakes", Stable),
@@ -237,6 +248,8 @@ pub const RESPONSES: &[(&str, Stability)] = &[
     ("bindings_listed", Internal),
     ("browser_result", Stable),
     ("channel_activity_result", Stable),
+    ("channel_annotated", Internal),
+    ("channel_annotations_result", Internal),
     ("channel_blocked_people", Stable),
     ("channel_board_result", Stable),
     ("channel_created", Stable),
@@ -265,6 +278,7 @@ pub const RESPONSES: &[(&str, Stability)] = &[
     ("channel_read_marked", Stable),
     ("channel_read_state_result", Stable),
     ("channel_remote_dm_opened", Stable),
+    ("channel_sit_in_result", Internal),
     ("channel_undelivered_result", Internal),
     ("channel_wake_set", Internal),
     ("channel_wakes_result", Stable),
