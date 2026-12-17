@@ -2057,6 +2057,70 @@ mod tests {
         assert_eq!(outsider.conversation_channel(&session).await, None);
     }
 
+    /// A turn a finished background task started (a worker's result
+    /// coming back, `daemon::completion_wake`) posts its reply through
+    /// this surface. In a group that reply goes to the group; a reply
+    /// that is only the "nothing to say" marker posts nothing.
+    #[tokio::test]
+    async fn a_wake_turns_reply_is_posted_in_the_group() {
+        use crate::agents::subagent_executor::PeerTurnSurface;
+        let tmp = tempfile::tempdir().unwrap();
+        let manager = Arc::new(RwLock::new(
+            peko_session::SessionManager::new()
+                .with_sessions_dir_internal(tmp.path().join("sessions")),
+        ));
+        let store = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: tmp.path().into(),
+                shared_dir: None,
+            },
+        ));
+        let port: Arc<dyn ChannelPort> = store.clone();
+        let id = peko_subject::PrincipalId("principal-key".into());
+        let channel = peko_channel::ChannelId::for_group("eng");
+        port.create(
+            &id,
+            peko_channel::CreateOpts::runtime("eng").with_id(channel.clone()),
+        )
+        .await
+        .unwrap();
+        let session =
+            crate::principal::peer_children::ensure_group_child("root", "group:eng", &manager)
+                .await
+                .unwrap();
+        let surface = PeerTurnSurfaceImpl::new(manager, port, id);
+        let bound = surface
+            .conversation_channel(&session)
+            .await
+            .expect("the group session names its group");
+
+        surface
+            .post_reply(&bound, "The report is in reports/receipts.md.")
+            .await;
+        surface.post_reply(&bound, "NO_REPLY").await;
+
+        let events = store
+            .peek(&channel, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap();
+        let posted: Vec<(String, String)> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                peko_channel::ChannelEvent::Posted { author, text, .. } => {
+                    Some((author.clone(), text.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            posted,
+            vec![(
+                "principal:local:principal-key".to_string(),
+                "The report is in reports/receipts.md.".to_string()
+            )]
+        );
+    }
+
     /// ADR-078 D2: a conversation's ceiling is its least-trusted member
     /// other than the principal. A driver built by `build` alone (the
     /// channel-binding wake, completion wakes, cron origin turns) must

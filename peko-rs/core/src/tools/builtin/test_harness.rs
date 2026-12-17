@@ -576,7 +576,7 @@ mod tests {
             ("RoleCatalog", json!({}), "writer"),
             (
                 "Agent",
-                json!({"prompt":"draft", "role":"writer", "path":"drafts"}),
+                json!({"prompt":"draft", "role":"writer", "path":"drafts", "wait": true}),
                 "completed",
             ),
             ("Session", json!({"action":"list"}), ""),
@@ -740,6 +740,142 @@ mod tests {
         assert!(events
             .iter()
             .all(|event| event.details["principal_id"] == PRINCIPAL));
+    }
+
+    /// A harness with the `writer` role a run can take.
+    async fn harness_with_a_writer() -> ToolHarness {
+        let harness = ToolHarness::new().await;
+        harness.write(
+            "roles/writer.md",
+            "---\nname: Writer\ndescription: Drafts prose\n---\nYou write.\n",
+        );
+        harness.fakes.subagents.register_agent(
+            "writer",
+            Arc::new(crate::agents::subagent_runtime_impl::AgentPrompt {
+                name: "writer".into(),
+                path: harness.workspace().join("roles/writer.md"),
+                frontmatter: crate::agents::subagent_runtime_impl::AgentPromptFrontmatter {
+                    name: Some("writer".into()),
+                    description: None,
+                    color: None,
+                },
+                body: "You write.".into(),
+            }),
+        );
+        harness
+    }
+
+    /// A background task's terminal `Async` `status`, polled.
+    async fn finished(harness: &ToolHarness, task_id: &str) -> Value {
+        for _ in 0..200 {
+            let status = harness
+                .call("Async", json!({"action": "status", "task_id": task_id}))
+                .await
+                .ok();
+            if status["is_terminal"] == true {
+                return status;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("task {task_id} did not end");
+    }
+
+    /// `Agent` starts its run in the background: the call returns a
+    /// receipt at once and the run's result is the task's, delivered to
+    /// the calling session like any background task's.
+    #[tokio::test]
+    async fn agent_starts_its_run_in_the_background_and_returns_a_receipt() {
+        let harness = harness_with_a_writer().await;
+        let receipt = harness
+            .call(
+                "Agent",
+                json!({"prompt": "draft", "role": "writer", "path": "drafts"}),
+            )
+            .await
+            .ok();
+        assert_eq!(receipt["status"], "running", "{receipt}");
+        assert_eq!(receipt["tool_name"], "Agent");
+        assert_eq!(receipt["path"], "drafts");
+        assert!(receipt.get("output").is_none(), "{receipt}");
+        let task_id = receipt["task_id"].as_str().expect("a task id").to_string();
+        assert!(task_id.starts_with("Agent:"), "{task_id}");
+
+        let status = finished(&harness, &task_id).await;
+        assert_eq!(status["status"], "completed", "{status}");
+        let output = harness
+            .call("Async", json!({"action": "output", "task_id": task_id}))
+            .await
+            .ok();
+        // The task's result is the run's own result, not another receipt.
+        let result = output["result"].to_string();
+        assert!(result.contains("completed"), "{output}");
+        assert!(!result.contains("in the background"), "{output}");
+        assert_eq!(harness.fakes.subagents.names_seen().len(), 1);
+    }
+
+    /// `wait: true` keeps the call waiting and returns the run's result
+    /// itself; no task is started for it.
+    #[tokio::test]
+    async fn agent_waits_for_its_run_when_told_to() {
+        let harness = harness_with_a_writer().await;
+        let result = harness
+            .call(
+                "Agent",
+                json!({"prompt": "draft", "role": "writer", "path": "drafts", "wait": true}),
+            )
+            .await
+            .ok();
+        assert_eq!(result["status"], "completed", "{result}");
+        assert_eq!(result["success"], true);
+        assert!(result.get("task_id").is_none(), "{result}");
+        let tasks = harness.call("Async", json!({"action": "list"})).await.ok();
+        assert_eq!(tasks["total"], 0, "{tasks}");
+    }
+
+    /// A call that is already a background task's body (an `Async` spawn,
+    /// a cron tool job, an approved call) runs inline: one task, whose
+    /// result is the run's.
+    #[tokio::test]
+    async fn an_agent_call_that_is_a_tasks_body_runs_inline() {
+        let harness = harness_with_a_writer().await;
+        let receipt = harness
+            .call(
+                "Async",
+                json!({"action": "spawn", "tool": "Agent",
+                       "params": {"prompt": "draft", "role": "writer", "path": "drafts"}}),
+            )
+            .await
+            .ok();
+        let task_id = receipt["task_id"].as_str().expect("a task id").to_string();
+        let status = finished(&harness, &task_id).await;
+        assert_eq!(status["status"], "completed", "{status}");
+        let output = harness
+            .call("Async", json!({"action": "output", "task_id": task_id}))
+            .await
+            .ok();
+        assert!(
+            !output["result"].to_string().contains("in the background"),
+            "{output}"
+        );
+        let tasks = harness.call("Async", json!({"action": "list"})).await.ok();
+        assert_eq!(tasks["total"], 1, "{tasks}");
+        assert_eq!(harness.fakes.subagents.names_seen().len(), 1);
+    }
+
+    /// A role that does not exist is refused by the call itself, before
+    /// any task is started.
+    #[tokio::test]
+    async fn an_agent_call_for_an_unknown_role_is_refused_at_once() {
+        let harness = harness_with_a_writer().await;
+        harness
+            .call(
+                "Agent",
+                json!({"prompt": "draft", "role": "nobody", "path": "drafts"}),
+            )
+            .await
+            .err("nobody");
+        let tasks = harness.call("Async", json!({"action": "list"})).await.ok();
+        assert_eq!(tasks["total"], 0, "{tasks}");
     }
 
     #[tokio::test]

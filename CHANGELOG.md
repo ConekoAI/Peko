@@ -51,6 +51,14 @@ All notable changes to Peko.
 
 ### Changed
 
+- `Agent` starts its run in the background. The call returns a receipt
+  (`status: "running"`, `task_id`, `path`) at once, and the run's result
+  reaches the calling session when the run ends, starting a turn if it is
+  idle. `wait: true` makes the call wait for the result, as it did before.
+  A turn that hands work to a worker is free at once instead of waiting
+  for it. `Async` spawns, cron tool jobs and approved calls of `Agent` run
+  as before. A script or workflow that calls `Agent` and reads its result
+  from the call needs `wait: true`.
 - The seeded `conversation`, `group` and `chair` roles keep the conversation
   going. For work that takes several steps the peko says in a sentence what
   it would do, asks in plain words whether to go ahead, and hands it to a

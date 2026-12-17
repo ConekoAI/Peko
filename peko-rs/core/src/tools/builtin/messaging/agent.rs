@@ -3,8 +3,17 @@
 //! Spawns subagent sessions for isolated task execution. Results are
 //! announced back to the parent via the event system.
 //!
-//! Subagent runs have no time limit. A call still running after the
-//! framework's 10-minute foreground wait (`AsyncExecutionRouter`) is
+//! A call starts its run in the background and returns a receipt at
+//! once: it re-enters this tool as the body of a task of the caller's
+//! principal ([`peko_tools_core::BackgroundSpawner`], the path Bash
+//! `run_in_background` and `Async` spawn take), and the run's result
+//! reaches the caller's session when it ends, waking it if it is idle.
+//! `wait: true` keeps the call waiting for the result instead. A call
+//! that is already a task body (an `Async` spawn, a cron tool job, an
+//! approved call) runs inline, as does one with no spawner.
+//!
+//! Subagent runs have no time limit. A waiting call still running after
+//! the framework's 10-minute foreground wait (`AsyncExecutionRouter`) is
 //! detached: the run continues and its result reaches the caller's
 //! session when it finishes.
 //!
@@ -103,6 +112,10 @@ pub struct AgentArgs {
     /// that work (ADR-100 D5); the approved call carries neither field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
+    /// Wait for the run and return its result. Omitted or false: the run
+    /// starts in the background and the call returns a receipt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait: bool,
 }
 
 /// Serde default for [`AgentArgs::action`]: the historical behavior is
@@ -330,9 +343,9 @@ impl AgentTool {
 - as_owner: true (new only): hand the task to your owner when they asked for it in a conversation others share, or another peko asked you for it in a group, and it needs your owner's full access (the shell, their files). `prompt` is then the whole brief (at most 4000 characters): what to do, where, and what to report back, since the run sees nothing else. Your owner approves it on their computer; then it runs as them and its report reaches this conversation. In a group, name the board item it serves in `item`, by the id the board gave it (add the item first, not in the same batch): if by then someone else has done or is doing that work, it doesn't run, and you hear why.
 - branch: copies the live context of `source` (default: your session) into `path`; the source is never changed. If `path` holds a spawned session, `overwrite: true` replaces its live context in place; without it the call is refused. For a recurring side task that needs a main session's context without adding to it.
 
-The call waits for the run and returns `{status, success, run_id, role, output | error}`. A run that needs an answer first returns `needs_input: true` and its `questions`: it continues with `new` on the same `path` and the answers as `prompt`. A run still going after 10 minutes returns a receipt with a `task_id` and keeps going; its result reaches your session when it ends (starting a turn if you are idle). Check it with Async `output` or `status`; cancel with Async `stop`.
+The call returns at once with `{status: "running", task_id, path}` and the run goes on in the background, with no time limit. Its result, `{status, success, run_id, role, output | error}`, reaches your session when the run ends, starting a turn if you are idle. `wait: true` makes the call wait and return that result itself; a run still going after 10 minutes then returns a receipt and finishes in the background. In a delegated task, a run you start without `wait` may end after your own report: its result is then not part of yours. A run that needs an answer first has `needs_input: true` and its `questions` in its result: it continues with `new` on the same `path` and the answers as `prompt`. Check a run with Async `output` or `status`; cancel it with Async `stop`.
 
-Refused: your own session or an ancestor, a session with an active run, and (resume) one that is missing or was not spawned. All your live runs share one limit: at it the call fails at once with `error_type: "ConcurrentLimitExceeded"`; retry after a run ends instead of polling."#
+Refused: your own session or an ancestor, a session with an active run, and (resume) one that is missing or was not spawned. Without `wait`, a refusal is the run's result. All your live runs share one limit: at it the run fails with `error_type: "ConcurrentLimitExceeded"`; retry after a run ends instead of polling."#
             .to_string()
     }
 
@@ -388,6 +401,11 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                     "maxLength": 80,
                     "description": "new: a few words naming the session it creates, e.g. 'Direct device connections' (default: the prompt's first line)"
                 },
+                "wait": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Wait for the run and return its result (default false: start it in the background and return a receipt)"
+                },
                 "page_limit": {
                     "type": "integer",
                     "minimum": 0,
@@ -408,10 +426,11 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                     "page_limit",
                     "as_owner",
                     "item",
+                    "wait",
                 ][..],
             ),
-            ("resume", &["prompt", "role", "path", "model"][..]),
-            ("compact", &["prompt", "role", "path"][..]),
+            ("resume", &["prompt", "role", "path", "model", "wait"][..]),
+            ("compact", &["prompt", "role", "path", "wait"][..]),
             (
                 "branch",
                 &[
@@ -422,6 +441,7 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                     "source",
                     "overwrite",
                     "page_limit",
+                    "wait",
                 ][..],
             ),
         ];
@@ -455,6 +475,44 @@ Refused: your own session or an ancestor, a session with an active run, and (res
     #[must_use]
     pub fn new(runtime: SharedSubagentRuntime) -> Self {
         Self { runtime }
+    }
+
+    /// Start this call as a background task of the caller's principal and
+    /// return its receipt, or `None` when the call runs inline: it asked
+    /// to wait, it is already a task's body, or the caller has no way to
+    /// start a task. The task re-enters this tool with `wait: true`.
+    async fn start_in_background(
+        args: &AgentArgs,
+        mut params: serde_json::Value,
+        ctx: &ToolContext,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        if args.wait || ctx.background.progress.is_some() {
+            return Ok(None);
+        }
+        let Some(spawner) = ctx.background.spawner.clone() else {
+            return Ok(None);
+        };
+        if let Some(object) = params.as_object_mut() {
+            object.insert("wait".into(), json!(true));
+        }
+        let task_id = spawner
+            .spawn(
+                peko_tools_core::BackgroundSpawn {
+                    tool: "Agent".to_string(),
+                    params,
+                    timeout_millis: None,
+                },
+                ctx,
+            )
+            .await?;
+        Ok(Some(json!({
+            "status": "running",
+            "task_id": task_id,
+            "tool_name": "Agent",
+            "path": args.path,
+            "note": "The run is going on in the background. Its result reaches this session \
+                     when it ends, starting a turn if the session is idle.",
+        })))
     }
 
     /// Resolve the agent template name to an `Arc<AgentPrompt>` via the runtime port.
@@ -997,12 +1055,22 @@ impl Tool for AgentTool {
         ctx: &ToolContext,
     ) -> anyhow::Result<serde_json::Value> {
         Self::action_schema().normalize(&mut params)?;
-        let args: AgentArgs = serde_json::from_value(params)
+        let args: AgentArgs = serde_json::from_value(params.clone())
             .map_err(|e| anyhow::anyhow!("Invalid arguments: {e}"))?;
         let args = args.with_default_role();
 
         let action = parse_action(&args.action)?;
         validate_action_args(action, &args)?;
+
+        // A role that does not exist is refused here, before a
+        // background task is started for it.
+        if matches!(action, AgentAction::New | AgentAction::Resume) {
+            self.resolve_subagent_config(&args.role, args.model.as_deref())
+                .await?;
+        }
+        if let Some(receipt) = Self::start_in_background(&args, params, ctx).await? {
+            return Ok(receipt);
+        }
 
         // The caller's own session id comes from the engine's tool
         // context on the production path; the runtime port's
@@ -1020,10 +1088,6 @@ impl Tool for AgentTool {
                 .execute_branch(&args, caller_session_key, Some(ctx))
                 .await;
         }
-
-        let _subagent_config = self
-            .resolve_subagent_config(&args.role, args.model.as_deref())
-            .await?;
 
         let resume_session = match action {
             AgentAction::Resume => Some(args.path.clone()),

@@ -224,7 +224,7 @@ async fn subagent_blocking_t1_write_file() {
     let script = serde_json::json!({
         parent_needle: [
             { "tool_call": { "name": "Agent", "arguments":
-                serde_json::json!({ "prompt": task_for_child, "role": WORKER, "path": "t1-write" }).to_string()
+                serde_json::json!({ "prompt": task_for_child, "role": WORKER, "path": "t1-write", "wait": true }).to_string()
             } },
             "BLOCKING_SUCCESS",
         ],
@@ -312,13 +312,13 @@ async fn subagent_nesting_t1_depth2_writes_file() {
     let script = serde_json::json!({
         parent_needle: [
             { "tool_call": { "name": "Agent", "arguments":
-                serde_json::json!({ "prompt": task_for_child_a, "role": WORKER, "path": "t1-child-a" }).to_string()
+                serde_json::json!({ "prompt": task_for_child_a, "role": WORKER, "path": "t1-child-a", "wait": true }).to_string()
             } },
             "NESTING_SUCCESS",
         ],
         child_a_needle: [
             { "tool_call": { "name": "Agent", "arguments":
-                serde_json::json!({ "prompt": task_for_grandchild, "role": WORKER, "path": "t1-grandchild" }).to_string()
+                serde_json::json!({ "prompt": task_for_grandchild, "role": WORKER, "path": "t1-grandchild", "wait": true }).to_string()
             } },
             "CHILD_A_DONE",
         ],
@@ -392,7 +392,7 @@ async fn subagent_blocking_t1_flat_file() {
     let script = serde_json::json!({
         parent_needle: [
             { "tool_call": { "name": "Agent", "arguments":
-                serde_json::json!({ "prompt": task_for_child, "role": WORKER, "path": "t1-flat" }).to_string()
+                serde_json::json!({ "prompt": task_for_child, "role": WORKER, "path": "t1-flat", "wait": true }).to_string()
             } },
             "BLOCKING_SUCCESS",
         ],
