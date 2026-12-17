@@ -57,6 +57,10 @@ pub struct Site {
     /// model with no price is counted only by the second).
     pub budget_all: Vec<Budget>,
     pub new_visitors: u32,
+    /// The Ed25519 public keys (base64url) whose tokens name a visitor as
+    /// one of the business's customers (`identity_key`). Empty: every web
+    /// visitor is anonymous.
+    pub identity_keys: Vec<String>,
 }
 
 /// The budgets that hold when the owner set none for all visitors.
@@ -102,6 +106,7 @@ impl Site {
                 .budget_all
                 .map_or_else(default_budgets_all, |b| vec![b]),
             new_visitors: visitors.new_visitors.unwrap_or(DEFAULT_NEW_VISITORS),
+            identity_keys: visitors.identity_keys.clone(),
         })
     }
 
@@ -110,6 +115,123 @@ impl Site {
         let origin = origin.trim().trim_end_matches('/').to_ascii_lowercase();
         self.origins.contains(&origin)
     }
+}
+
+/// The longest an identity token may be good for, from when it is used.
+pub const IDENTITY_MAX_SECS: i64 = 24 * 3600;
+
+/// The longest customer id an identity token names.
+pub const IDENTITY_ID_MAX: usize = 128;
+
+/// A website visitor the business named: who they are to it, until when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    /// The business's own id for them, their visitor id here: the run is
+    /// `visitor:local:<id>`, the conversation a relay sending as
+    /// `visitor:<id>` reaches too.
+    pub id: String,
+    pub name: Option<String>,
+    /// Unix seconds after which the token no longer names them.
+    pub until: i64,
+}
+
+/// Read an identity token: a JWT the business's backend signs with the
+/// Ed25519 key `identity_key` lists (`alg` `EdDSA`), naming the customer
+/// (`sub`) for `peko` (`aud`) until `exp`, at most a day from `now`.
+///
+/// # Errors
+/// What is wrong with it, in words safe to show the page.
+pub fn verify_identity(
+    token: &str,
+    keys: &[String],
+    peko: &str,
+    now: i64,
+) -> Result<Identity, &'static str> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    const BAD: &str = "the identity token is not one this peko accepts";
+    if keys.is_empty() {
+        return Err("this peko does not take identity tokens (no identity_key)");
+    }
+    let mut parts = token.trim().split('.');
+    let (Some(header), Some(payload), Some(signature), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(BAD);
+    };
+    let json = |part: &str| -> Option<serde_json::Value> {
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(part).ok()?).ok()
+    };
+    let header = json(header).ok_or(BAD)?;
+    if header.get("alg").and_then(|a| a.as_str()) != Some("EdDSA") {
+        return Err("the identity token must be signed with EdDSA (Ed25519)");
+    }
+    let signature = URL_SAFE_NO_PAD
+        .decode(signature)
+        .ok()
+        .and_then(|s| ed25519_dalek::Signature::from_slice(&s).ok())
+        .ok_or(BAD)?;
+    let signed = &token.trim()[..token.trim().rfind('.').ok_or(BAD)?];
+    let verified = keys.iter().any(|key| {
+        URL_SAFE_NO_PAD
+            .decode(key)
+            .ok()
+            .and_then(|k| <[u8; 32]>::try_from(k).ok())
+            .and_then(|k| ed25519_dalek::VerifyingKey::from_bytes(&k).ok())
+            .is_some_and(|k| k.verify_strict(signed.as_bytes(), &signature).is_ok())
+    });
+    if !verified {
+        return Err(BAD);
+    }
+    let claims = json(payload).ok_or(BAD)?;
+    let audience = match claims.get("aud") {
+        Some(serde_json::Value::String(aud)) => aud == peko,
+        Some(serde_json::Value::Array(auds)) => auds.iter().any(|a| a.as_str() == Some(peko)),
+        _ => false,
+    };
+    if !audience {
+        return Err("the identity token is for another peko (aud)");
+    }
+    let until = claims
+        .get("exp")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or("the identity token has no expiry (exp)")?;
+    if until <= now {
+        return Err("the identity token has expired");
+    }
+    if until > now + IDENTITY_MAX_SECS {
+        return Err("the identity token is good for too long: at most a day (exp)");
+    }
+    if claims
+        .get("nbf")
+        .and_then(serde_json::Value::as_i64)
+        .is_some_and(|nbf| nbf > now + 300)
+    {
+        return Err("the identity token is not good yet (nbf)");
+    }
+    let id = claims
+        .get("sub")
+        .and_then(|s| s.as_str())
+        .filter(|id| is_customer_id(id))
+        .ok_or("the identity token's sub must be 1 to 128 letters, digits, or . _ + @ -, not starting web.")?
+        .to_string();
+    let name = claims
+        .get("name")
+        .and_then(|n| n.as_str())
+        .map(str::to_string);
+    Ok(Identity { id, name, until })
+}
+
+/// Whether `id` may name a business's customer: what `send_as` takes
+/// (letters, digits, `. _ + @ -`, at most 128), and not one of the
+/// door's own anonymous ids.
+#[must_use]
+pub fn is_customer_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= IDENTITY_ID_MAX
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._+@-".contains(c))
+        && !id.starts_with(WEB_ID_PREFIX)
 }
 
 /// Where this engine's visitor door is reached from outside, when it is
@@ -147,6 +269,7 @@ pub fn website_view(
         "greeting": visitors.greeting,
         "budget_all": budgets_words(&budget_all),
         "new_visitors": visitors.new_visitors.unwrap_or(DEFAULT_NEW_VISITORS),
+        "identity_keys": visitors.identity_keys.len(),
         "each_visitor": budgets_words(&each),
         "note": "A dollar budget counts only what your model's price says. If your model has no price, set budgets in tokens (like 2M tokens/day).",
         "door": match door {
@@ -371,7 +494,7 @@ pub fn decide(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn site(new_visitors: u32) -> Site {
@@ -380,7 +503,134 @@ mod tests {
             greeting: None,
             budget_all: default_budgets_all(),
             new_visitors,
+            identity_keys: Vec::new(),
         }
+    }
+
+    /// A key pair and a token it signs, as a business's backend would.
+    pub(crate) fn identity_token(
+        key: &ed25519_dalek::SigningKey,
+        header: &serde_json::Value,
+        claims: &serde_json::Value,
+    ) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        use ed25519_dalek::Signer as _;
+        let signed = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let signature = key.sign(signed.as_bytes());
+        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
+    }
+
+    pub(crate) fn public(key: &ed25519_dalek::SigningKey) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        URL_SAFE_NO_PAD.encode(key.verifying_key().to_bytes())
+    }
+
+    #[test]
+    fn an_identity_token_names_a_customer_only_when_it_holds() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[3u8; 32]);
+        let other = ed25519_dalek::SigningKey::from_bytes(&[4u8; 32]);
+        let keys = vec![public(&key)];
+        let now = 1_800_000_000;
+        let header = serde_json::json!({"alg": "EdDSA", "typ": "JWT"});
+        let claims = |sub: &str, aud: serde_json::Value, exp: i64| serde_json::json!({"sub": sub, "aud": aud, "exp": exp, "name": "Ada"});
+        let good = identity_token(&key, &header, &claims("cust123", "desk".into(), now + 600));
+        assert_eq!(
+            verify_identity(&good, &keys, "desk", now),
+            Ok(Identity {
+                id: "cust123".into(),
+                name: Some("Ada".into()),
+                until: now + 600
+            })
+        );
+        // A list of audiences, and a second key while rotating.
+        let listed = identity_token(
+            &other,
+            &header,
+            &claims("cust123", serde_json::json!(["shop", "desk"]), now + 600),
+        );
+        assert!(verify_identity(&listed, &keys, "desk", now).is_err());
+        let rotating = vec![public(&key), public(&other)];
+        assert!(verify_identity(&listed, &rotating, "desk", now).is_ok());
+
+        for (token, why) in [
+            (
+                identity_token(
+                    &other,
+                    &header,
+                    &claims("cust123", "desk".into(), now + 600),
+                ),
+                "not one",
+            ),
+            (
+                identity_token(&key, &header, &claims("cust123", "shop".into(), now + 600)),
+                "another peko",
+            ),
+            (
+                identity_token(&key, &header, &claims("cust123", "desk".into(), now - 1)),
+                "expired",
+            ),
+            (
+                identity_token(
+                    &key,
+                    &header,
+                    &claims("cust123", "desk".into(), now + 2 * 86_400),
+                ),
+                "too long",
+            ),
+            (
+                identity_token(
+                    &key,
+                    &header,
+                    &claims("web.k2f9a", "desk".into(), now + 600),
+                ),
+                "sub",
+            ),
+            (
+                identity_token(&key, &header, &claims("a b", "desk".into(), now + 600)),
+                "sub",
+            ),
+            (
+                identity_token(&key, &header, &claims("../x", "desk".into(), now + 600)),
+                "sub",
+            ),
+            (
+                identity_token(
+                    &key,
+                    &serde_json::json!({"alg": "none"}),
+                    &claims("cust123", "desk".into(), now + 600),
+                ),
+                "EdDSA",
+            ),
+            (
+                identity_token(
+                    &key,
+                    &serde_json::json!({"alg": "HS256"}),
+                    &claims("cust123", "desk".into(), now + 600),
+                ),
+                "EdDSA",
+            ),
+            (format!("{good}x"), "not one"),
+            ("a.b".to_string(), "not one"),
+        ] {
+            let refused = verify_identity(&token, &keys, "desk", now).unwrap_err();
+            assert!(refused.contains(why), "{why}: {refused}");
+        }
+        // A token whose claims were changed after signing.
+        let (head, rest) = good.split_once('.').unwrap();
+        let (_, signature) = rest.split_once('.').unwrap();
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        let forged = format!(
+            "{head}.{}.{signature}",
+            URL_SAFE_NO_PAD.encode(claims("cust999", "desk".into(), now + 600).to_string())
+        );
+        assert!(verify_identity(&forged, &keys, "desk", now).is_err());
+        assert!(verify_identity(&good, &[], "desk", now)
+            .unwrap_err()
+            .contains("no identity_key"));
     }
 
     #[test]

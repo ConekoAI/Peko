@@ -823,7 +823,14 @@ registered to, while the computer is on their device list; the answer is
     `visitor_limit`, id `apr_web_budget` or `apr_web_new_visitors`): approve
     allows as much again until the period ends. The count of new visitors
     is in memory and starts again when the engine restarts. Older engines
-    refuse a file with any of the four in it.
+    refuse a file with any of the four in it. `identity_key = "<base64>"`
+    (or a list of them, while rotating): Ed25519 public keys (32 bytes,
+    standard or URL-safe base64). A session that carries an `identity`
+    token signed with one (`alg` `EdDSA`; `sub` the customer's id, 1–128 of
+    `[A-Za-z0-9._+@-]` not starting `web.`; `aud` the peko's handle or a list
+    holding it; `exp` at most a day away; optional `nbf`, `name`) is the
+    visitor `visitor:local:<sub>` until `exp`. Not settable through `Access
+    set`. Older engines refuse a file with it.
   - **Version 3: tags (ADR-144).** A file starting `version = 3` may also
     hold `rank = ["<tag>", …]` (highest first; `member`, `mine`, `visitor` are
     the facts, `owner` is above every tag and never listed), `[tag.<name>]`
@@ -5108,18 +5115,27 @@ id = "pkr_AbCdEfGh"              # pkr_ + the key's first 8 characters
 hash = "$argon2id$v=19$m=19456,t=2,p=1$…"
 name = "helpdesk"
 created_at = "2026-11-24T10:00:00Z"
-scopes = ["Owner"]               # Read | Write | Admin | Owner
+scopes = ["Owner"]               # Read | Write | Admin | Owner | Relay
 enabled = true                   # false once revoked
 ```
 
 The engine re-reads the file when it changes. `Owner` makes the caller
 count as the local owner, except for `auth_api_key_*`, which only the
-socket answers.
+socket answers. A `principal_send` or `principal_send_stream` with no
+`send_as` speaks as the owner, so only an `Owner` or `Admin` key may send
+one; any other key names the visitor. `Relay` (without `Owner` or `Admin`)
+may make only `principal_send` and `principal_send_stream` with `send_as`
+(a `visitor:<id>`, not a website door's `web.…` visitor), and
+`principal_sent_watch`, which then follows only conversations with
+`visitor:local:<id>` visitors other than `web.…` ones; the door refuses
+anything else with 403. It may also `POST /v1/files` and attach only
+`upload:` files. An `Owner` key cannot send as a `web.…` visitor either:
+those belong to the visitor door.
 
 | Route | Request | Answer |
 |---|---|---|
 | `POST /v1/call` | `application/json`: one `RequestPacket`, `request_id` optional, at most 60 000 bytes | `application/json`: the one packet; or `text/event-stream`, one `data: <packet>` event per packet, when the request writes more than one or the client sends `Accept: text/event-stream`. Heartbeats are dropped from a JSON answer |
-| `POST /v1/files?name=<file name>` | `application/octet-stream`, at most 20 MB; `owner` key | `{"file": "upload:<32 hex>", "name": "<safe name>", "size": <bytes>}` |
+| `POST /v1/files?name=<file name>` | `application/octet-stream`, at most 20 MB; `owner` or `relay` key | `{"file": "upload:<32 hex>", "name": "<safe name>", "size": <bytes>}` |
 | `GET /v1/files?path=<absolute path>` | `owner` key; the path, links followed, inside a peko's `attachments/` or `contacts/<conversation>/attachments/` | The bytes, with `Content-Type`, `Content-Length`, `Content-Disposition: attachment` |
 | `GET /v1/files?channel=<id>&sha256=<digest>` | `owner` key | The bytes of the channel's stored copy (ADR-094) |
 | `GET /v1/schema` | any valid key | `docs/reference/ipc-schema.json`: the JSON Schema (draft 2020-12) of `RequestPacket`, `ResponsePacket` and `AuthenticatedRequest`, each variant marked `x-stability` |
@@ -5139,7 +5155,7 @@ no key and has none of the routes above.
 
 | Route | Request | Answer |
 |---|---|---|
-| `POST /v1/visitor/session` | `application/json` `{"peko": "<handle>", "name"?: "<text>"}`; optionally `Authorization: Bearer <token>` of an earlier session | `{"token", "visitor": "web.<id>", "peko": {"name"}, "greeting"}`. A new visitor is counted against `new_visitors` and the door's per-address rate; a returning one is not |
+| `POST /v1/visitor/session` | `application/json` `{"peko": "<handle>", "name"?: "<text>", "identity"?: "<identity token>"}`; optionally `Authorization: Bearer <token>` of an earlier session | `{"token", "visitor": "web.<id>" or "<sub>", "identified": <bool>, "peko": {"name"}, "greeting"}`; `401` for an identity token that does not verify. A new anonymous visitor is counted against `new_visitors` and the door's per-address rate; a returning one is not, nor is a named one. A named visitor's door token carries the identity's `exp` (`"x"`) and is not renewed without a fresh identity token; it stops working when `identity_key` is removed |
 | `POST /v1/visitor/messages` | `application/json` `{"text", "reply_to"?, "answers"?}`, at most 4,000 characters; bearer token | `202 {"accepted": true}` once the post is in the conversation; `409` when the engine refused it |
 | `GET /v1/visitor/events?after=<message id>` | bearer token | `text/event-stream`: `event: failed` (`{"retrying": <bool>}`: the last turn failed and nothing was posted), `event: post` (a message, see below), `event: activity` (`{"phase": "thinking" \| "working" \| "writing" \| null}`), comment lines to keep it open. Posts after `after` first, then live |
 | `GET /v1/visitor/history?limit=<1–100>&before=<cursor>` | bearer token | `{"messages": [...], "before": <cursor or null>, "more": <bool>}`, oldest first |

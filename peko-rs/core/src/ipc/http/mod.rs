@@ -394,6 +394,9 @@ impl Door {
             Ok(request) => request,
             Err(reason) => return refuse(StatusCode::BAD_REQUEST, &reason),
         };
+        if let Some(reason) = relay_refusal(&caller, &request) {
+            return refuse(StatusCode::FORBIDDEN, reason);
+        }
         let kind = serde_json::from_slice::<serde_json::Value>(&body)
             .ok()
             .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_string))
@@ -439,6 +442,46 @@ impl Door {
             object.insert("request_id".to_string(), id.into());
         }
         serde_json::from_value(value).map_err(|e| format!("not a request: {e}"))
+    }
+}
+
+/// Why a `relay` key may not make `request`, if it may not. Such a key
+/// sends a message as a visitor it names and follows what the peko posts
+/// to its visitors; every other request is refused here, before any
+/// handler sees it.
+fn relay_refusal(caller: &CallerContext, request: &RequestPacket) -> Option<&'static str> {
+    if !caller.is_relay_key() {
+        return None;
+    }
+    match request {
+        RequestPacket::PrincipalSend {
+            send_as,
+            override_model,
+            ..
+        }
+        | RequestPacket::PrincipalSendStream {
+            send_as,
+            override_model,
+            ..
+        } => {
+            if send_as.is_none() {
+                Some(
+                    "a relay key sends only as a visitor: name them in send_as \
+                     ({\"actor\": \"visitor:<id>\"})",
+                )
+            } else if override_model.is_some() {
+                // A visitor's turn runs the peko's own model.
+                Some("a relay key does not choose the model (override_model)")
+            } else {
+                None
+            }
+        }
+        RequestPacket::PrincipalSentWatch { .. } => None,
+        _ => Some(
+            "a relay key may only send a visitor's message (principal_send, \
+             principal_send_stream with send_as) and follow the peko's posts to \
+             visitors (principal_sent_watch)",
+        ),
     }
 }
 

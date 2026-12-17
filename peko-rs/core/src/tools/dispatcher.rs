@@ -1367,6 +1367,14 @@ impl ToolDispatcher {
             // adds an entry without an owner-only source is filed instead.
             if write && crate::security::memory_gate::is_screened(&stamp) {
                 if let Some(workspace) = workspace.as_deref() {
+                    // A role's note reaches everyone the role talks to;
+                    // what a scheduled run learned about one person
+                    // belongs where only they, or the owner, see it.
+                    if let Some(reason) = role_note_refusal(workspace, &target) {
+                        self.emit_floor_denial(call, &stamp, &reason).await;
+                        let text = format!("Error: {reason}");
+                        return Ok(Dispatched::refused(text, Outcome::PolicyDenied));
+                    }
                     match self
                         .screen_hot_memory(
                             &principal_id,
@@ -1720,7 +1728,8 @@ impl ToolDispatcher {
         let elsewhere = if hot == HOT_CONVENTIONS {
             "Keep lessons from conversations with others in `kb/dreams/` instead."
         } else {
-            "Keep facts about other people in `kb/people/` notes instead."
+            "Keep facts about other people in their conversation's `NOTES.md` or in \
+             `kb/people/` notes instead."
         };
         let cite = if memory_file {
             "its frontmatter `source:` names"
@@ -2173,6 +2182,26 @@ fn awaiting_owner(filed: anyhow::Result<String>, reason: &str) -> Dispatched {
         success: false,
         outcome,
     }
+}
+
+/// Why a scheduled owner run may not write `target`, when it is a role's
+/// note (`kb/roles/`). Such a run may have read anyone's conversation, and
+/// a role's note is shown in every turn of that role, whoever it serves.
+fn role_note_refusal(workspace: &std::path::Path, target: &std::path::Path) -> Option<String> {
+    let workspace = crate::security::floor::resolve(workspace);
+    let target = crate::security::floor::resolve(target);
+    let relative = target.strip_prefix(&workspace).ok()?;
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    crate::security::memory_gate::is_role_note(&relative).then(|| {
+        format!(
+            "`{relative}` was not written: a scheduled turn does not write role notes, since \
+             every turn of that role is shown its note, whoever that turn is for. Keep what \
+             you learned about one person in their conversation's `NOTES.md` (its folder is \
+             `ACCESS.toml` `own`, `contacts/<channel id>/` by default), which only that \
+             conversation sees, or in `kb/people/`, which visitors are not shown. A change \
+             to how a role works is your owner's to make: file it in `kb/inbox/`."
+        )
+    })
 }
 
 /// Why a write to `target` would overfill the conversation's own folder

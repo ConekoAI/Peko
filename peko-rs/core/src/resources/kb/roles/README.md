@@ -18,6 +18,12 @@ key on that role. The two files are deliberately DIFFERENT things:
 Never accumulate working notes in the role body: editing your own
 definition is self-modification; editing your notes is just memory.
 
+A note is shown to everyone its role talks to: the `conversation`
+role's note rides in every direct message, whoever it is with. Keep
+what you know about one person out of it — that belongs in their
+conversation's `NOTES.md` or in `people/`. Scheduled turns, the nightly
+memory pass included, never write here; the runtime refuses them.
+
 Cold for everyone else, hot for its owner: when a run
 starts for role `<name>` and this directory holds `<name>.md`, that
 file is injected into that agent's prompt. Ephemeral, unnamed spawns

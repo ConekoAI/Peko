@@ -65,6 +65,21 @@ pub fn is_memory_file(relative: &str) -> bool {
         .is_some_and(|rest| rest.ends_with(".md"))
 }
 
+/// The role notes, relative to the workspace (ADR-064). A role's note is
+/// shown in every turn of that role, whoever the turn is for: the
+/// `conversation` role's to every visitor in a direct message.
+pub const ROLE_NOTES_DIR: &str = "kb/roles";
+
+/// Whether `relative` is in [`ROLE_NOTES_DIR`]. A scheduled owner run
+/// does not write there: it may have read anyone's conversation, and the
+/// note would carry what it read to everyone the role talks to.
+#[must_use]
+pub fn is_role_note(relative: &str) -> bool {
+    relative
+        .strip_prefix(ROLE_NOTES_DIR)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Whether a scheduled owner run's write to `relative` is screened: one
 /// of [`SOURCED_HOT_FILES`], or a memory file.
 #[must_use]
@@ -975,6 +990,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn role_notes_are_the_tree_under_kb_roles() {
+        assert!(is_role_note("kb/roles/conversation.md"));
+        assert!(is_role_note("kb/roles/README.md"));
+        assert!(is_role_note("kb/roles"));
+        assert!(!is_role_note("kb/rolesx/a.md"));
+        assert!(!is_role_note("roles/conversation/ROLE.md"));
+        assert!(!is_role_note("kb/people/a.md"));
+    }
 
     /// ADR-129 D4: a memory file is screened as one entry.
     #[test]

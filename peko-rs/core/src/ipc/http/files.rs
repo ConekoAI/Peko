@@ -38,8 +38,11 @@ pub(super) async fn upload(
     req: Request<Incoming>,
     caller: CallerContext,
 ) -> Response<DoorBody> {
-    if let Some(refusal) = owner_only(&caller) {
-        return refusal;
+    // A relay key uploads the files a visitor's message carries.
+    if !caller.is_relay_key() {
+        if let Some(refusal) = owner_only(&caller) {
+            return refusal;
+        }
     }
     if media_type(req.headers().get(CONTENT_TYPE)).as_deref() != Some("application/octet-stream") {
         return refuse(

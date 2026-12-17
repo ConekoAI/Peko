@@ -24,6 +24,11 @@
 //! | `PEKO_SESSION_KEY` | the calling session's attribution key (below) |
 //! | `PEKO_RUN_TOKEN` | freshly minted run token (TTL = timeout + 60s) |
 //! | `PEKO_WORKFLOW_DEPTH` | nesting depth of the spawned process |
+//! | `PEKO_ACTING_FOR` | whom the run is for (`visitor:local:<id>`, …) |
+//! | `PEKO_ACTING_FOR_TRUST` | that actor's standing (`owner`, `untrusted`) |
+//!
+//! The last two come from the run's stamp, never from the model's
+//! arguments: a script that serves one person keys on them.
 //!
 //! `PEKO_SESSION_KEY` round-trips through
 //! [`peko_session::key::parse_session_key`] with `parts.agent` = the
@@ -319,6 +324,7 @@ impl Tool for WorkflowTool {
             &session_key,
             &run_token,
             caller_depth + 1,
+            &ctx.acting_for(),
         );
 
         // ── 7. Spawn with bounded capture ────────────────────────────
@@ -642,6 +648,7 @@ pub(crate) fn build_workflow_env(
     session_key: &str,
     run_token: &str,
     depth: u32,
+    acting_for: &peko_tools_core::ActingFor,
 ) -> HashMap<String, String> {
     let mut env = HashMap::new();
     // Presence-filtered platform passthrough: PATH (interpreter lookup
@@ -677,6 +684,15 @@ pub(crate) fn build_workflow_env(
     env.insert("PEKO_SESSION_KEY".to_string(), session_key.to_string());
     env.insert("PEKO_RUN_TOKEN".to_string(), run_token.to_string());
     env.insert("PEKO_WORKFLOW_DEPTH".to_string(), depth.to_string());
+    // Whom the run is for, set by the engine from the run's stamp and
+    // never from the model's arguments: a script that serves one person
+    // (their orders, their account) keys on this, not on an input the
+    // conversation could have chosen.
+    env.insert("PEKO_ACTING_FOR".to_string(), acting_for.actor.clone());
+    env.insert(
+        "PEKO_ACTING_FOR_TRUST".to_string(),
+        acting_for.trust.as_str().to_string(),
+    );
     // The bundled SDK first; an installed one still loads when the copy
     // could not be written.
     if let Some(sdk) = sdk_dir() {
@@ -1382,6 +1398,7 @@ Path(os.environ["PEKO_WORKSPACE"], sys.argv[1]).write_text("WORKFLOW_EXECUTED")
             r#"import json, os, sys
 keys = ["PEKO_DAEMON_SOCK", "PEKO_WORKSPACE", "PEKO_PRINCIPAL_ID",
         "PEKO_SESSION_KEY", "PEKO_RUN_TOKEN", "PEKO_WORKFLOW_DEPTH",
+        "PEKO_ACTING_FOR", "PEKO_ACTING_FOR_TRUST",
         "PEKO_WORKFLOW_TEST_SENTINEL"]
 print(json.dumps({k: os.environ.get(k) for k in keys}))
 print("argv:" + ",".join(sys.argv[1:]))
@@ -1390,17 +1407,22 @@ print("argv:" + ",".join(sys.argv[1:]))
         // Sentinel proves the daemon env is not blanket-inherited.
         std::env::set_var("PEKO_WORKFLOW_TEST_SENTINEL", "should-not-leak");
 
-        let out = fx
-            .tool
-            .execute_with_context(
-                json!({
-                    "path": "env_dump.py",
-                    "args": ["one", "two"],
-                }),
-                &ctx_for("runner", Some("550e8400-e29b-41d4-a716-446655440000")),
-            )
-            .await
-            .expect("run");
+        let out =
+            fx.tool
+                .execute_with_context(
+                    json!({
+                        "path": "env_dump.py",
+                        "args": ["one", "two"],
+                    }),
+                    &ctx_for("runner", Some("550e8400-e29b-41d4-a716-446655440000"))
+                        .with_acting_for(peko_tools_core::ActingFor {
+                            actor: "visitor:local:cust123".into(),
+                            trust: peko_tools_core::Trust::Untrusted,
+                            ..peko_tools_core::ActingFor::unattributed()
+                        }),
+                )
+                .await
+                .expect("run");
         std::env::remove_var("PEKO_WORKFLOW_TEST_SENTINEL");
 
         assert_eq!(out["success"], true, "got: {out}");
@@ -1424,6 +1446,12 @@ print("argv:" + ",".join(sys.argv[1:]))
             "agent:runner:workflow:550e8400-e29b-41d4-a716-446655440000"
         );
         assert_eq!(env["PEKO_WORKFLOW_DEPTH"].as_str().unwrap(), "1");
+        // Whom the run is for comes from its stamp, not its arguments.
+        assert_eq!(
+            env["PEKO_ACTING_FOR"].as_str().unwrap(),
+            "visitor:local:cust123"
+        );
+        assert_eq!(env["PEKO_ACTING_FOR_TRUST"].as_str().unwrap(), "untrusted");
         let token = env["PEKO_RUN_TOKEN"].as_str().unwrap();
         assert_eq!(token.len(), 43, "32-byte url-safe token");
         assert!(

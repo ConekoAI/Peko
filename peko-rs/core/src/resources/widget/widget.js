@@ -4,6 +4,13 @@
  *
  * It talks only to the host it was loaded from, keeps the visitor's
  * token in this page's local storage, and shows one conversation.
+ *
+ * A page that knows who its visitor is adds `data-identity="<token>"`: an
+ * identity token the business's backend signed for this visitor. The
+ * peko then talks to that customer, and the widget keeps their token in
+ * memory only, so nothing of theirs stays in the browser once the page
+ * stops naming them. A page may set the attribute again with a fresh
+ * token before the old one runs out.
  */
 (function () {
   "use strict";
@@ -27,7 +34,7 @@
   };
   var t = TEXT[lang] || TEXT.en;
 
-  var state = { token: null, name: peko, greeting: null, last: null, seen: {}, open: false, started: false, stream: null };
+  var state = { token: null, identified: false, name: peko, greeting: null, last: null, seen: {}, open: false, started: false, stream: null };
   try { state.token = localStorage.getItem(storeKey); } catch (e) { /* private window */ }
 
   // ---- drawing -----------------------------------------------------------
@@ -146,13 +153,27 @@
   }
 
   function session() {
-    return call("POST", "/v1/visitor/session", { peko: peko }).then(function (r) {
+    var identity = script.getAttribute("data-identity");
+    var body = { peko: peko };
+    if (identity) {
+      body.identity = identity;
+      // A stored anonymous token is not this customer's.
+      if (!state.identified) state.token = null;
+    } else if (state.identified) {
+      // The page no longer names them: back to the anonymous visitor.
+      state.identified = false;
+      try { state.token = localStorage.getItem(storeKey); } catch (e) { state.token = null; }
+    }
+    return call("POST", "/v1/visitor/session", body).then(function (r) {
       if (r.status === 429) throw new Error("busy");
       if (!r.ok) throw new Error("closed");
       return r.json();
     }).then(function (s) {
       state.token = s.token;
-      try { localStorage.setItem(storeKey, s.token); } catch (e) { /* private window */ }
+      state.identified = !!s.identified;
+      if (!state.identified) {
+        try { localStorage.setItem(storeKey, s.token); } catch (e) { /* private window */ }
+      }
       if (s.peko && s.peko.name) { state.name = s.peko.name; title.textContent = s.peko.name; }
       state.greeting = s.greeting;
     });
