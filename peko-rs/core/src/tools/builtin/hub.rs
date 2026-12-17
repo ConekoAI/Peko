@@ -275,7 +275,7 @@ impl Tool for HubTool {
                 },
                 "query": {
                     "type": "object",
-                    "description": "Query parameters by name: text, a number, true/false, or a list of those."
+                    "description": "The query parameters, as an object of names and values. A search's words go in `q`, for example `{\"q\": \"japanese translator\"}`; there is no `text` parameter. A value is a string, a number, true/false, or a list of those."
                 },
                 "body": {
                     "type": "object",

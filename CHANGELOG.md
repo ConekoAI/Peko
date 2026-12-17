@@ -51,6 +51,13 @@ All notable changes to Peko.
 
 ### Changed
 
+- The seeded `conversation`, `group` and `chair` roles keep the conversation
+  going. For work that takes several steps the peko says in a sentence what
+  it would do, asks in plain words whether to go ahead, and hands it to a
+  worker in the background. A quick lookup, a single search on PekoHub
+  included, is answered right away. A peko whose seeded roles were never
+  edited gets the new ones at the next start; an owner can change the rule.
+
 - Peko Desktop is now called **Peko Chat** in everything a person or a peko
   reads: the window, settings, sign-in page, tool descriptions, the manual
   and the docs. The app's file, installer and bundle names are unchanged
