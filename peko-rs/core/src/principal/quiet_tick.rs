@@ -57,6 +57,14 @@ pub(crate) async fn what_waits(
         if due > 0 {
             waiting.push(format!("{due} plan check-in(s) came due"));
         }
+        // ADR-157: what the peko's saved searches on PekoHub found. Only the
+        // keepalive's trunk turn is handed them.
+        if job.id == crate::principal::genesis::KEEPALIVE_JOB_ID {
+            let found = crate::principal::hub_matches::MatchBook::of(principal).waiting();
+            if found > 0 {
+                waiting.push(format!("{found} saved-search match(es) from PekoHub"));
+            }
+        }
     }
     let failed = failed_since(job, jobs);
     if !failed.is_empty() {

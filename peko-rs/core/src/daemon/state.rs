@@ -2186,6 +2186,18 @@ impl crate::tunnel::TunnelHost for AppState {
         self.runtime_identity.runtime_did.clone()
     }
 
+    async fn hub_matches_arrived(&self, principal: &peko_subject::PrincipalId) {
+        let Some(engine) = &self.cron_engine else {
+            return;
+        };
+        // The same budget as a peer's post (ADR-086): a 2-minute gap and
+        // 6 an hour, so a burst of matches is one turn.
+        match engine.nudge_attention(principal, "pekohub").await {
+            Ok(outcome) => tracing::debug!(%principal, ?outcome, "saved-search matches: keepalive nudged"),
+            Err(e) => tracing::debug!(%principal, "saved-search matches: keepalive not nudged: {e}"),
+        }
+    }
+
     fn runtime_display_name(&self) -> String {
         self.runtime_metadata.display_name.clone()
     }

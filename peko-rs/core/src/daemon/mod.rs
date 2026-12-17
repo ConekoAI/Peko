@@ -208,6 +208,19 @@ impl Daemon {
             ),
         ));
 
+        // ADR-157: where each peko's saved-search matches are kept.
+        {
+            let manager = std::sync::Arc::clone(app_state.principal_manager());
+            crate::principal::hub_matches::install(std::sync::Arc::new(move |id: &str| {
+                let manager = std::sync::Arc::clone(&manager);
+                let id = peko_subject::PrincipalId(id.to_string());
+                Box::pin(async move {
+                    let principal = manager.get(id).await?;
+                    Some(crate::principal::hub_matches::MatchBook::of(&principal))
+                })
+            }));
+        }
+
         // ADR-121 D4: the HTTP door's refusals stop the engine before
         // anything listens.
         let http_door = crate::ipc::http::DoorConfig::from_config(

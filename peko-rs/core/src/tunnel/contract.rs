@@ -58,6 +58,8 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::PrincipalTransferRejected { .. } => "principal_transfer_rejected",
         TunnelMessage::PrincipalTransferOffered { .. } => "principal_transfer_offered",
         TunnelMessage::PrincipalOwnerChanged { .. } => "principal_owner_changed",
+        TunnelMessage::SavedSearchMatches { .. } => "saved_search_matches",
+        TunnelMessage::SavedSearchMatchesAck { .. } => "saved_search_matches_ack",
         TunnelMessage::InstanceDeregister { .. } => "instance_deregister",
         TunnelMessage::InstanceList { .. } => "instance_list",
         TunnelMessage::InstanceAnnounce { .. } => "instance_announce",
@@ -164,6 +166,8 @@ const ALL_VARIANTS: &[&str] = &[
     "principal_transfer_rejected",
     "principal_transfer_offered",
     "principal_owner_changed",
+    "saved_search_matches",
+    "saved_search_matches_ack",
     "instance_deregister",
     "instance_list",
     "instance_announce",
@@ -386,6 +390,29 @@ fn samples() -> Vec<TunnelMessage> {
             local_id: "prin_ada".into(),
             hub_id: HUB_ID.into(),
             owner_id: ACCOUNT.into(),
+        },
+        TunnelMessage::SavedSearchMatches {
+            matches: vec![crate::tunnel::protocol::SavedSearchMatch {
+                id: "6f1d2c3b-0000-4000-8000-00000000000a".into(),
+                saved_search_id: "4a0e7c1e-0000-4000-8000-000000000001".into(),
+                name: "Plumbers in Osaka".into(),
+                query: crate::tunnel::protocol::SavedSearchQuery {
+                    q: "plumber in Osaka".into(),
+                },
+                peko: "prin_ada".into(),
+                found: crate::tunnel::protocol::SavedSearchFound {
+                    group: "service".into(),
+                    key: "@kansaihome/mizu".into(),
+                    title: "Mizu".into(),
+                    score: Some(0.91),
+                    band: Some("strong".into()),
+                    state: None,
+                },
+                found_at: "2026-12-17T09:00:00.000Z".into(),
+            }],
+        },
+        TunnelMessage::SavedSearchMatchesAck {
+            ids: vec!["6f1d2c3b-0000-4000-8000-00000000000a".into()],
         },
         TunnelMessage::InstanceDeregister {
             payload: InstanceDeregisterPayload {

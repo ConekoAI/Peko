@@ -1143,6 +1143,55 @@ impl TunnelDispatcher {
         Ok(())
     }
 
+    /// ADR-157: keep what PekoHub says the pekos' saved searches found.
+    /// A match is kept only for a peko on this computer and a saved search
+    /// that peko made itself; a peko with something new has its keepalive
+    /// brought forward. Returns the ids this computer now has.
+    async fn keep_saved_search_matches(
+        &self,
+        matches: Vec<crate::tunnel::protocol::SavedSearchMatch>,
+    ) -> Vec<String> {
+        use crate::principal::hub_matches::{HubMatch, MatchBook};
+        let mut by_peko: std::collections::BTreeMap<String, Vec<HubMatch>> =
+            std::collections::BTreeMap::new();
+        for found in matches {
+            by_peko.entry(found.peko.clone()).or_default().push(HubMatch {
+                id: found.id,
+                saved_search_id: found.saved_search_id,
+                name: found.name,
+                q: found.query.q,
+                group: found.found.group,
+                key: found.found.key,
+                title: found.found.title,
+                score: found.found.score,
+                band: found.found.band,
+                state: found.found.state,
+                found_at: found.found_at,
+            });
+        }
+        let manager = self.host.principal_manager();
+        let mut have = Vec::new();
+        for (peko, found) in by_peko {
+            let Some(principal) = manager.get(peko_subject::PrincipalId(peko.clone())).await else {
+                debug!(%peko, "saved-search matches for a peko that is not on this computer");
+                continue;
+            };
+            let kept = MatchBook::of(&principal).hold(found);
+            if kept.unknown > 0 {
+                warn!(
+                    %peko,
+                    unknown = kept.unknown,
+                    "PekoHub sent matches for a saved search this peko did not make; dropped"
+                );
+            }
+            if kept.new > 0 {
+                self.host.hub_matches_arrived(&principal.id).await;
+            }
+            have.extend(kept.have);
+        }
+        have
+    }
+
     /// Main dispatch method
     async fn dispatch(&self, msg: TunnelMessage, handle: TunnelHandle) -> anyhow::Result<()> {
         // ADR-109 D2: another computer speaking for this computer's
@@ -1173,6 +1222,16 @@ impl TunnelDispatcher {
             }
             TunnelMessage::PrincipalUnlinked { local_id, hub_id } => {
                 self.unlink_principal(&local_id, &hub_id).await?;
+            }
+            TunnelMessage::SavedSearchMatches { matches } => {
+                // ADR-157: kept per peko until its next keepalive turn;
+                // what was kept is acknowledged so it is not sent again.
+                let ids = self.keep_saved_search_matches(matches).await;
+                if !ids.is_empty() {
+                    if let Err(e) = handle.send(TunnelMessage::SavedSearchMatchesAck { ids }) {
+                        debug!("saved-search matches not acknowledged: {e}");
+                    }
+                }
             }
             TunnelMessage::PeerRuntimeOnline { runtime_id } => {
                 let port = self.host.tunnel_channel_port();
@@ -5977,6 +6036,91 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ADR-157: what PekoHub says a peko's saved searches found is kept in
+    /// that peko's book and acknowledged. A match for a saved search the
+    /// peko did not make, or for a peko that is not here, is not kept and
+    /// not acknowledged; one sent again is not kept twice.
+    #[tokio::test]
+    async fn saved_search_matches_are_kept_for_the_peko_that_made_the_search() {
+        use crate::principal::hub_matches::MatchBook;
+        use crate::tunnel::protocol::{SavedSearchFound, SavedSearchMatch, SavedSearchQuery};
+        let app_state = create_test_app_state().await;
+        let dispatcher = TunnelDispatcher::new(Arc::new(app_state));
+        seed_registered(&dispatcher, "ada").await;
+        let (handle, mut rx) = mock_tunnel_handle();
+        let manager = dispatcher.host.principal_manager();
+        let principal = manager.get_by_name("ada").await.unwrap();
+        let book = MatchBook::of(&principal);
+        book.remember_saved("s1");
+
+        let found = |id: &str, saved: &str, peko: &str| SavedSearchMatch {
+            id: id.into(),
+            saved_search_id: saved.into(),
+            name: "Plumbers".into(),
+            query: SavedSearchQuery {
+                q: "plumber in Osaka".into(),
+            },
+            peko: peko.into(),
+            found: SavedSearchFound {
+                group: "service".into(),
+                key: "@kansaihome/mizu".into(),
+                title: "Mizu".into(),
+                score: Some(0.91),
+                band: Some("strong".into()),
+                state: None,
+            },
+            found_at: "2026-12-17T09:00:00Z".into(),
+        };
+        let ada = principal.id.0.clone();
+        let acknowledged = |rx: &mut mpsc::Receiver<TunnelMessage>| match rx.try_recv() {
+            Ok(TunnelMessage::SavedSearchMatchesAck { ids }) => Some(ids),
+            Ok(other) => panic!("unexpected {other:?}"),
+            Err(_) => None,
+        };
+
+        dispatcher
+            .dispatch(
+                TunnelMessage::SavedSearchMatches {
+                    matches: vec![
+                        found("m1", "s1", &ada),
+                        found("m2", "not-this-pekos", &ada),
+                        found("m3", "s1", "prin_elsewhere"),
+                    ],
+                },
+                handle.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(acknowledged(&mut rx), Some(vec!["m1".to_string()]));
+        assert_eq!(book.waiting(), 1);
+
+        // Sent again before the acknowledgement reached PekoHub.
+        dispatcher
+            .dispatch(
+                TunnelMessage::SavedSearchMatches {
+                    matches: vec![found("m1", "s1", &ada)],
+                },
+                handle.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(acknowledged(&mut rx), Some(vec!["m1".to_string()]));
+        assert_eq!(book.waiting(), 1);
+
+        // Nothing kept, nothing said.
+        dispatcher
+            .dispatch(
+                TunnelMessage::SavedSearchMatches {
+                    matches: vec![found("m2", "not-this-pekos", &ada)],
+                },
+                handle,
+            )
+            .await
+            .unwrap();
+        assert_eq!(acknowledged(&mut rx), None);
+        assert_eq!(book.take().unwrap().matches[0].id, "m1");
     }
 
     /// ADR-081 D4: Hub's record wins over a local edit. A notice for

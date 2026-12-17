@@ -112,6 +112,34 @@
     "type": "principal_owner_changed"
   },
   {
+    "matches": [
+      {
+        "found": {
+          "band": "strong",
+          "group": "service",
+          "key": "@kansaihome/mizu",
+          "score": 0.91,
+          "title": "Mizu"
+        },
+        "foundAt": "2026-12-17T09:00:00.000Z",
+        "id": "6f1d2c3b-0000-4000-8000-00000000000a",
+        "name": "Plumbers in Osaka",
+        "peko": "prin_ada",
+        "query": {
+          "q": "plumber in Osaka"
+        },
+        "savedSearchId": "4a0e7c1e-0000-4000-8000-000000000001"
+      }
+    ],
+    "type": "saved_search_matches"
+  },
+  {
+    "ids": [
+      "6f1d2c3b-0000-4000-8000-00000000000a"
+    ],
+    "type": "saved_search_matches_ack"
+  },
+  {
     "payload": {
       "id": "inst-1"
     },

@@ -71,6 +71,10 @@ pub trait TunnelHost: Send + Sync {
     /// This runtime's DID (used to derive stable instance IDs and audit tags).
     fn runtime_did(&self) -> String;
 
+    /// ADR-157: saved-search matches now wait in `principal`'s book. The
+    /// engine brings its keepalive forward so one turn reads them.
+    async fn hub_matches_arrived(&self, _principal: &peko_subject::PrincipalId) {}
+
     /// Human-readable runtime display name for announce payloads.
     fn runtime_display_name(&self) -> String;
 
