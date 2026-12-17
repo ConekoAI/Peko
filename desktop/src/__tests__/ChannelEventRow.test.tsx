@@ -213,7 +213,8 @@ describe("ChannelEventRow", () => {
     expect(screen.queryByTestId("runtime-badge-local")).toBeNull();
   });
 
-  // A post the runtime wrote in the peko's place is a line from Peko.
+  // A post the runtime wrote in the peko's place is a line from Peko,
+  // naming the peko whose computer wrote it (runtime ADR-158 D3).
   it("shows a notice as a line, not as the peko's message", () => {
     channelInfo.data = undefined;
     const notice = (code: string, text: string) => ({
@@ -236,7 +237,7 @@ describe("ChannelEventRow", () => {
     );
     const line = screen.getByTestId("notice-line");
     expect(line).toHaveTextContent("A reply was withheld: the owner's rules don't allow it.");
-    expect(line).not.toHaveTextContent("alice");
+    expect(screen.getByTestId("notice-from")).toHaveTextContent("alice");
     expect(line).not.toHaveTextContent("I can't share that here.");
     expect(screen.queryByTestId("channel-event-row-posted")).toBeNull();
     expect(screen.queryByTestId("channel-event-select")).toBeNull();
