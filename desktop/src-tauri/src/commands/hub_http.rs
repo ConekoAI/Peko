@@ -49,6 +49,11 @@ impl HubResource {
             Self::Seeds => "/v1/seeds",
         }
     }
+
+    /// Only the signed-in account may read it.
+    fn needs_account(self) -> bool {
+        matches!(self, Self::Runtimes | Self::AccessiblePekos)
+    }
 }
 
 /// `base` joined with an absolute `path`, for an http(s) hub only.
@@ -61,13 +66,37 @@ fn hub_url(base: &str, path: &str) -> Result<reqwest::Url, String> {
     base.join(path).map_err(|e| e.to_string())
 }
 
-async fn send(request: reqwest::RequestBuilder, host: &str) -> Result<HubResponse, String> {
-    let resp = request
-        .timeout(TIMEOUT)
-        .send()
+/// Send `request` and return the hub's answer as it came.
+///
+/// A request made as the account (with a bearer token) is not sent to a
+/// hub that turned the stored sign-in down: it is answered 401 here, so the
+/// app's polls stop reaching PekoHub until the person signs in again
+/// (`hub_auth::refused`). A 401 to one marks the sign-in turned down.
+pub(crate) async fn send(
+    request: reqwest::RequestBuilder,
+    host: &str,
+) -> Result<HubResponse, String> {
+    let (client, request) = request.timeout(TIMEOUT).build_split();
+    let request = request.map_err(|e| format!("Couldn't ask {host}: {e}"))?;
+    let signed_to = request
+        .headers()
+        .contains_key(reqwest::header::AUTHORIZATION)
+        .then(|| request.url().origin().ascii_serialization());
+    if let Some(api) = signed_to.as_deref() {
+        if crate::clients::hub_auth::refused(api).await {
+            return Ok(signed_out());
+        }
+    }
+    let resp = client
+        .execute(request)
         .await
         .map_err(|e| format!("Couldn't reach {host}: {e}"))?;
     let status = resp.status().as_u16();
+    if status == 401 {
+        if let Some(api) = signed_to.as_deref() {
+            crate::clients::hub_auth::note_refused(api).await;
+        }
+    }
     let body = resp
         .text()
         .await
@@ -75,7 +104,16 @@ async fn send(request: reqwest::RequestBuilder, host: &str) -> Result<HubRespons
     Ok(HubResponse { status, body })
 }
 
-fn host_of(url: &reqwest::Url) -> String {
+/// The answer to a call as the account while the sign-in is turned down,
+/// made here without asking the hub.
+fn signed_out() -> HubResponse {
+    HubResponse {
+        status: 401,
+        body: r#"{"error":"Sign in to PekoHub again."}"#.to_string(),
+    }
+}
+
+pub(crate) fn host_of(url: &reqwest::Url) -> String {
     match (url.host_str(), url.port()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         (Some(host), None) => host.to_string(),
@@ -101,6 +139,15 @@ pub async fn hub_get(
     let mut request = state.http.get(url).header("Accept", "application/json");
     let api = crate::clients::hub_origin::hub_api_base(&base_url);
     if access_token.is_some() && crate::clients::hub_auth::is_signed_in_hub(&api).await {
+        // A sign-in PekoHub turned down isn't offered again: what only
+        // the account may read is answered 401 here, and a public read
+        // (search, seeds, posts) goes without it.
+        if crate::clients::hub_auth::refused(&api).await {
+            if resource.needs_account() {
+                return Ok(signed_out());
+            }
+            return send(request, &host).await;
+        }
         // The webview passes the token it read when it signed in; an
         // access token lasts an hour, and after that every read was a
         // 401 (your pekos on other computers stopped updating). Use the
@@ -173,7 +220,14 @@ pub async fn hub_oauth_token(
     }
     let url = hub_url(&base_url, "/oauth/token")?;
     let host = host_of(&url);
-    send(state.http.post(url).json(&params), &host).await
+    let answer = send(state.http.post(url).json(&params), &host).await?;
+    if params.get("grant_type").and_then(|v| v.as_str()) == Some("authorization_code")
+        && (200..300).contains(&answer.status)
+    {
+        // Signed in again: what the hub turned down before is asked anew.
+        crate::clients::hub_auth::signed_in_again();
+    }
+    Ok(answer)
 }
 
 /// `POST /oauth/revoke` on the hub at `base_url`: signing out revokes the
