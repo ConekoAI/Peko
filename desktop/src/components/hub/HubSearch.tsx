@@ -52,6 +52,7 @@ export default function HubSearch({ hubUrl }: { hubUrl: string }) {
   const [input, setInput] = useState("");
   const [q, setQ] = useState("");
   const [group, setGroup] = useState<SearchGroup | null>(null);
+  const [includeClosed, setIncludeClosed] = useState(false);
   const [open, setOpen] = useState<HubPost | null>(null);
 
   useEffect(() => {
@@ -95,10 +96,21 @@ export default function HubSearch({ hubUrl }: { hubUrl: string }) {
           ))}
         </div>
       </div>
+      {q && (group === null || group === "posts") && (
+        <label className="mt-2 inline-flex items-center gap-2 text-xs text-fg-muted">
+          <input
+            type="checkbox"
+            checked={includeClosed}
+            onChange={(e) => setIncludeClosed(e.target.checked)}
+            data-testid="hub-include-closed"
+          />
+          {t("discover.search.includeClosed")}
+        </label>
+      )}
 
       <div className="pt-5">
         {q ? (
-          <Results hubUrl={hubUrl} q={q} group={group} onOpenPost={setOpen} />
+          <Results hubUrl={hubUrl} q={q} group={group} includeClosed={includeClosed} onOpenPost={setOpen} />
         ) : (
           <Newest hubUrl={hubUrl} onOpenPost={setOpen} />
         )}
@@ -186,17 +198,19 @@ function Results({
   hubUrl,
   q,
   group,
+  includeClosed = false,
   onOpenPost,
 }: {
   hubUrl: string;
   q: string;
   group: SearchGroup | null;
+  includeClosed?: boolean;
   onOpenPost: (post: HubPost) => void;
 }) {
   const { t } = useTranslation();
   const search = useQuery({
-    queryKey: ["hub-search-all", { hubUrl, q, group }] as const,
-    queryFn: () => hubSearchAll(hubUrl, q, group),
+    queryKey: ["hub-search-all", { hubUrl, q, group, includeClosed }] as const,
+    queryFn: () => hubSearchAll(hubUrl, q, group, includeClosed),
     // What was found stays while the next words load: no flash per letter.
     placeholderData: keepPreviousData,
     staleTime: 30_000,

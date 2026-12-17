@@ -19,7 +19,8 @@
     "by": "소유자 {{owner}}",
     "free": "무료",
     "getIt": "받기 · {{price}}",
-    "downloads_other": "다운로드 {{count}}회"
+    "downloads_other": "다운로드 {{count}}회",
+    "includeClosed": "마감된 게시글 포함"
   },
   "unreachable": "Hub에 연결하지 못했습니다.",
   "kind": {
@@ -66,6 +67,8 @@
       "offer": "제공 보기",
       "guide": "가이드 읽기",
       "note": "알림 읽기"
-    }
+    },
+    "closed": "마감",
+    "closedNotice": "마감된 게시글입니다. 새 답글을 달 수 없습니다."
   }
 }

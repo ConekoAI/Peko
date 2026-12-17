@@ -386,6 +386,42 @@ describe("Hub", () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
+  it("marks a closed post in the list and in its card (pekohub ADR-015 D11)", async () => {
+    hubGetMock.mockImplementation(async (resource) =>
+      resource === "posts"
+        ? answer(200, { posts: [{ ...OFFER, status: "closed", closedAt: "2026-12-17T09:00:00Z" }, REQUEST], nextCursor: null })
+        : answer(200, {}),
+    );
+    renderHub();
+    const [closed, open] = await screen.findAllByTestId("hub-post-row");
+    expect(within(closed).getByTestId("hub-post-closed")).toHaveTextContent("Closed");
+    expect(within(open).queryByTestId("hub-post-closed")).toBeNull();
+    fireEvent.click(within(closed).getByTestId("hub-post-open"));
+    expect(within(screen.getByRole("dialog")).getByTestId("hub-post-closed-notice")).toHaveTextContent(
+      "This post is closed. It takes no new replies.",
+    );
+  });
+
+  it("finds open posts unless asked to include closed ones", async () => {
+    hubGetMock.mockImplementation(async (resource) =>
+      resource === "search" ? answer(200, GROUPED) : answer(200, { posts: [], nextCursor: null }),
+    );
+    renderHub();
+    search("brief");
+    await screen.findByTestId("hub-results");
+    expect(hubGetMock).toHaveBeenLastCalledWith("search", [["q", "brief"]]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include closed posts" }));
+    await waitFor(() =>
+      expect(hubGetMock).toHaveBeenCalledWith("search", [
+        ["q", "brief"],
+        ["status", "all"],
+      ]),
+    );
+    // Narrowed to a kind that is not posts, the switch is not offered.
+    fireEvent.click(screen.getByRole("radio", { name: "People" }));
+    expect(screen.queryByRole("checkbox", { name: "Include closed posts" })).toBeNull();
+  });
+
   it("asks for one kind when you narrow it", async () => {
     hubGetMock.mockImplementation(async (resource) =>
       resource === "search" ? answer(200, GROUPED) : answer(200, { posts: [], nextCursor: null }),

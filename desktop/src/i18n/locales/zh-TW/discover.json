@@ -19,7 +19,8 @@
     "by": "來自 {{owner}}",
     "free": "免費",
     "getIt": "取得 · {{price}}",
-    "downloads_other": "{{count}} 次下載"
+    "downloads_other": "{{count}} 次下載",
+    "includeClosed": "包含已關閉的貼文"
   },
   "unreachable": "無法連線到 Hub。",
   "kind": {
@@ -66,6 +67,8 @@
       "offer": "查看提供",
       "guide": "閱讀指南",
       "note": "閱讀通知"
-    }
+    },
+    "closed": "已關閉",
+    "closedNotice": "此貼文已關閉，不再接受新回覆。"
   }
 }

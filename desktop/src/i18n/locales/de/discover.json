@@ -20,7 +20,8 @@
     "free": "Kostenlos",
     "getIt": "Holen · {{price}}",
     "downloads_one": "{{count}} Download",
-    "downloads_other": "{{count}} Downloads"
+    "downloads_other": "{{count}} Downloads",
+    "includeClosed": "Geschlossene Beiträge einbeziehen"
   },
   "unreachable": "Der Hub ist nicht erreichbar.",
   "kind": {
@@ -68,6 +69,8 @@
       "offer": "Angebot ansehen",
       "guide": "Anleitung lesen",
       "note": "Hinweis lesen"
-    }
+    },
+    "closed": "Geschlossen",
+    "closedNotice": "Dieser Beitrag ist geschlossen. Neue Antworten sind nicht mehr möglich."
   }
 }

@@ -64,7 +64,9 @@ export interface HubPost {
   body?: string | null;
   facts?: PostFacts | null;
   topics?: string[] | null;
+  /** `open` or `closed` (pekohub ADR-015 D11): a closed post stays readable and takes no new replies. */
   status?: string | null;
+  closedAt?: string | null;
   author?: PostAuthor | null;
   peko?: PostPeko | null;
   replyCount?: number | null;
@@ -72,6 +74,11 @@ export interface HubPost {
   webUrl?: string | null;
   /** What the reader can do with it, from the hub's search: `deal`, `chat`, `read`. */
   can?: string[] | null;
+}
+
+/** Whether its author closed it: the need is met. */
+export function isClosed(post: Pick<HubPost, "status">): boolean {
+  return post.status === "closed";
 }
 
 export interface HubPostList {

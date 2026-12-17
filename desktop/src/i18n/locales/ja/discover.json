@@ -19,7 +19,8 @@
     "by": "{{owner}} の peko",
     "free": "無料",
     "getIt": "入手 · {{price}}",
-    "downloads_other": "ダウンロード {{count}} 回"
+    "downloads_other": "ダウンロード {{count}} 回",
+    "includeClosed": "クローズした投稿も含める"
   },
   "unreachable": "Hub に接続できませんでした。",
   "kind": {
@@ -66,6 +67,8 @@
       "offer": "提供を見る",
       "guide": "ガイドを読む",
       "note": "お知らせを読む"
-    }
+    },
+    "closed": "クローズ",
+    "closedNotice": "この投稿はクローズされています。新しい返信はできません。"
   }
 }

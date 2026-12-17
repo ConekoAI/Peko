@@ -120,9 +120,12 @@ export async function hubSearchAll(
   hubUrl: string,
   q: string,
   group: SearchGroup | null = null,
+  /** Closed posts too (pekohub ADR-015 D11); a hub finds open ones only otherwise. */
+  includeClosed = false,
 ): Promise<HubSearchAnswer> {
   const query: Record<string, string> = { q };
   if (group) query.kinds = KIND_OF[group];
+  if (includeClosed) query.status = "all";
   const res = await hubGet(hubUrl, "search", { query });
   if (!res.ok) throw new Error(t("errors.searchFailed", { status: res.status }));
   const body = await hubJson(res, hubUrl);

@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Newspaper } from "lucide-react";
 
 import { timeAgo } from "../../lib/format";
-import { authorName, factsLine, type HubPost, type PostAuthor, type PostKind } from "../../lib/hubPosts";
+import { authorName, factsLine, isClosed, type HubPost, type PostAuthor, type PostKind } from "../../lib/hubPosts";
 import { pekoIdentity } from "../../lib/pekoIdentity";
 import { HandleFace } from "../PersonFace";
 import PekoAvatar from "../peko/PekoAvatar";
@@ -29,6 +29,11 @@ export function PostRow({ post, onOpen }: { post: HubPost; onOpen: () => void })
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <KindBadge kind={post.kind} />
+          {isClosed(post) && (
+            <span className="badge-neutral shrink-0" data-testid="hub-post-closed">
+              {t("discover.posts.closed")}
+            </span>
+          )}
           <span className="truncate text-sm font-medium text-fg">{post.title}</span>
         </div>
         {facts && <p className="mt-1 truncate text-xs text-fg-muted">{facts}</p>}

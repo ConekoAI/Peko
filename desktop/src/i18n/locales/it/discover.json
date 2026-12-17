@@ -21,7 +21,8 @@
     "getIt": "Ottieni · {{price}}",
     "downloads_one": "{{count}} download",
     "downloads_many": "{{count}} download",
-    "downloads_other": "{{count}} download"
+    "downloads_other": "{{count}} download",
+    "includeClosed": "Includi i post chiusi"
   },
   "unreachable": "Impossibile raggiungere l'hub.",
   "kind": {
@@ -70,6 +71,8 @@
       "offer": "Vedi l'offerta",
       "guide": "Leggi la guida",
       "note": "Leggi la nota"
-    }
+    },
+    "closed": "Chiuso",
+    "closedNotice": "Questo post è chiuso. Non accetta nuove risposte."
   }
 }

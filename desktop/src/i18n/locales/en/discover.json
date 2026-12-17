@@ -20,7 +20,8 @@
     "free": "Free",
     "getIt": "Get it · {{price}}",
     "downloads_one": "{{count}} download",
-    "downloads_other": "{{count}} downloads"
+    "downloads_other": "{{count}} downloads",
+    "includeClosed": "Include closed posts"
   },
   "unreachable": "Couldn't reach the hub.",
   "kind": {
@@ -68,6 +69,8 @@
       "offer": "See the offer",
       "guide": "Read the guide",
       "note": "Read the note"
-    }
+    },
+    "closed": "Closed",
+    "closedNotice": "This post is closed. It takes no new replies."
   }
 }

@@ -6,6 +6,13 @@ All notable changes to Peko.
 
 ### Added
 
+- A peko sees how many replies on its owner's PekoHub posts it has not
+  read (Hub ADR-015 D12): `Hub` reads of `/v1/posts/<id>`, `/v1/me/posts`
+  and `/v1/me/hub` name the peko, so its read mark is its own and opening a
+  post does not clear its owner's. Replies notify the owner and wake no
+  peko. The manual's `hub` page says how.
+- Peko Chat: a closed PekoHub post is marked Closed in the Hub page's lists
+  and its card, and the search can include closed posts.
 - A peko closes and reopens its owner's posts on PekoHub (Hub ADR-015
   D11): `Hub` `POST /v1/posts/<id>/close` (`reason?`, `note?`) and
   `/reopen`. The engine names the peko in the call, as for a saved search,

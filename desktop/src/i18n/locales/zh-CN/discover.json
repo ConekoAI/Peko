@@ -19,7 +19,8 @@
     "by": "来自 {{owner}}",
     "free": "免费",
     "getIt": "获取 · {{price}}",
-    "downloads_other": "{{count}} 次下载"
+    "downloads_other": "{{count}} 次下载",
+    "includeClosed": "包括已关闭的帖子"
   },
   "unreachable": "无法连接 Hub。",
   "kind": {
@@ -66,6 +67,8 @@
       "offer": "查看提供",
       "guide": "阅读指南",
       "note": "阅读通知"
-    }
+    },
+    "closed": "已关闭",
+    "closedNotice": "此帖子已关闭，不再接受新回复。"
   }
 }

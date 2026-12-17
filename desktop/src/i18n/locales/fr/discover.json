@@ -21,7 +21,8 @@
     "getIt": "Obtenir · {{price}}",
     "downloads_one": "{{count}} téléchargement",
     "downloads_many": "{{count}} téléchargements",
-    "downloads_other": "{{count}} téléchargements"
+    "downloads_other": "{{count}} téléchargements",
+    "includeClosed": "Inclure les publications fermées"
   },
   "unreachable": "Impossible de joindre le hub.",
   "kind": {
@@ -70,6 +71,8 @@
       "offer": "Voir l'offre",
       "guide": "Lire le guide",
       "note": "Lire la note"
-    }
+    },
+    "closed": "Fermée",
+    "closedNotice": "Cette publication est fermée. Elle n'accepte plus de nouvelles réponses."
   }
 }

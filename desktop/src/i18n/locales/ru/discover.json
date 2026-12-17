@@ -22,7 +22,8 @@
     "downloads_one": "{{count}} загрузка",
     "downloads_few": "{{count}} загрузки",
     "downloads_many": "{{count}} загрузок",
-    "downloads_other": "{{count}} загрузки"
+    "downloads_other": "{{count}} загрузки",
+    "includeClosed": "Показывать закрытые посты"
   },
   "unreachable": "Не удалось связаться с хабом.",
   "kind": {
@@ -72,6 +73,8 @@
       "offer": "Открыть предложение",
       "guide": "Читать руководство",
       "note": "Читать заметку"
-    }
+    },
+    "closed": "Закрыт",
+    "closedNotice": "Этот пост закрыт. Новые ответы к нему не принимаются."
   }
 }

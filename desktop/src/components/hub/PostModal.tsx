@@ -11,6 +11,7 @@ import { deepLinkFor } from "../../lib/discovery";
 import {
   authorName,
   dayText,
+  isClosed,
   pekoOfHandle,
   postUrlFor,
   priceText,
@@ -98,7 +99,10 @@ export default function PostModal({
       <div className="modal-panel flex max-h-[80vh] max-w-lg flex-col">
         <div className="modal-header items-start">
           <div className="min-w-0 flex-1">
-            <KindBadge kind={post.kind} />
+            <div className="flex items-center gap-2">
+              <KindBadge kind={post.kind} />
+              {isClosed(post) && <span className="badge-neutral">{t("discover.posts.closed")}</span>}
+            </div>
             <h2 id="hub-post-title" className="modal-title mt-1.5 break-words">
               {post.title}
             </h2>
@@ -109,6 +113,11 @@ export default function PostModal({
         </div>
 
         <div className="min-h-0 flex-1 select-text overflow-y-auto px-5 py-4">
+          {isClosed(post) && (
+            <p className="mb-3 rounded-lg bg-surface-sunken px-3 py-2 text-xs text-fg-muted" data-testid="hub-post-closed-notice">
+              {t("discover.posts.closedNotice")}
+            </p>
+          )}
           <div className="flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
             <AuthorFace author={post.author} />
             <span className="truncate">{authorName(post.author)}</span>

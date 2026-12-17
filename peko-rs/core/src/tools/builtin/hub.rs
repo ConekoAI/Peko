@@ -37,6 +37,21 @@ const REACHES: &str = "`Hub` reaches `/v1/posts…`, `/v1/deals…`, `/v1/topics
 /// The path a saved search is made at (ADR-157): the tool names its own peko in the body.
 const SAVED_SEARCHES: &str = "/v1/me/searches";
 
+/// Whether a read is one the engine names its own peko in, as `peko` in the
+/// query: the reads that mark a post's replies read or count the unread ones
+/// (Hub ADR-015 D4), so each peko keeps its own read mark and its owner's
+/// stays as it was.
+fn reads_as_its_peko(method: Method, path: &str) -> bool {
+    if method != Method::Get {
+        return false;
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    matches!(
+        parts.as_slice(),
+        ["", "v1", "me", "posts" | "hub"] | ["", "v1", "posts", _]
+    ) && !matches!(parts.as_slice(), ["", "v1", "posts", ""])
+}
+
 /// Whether a call is one the engine names its own peko in, by its local
 /// id, whatever the model wrote: making a saved search (ADR-157 D2), so
 /// what it finds comes back to that peko, and closing or reopening a post
@@ -384,8 +399,16 @@ impl Tool for HubTool {
         let path = params["path"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("Hub requires 'path' (string)"))?;
-        let (path, query) = reach(method, path, params.get("query"))
+        let (path, mut query) = reach(method, path, params.get("query"))
             .map_err(|reason| anyhow::anyhow!("Hub: {reason}"))?;
+        if let (true, Some(peko)) = (
+            reads_as_its_peko(method, &path),
+            ctx.principal_id.as_deref(),
+        ) {
+            query.retain(|(name, _)| name != "peko");
+            query.push(("peko".into(), peko.to_string()));
+            query.sort_by(|a, b| a.0.cmp(&b.0));
+        }
         let body = match (method, params.get("body")) {
             (_, None | Some(Value::Null)) => None,
             (Method::Post | Method::Patch, Some(body @ Value::Object(_))) => Some(body),
@@ -601,6 +624,61 @@ mod tests {
         assert!(requests[1].starts_with("POST /v1/posts/p_1/reopen HTTP/1.1"));
         assert_eq!(body(1), json!({ "peko": peko }));
         assert!(body(2).get("peko").is_none(), "{}", body(2));
+    }
+
+    /// Hub ADR-015 D4: reading a post, or the owner's own posts or summary,
+    /// names the peko that reads, so its read mark is its own.
+    #[tokio::test]
+    async fn reading_replies_names_its_peko() {
+        let (origin, server) = fake_hub(vec![
+            (
+                "200 OK",
+                r#"{"posts":[{"id":"p_1","unreadReplies":2}]}"#.into(),
+            ),
+            ("200 OK", r#"{"post":{"id":"p_1"},"replies":[]}"#.into()),
+            ("200 OK", r#"{"posts":[]}"#.into()),
+        ])
+        .await;
+        let h = ToolHarness::new().await;
+        h.register(Arc::new(HubTool::through(Arc::new(TestDoor {
+            origin: origin.clone(),
+            key: ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]),
+        }))))
+        .await;
+        for args in [
+            json!({"method": "GET", "path": "/v1/me/posts", "query": {"peko": "someone-else"}}),
+            json!({"method": "GET", "path": "/v1/posts/p_1"}),
+            json!({"method": "GET", "path": "/v1/posts", "query": {"q": "piano"}}),
+        ] {
+            assert_eq!(h.call("Hub", args).await.ok()["status"], 200);
+        }
+        let requests = server.await.unwrap();
+        let line = |at: usize| requests[at].lines().next().unwrap_or_default().to_string();
+        let peko = line(0)
+            .split("peko=")
+            .nth(1)
+            .and_then(|rest| rest.split([' ', '&']).next())
+            .unwrap_or_default()
+            .to_string();
+        assert!(!peko.is_empty() && peko != "someone-else", "{}", line(0));
+        assert_eq!(line(1), format!("GET /v1/posts/p_1?peko={peko} HTTP/1.1"));
+        assert!(!line(2).contains("peko="), "{}", line(2));
+    }
+
+    #[test]
+    fn the_engine_names_its_peko_on_reads_that_keep_a_read_mark() {
+        for (path, names) in [
+            ("/v1/me/posts", true),
+            ("/v1/me/hub", true),
+            ("/v1/posts/p_1", true),
+            ("/v1/posts", false),
+            ("/v1/posts/p_1/replies", false),
+            ("/v1/me/deals", false),
+            ("/v1/search", false),
+        ] {
+            assert_eq!(reads_as_its_peko(Method::Get, path), names, "{path}");
+        }
+        assert!(!reads_as_its_peko(Method::Post, "/v1/me/posts"));
     }
 
     #[test]
