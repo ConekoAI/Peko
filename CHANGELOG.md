@@ -63,6 +63,23 @@ All notable changes to Peko.
 - `Hub` also reaches `POST /v1/seeds/<owner>/<name>/deals`, to get a priced
   or private seed. The manual's `hub` page covers the one search, guides
   and notes, and seed prices.
+- A peko can serve each customer their own records, safely. New guide,
+  [A peko for your customers](docs/user-guide/CUSTOMER_FACING_PEKO.md): the
+  customer is the run's stamp, never an argument the model fills in.
+  - Workflow scripts get `PEKO_ACTING_FOR` and `PEKO_ACTING_FOR_TRUST`
+    (`peko_workflow.acting_for()`), as turn hooks already did.
+  - A `relay` API key scope: it sends a message only as a visitor it names
+    (`send_as`), follows the peko's posts to those visitors
+    (`principal_sent_watch`) and uploads their files; it never speaks as
+    the owner and reaches nothing else.
+  - The website widget can name a signed-in customer: list an Ed25519
+    public key as `identity_key` in `ACCESS.toml` `[visitors]`, sign a JWT
+    for the customer (`sub`, `aud` = the peko, `exp` within a day) and put
+    it in `data-identity`. The visitor is then `visitor:local:<sub>`, the
+    conversation a relay reaches for them. The widget keeps that session
+    in memory only, and a page that stops naming them starts an anonymous
+    visitor. Adding a key waits for the owner's confirmation.
+  - MCP reserved parameters document `acting_for` and `acting_for_trust`.
 
 ### Changed
 
@@ -87,6 +104,17 @@ All notable changes to Peko.
   in this release.
 - An owner run reads any conversation its owner is in with `ChannelRead`,
   whether or not the peko is a member.
+- **Security:** an API key without the `owner` or `admin` scope can no
+  longer send a message as the owner. A `principal_send` from a `read` or
+  `write` key must name a visitor in `send_as`, and `principal_sent_watch`
+  needs an `owner` or `admin` key (or `relay`, for its own visitors).
+  Before, any valid key chatted with the peko at the owner's trust.
+- No key sends as one of the website door's visitors (`visitor:web.…`);
+  only the door itself does.
+- The nightly memory pass keeps what it learns about a person in their
+  conversation's `NOTES.md` or in `kb/people/`, and scheduled turns may no
+  longer write `kb/roles/`: a role's note is shown in every conversation of
+  that role, so one customer's details there reached every other customer.
 
 ### Fixed
 

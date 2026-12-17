@@ -311,6 +311,11 @@ pub struct Column {
     /// ADR-146 D5: how many new web visitors a day may start a
     /// conversation.
     pub new_visitors: Option<u32>,
+    /// The Ed25519 public keys (32 bytes, base64url) whose signed tokens
+    /// name a website visitor as one of the business's own customers.
+    /// Only `[visitors]` holds them; empty leaves every web visitor
+    /// anonymous.
+    pub identity_keys: Vec<String>,
 }
 
 /// What a peko on the visitor door may spend for all visitors together
@@ -516,10 +521,34 @@ const COLUMN_SETTINGS: &[&str] = &[
     "greeting",
     "budget_all",
     "new_visitors",
+    "identity_key",
 ];
 
 /// ADR-146: the settings only `[visitors]` holds.
-pub const WEB_SETTINGS: &[&str] = &["origins", "greeting", "budget_all", "new_visitors"];
+pub const WEB_SETTINGS: &[&str] = &[
+    "origins",
+    "greeting",
+    "budget_all",
+    "new_visitors",
+    "identity_key",
+];
+
+/// An Ed25519 public key as `identity_key` gives it: 32 bytes in base64
+/// (standard or URL-safe, padded or not). Answers it as base64url.
+pub fn check_identity_key(text: &str) -> Result<String, String> {
+    use base64::Engine as _;
+    let trimmed = text.trim().trim_end_matches('=');
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(trimmed)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(trimmed))
+        .map_err(|_| format!("`identity_key` `{text}` is not base64"))?;
+    let key: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| format!("`identity_key` `{text}` is not an Ed25519 public key (32 bytes)"))?;
+    ed25519_dalek::VerifyingKey::from_bytes(&key)
+        .map_err(|_| format!("`identity_key` `{text}` is not an Ed25519 public key"))?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key))
+}
 
 impl Column {
     /// Set `resource`'s cell, keeping the file's order.
@@ -1255,6 +1284,18 @@ fn column(
     }
     if let Some(count) = t.get("new_visitors") {
         col.new_visitors = Some(parse_new_visitors(count).map_err(|e| format!("{section}: {e}"))?);
+    }
+    // One key, or several while the business rotates them.
+    let identity_keys = match t.get("identity_key") {
+        None => Vec::new(),
+        Some(toml::Value::String(key)) => vec![key.clone()],
+        Some(_) => list("identity_key")?,
+    };
+    for key in identity_keys {
+        let key = check_identity_key(&key).map_err(|e| format!("{section}: {e}"))?;
+        if !col.identity_keys.contains(&key) {
+            col.identity_keys.push(key);
+        }
     }
     for tag in list("tags")? {
         if version == 1 {

@@ -519,8 +519,14 @@ To relay messages from a chat service, email, or a web form, have a script
 call `peko send <peko> --as visitor:<id> [--name <name>] "<message>"`. The
 id is whatever you know the person by. The reply is printed, and
 `peko log <peko> --peer visitor:local:<id> --watch` follows what the peko
-posts later. Only you can send as a visitor; the peko records that you
-vouched and does not check who the person is.
+posts later. Only you, or a service holding a `relay` key, can send as a
+visitor; the peko records who vouched and does not check who the person is.
+
+A website can name a signed-in customer the same way: list your Ed25519
+public key as `identity_key` in `[visitors]` and give the widget a token
+your server signs. To serve customers their own data (their orders, their
+bills), see [A peko for your customers](CUSTOMER_FACING_PEKO.md): the tools
+must take the customer from the run, not from the conversation.
 
 ### Models and keys
 

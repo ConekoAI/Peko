@@ -15,7 +15,23 @@ fn site() -> Site {
         greeting: Some("Hi! Ask me about orders.".into()),
         budget_all: web_visitors::default_budgets_all(),
         new_visitors: 300,
+        identity_keys: vec![web_visitors::tests::public(&business_key())],
     }
+}
+
+/// The key a business's backend signs its identity tokens with.
+fn business_key() -> ed25519_dalek::SigningKey {
+    ed25519_dalek::SigningKey::from_bytes(&[3u8; 32])
+}
+
+/// An identity token for `sub`, good for ten minutes.
+fn identity(sub: &str) -> String {
+    web_visitors::tests::identity_token(
+        &business_key(),
+        &serde_json::json!({"alg": "EdDSA", "typ": "JWT"}),
+        &serde_json::json!({"sub": sub, "aud": "desk", "name": "Ada",
+                            "exp": Utc::now().timestamp() + 600}),
+    )
 }
 
 #[derive(Default)]
@@ -244,6 +260,7 @@ fn a_token_names_its_visitor_and_cannot_be_changed() {
         visitor: "web.abc".into(),
         name: Some("Maya".into()),
         issued: 1_000_000,
+        until: None,
     };
     let token = key.sign(&claims);
     assert_eq!(key.verify(&token, 1_000_100), Some(claims.clone()));
@@ -262,9 +279,111 @@ fn a_token_names_its_visitor_and_cannot_be_changed() {
     // Only a visitor the door made.
     let other = key.sign(&Claims {
         visitor: "+15550100".into(),
-        ..claims
+        ..claims.clone()
     });
     assert_eq!(key.verify(&other, 1_000_100), None);
+    // Or one a business named, until its word runs out.
+    let named = Claims {
+        visitor: "cust123".into(),
+        until: Some(1_000_600),
+        ..claims
+    };
+    let token = key.sign(&named);
+    assert_eq!(key.verify(&token, 1_000_100), Some(named.clone()));
+    assert_eq!(key.verify(&token, 1_000_600), None);
+    let posing = key.sign(&Claims {
+        visitor: "web.abc".into(),
+        ..named
+    });
+    assert_eq!(key.verify(&posing, 1_000_100), None);
+}
+
+/// A business's backend names its customer with a token it signed: the
+/// visitor is then that customer, in the conversation a relay sending as
+/// them reaches, for as long as the page keeps naming them.
+#[tokio::test]
+async fn a_business_names_its_customer_with_a_signed_token() {
+    let run = door().await;
+    let session = |body: serde_json::Value, token: Option<String>| {
+        let mut req = client()
+            .post(format!("{}/v1/visitor/session", run.base))
+            .header("Origin", ORIGIN_OK)
+            .json(&body);
+        if let Some(token) = token {
+            req = req.bearer_auth(token);
+        }
+        req.send()
+    };
+    let response = session(
+        serde_json::json!({"peko": "desk", "identity": identity("cust123")}),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 200);
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["visitor"], "cust123");
+    assert_eq!(body["identified"], true);
+    let token = body["token"].as_str().unwrap().to_string();
+
+    let sent = client()
+        .post(format!("{}/v1/visitor/messages", run.base))
+        .header("Origin", ORIGIN_OK)
+        .bearer_auth(&token)
+        .json(&serde_json::json!({ "text": "Where is my order?" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), 202);
+    let calls = run.host.calls.lock().unwrap().clone();
+    let [RequestPacket::PrincipalSendStream { send_as, .. }] = &calls[..] else {
+        panic!("one send, got {calls:?}");
+    };
+    let send_as = send_as.as_ref().unwrap();
+    assert_eq!(send_as.actor, "visitor:local:cust123");
+    assert_eq!(send_as.name.as_deref(), Some("Ada"));
+
+    // A new page names them again: the same customer, not a new visitor,
+    // however many pages they open.
+    *run.host.new_visitor_limit.lock().unwrap() = Some(Limit::NewVisitors);
+    let again: serde_json::Value = session(
+        serde_json::json!({"peko": "desk", "identity": identity("cust123")}),
+        Some(token.clone()),
+    )
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(again["visitor"], "cust123");
+    *run.host.new_visitor_limit.lock().unwrap() = None;
+
+    // A page that no longer names anyone (they signed out) starts an
+    // anonymous visitor, whatever token the browser kept.
+    let after: serde_json::Value = session(serde_json::json!({"peko": "desk"}), Some(token))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(after["identified"], false);
+    assert!(after["visitor"].as_str().unwrap().starts_with("web."));
+
+    // A token the business did not sign names no one.
+    let forged = web_visitors::tests::identity_token(
+        &ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]),
+        &serde_json::json!({"alg": "EdDSA"}),
+        &serde_json::json!({"sub": "cust999", "aud": "desk",
+                            "exp": Utc::now().timestamp() + 600}),
+    );
+    let refused = session(
+        serde_json::json!({"peko": "desk", "identity": forged}),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(refused.status(), 401);
+    assert_eq!(run.host.calls.lock().unwrap().len(), 1);
 }
 
 #[test]

@@ -426,23 +426,55 @@ async fn hub_peko_by_id(
         "{}/v1/principals/by-hub-id/{hub_id}",
         api.trim_end_matches('/')
     );
-    let mut request = http.get(&url).timeout(std::time::Duration::from_secs(20));
+    // A 403 is final: the hub won't show this peko to this sign-in, and
+    // asking again every minute only wakes PekoHub to say so again.
+    if forbidden(hub_id) {
+        return Ok(None);
+    }
+    // A sign-in PekoHub turned down waits for the person to sign in again;
+    // asked without it, the hub would answer for someone else.
+    if crate::clients::hub_auth::refused(&api).await {
+        return Err(format!("Sign in to {api} again to read peko {hub_id}"));
+    }
+    let mut request = http.get(&url).header("Accept", "application/json");
     if let Some(token) = crate::clients::hub_auth::access_token(http, &api).await {
         request = request.bearer_auth(token);
     }
-    let resp = request
-        .send()
-        .await
-        .map_err(|e| format!("Couldn't reach {api}: {e}"))?;
-    match resp.status().as_u16() {
-        200 => resp.json().await.map(Some).map_err(|e| e.to_string()),
-        403 | 404 => Ok(None),
+    let answer = super::hub_http::send(request, &api).await?;
+    match answer.status {
+        200 => serde_json::from_str(&answer.body)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+        403 => {
+            note_forbidden(hub_id);
+            Ok(None)
+        }
+        404 => Ok(None),
         other => Err(format!("{api} answered {other} for peko {hub_id}")),
     }
 }
 
-/// Hub IDs the hub had no peko for lately, so the minute-by-minute DM
-/// check doesn't ask about them again for a while.
+/// Hub IDs the hub refused (403) to the current sign-in, with the sign-in
+/// they were refused to (`hub_auth::sign_in_count`). Not asked again until
+/// the person signs in again.
+static FORBIDDEN: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+
+fn forbidden(hub_id: &str) -> bool {
+    let sign_in = crate::clients::hub_auth::sign_in_count();
+    let mut refused = FORBIDDEN.lock().unwrap_or_else(|e| e.into_inner());
+    refused.retain(|(_, to)| *to == sign_in);
+    refused.iter().any(|(id, _)| id == hub_id)
+}
+
+fn note_forbidden(hub_id: &str) {
+    let sign_in = crate::clients::hub_auth::sign_in_count();
+    let mut refused = FORBIDDEN.lock().unwrap_or_else(|e| e.into_inner());
+    refused.retain(|(id, to)| id != hub_id && *to == sign_in);
+    refused.push((hub_id.to_string(), sign_in));
+}
+
+/// Hub IDs the hub had no peko for (404) lately, so the minute-by-minute
+/// DM check doesn't ask about them again for a while.
 static MISSED: std::sync::Mutex<Vec<(String, std::time::Instant)>> =
     std::sync::Mutex::new(Vec::new());
 const MISS_REMEMBERED: std::time::Duration = std::time::Duration::from_secs(600);
@@ -523,6 +555,11 @@ pub async fn remote_principal_adopt_dms(
     state: tauri::State<'_, AppState>,
     hub_url: String,
 ) -> Result<usize, String> {
+    // Signed out at PekoHub: nothing to look up until the person signs in.
+    let api = crate::clients::hub_origin::hub_api_base(&hub_url);
+    if crate::clients::hub_auth::refused(&api).await {
+        return Ok(0);
+    }
     let client = crate::ipc::IpcClient::new()
         .await
         .map_err(|e| format!("IpcClient::new failed: {e}"))?;
@@ -812,6 +849,23 @@ mod tests {
     }
 
     /// A Hub ID the hub had no peko for is skipped for a while.
+    #[test]
+    fn a_forbidden_hub_id_is_not_asked_about_again_until_signing_in_again() {
+        let id = "f0000000-0000-4000-8000-000000000403";
+        assert!(!forbidden(id));
+        note_forbidden(id);
+        assert!(forbidden(id));
+        assert!(!recently_missed(id), "a 403 is not a 404");
+        // What was refused to another sign-in is asked again.
+        {
+            let mut refused = FORBIDDEN.lock().unwrap();
+            for (_, to) in refused.iter_mut() {
+                *to = to.wrapping_sub(1);
+            }
+        }
+        assert!(!forbidden(id));
+    }
+
     #[test]
     fn a_missed_hub_id_is_not_asked_about_again_soon() {
         let id = "00000000-0000-4000-8000-00000000abcd";

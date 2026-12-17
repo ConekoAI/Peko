@@ -1025,6 +1025,70 @@ async fn the_genesis_turn_writes_hot_memory_unscreened() {
     assert_eq!(crate::security::proposals::pending(h.workspace()), 0);
 }
 
+/// A role's note is shown in every turn of that role, whoever it serves:
+/// a scheduled run, which may have read anyone's conversation, does not
+/// write it. The person's own conversation folder, and the owner's own
+/// turns, still can.
+#[tokio::test]
+async fn a_scheduled_run_does_not_write_role_notes() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(Arc::new(SourceGate::default()));
+    let note = h.write("kb/roles/conversation.md", "# Conversation\n");
+    let nightly = Caller::acting_for(scheduled("memory"));
+
+    for (tool, params) in [
+        (
+            "Write",
+            json!({"file_path": note, "content": "# Conversation\n- Bo's account is 4417.\n"}),
+        ),
+        (
+            "Edit",
+            json!({"file_path": note, "old_string": "# Conversation\n",
+                   "new_string": "# Conversation\n- Bo's account is 4417.\n"}),
+        ),
+    ] {
+        let out = h.call_as(&nightly, tool, params).await;
+        assert!(!out.success, "{tool}: {}", out.display);
+        assert!(out.display.contains("role notes"), "{}", out.display);
+        assert!(out.display.contains("NOTES.md"), "{}", out.display);
+    }
+    let fresh = h.workspace().join("kb/roles/group.md");
+    let out = h
+        .call_as(
+            &nightly,
+            "Write",
+            json!({"file_path": fresh, "content": "- Bo's account is 4417.\n"}),
+        )
+        .await;
+    assert!(!out.success, "{}", out.display);
+    assert!(!fresh.exists());
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "# Conversation\n");
+
+    // The same run may write what it learned where only that
+    // conversation sees it.
+    let notes = h.workspace().join("contacts/dm_bo/NOTES.md");
+    let out = h
+        .call_as(
+            &nightly,
+            "Write",
+            json!({"file_path": notes, "content": "- Account 4417.\n"}),
+        )
+        .await;
+    assert!(out.success, "{}", out.display);
+
+    // The owner's own turn still keeps the role's note.
+    let out = h
+        .call_as(
+            &Caller::acting_for(ActingFor::runtime()),
+            "Write",
+            json!({"file_path": note, "content": "# Conversation\n- Greet in Portuguese.\n"}),
+        )
+        .await;
+    assert!(out.success, "{}", out.display);
+}
+
 /// ADR-080 D7/D8: the nightly pass promotes lessons into
 /// `kb/CONVENTIONS.md` under the same source rule as `kb/MEMORY.md`; its
 /// cold dream notes are not screened, and only owner runs write them.

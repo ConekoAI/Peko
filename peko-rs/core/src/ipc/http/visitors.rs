@@ -239,6 +239,10 @@ pub(crate) struct Claims {
     pub name: Option<String>,
     /// Unix seconds when it was signed.
     pub issued: i64,
+    /// When the business named the visitor (an identity token): Unix
+    /// seconds after which this token is no good. `None` for an anonymous
+    /// visitor the door made.
+    pub until: Option<i64>,
 }
 
 /// The key the door signs tokens with, one per engine.
@@ -284,6 +288,7 @@ impl TokenKey {
             "u": claims.visitor,
             "n": claims.name,
             "t": claims.issued,
+            "x": claims.until,
         })
         .to_string();
         let tag = self.mac(payload.as_bytes()).finalize().into_bytes();
@@ -309,14 +314,19 @@ impl TokenKey {
             return None;
         }
         let visitor = value.get("u")?.as_str()?.to_string();
-        if !visitor.starts_with(web_visitors::WEB_ID_PREFIX) {
-            return None;
+        // A visitor the door made, or one a business named, until then.
+        let until = value.get("x").and_then(serde_json::Value::as_i64);
+        match until {
+            None if !visitor.starts_with(web_visitors::WEB_ID_PREFIX) => return None,
+            Some(until) if until <= now || !web_visitors::is_customer_id(&visitor) => return None,
+            _ => {}
         }
         Some(Claims {
             peko: value.get("p")?.as_str()?.to_string(),
             visitor,
             name: value.get("n").and_then(|n| n.as_str()).map(str::to_string),
             issued,
+            until,
         })
     }
 }
@@ -626,6 +636,11 @@ impl VisitorDoor {
     async fn visitor<B>(&self, req: &Request<B>, origin: &str) -> Option<(Claims, OpenPeko)> {
         let claims = self.key.verify(bearer(req)?, Utc::now().timestamp())?;
         let peko = self.host.peko_by_id(&claims.peko).await?;
+        // A named visitor's token holds only while the peko still takes
+        // the business's word for who its visitors are.
+        if claims.until.is_some() && peko.site.identity_keys.is_empty() {
+            return None;
+        }
         peko.site.allows(origin).then_some((claims, peko))
     }
 
@@ -668,14 +683,45 @@ impl VisitorDoor {
             return not_found();
         }
         let given = clean_name(body.get("name").and_then(|n| n.as_str()));
-        let claims = match returning.filter(|c| c.peko == peko.id) {
-            // The same visitor, back: a fresh token, nothing counted.
-            Some(old) => Claims {
+        // The business's backend may name the visitor: a token it signed
+        // with a key the peko's `identity_key` lists. Without one, the
+        // visitor is anonymous, whatever token they hold.
+        let identity = match body.get("identity").and_then(|i| i.as_str()) {
+            None => None,
+            Some(token) => {
+                match web_visitors::verify_identity(
+                    token,
+                    &peko.site.identity_keys,
+                    &peko.name,
+                    now,
+                ) {
+                    Ok(identity) => Some(identity),
+                    Err(reason) => return refuse(StatusCode::UNAUTHORIZED, reason),
+                }
+            }
+        };
+        let returning = returning.filter(|c| c.peko == peko.id);
+        let claims = match (identity, returning) {
+            // Not counted as a new visitor: the business vouches for its
+            // customer, a stranger cannot make up such a token, and the
+            // widget opens a session on each page they load. Their
+            // messages keep the door's rate.
+            (Some(identity), _) => Claims {
+                peko: peko.id.clone(),
+                visitor: identity.id,
+                name: clean_name(identity.name.as_deref()).or(given),
+                issued: now,
+                until: Some(identity.until),
+            },
+            // The same anonymous visitor, back: a fresh token, nothing
+            // counted. A named visitor's token is not renewed without the
+            // business's word: the page that named them is gone.
+            (None, Some(old)) if old.until.is_none() => Claims {
                 name: given.or(old.name),
                 issued: now,
                 ..old
             },
-            None => {
+            (None, _) => {
                 if !self.rates.admit(
                     address,
                     Counted::NewSession,
@@ -692,6 +738,7 @@ impl VisitorDoor {
                     visitor: new_visitor_id(),
                     name: given,
                     issued: now,
+                    until: None,
                 }
             }
         };
@@ -700,6 +747,7 @@ impl VisitorDoor {
             serde_json::json!({
                 "token": self.key.sign(&claims),
                 "visitor": claims.visitor,
+                "identified": claims.until.is_some(),
                 "peko": { "name": peko.shown },
                 "greeting": peko.site.greeting,
             })

@@ -16,6 +16,7 @@ use peko_auth::types::ApiKeyScope;
 pub(super) const OWNER_KEY: &str = "pkr_ownerkey-secret";
 pub(super) const WRITE_KEY: &str = "pkr_writekey-secret";
 pub(super) const ADMIN_KEY: &str = "pkr_adminkey-secret";
+pub(super) const RELAY_KEY: &str = "pkr_relaykey-secret";
 
 struct Paths(std::path::PathBuf);
 impl peko_auth::host::RuntimePaths for Paths {
@@ -130,6 +131,7 @@ impl DoorHost for FakeHost {
             OWNER_KEY => vec![ApiKeyScope::Owner],
             WRITE_KEY => vec![ApiKeyScope::Read, ApiKeyScope::Write],
             ADMIN_KEY => vec![ApiKeyScope::Admin],
+            RELAY_KEY => vec![ApiKeyScope::Relay],
             _ => return None,
         };
         Some(CallerContext::from_api_key(
@@ -200,6 +202,18 @@ impl DoorHost for FakeHost {
                         request_id,
                         chunk: "x".repeat(200_000),
                         seq: 0,
+                    },
+                )
+                .await
+            }
+            // Stands in for the engine's send and watch: the door let it in.
+            RequestPacket::PrincipalSend { .. } | RequestPacket::PrincipalSentWatch { .. } => {
+                send_response(
+                    &sink,
+                    ResponsePacket::Done {
+                        request_id,
+                        success: true,
+                        error: None,
                     },
                 )
                 .await
@@ -683,6 +697,46 @@ fn upload_req(base: &str, key: &str, name: &str, body: &'static [u8]) -> reqwest
         .bearer_auth(key)
         .header("content-type", "application/octet-stream")
         .body(body)
+}
+
+/// A `relay` key sends a message only as a visitor it names, follows the
+/// peko's posts to visitors, and uploads files; the door refuses it
+/// everything else before any handler runs.
+#[tokio::test]
+async fn a_relay_key_only_relays_visitors() {
+    let (base, _stop) = serve_fake(Arc::new(FakeHost::new())).await;
+    let as_visitor = serde_json::json!({"type": "principal_send", "name": "desk",
+        "message": "hi", "send_as": {"actor": "visitor:cust123"}});
+    let response = call(&base, RELAY_KEY, as_visitor, None).await;
+    assert_eq!(response.status(), 200);
+    let packet: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(packet["type"], "done", "{packet}");
+
+    let watch = serde_json::json!({"type": "principal_sent_watch", "name": "desk"});
+    assert_eq!(call(&base, RELAY_KEY, watch, None).await.status(), 200);
+
+    for body in [
+        serde_json::json!({"type": "principal_send", "name": "desk", "message": "hi"}),
+        serde_json::json!({"type": "principal_send_stream", "name": "desk", "message": "hi"}),
+        serde_json::json!({"type": "principal_send", "name": "desk", "message": "hi",
+            "send_as": {"actor": "visitor:cust123"}, "override_model": "big"}),
+        serde_json::json!({"type": "ping"}),
+        serde_json::json!({"type": "channel_read_state"}),
+        serde_json::json!({"type": "auth_api_key_list"}),
+    ] {
+        let response = call(&base, RELAY_KEY, body.clone(), None).await;
+        assert_eq!(response.status(), 403, "{body}");
+        let text = response.text().await.unwrap();
+        assert!(text.contains("relay key"), "{body}: {text}");
+    }
+
+    let upload = upload_req(&base, RELAY_KEY, "receipt.pdf", b"%PDF")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upload.status(), 200);
+    let download = get_file(&base, RELAY_KEY, &[("path", "/x")]).await;
+    assert_eq!(download.status(), 403);
 }
 
 #[tokio::test]

@@ -933,6 +933,13 @@ pub fn validate(changes: &[Change]) -> Result<(), String> {
                     {
                         return Err(format!("`{key}` is set on `visitors`"))
                     }
+                    // Whoever holds the private key names every customer:
+                    // the owner sets it in the file, never through a turn.
+                    ("identity_key", _) => {
+                        return Err(
+                            "`identity_key` is set by the owner in ACCESS.toml itself".into()
+                        )
+                    }
                     ("origins", _) => {
                         for origin in value.as_deref().map(origins_of).unwrap_or_default() {
                             crate::security::matrix::check_origin(&origin)?;
@@ -1567,6 +1574,16 @@ pub fn widenings(before: &Matrix, after: &Matrix) -> Vec<String> {
                 ));
             }
         }
+        // Whoever holds a new identity key can say any visitor is any of
+        // the business's customers.
+        for key in &now.identity_keys {
+            if was.is_none_or(|w| !w.identity_keys.contains(key)) {
+                out.push(format!(
+                    "{name}: whoever holds identity key {}… can name any visitor as any customer",
+                    key.chars().take(8).collect::<String>()
+                ));
+            }
+        }
         if now.unlisted == Some(Cell::Ask) && was.is_none_or(|w| w.unlisted != Some(Cell::Ask)) {
             out.push(format!("{name}: requests reach you"));
         }
@@ -1986,6 +2003,24 @@ tags = ["team"]
         let widened = widenings(&access.matrix, &after.matrix);
         assert_eq!(widened.len(), 1, "{widened:?}");
         assert!(widened[0].contains("https://other.example"));
+
+        // So is one that adds an identity key; keeping it widens nothing.
+        let key = crate::principal::web_visitors::tests::public(
+            &ed25519_dalek::SigningKey::from_bytes(&[3u8; 32]),
+        );
+        let keyed = format!("{hand}identity_key = \"{key}\"\n");
+        let keyed = Access::parse(&keyed).unwrap();
+        let widened = widenings(&after.matrix, &keyed.matrix);
+        assert_eq!(widened.len(), 1, "{widened:?}");
+        assert!(widened[0].contains("identity key"), "{widened:?}");
+        assert!(widenings(&keyed.matrix, &keyed.matrix).is_empty());
+        // Not something a turn sets.
+        assert!(validate(&[Change::Setting {
+            column: Target::Visitors,
+            key: "identity_key".into(),
+            value: Some(key),
+        }])
+        .is_err());
     }
 
     #[test]
