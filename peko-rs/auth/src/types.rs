@@ -33,6 +33,12 @@ pub enum ApiKeyScope {
     /// check that passes for the socket passes for it — except that it
     /// may not make, list or revoke keys. Implies every other scope.
     Owner,
+    /// A service that relays people's messages (a chat service, a
+    /// website's backend): it may send a message as a visitor it names
+    /// (`send_as`), follow what the peko posts to those visitors, and
+    /// upload the files such a message carries. It never speaks as the
+    /// owner and reaches nothing else. Implies no other scope.
+    Relay,
 }
 
 impl std::fmt::Display for ApiKeyScope {
@@ -42,6 +48,7 @@ impl std::fmt::Display for ApiKeyScope {
             Self::Write => write!(f, "write"),
             Self::Admin => write!(f, "admin"),
             Self::Owner => write!(f, "owner"),
+            Self::Relay => write!(f, "relay"),
         }
     }
 }
@@ -55,6 +62,7 @@ impl std::str::FromStr for ApiKeyScope {
             "write" => Ok(Self::Write),
             "admin" => Ok(Self::Admin),
             "owner" => Ok(Self::Owner),
+            "relay" => Ok(Self::Relay),
             _ => Err(format!("Unknown scope: {s}")),
         }
     }

@@ -51,6 +51,8 @@ local-trust path):
 | `PEKO_SESSION_KEY` | Session key the daemon resolves to the owning principal (`agent:<name>:...`) | required — `DaemonError` if unset |
 | `PEKO_WORKSPACE` | Workspace path handed to the tool context | current working directory |
 | `PEKO_RUN_TOKEN` | Spawn-time run token authenticating each `ExecuteTool` callback (phase 2b) | unset — local-transport trust only |
+| `PEKO_ACTING_FOR` | Whom the run is for (`user:local`, `visitor:local:<id>`, …), set by the engine from the run, never from the workflow's arguments; read it with `peko_workflow.acting_for()` | unset outside a `Workflow` run or turn hook |
+| `PEKO_ACTING_FOR_TRUST` | That actor's standing, `owner` or `untrusted`; `peko_workflow.acting_for_trust()` | unset outside a `Workflow` run or turn hook |
 
 For finer control (explicit socket/session, reuse across processes):
 

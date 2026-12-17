@@ -79,7 +79,12 @@ pub(super) async fn handle_principal_sent_watch(
         return Ok(());
     };
     let owner = principal.config.read().await.owner.clone();
-    if !caller.is_operator() && caller.subject() != owner {
+    // A `relay` key follows only the visitors such a key sends as; any
+    // other key needs the owner's authority, like everyone else.
+    let relay = caller.is_relay_key();
+    let owner_caller =
+        caller.is_operator() || (caller.api_key_id().is_none() && caller.subject() == owner);
+    if !relay && !owner_caller {
         send_response(
             sink,
             error("[forbidden] only the peko's owner can follow everything it posts".into()),
@@ -95,7 +100,29 @@ pub(super) async fn handle_principal_sent_watch(
         .await?;
         return Ok(());
     };
-    run(request_id, &principal, port, since, sink).await
+    let only = if relay { Only::Relayed } else { Only::All };
+    run(request_id, &principal, port, since, only, sink).await
+}
+
+/// Which of the peko's one-to-one conversations a watch follows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Only {
+    All,
+    /// Those with a visitor a relay sends as: `visitor:local:<id>`, not
+    /// the website door's own visitors, the owner, or anyone on PekoHub.
+    Relayed,
+}
+
+impl Only {
+    fn admits(self, to: &ActorRef) -> bool {
+        match self {
+            Self::All => true,
+            Self::Relayed => {
+                matches!(to, ActorRef::Visitor(route) if !route.is_hub())
+                    && !crate::principal::web_visitors::is_web_visitor(&to.canonical_address())
+            }
+        }
+    }
 }
 
 async fn run(
@@ -103,6 +130,7 @@ async fn run(
     principal: &Arc<Principal>,
     port: Arc<dyn ChannelPort>,
     since: Option<chrono::DateTime<chrono::Utc>>,
+    only: Only,
     sink: &dyn ResponseSink,
 ) -> anyhow::Result<()> {
     let own = ActorRef::from(&principal.id);
@@ -123,6 +151,7 @@ async fn run(
         principal,
         &port,
         &own_key,
+        only,
         &mut conversations,
         &tx,
         &mut forwarders,
@@ -220,7 +249,7 @@ async fn run(
                 // A conversation that started since the last tick (a new
                 // visitor) is watched from here on; the first reply in it
                 // went back to whoever sent the first message.
-                watch_new_conversations(principal, &port, &own_key, &mut conversations, &tx, &mut forwarders).await;
+                watch_new_conversations(principal, &port, &own_key, only, &mut conversations, &tx, &mut forwarders).await;
                 if send_response(sink, ResponsePacket::Heartbeat { request_id }).await.is_err() {
                     return Ok(());
                 }
@@ -235,6 +264,7 @@ async fn watch_new_conversations(
     principal: &Arc<Principal>,
     port: &Arc<dyn ChannelPort>,
     own_key: &peko_auth::ActorKey,
+    only: Only,
     conversations: &mut HashMap<ChannelId, Conversation>,
     tx: &mpsc::Sender<Forwarded>,
     forwarders: &mut Forwarders,
@@ -259,6 +289,9 @@ async fn watch_new_conversations(
         let Some(to) = members.into_iter().find(|m| port.key_of(m) != *own_key) else {
             continue;
         };
+        if !only.admits(&to) {
+            continue;
+        }
         let mut events = port.subscribe_events(&channel).await;
         let tx = tx.clone();
         let forwarded_channel = channel.clone();
@@ -338,4 +371,27 @@ fn appended(
         channel: channel.to_string(),
         message,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A relay key follows the visitors a relay sends as, and no one else.
+    #[test]
+    fn a_relay_follows_only_relayed_visitors() {
+        let actor = |text: &str| text.parse::<ActorRef>().unwrap();
+        for (to, relayed) in [
+            ("visitor:local:cust123", true),
+            ("visitor:local:+15550100", true),
+            ("visitor:local:web.k2f9a", false),
+            ("visitor:hub:vis_1", false),
+            ("user:local", false),
+            ("user:hub:alice", false),
+            ("principal:local:other", false),
+        ] {
+            assert_eq!(Only::Relayed.admits(&actor(to)), relayed, "{to}");
+            assert!(Only::All.admits(&actor(to)), "{to}");
+        }
+    }
 }

@@ -68,6 +68,27 @@ class ToolError(RuntimeError):
         super().__init__(f"{tool_name}: {content}")
 
 
+_ACTING_FOR_ENV = "PEKO_ACTING_FOR"
+_ACTING_FOR_TRUST_ENV = "PEKO_ACTING_FOR_TRUST"
+
+
+def acting_for() -> str | None:
+    """Whom this run is for, as the engine stamped it: `user:local` for the
+    owner, `visitor:local:<id>` for a visitor, and so on.
+
+    The engine sets it from the run, never from the workflow's arguments,
+    so a script that serves one person (their account, their orders) keys
+    on this rather than on an id the conversation passed in. `None` when
+    the script was not started by the `Workflow` tool or a turn hook.
+    """
+    return os.environ.get(_ACTING_FOR_ENV) or None
+
+
+def acting_for_trust() -> str | None:
+    """The standing of `acting_for()`: `owner` or `untrusted`."""
+    return os.environ.get(_ACTING_FOR_TRUST_ENV) or None
+
+
 def default_socket_path() -> str:
     """`PEKO_DAEMON_SOCK` override, else `$PEKO_HOME/run/daemon.sock`, else `~/.peko/run/daemon.sock`."""
     override = os.environ.get(_SOCK_ENV)

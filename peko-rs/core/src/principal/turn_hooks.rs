@@ -769,11 +769,10 @@ async fn spawn(
         &session_key,
         &token,
         1,
+        stamp,
     );
     env.insert("PEKO_HOOK_ID".into(), hook.id.clone());
     env.insert("PEKO_HOOK_POINT".into(), hook.point.as_str().into());
-    env.insert("PEKO_ACTING_FOR".into(), stamp.actor.clone());
-    env.insert("PEKO_ACTING_FOR_TRUST".into(), stamp.trust.as_str().into());
     if let Some(session) = session_id {
         env.insert("PEKO_SESSION_ID".into(), session.to_string());
     }

@@ -3133,6 +3133,21 @@ async fn vouch_for_visitor(
     send_as: &crate::ipc::packet::SendAs,
 ) -> Result<peko_auth::ActorRef, String> {
     let refusal = "only this peko's owner, from this computer, may send a message as a visitor";
+    let visitor = parse_vouched_visitor(&send_as.actor)?;
+    // The website door's visitors are its own (`web.<random>`, issued in
+    // a signed token): no one else sends as one of them.
+    if !caller.is_terminal()
+        && crate::principal::web_visitors::is_web_visitor(&visitor.canonical_address())
+    {
+        return Err(format!(
+            "`{}` is a visitor of the peko's website door; send as an id of your own",
+            send_as.actor
+        ));
+    }
+    // A `relay` key exists to vouch for visitors, and does nothing else.
+    if caller.is_relay_key() {
+        return Ok(register_vouched(caller, principal, host, send_as, visitor).await);
+    }
     if !caller.is_operator() {
         return Err(refusal.into());
     }
@@ -3147,7 +3162,18 @@ async fn vouch_for_visitor(
         )
         .map_err(|_| refusal.to_string())?;
     }
-    let visitor = parse_vouched_visitor(&send_as.actor)?;
+    Ok(register_vouched(caller, principal, host, send_as, visitor).await)
+}
+
+/// Record that `caller` vouched for `visitor`: their name, if given, and
+/// the audit entry. The runtime does not check who the visitor is.
+async fn register_vouched(
+    caller: &CallerContext,
+    principal: &Principal,
+    host: &dyn PrincipalHost,
+    send_as: &crate::ipc::packet::SendAs,
+    visitor: peko_auth::ActorRef,
+) -> peko_auth::ActorRef {
     let name = send_as
         .name
         .as_deref()
@@ -3174,11 +3200,12 @@ async fn vouch_for_visitor(
                 serde_json::json!({
                     "visitor": visitor.canonical_address(),
                     "name": name,
+                    "key_id": caller.api_key_id(),
                 }),
             )
             .await;
     }
-    Ok(visitor)
+    visitor
 }
 
 async fn refuse_send(
@@ -3260,8 +3287,13 @@ async fn run_principal_send(
     };
 
     // ADR-088 D1: the engine reads attached files itself, so only the
-    // local operator, on this host, may name them.
-    if !attachment_paths.is_empty() && !caller.is_local() {
+    // local operator, on this host, may name them. A relay key attaches
+    // only what it uploaded (`upload:<id>`), never a path.
+    let relayed_uploads = caller.is_relay_key()
+        && attachment_paths
+            .iter()
+            .all(|a| a.starts_with(crate::ipc::uploads::PREFIX));
+    if !attachment_paths.is_empty() && !caller.is_local() && !relayed_uploads {
         return refuse_send(
             sink,
             request_id,
@@ -3285,6 +3317,19 @@ async fn run_principal_send(
             Ok(visitor) => visitor,
             Err(reason) => return refuse_send(sink, request_id, reason).await,
         },
+        // An API key attributes as the owner: only an `owner` or `admin`
+        // key may speak as them. Any other key names the visitor.
+        None if !caller.may_send_as_itself() => {
+            return refuse_send(
+                sink,
+                request_id,
+                "this key may not speak as the peko's owner: send as the visitor \
+                 whose message this is (send_as: {\"actor\": \"visitor:<id>\"}), or use \
+                 an owner key"
+                    .to_string(),
+            )
+            .await;
+        }
         None => caller.attribution_subject(),
     };
     let channel = ChannelContext {
@@ -7678,22 +7723,26 @@ mod tests {
         #[serial_test::serial]
         async fn sent_watch_is_for_the_owner_only() {
             let fx = fixture(true).await;
-            let sink = CollectSink::default();
-            sent_watch::handle_principal_sent_watch(
-                7,
-                "loggable",
-                None,
-                &CallerContext::from_jwt("alice".into()),
-                &fx.host,
-                &sink,
-            )
-            .await
-            .expect("handler ok");
-            match &sink.observed()[..] {
-                [ResponsePacket::Error { message, .. }] => {
-                    assert!(message.starts_with("[forbidden]"), "got {message}")
+            for caller in [
+                CallerContext::from_jwt("alice".into()),
+                // A key that is not the owner's does not speak as them.
+                CallerContext::from_api_key(
+                    "pkr_rw".into(),
+                    vec![peko_auth::ApiKeyScope::Read, peko_auth::ApiKeyScope::Write],
+                ),
+            ] {
+                let sink = CollectSink::default();
+                sent_watch::handle_principal_sent_watch(
+                    7, "loggable", None, &caller, &fx.host, &sink,
+                )
+                .await
+                .expect("handler ok");
+                match &sink.observed()[..] {
+                    [ResponsePacket::Error { message, .. }] => {
+                        assert!(message.starts_with("[forbidden]"), "got {message}")
+                    }
+                    other => panic!("expected one Error, got {other:?}"),
                 }
-                other => panic!("expected one Error, got {other:?}"),
             }
         }
 
@@ -7737,6 +7786,54 @@ mod tests {
             .await
             .unwrap_err();
             assert!(stranger.contains("only this peko's owner"), "{stranger}");
+
+            // A `relay` key vouches; a `read`/`write` key does not.
+            let relay = CallerContext::from_api_key(
+                "pkr_relay".into(),
+                vec![peko_auth::ApiKeyScope::Relay],
+            );
+            let relayed = vouch_for_visitor(
+                &relay,
+                &fx.principal,
+                &fx.host,
+                &send_as("visitor:cust123", None),
+            )
+            .await
+            .expect("a relay key vouches");
+            assert_eq!(relayed.canonical_address(), "visitor:local:cust123");
+            let rw = CallerContext::from_api_key(
+                "pkr_rw".into(),
+                vec![peko_auth::ApiKeyScope::Read, peko_auth::ApiKeyScope::Write],
+            );
+            let refused =
+                vouch_for_visitor(&rw, &fx.principal, &fx.host, &send_as("visitor:x", None))
+                    .await
+                    .unwrap_err();
+            assert!(refused.contains("only this peko's owner"), "{refused}");
+
+            // The website door's visitors are its own: no key sends as one.
+            for caller in [
+                &relay,
+                &CallerContext::from_api_key("pkr_own".into(), vec![peko_auth::ApiKeyScope::Owner]),
+            ] {
+                let web = vouch_for_visitor(
+                    caller,
+                    &fx.principal,
+                    &fx.host,
+                    &send_as("visitor:web.k2f9a", None),
+                )
+                .await
+                .unwrap_err();
+                assert!(web.contains("website door"), "{web}");
+            }
+            vouch_for_visitor(
+                &local,
+                &fx.principal,
+                &fx.host,
+                &send_as("visitor:web.k2f9a", None),
+            )
+            .await
+            .expect("the door itself, on this computer, sends as its visitors");
 
             for bad in [
                 "user:local:test-owner",

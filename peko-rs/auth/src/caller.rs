@@ -151,6 +151,29 @@ impl CallerContext {
             && self.api_key_scopes.contains(&ApiKeyScope::Owner)
     }
 
+    /// An API key that may only relay visitors' messages: it carries the
+    /// `relay` scope and neither `owner` nor `admin`.
+    #[must_use]
+    pub fn is_relay_key(&self) -> bool {
+        matches!(self.identity, Identity::ApiKey(_))
+            && self.api_key_scopes.contains(&ApiKeyScope::Relay)
+            && !self.api_key_scopes.contains(&ApiKeyScope::Owner)
+            && !self.api_key_scopes.contains(&ApiKeyScope::Admin)
+    }
+
+    /// Whether this caller may send a message as itself, with no
+    /// `send_as`. An API key attributes as the owner
+    /// ([`Self::attribution_subject`]), so only an `owner` or `admin` key
+    /// may; a `read`, `write` or `relay` key sends only as a visitor it
+    /// names. Every other caller speaks as who it is.
+    #[must_use]
+    pub fn may_send_as_itself(&self) -> bool {
+        match self.identity {
+            Identity::ApiKey(_) => self.is_operator(),
+            _ => true,
+        }
+    }
+
     /// The API key id, for an API-key caller.
     #[must_use]
     pub fn api_key_id(&self) -> Option<&str> {
@@ -307,6 +330,24 @@ mod tests {
         }
         assert!(CallerContext::local().is_terminal());
         assert!(!CallerContext::from_jwt("a".into()).is_local());
+
+        // Only an `owner` or `admin` key speaks as the owner; a `relay`
+        // key only relays visitors.
+        for (scopes, as_itself, relay) in [
+            (vec![ApiKeyScope::Owner], true, false),
+            (vec![ApiKeyScope::Admin], true, false),
+            (vec![ApiKeyScope::Read, ApiKeyScope::Write], false, false),
+            (vec![ApiKeyScope::Relay], false, true),
+            (vec![ApiKeyScope::Relay, ApiKeyScope::Owner], true, false),
+        ] {
+            let key = CallerContext::from_api_key("pkr_k".into(), scopes.clone());
+            assert_eq!(key.may_send_as_itself(), as_itself, "{scopes:?}");
+            assert_eq!(key.is_relay_key(), relay, "{scopes:?}");
+        }
+        assert!(CallerContext::local().may_send_as_itself());
+        assert!(!CallerContext::local().is_relay_key());
+        assert_eq!("relay".parse::<ApiKeyScope>(), Ok(ApiKeyScope::Relay));
+        assert_eq!(ApiKeyScope::Relay.to_string(), "relay");
     }
 
     #[test]

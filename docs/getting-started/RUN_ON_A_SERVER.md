@@ -131,13 +131,21 @@ docker restart peko
 Make a key for your service:
 
 ```bash
-docker exec peko peko auth api-key create --name helpdesk --scopes owner
+docker exec peko peko auth api-key create --name helpdesk --scopes relay
 ```
 
-It prints the key once. An `owner` key acts as the peko's owner: whoever
-holds it can send as any visitor, approve requests, read every
-conversation and change every setting. Keep it like a root password: in
-your service's secret store, never in an image or a repository. List keys
+It prints the key once. A `relay` key does only what a relay needs: it
+sends a message as a visitor it names (`send_as`), follows what the peko
+posts to those visitors (`principal_sent_watch`), and uploads the files
+their messages carry. It never speaks as you and reaches nothing else.
+
+A service that must act as you (approve requests, read every
+conversation, change settings, fetch files) needs `--scopes owner`
+instead. An `owner` key acts as the peko's owner: whoever holds it can do
+all of that. Keep any key like a password, and an `owner` key like a root
+password: in your service's secret store, never in an image or a
+repository. A `read` or `write` key cannot speak as you either; a message
+it sends must name a visitor. List keys
 with `peko auth api-key list` and revoke one with
 `peko auth api-key revoke <key id>`; a revoked key stops working at once.
 Keys are made and revoked only from the command line, never over HTTP.
@@ -220,7 +228,7 @@ curl -s -G http://peko:11436/v1/files -H "Authorization: Bearer $PEKO_KEY" \
 Only files in a peko's `attachments` folders come back this way. A file
 that came from someone on another computer has a `sha256` instead; fetch
 it with `?channel=<the conversation's id>&sha256=<digest>`. Both need an
-`owner` key.
+`owner` key; a `relay` key uploads, but does not fetch.
 
 ### Messages the peko sends later
 
@@ -350,7 +358,7 @@ to paste into your site (most site builders have a "custom code" or
 
 | Route | Does |
 |---|---|
-| `POST /v1/visitor/session` | Body `{"peko": "desk", "name": "Maya"}` (`name` optional). Answers a `token`, the peko's shown name and its greeting. Sent with an earlier token, it renews that visitor. |
+| `POST /v1/visitor/session` | Body `{"peko": "desk", "name": "Maya"}` (`name` optional), plus `"identity": "<token>"` when your server names a signed-in customer. Answers a `token`, whether the visitor is `identified`, the peko's shown name and its greeting. Sent with an earlier token, it renews that visitor. |
 | `POST /v1/visitor/messages` | Body `{"text": "…"}`, with `Authorization: Bearer <token>`. `202` once the message is in the conversation. |
 | `GET /v1/visitor/events?after=<message id>` | `text/event-stream`: `post` for each message in the conversation (first what was posted after `after`), `activity` for who is answering. |
 | `GET /v1/visitor/history?limit=<n>&before=<cursor>` | Earlier messages; `before` is the `before` of the previous answer. |
@@ -362,6 +370,13 @@ to paste into your site (most site builders have a "custom code" or
 - The token is kept by the page (the widget uses the browser's local
   storage) and is good for 90 days, renewed on each visit. Same token,
   same conversation: a visitor who comes back finds their conversation.
+- A page can say which of your customers the visitor is: with
+  `identity_key` in `[visitors]`, your server signs a short token for the
+  signed-in customer and the page puts it on the widget
+  (`data-identity="<token>"`). The visitor is then `visitor:local:<your id>`,
+  the same conversation a `relay` key reaches for them, for as long as
+  pages keep naming them. See
+  [A peko for your customers](../user-guide/CUSTOMER_FACING_PEKO.md#on-your-website-an-identity-token).
 - No route of step 5 exists on this door, and no key opens it.
 
 To use your own chat instead of the widget, call these routes from your
@@ -377,7 +392,7 @@ peko, or with `Access` settings on `visitors`:
 |---|---|---|
 | `budget_all` | `5.00/day` and `10M tokens/day` | What all visitors together may spend on models. |
 | `new_visitors` | `300` a day | New people who may start a conversation. |
-| `budget` | `0.50/day` and `1M tokens/day` for a website visitor | What each visitor may spend. |
+| `budget` | `0.50/day` and `1M tokens/day` for an anonymous website visitor | What each visitor may spend. A customer your page names has no default: set one. |
 
 A budget is in dollars (`5/day`) or in tokens (`10M tokens/day`). Dollars
 count only what the model's price says: a model added without a price is
