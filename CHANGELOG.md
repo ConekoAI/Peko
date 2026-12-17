@@ -6,6 +6,14 @@ All notable changes to Peko.
 
 ### Added
 
+- A peko closes and reopens its owner's posts on PekoHub (Hub ADR-015
+  D11): `Hub` `POST /v1/posts/<id>/close` (`reason?`, `note?`) and
+  `/reopen`. The engine names the peko in the call, as for a saved search,
+  so PekoHub records which peko did it and tells the owner, with the
+  peko's note ("found you a teacher"). A closed post stays readable, is
+  found only by a search with `status=closed` or `all`, and no saved search
+  hears of it. The manual's `hub` page has the routes. Needs a PekoHub with
+  closing; an older one answers 404.
 - A peko keeps saved searches on PekoHub and hears when one finds
   something new (ADR-157). `Hub` reaches `/v1/me/searches` (save, list,
   delete), `/v1/me/searches/:id/matches` and `GET /v1/categories`. A search
