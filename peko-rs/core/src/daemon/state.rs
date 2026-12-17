@@ -2193,8 +2193,12 @@ impl crate::tunnel::TunnelHost for AppState {
         // The same budget as a peer's post (ADR-086): a 2-minute gap and
         // 6 an hour, so a burst of matches is one turn.
         match engine.nudge_attention(principal, "pekohub").await {
-            Ok(outcome) => tracing::debug!(%principal, ?outcome, "saved-search matches: keepalive nudged"),
-            Err(e) => tracing::debug!(%principal, "saved-search matches: keepalive not nudged: {e}"),
+            Ok(outcome) => {
+                tracing::debug!(%principal, ?outcome, "saved-search matches: keepalive nudged")
+            }
+            Err(e) => {
+                tracing::debug!(%principal, "saved-search matches: keepalive not nudged: {e}")
+            }
         }
     }
 

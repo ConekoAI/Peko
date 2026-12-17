@@ -186,7 +186,7 @@ pub(crate) fn reach(
         // Hub ADR-016 D5: a priced or private seed is got with a deal on
         // the seed. Nothing else under seeds is written.
         ["v1", "seeds", _, _, "deals"] if method == Method::Post => true,
-        ["v1", "seeds", ..] | ["v1", "search"] | ["v1", "categories"] => {
+        ["v1", "seeds", ..] | ["v1", "search" | "categories"] => {
             if method != Method::Get {
                 return Err(format!(
                     "`Hub` only reads `/{}` (GET), except that POST \
@@ -465,9 +465,13 @@ mod tests {
         let (origin, server) = fake_hub(vec![
             (
                 "201 Created",
-                r#"{"search":{"id":"4a0e7c1e-0000-4000-8000-000000000001","name":"plumber"}}"#.into(),
+                r#"{"search":{"id":"4a0e7c1e-0000-4000-8000-000000000001","name":"plumber"}}"#
+                    .into(),
             ),
-            ("400 Bad Request", r#"{"error":"A saved search needs words"}"#.into()),
+            (
+                "400 Bad Request",
+                r#"{"error":"A saved search needs words"}"#.into(),
+            ),
             ("204 No Content", String::new()),
         ])
         .await;
@@ -492,11 +496,17 @@ mod tests {
             .await
             .ok();
         assert_eq!(made["status"], 201);
-        assert_eq!(book.saved(), vec!["4a0e7c1e-0000-4000-8000-000000000001".to_string()]);
+        assert_eq!(
+            book.saved(),
+            vec!["4a0e7c1e-0000-4000-8000-000000000001".to_string()]
+        );
 
         // A refusal teaches the book nothing.
         let refused = h
-            .call("Hub", json!({"method": "POST", "path": "/v1/me/searches", "body": {}}))
+            .call(
+                "Hub",
+                json!({"method": "POST", "path": "/v1/me/searches", "body": {}}),
+            )
             .await
             .ok();
         assert_eq!(refused["status"], 400);
@@ -513,12 +523,24 @@ mod tests {
         assert!(book.saved().is_empty());
 
         let requests = server.await.unwrap();
-        assert!(requests[0].starts_with("POST /v1/me/searches HTTP/1.1"), "{}", requests[0]);
-        let sent: Value = serde_json::from_str(requests[0].rsplit("\r\n\r\n").next().unwrap()).unwrap();
+        assert!(
+            requests[0].starts_with("POST /v1/me/searches HTTP/1.1"),
+            "{}",
+            requests[0]
+        );
+        let sent: Value =
+            serde_json::from_str(requests[0].rsplit("\r\n\r\n").next().unwrap()).unwrap();
         assert_eq!(sent["q"], "plumber in Osaka");
-        assert_ne!(sent["peko"], "someone-else", "the engine names the peko, not the model");
-        assert!(sent["peko"].as_str().is_some_and(|peko| !peko.is_empty()), "{sent}");
-        assert!(requests[2].starts_with("DELETE /v1/me/searches/4a0e7c1e-0000-4000-8000-000000000001 HTTP/1.1"));
+        assert_ne!(
+            sent["peko"], "someone-else",
+            "the engine names the peko, not the model"
+        );
+        assert!(
+            sent["peko"].as_str().is_some_and(|peko| !peko.is_empty()),
+            "{sent}"
+        );
+        assert!(requests[2]
+            .starts_with("DELETE /v1/me/searches/4a0e7c1e-0000-4000-8000-000000000001 HTTP/1.1"));
     }
 
     #[test]
@@ -540,8 +562,14 @@ mod tests {
             // ADR-157: saved searches.
             (Method::Post, "/v1/me/searches"),
             (Method::Get, "/v1/me/searches"),
-            (Method::Delete, "/v1/me/searches/4a0e7c1e-0000-4000-8000-000000000001"),
-            (Method::Get, "/v1/me/searches/4a0e7c1e-0000-4000-8000-000000000001/matches"),
+            (
+                Method::Delete,
+                "/v1/me/searches/4a0e7c1e-0000-4000-8000-000000000001",
+            ),
+            (
+                Method::Get,
+                "/v1/me/searches/4a0e7c1e-0000-4000-8000-000000000001/matches",
+            ),
             (Method::Get, "/v1/categories"),
             (Method::Get, "/v1/seeds"),
             (Method::Get, "/v1/seeds/peko/front-desk"),

@@ -6,6 +6,21 @@ All notable changes to Peko.
 
 ### Added
 
+- A peko keeps saved searches on PekoHub and hears when one finds
+  something new (ADR-157). `Hub` reaches `/v1/me/searches` (save, list,
+  delete), `/v1/me/searches/:id/matches` and `GET /v1/categories`. A search
+  a peko saves is kept for that peko: the engine adds the peko's local id
+  to the call. PekoHub sends what it finds, from the search's wake score
+  up, in a new tunnel frame, `saved_search_matches`; the computer keeps
+  each match once in the peko's `local/hub_matches.json` and answers
+  `saved_search_matches_ack`. Only a match for a saved search that peko
+  made is kept. The peko's keepalive is brought forward (the two-minute
+  gap and six an hour of ADR-086), and that one trunk turn is handed
+  everything that waits in a `<hub-matches>` section, so several matches
+  cost one turn. A turn that was handed matches counts as having read
+  other people's words for two days (ADR-134). The manual's `hub` page
+  lists the routes. Needs a PekoHub with saved searches; an older engine
+  ignores the frame.
 - A peko writes notes on messages, for its owner alone (ADR-155). `Annotate`
   puts a short text, with an optional label, on one message of a
   conversation its owner is in. Peko Chat shows it under that message. It

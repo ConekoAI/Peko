@@ -64,6 +64,10 @@ struct File {
     /// Matches that gave way since the last turn.
     #[serde(default)]
     dropped: usize,
+    /// When a turn was last handed matches: other people's words reached
+    /// the trunk then (ADR-134's context mark).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handed_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// What became of the matches of one frame.
@@ -97,7 +101,9 @@ impl MatchBook {
     #[must_use]
     pub fn of(principal: &Principal) -> Self {
         let sessions = principal.memory.sessions_dir();
-        let local = sessions.parent().map_or_else(|| sessions.clone(), Path::to_path_buf);
+        let local = sessions
+            .parent()
+            .map_or_else(|| sessions.clone(), Path::to_path_buf);
         Self::in_dir(&local)
     }
 
@@ -130,7 +136,9 @@ impl MatchBook {
     }
 
     fn edit<T>(&self, change: impl FnOnce(&mut File) -> T) -> T {
-        let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut file = self.load();
         let out = change(&mut file);
         self.save(&file);
@@ -204,11 +212,18 @@ impl MatchBook {
             if file.held.is_empty() {
                 return None;
             }
+            file.handed_at = Some(chrono::Utc::now());
             Some(Held {
                 matches: std::mem::take(&mut file.held),
                 dropped: std::mem::take(&mut file.dropped),
             })
         })
+    }
+
+    /// Was a turn handed matches at or after `since`?
+    #[must_use]
+    pub fn handed_since(&self, since: chrono::DateTime<chrono::Utc>) -> bool {
+        self.load().handed_at.is_some_and(|at| at >= since)
     }
 }
 
@@ -327,16 +342,37 @@ mod tests {
         book.remember_saved("s1");
 
         let kept = book.hold(vec![found("m1", "s1"), found("m2", "someone-elses")]);
-        assert_eq!(kept, Kept { have: vec!["m1".into()], new: 1, unknown: 1 });
+        assert_eq!(
+            kept,
+            Kept {
+                have: vec!["m1".into()],
+                new: 1,
+                unknown: 1
+            }
+        );
         assert_eq!(book.waiting(), 1);
 
         // Sent again before the acknowledgement arrived: known, not kept twice.
         let again = book.hold(vec![found("m1", "s1")]);
-        assert_eq!(again, Kept { have: vec!["m1".into()], new: 0, unknown: 0 });
+        assert_eq!(
+            again,
+            Kept {
+                have: vec!["m1".into()],
+                new: 0,
+                unknown: 0
+            }
+        );
         assert_eq!(book.waiting(), 1);
 
         // A turn takes everything; the same match sent later still does not come back.
+        let before = chrono::Utc::now() - chrono::Duration::seconds(1);
+        assert!(!book.handed_since(before));
         let held = book.take().unwrap();
+        assert!(
+            book.handed_since(before),
+            "the trunk has read other people's words"
+        );
+        assert!(!book.handed_since(chrono::Utc::now() + chrono::Duration::hours(1)));
         assert_eq!(held.matches.len(), 1);
         assert_eq!(held.dropped, 0);
         assert!(book.take().is_none());
@@ -356,7 +392,13 @@ mod tests {
         book.forget_saved("s1");
         assert_eq!(book.saved(), vec!["s2".to_string()]);
         let held = book.take().unwrap();
-        assert_eq!(held.matches.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["m2"]);
+        assert_eq!(
+            held.matches
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["m2"]
+        );
         // Nothing more is kept for it.
         assert_eq!(book.hold(vec![found("m3", "s1")]).unknown, 1);
     }
@@ -366,7 +408,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let book = MatchBook::in_dir(dir.path());
         book.remember_saved("s1");
-        let many = (0..MAX_HELD + 3).map(|n| found(&format!("m{n}"), "s1")).collect();
+        let many = (0..MAX_HELD + 3)
+            .map(|n| found(&format!("m{n}"), "s1"))
+            .collect();
         assert_eq!(book.hold(many).new, MAX_HELD + 3);
         let held = book.take().unwrap();
         assert_eq!(held.matches.len(), MAX_HELD);
@@ -383,7 +427,10 @@ mod tests {
         hostile.score = None;
         hostile.band = None;
         hostile.state = Some("fits".into());
-        let section = turn_section(&Held { matches: vec![found("m1", "s1"), hostile], dropped: 0 });
+        let section = turn_section(&Held {
+            matches: vec![found("m1", "s1"), hostile],
+            dropped: 0,
+        });
 
         assert!(section.starts_with("<hub-matches>\n"));
         assert!(section.ends_with("</hub-matches>"));
@@ -402,7 +449,10 @@ mod tests {
     fn a_long_title_is_cut() {
         let mut long = found("m1", "s1");
         long.title = "x".repeat(400);
-        let section = turn_section(&Held { matches: vec![long], dropped: 0 });
+        let section = turn_section(&Held {
+            matches: vec![long],
+            dropped: 0,
+        });
         assert!(section.contains(&format!("\"{}…\"", "x".repeat(MAX_LINE_TEXT))));
     }
 }

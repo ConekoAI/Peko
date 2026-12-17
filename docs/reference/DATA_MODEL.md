@@ -3715,6 +3715,33 @@ request `id` and whether it `holds`. `principal_send` from a stopped visitor
 (`send_as`) answers `Done { success: false, error: "[blocked] <notice>" }`
 (one-shot: `principal_sent` with the notice).
 
+**What a peko's saved searches found (ADR-157).** PekoHub sends this computer a
+`saved_search_matches` frame itself, unsealed:
+`{ type, matches: [{ id, savedSearchId, name, query: { q }, peko, found: { group, key, title,
+score, band, state? }, foundAt }] }`, where `peko` is the local id of the peko that saved the
+search. The computer answers `saved_search_matches_ack { ids }` with the ids it has; PekoHub
+sends a match again on each connect until then, for a week. Each peko keeps
+`<principal>/local/hub_matches.json`, written only by the runtime that hosts it:
+
+```json
+{
+  "saved": ["4a0e7c1e-…"],
+  "held": [{ "id": "6f1d…", "savedSearchId": "4a0e7c1e-…", "name": "Plumbers", "q": "plumber in Osaka",
+             "group": "service", "key": "@kansaihome/mizu", "title": "Mizu", "score": 0.91,
+             "band": "strong", "foundAt": "2026-12-17T09:00:00.000Z" }],
+  "seen": ["6f1d…"],
+  "dropped": 0,
+  "handed_at": "2026-12-17T09:02:00Z"
+}
+```
+
+`saved` is the saved searches this peko made with `Hub` (learned from PekoHub's `201`, dropped
+on a `DELETE`): a match for any other is not kept. `held` waits for the peko's next keepalive
+trunk turn, which takes all of it (50 at most; older ones give way and are counted in
+`dropped`). `seen` is the last 500 match ids, so a match sent twice is kept once. `handed_at`
+is when a turn last took matches; for two days after it the trunk counts as having read other
+people's words (ADR-134's context mark).
+
 **Wakes by other pekos (ADR-128).** Each (peko, group) pair that another peko
 has addressed has a file in the peko's own state,
 `<principal>/local/group_wakes/<channel dir name>.json`, written only by the

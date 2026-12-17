@@ -5752,8 +5752,11 @@ mod tests {
         let book = MatchBook::of(&principal);
         book.remember_saved("s1");
         assert_eq!(
-            book.hold(vec![found("m1", "@kansaihome/mizu"), found("m2", "@rentanaka/kawa")])
-                .new,
+            book.hold(vec![
+                found("m1", "@kansaihome/mizu"),
+                found("m2", "@rentanaka/kawa")
+            ])
+            .new,
             2
         );
 
@@ -5791,7 +5794,10 @@ mod tests {
         {
             logged.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
         }
-        assert!(logged.contains("<hub-matches>"), "the turn's message carries them");
+        assert!(
+            logged.contains("<hub-matches>"),
+            "the turn's message carries them"
+        );
         assert!(logged.contains("@kansaihome/mizu") && logged.contains("@rentanaka/kawa"));
         assert_eq!(logged.matches("<hub-matches>").count(), 1, "one turn, once");
     }

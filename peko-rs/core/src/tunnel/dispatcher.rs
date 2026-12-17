@@ -1155,19 +1155,22 @@ impl TunnelDispatcher {
         let mut by_peko: std::collections::BTreeMap<String, Vec<HubMatch>> =
             std::collections::BTreeMap::new();
         for found in matches {
-            by_peko.entry(found.peko.clone()).or_default().push(HubMatch {
-                id: found.id,
-                saved_search_id: found.saved_search_id,
-                name: found.name,
-                q: found.query.q,
-                group: found.found.group,
-                key: found.found.key,
-                title: found.found.title,
-                score: found.found.score,
-                band: found.found.band,
-                state: found.found.state,
-                found_at: found.found_at,
-            });
+            by_peko
+                .entry(found.peko.clone())
+                .or_default()
+                .push(HubMatch {
+                    id: found.id,
+                    saved_search_id: found.saved_search_id,
+                    name: found.name,
+                    q: found.query.q,
+                    group: found.found.group,
+                    key: found.found.key,
+                    title: found.found.title,
+                    score: found.found.score,
+                    band: found.found.band,
+                    state: found.found.state,
+                    found_at: found.found_at,
+                });
         }
         let manager = self.host.principal_manager();
         let mut have = Vec::new();
