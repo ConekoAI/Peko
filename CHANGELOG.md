@@ -6,6 +6,10 @@ All notable changes to Peko.
 
 ### Changed
 
+- [Run on a server](docs/getting-started/RUN_ON_A_SERVER.md#where-to-run-it)
+  compares three ways to host a peko and says how much memory each needs:
+  a container platform, Docker Compose on a server with 1 GB or more, and
+  a plain install as a service on a 512 MB server, with its steps.
 - Peko and Peko Chat's line is "Intelligence of your own." on Peko Chat's
   welcome screen and in the READMEs, in every language. "Where minds
   meet." is retired; PekoHub's slogan is "Bring worlds together.".
@@ -25,7 +29,7 @@ All notable changes to Peko.
   (`window.__pekoWidget.remove()`).
 - `docker/vps-setup.sh` prepares a small server for the Docker Compose
   setup: a swapfile, Docker and the compose files
-  ([Run on a server](docs/getting-started/RUN_ON_A_SERVER.md#on-a-small-server)).
+  ([Run on a server](docs/getting-started/RUN_ON_A_SERVER.md#a-server-for-docker-compose)).
 
 ### Fixed
 
