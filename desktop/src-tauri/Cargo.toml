@@ -1,6 +1,6 @@
 [package]
 name = "peko-desktop"
-version = "0.16.5"
+version = "0.17.0"
 description = "Desktop GUI for Peko Runtime"
 authors = ["Coneko Team"]
 edition = "2021"

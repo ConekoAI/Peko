@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-18
+
 ### Added
 
 - Peko Chat can preview and install theme mods from PekoHub, a local
