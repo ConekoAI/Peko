@@ -537,6 +537,15 @@ fn limited(limit: Limit) -> Response<DoorBody> {
     )
 }
 
+/// D11: this peko talks only to visitors a website names.
+fn sign_in_first() -> Response<DoorBody> {
+    json_response(
+        StatusCode::UNAUTHORIZED,
+        serde_json::json!({ "error": "sign in to talk to this peko", "limit": "sign_in" })
+            .to_string(),
+    )
+}
+
 fn too_fast() -> Response<DoorBody> {
     json_response(
         StatusCode::TOO_MANY_REQUESTS,
@@ -675,6 +684,11 @@ impl VisitorDoor {
         if claims.until.is_some() && !claims.hub && peko.site.identity_keys.is_empty() {
             return None;
         }
+        // D11: an anonymous visitor's token holds only while the peko
+        // still talks to visitors no one names.
+        if claims.until.is_none() && !peko.site.anonymous {
+            return None;
+        }
         peko.site.allows(origin).then_some((claims, peko))
     }
 
@@ -751,6 +765,11 @@ impl VisitorDoor {
         let hub = hub_person.is_some();
         let identity = identity.or(hub_person);
         let returning = returning.filter(|c| c.peko == peko.id);
+        // D11: no one names this visitor, and the peko talks only to
+        // those someone names. Nothing is counted and no model is reached.
+        if identity.is_none() && !peko.site.anonymous {
+            return sign_in_first();
+        }
         let claims = match (identity, returning) {
             // Not counted as a new visitor: the business vouches for its
             // customer, a stranger cannot make up such a token, and the

@@ -248,6 +248,16 @@ impl Change {
                 ("new_visitors", Some(value)) => {
                     format!("At most {value} new website visitors a day")
                 }
+                ("anonymous", Some("off")) => {
+                    "Only visitors a website names (signed in) may chat at the visitor door; \
+                     anyone else is turned away"
+                        .to_string()
+                }
+                ("anonymous", _) => {
+                    "Anyone who opens a listed website may chat at the visitor door, signed in \
+                     or not"
+                        .to_string()
+                }
                 (key, Some(value)) => format!("{}: `{key}` = `{value}`", name(column)),
                 (key, None) => format!("{}: `{key}` removed", name(column)),
             },
@@ -415,6 +425,9 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
                 Some(value) if key == "new_visitors" => {
                     let count = crate::security::matrix::parse_new_visitors_text(value)?;
                     table.insert(key, toml_edit::value(i64::from(count)));
+                }
+                Some(value) if key == "anonymous" => {
+                    table.insert(key, toml_edit::value(value == "on"));
                 }
                 Some(value) => {
                     table.insert(key, toml_edit::value(value.as_str()));
@@ -963,6 +976,7 @@ pub fn validate(changes: &[Change]) -> Result<(), String> {
                             true
                         }
                     },
+                    ("anonymous", _) => matches!(value.as_deref(), None | Some("on" | "off")),
                     (other, _) => return Err(format!("`{other}` is not a setting")),
                 };
                 if !ok {
@@ -2040,7 +2054,10 @@ tags = ["team"]
         assert!(on(Target::Visitors, "budget_all", "lots").is_err());
         assert!(on(Target::Visitors, "new_visitors", "300/day").is_ok());
         assert!(on(Target::Visitors, "new_visitors", "0").is_err());
+        assert!(on(Target::Visitors, "anonymous", "off").is_ok());
+        assert!(on(Target::Visitors, "anonymous", "maybe").is_err());
         let actor = Target::Actor("user:hub:bo".into());
+        assert!(on(actor.clone(), "anonymous", "off").is_err());
         assert!(on(actor, "origins", "https://bakery.example").is_err());
 
         let text = apply(
@@ -2061,10 +2078,17 @@ tags = ["team"]
                     key: "greeting".into(),
                     value: Some("Hi!".into()),
                 },
+                Change::Setting {
+                    column: Target::Visitors,
+                    key: "anonymous".into(),
+                    value: Some("off".into()),
+                },
             ],
         )
         .unwrap();
+        assert!(text.contains("anonymous = false"), "{text}");
         let visitors = Access::parse(&text).unwrap().matrix.visitors;
+        assert_eq!(visitors.anonymous, Some(false));
         assert_eq!(visitors.budget_all.unwrap().to_string(), "3.00/day");
         assert_eq!(visitors.new_visitors, Some(50));
         assert_eq!(visitors.greeting.as_deref(), Some("Hi!"));
