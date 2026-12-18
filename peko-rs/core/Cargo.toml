@@ -286,7 +286,7 @@ if-watch = { version = "3.2", features = ["tokio"] }
 # `Win32_System_Power`           : SetThreadExecutionState (src/common/keep_awake.rs)
 #   ...which also requires `Win32_Storage_FileSystem` (FILE_FLAGS_AND_ATTRIBUTES
 #   is its `dwopenmode` parameter, see windows-sys 0.52 src/Windows/Win32/System/Pipes/mod.rs).
-windows-sys = { version = "0.52", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_Threading",
     "Win32_System_JobObjects",

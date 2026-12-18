@@ -2879,7 +2879,7 @@ dependencies = [
  "webpki-roots 1.0.12",
  "which",
  "windows 0.101.0",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
  "zip",
 ]
 
@@ -3047,7 +3047,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
