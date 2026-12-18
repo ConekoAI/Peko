@@ -9,7 +9,9 @@ The container is also the sandbox. When a peko works for you it can run
 shell commands; in a container those commands run as the container's user
 and reach only what the container reaches.
 
-You need Docker and a model API key.
+You need Docker and a model API key. Docker is one of three ways to host
+a peko: [Where to run it](#where-to-run-it) compares them, with the memory
+each needs.
 
 ## 1. Get the image
 
@@ -299,6 +301,28 @@ one peko.
 
 You need a server with ports 80 and 443 open, and a name for it.
 
+### Where to run it
+
+The engine itself is small: about 50 MB at rest, and about 155 MB at its
+peak (measured with eight visitors writing at once). What differs between
+the ways to host it is how much memory everything around it takes, and how
+much of the server you look after yourself.
+
+| Route | Memory to get | You look after | Good for |
+|---|---|---|---|
+| [A container platform](#on-a-container-platform) | 256 to 512 MB | Nothing but the settings | Someone who does not want a server to maintain |
+| [Docker Compose on a server](#the-whole-setup-with-docker-compose) | 1 GB or more | The server and Docker | Someone who already rents a server |
+| [A plain install on a small server](#on-a-small-server-without-docker) | 512 MB, with a swapfile | The server, a service and a proxy | The cheapest plans |
+
+Whichever you choose, the peko must stay on. A host that stops it when no
+one is writing makes it look offline: its connection to PekoHub goes out
+from the server, so nothing coming in wakes it, and its check-ins and
+nightly memory pass do not run while it is stopped. It also needs a disk
+that survives a restart, and there must be only one copy of it running.
+
+On a server of your own, give it a swapfile whatever its size, so a short
+peak slows it down instead of stopping the engine.
+
 ### The whole setup, with Docker Compose
 
 [`docker/compose.yml`](../../docker/compose.yml) starts the engine, sets up
@@ -420,12 +444,11 @@ The door also counts each address across all pekos: 10 new conversations
 an hour and 40 messages a minute by default (`[network]
 visitor_new_per_hour`, `visitor_messages_per_minute`).
 
-### On a small server
+### A server for Docker Compose
 
-The engine idles at about 50 MB and needs little CPU, so the smallest
-plan of most hosts is enough for one peko (512 MB of memory; measured
-with eight visitors writing at once). Give such a server a swapfile, so a
-short peak slows it down instead of stopping the engine.
+Docker's own services take 70 to 100 MB before any container starts, and a
+fresh Ubuntu server uses about 230 MB by itself. Get a plan with 1 GB of
+memory or more for this route.
 
 `docker/vps-setup.sh` prepares a fresh Ubuntu or Debian server: a 1 GB
 swapfile, Docker, and the compose files in `/opt/peko`.
@@ -439,9 +462,147 @@ firewall (on AWS Lightsail: the instance's **Networking** tab, and attach
 a static IP first so the address survives a restart), fill in
 `/opt/peko/.env`, and `docker compose up -d`.
 
-### Without Compose
+### On a small server, without Docker
 
-The settings behind it, in `runtime.toml`:
+On a plan with 512 MB, leave Docker out: install the engine as a service
+and put a proxy in front. This is how PekoHub's own front desk runs. The
+steps are for Ubuntu or Debian, as root.
+
+1. **A swapfile.**
+
+   ```sh
+   fallocate -l 1024M /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+   echo '/swapfile none swap sw 0 0' >> /etc/fstab
+   echo 'vm.swappiness=10' > /etc/sysctl.d/60-peko-swap.conf && sysctl -p /etc/sysctl.d/60-peko-swap.conf
+   ```
+
+2. **The engine**, from the [latest release](https://github.com/ConekoAI/Peko/releases/latest)
+   (`peko-linux-x86_64.tar.gz`, or `aarch64`), under a user of its own.
+
+   ```sh
+   curl -fsSL -o /tmp/peko.tgz https://github.com/ConekoAI/Peko/releases/latest/download/peko-linux-x86_64.tar.gz
+   tar -xzf /tmp/peko.tgz -C /usr/local/bin peko peko-daemon
+   useradd --system --home-dir /var/lib/peko --create-home --shell /usr/sbin/nologin peko
+   chmod 700 /var/lib/peko && mkdir -p /etc/peko
+   ```
+
+3. **The passphrase** that unlocks the engine's keys, in a file only root
+   reads. Keep a copy: it cannot be recovered.
+
+   ```sh
+   (umask 077; printf "PEKO_MASTER_PASSPHRASE='%s'\n" '<your passphrase>' > /etc/peko/env)
+   ```
+
+4. **The service**, `/etc/systemd/system/peko.service`:
+
+   ```ini
+   [Unit]
+   Description=Peko engine
+   After=network-online.target
+   Wants=network-online.target
+
+   [Service]
+   User=peko
+   Group=peko
+   Environment=PEKO_HOME=/var/lib/peko
+   Environment=HOME=/var/lib/peko
+   Environment=PEKO_UNLOCK_METHOD=passphrase
+   EnvironmentFile=/etc/peko/env
+   ExecStart=/usr/local/bin/peko-daemon
+   Restart=on-failure
+   RestartSec=5
+   NoNewPrivileges=true
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+5. **The visitor door**, listening only for the proxy on the same server
+   (the settings are explained [below](#the-settings-behind-them)):
+
+   ```sh
+   as_peko() { runuser -u peko -- env PEKO_HOME=/var/lib/peko HOME=/var/lib/peko "$@"; }
+   as_peko peko config set network.visitors "127.0.0.1:11437" --file /var/lib/peko/runtime.toml
+   as_peko peko config set network.visitor_hosts '["desk.example.com"]' --file /var/lib/peko/runtime.toml
+   as_peko peko config set network.visitor_proxies '["127.0.0.1/32"]' --file /var/lib/peko/runtime.toml
+   systemctl daemon-reload && systemctl enable --now peko
+   ```
+
+6. **A proxy for HTTPS.** `apt-get install -y caddy`, then
+   `/etc/caddy/Caddyfile`, and `systemctl restart caddy`. Caddy gets the
+   certificate once your name points at the server and ports 80 and 443
+   are open.
+
+   ```
+   desk.example.com {
+   	@visitors path /v1/visitor/* /v1/widget.js
+   	handle @visitors {
+   		reverse_proxy 127.0.0.1:11437 {
+   			flush_interval -1
+   		}
+   	}
+   	handle {
+   		respond "Not found" 404
+   	}
+   }
+   ```
+
+To run `peko` commands against this engine, run them as its user with the
+same settings the service has. A small wrapper saves typing; save it as
+`/usr/local/bin/desk` and use `sudo desk list`, `sudo desk signin`, and so
+on:
+
+```sh
+#!/bin/sh
+set -eu
+[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+set -a; . /etc/peko/env; set +a
+exec runuser -u peko -- env PEKO_HOME=/var/lib/peko HOME=/var/lib/peko \
+    PEKO_UNLOCK_METHOD=passphrase PEKO_MASTER_PASSPHRASE="$PEKO_MASTER_PASSPHRASE" \
+    /usr/local/bin/peko "$@"
+```
+
+Then add a model and create the peko as in steps 3 and 4 above
+(`sudo desk model add …`, `sudo desk create …`), and sign the server in
+(`sudo desk signin`).
+
+There is no container here, so the peko's shell commands run as the `peko`
+user on the server itself. Give that user nothing it does not need.
+
+### On a container platform
+
+A platform that runs an image for you (Fly.io, Railway, Render and the
+like) needs no server of your own: it starts `ghcr.io/conekoai/peko`
+directly, with no Docker to install, and serves HTTPS itself. It needs to
+give the engine:
+
+- **A persistent disk mounted at `/data`.** The image runs as user
+  `10001`; if the platform mounts the disk owned by root, the engine
+  cannot write to it and stops at start with a message saying so. Change
+  the disk's owner in the platform's settings, or start the image as root
+  with a command that hands `/data` to that user and then runs
+  `peko-entrypoint` as it.
+- **One instance, always on.** Turn off scaling to zero and any automatic
+  stop when idle, and do not run two copies on one disk.
+- **Settings as secrets or variables:** `PEKO_MASTER_PASSPHRASE`, and
+  `PEKO_WEB_HOST` set to the name browsers use. With `PEKO_WEB_HOST` set,
+  the visitor door listens on port `11437`: point the platform's HTTPS at
+  that port and at nothing else.
+- **Whose word for the visitor's address is believed.**
+  `PEKO_WEB_PROXIES` is a list of the address ranges the platform's own
+  proxy connects from (the default covers the private IPv4 ranges).
+- **An event stream passed through as it comes**, not buffered.
+
+Then open a shell in the running container to set it up, with the same
+variables the compose file uses (`PEKO_MODEL_PROVIDER`, `PEKO_MODEL`,
+`PEKO_MODEL_KEY`, `PEKO_NAME`): run `peko-first-run`, then `peko signin`.
+
+We have not yet run a peko this way ourselves; the list above is what the
+engine needs, taken from how the image starts.
+
+### The settings behind them
+
+Every route above ends in the same settings, in `runtime.toml`:
 
 ```toml
 [network]
