@@ -2320,7 +2320,40 @@ impl Vault {
         }
     }
 
+    /// The key for `passphrase` and `salt`. Deriving it takes 64 MB for
+    /// a moment, by design, and the engine opens the vault on every use:
+    /// so a process derives each key once and keeps it, and two
+    /// derivations never run at the same time. Without this, a few
+    /// visitors writing at once cost several times 64 MB and a small
+    /// server ran out of memory. The process already holds the
+    /// passphrase, so keeping the key gives away nothing more.
     fn derive_key_from_passphrase(passphrase: &str, salt: &[u8]) -> Result<Vec<u8>> {
+        use sha2::{Digest as _, Sha256};
+        static DERIVED: std::sync::Mutex<Vec<([u8; 32], Vec<u8>)>> =
+            std::sync::Mutex::new(Vec::new());
+        let mut named = Sha256::new();
+        named.update((passphrase.len() as u64).to_le_bytes());
+        named.update(passphrase.as_bytes());
+        named.update(salt);
+        let name: [u8; 32] = named.finalize().into();
+        // Held while deriving: the next caller finds the key, or waits
+        // its turn for the memory.
+        let mut derived = DERIVED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, key)) = derived.iter().find(|(n, _)| *n == name) {
+            return Ok(key.clone());
+        }
+        let key = Self::derive_key_uncached(passphrase, salt)?;
+        // A process meets a handful of vaults (tests meet more).
+        if derived.len() >= 64 {
+            derived.remove(0);
+        }
+        derived.push((name, key.clone()));
+        Ok(key)
+    }
+
+    fn derive_key_uncached(passphrase: &str, salt: &[u8]) -> Result<Vec<u8>> {
         let argon2 = Argon2::new(
             argon2::Algorithm::Argon2id,
             argon2::Version::V0x13,

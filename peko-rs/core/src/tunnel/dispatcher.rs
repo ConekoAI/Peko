@@ -115,6 +115,12 @@ pub(crate) async fn resolve_bridge_caller(
     };
     match validator.validate(&jwt).await {
         Ok(validated) => {
+            // A token made for something else (a door token, ADR-146 D10)
+            // is not a bridge token, whoever relays it.
+            if validated.purpose.is_some() {
+                warn!("a token made for another use came as a bridge token; rejecting request");
+                return Err(BridgeCallerError::InvalidJwt);
+            }
             let Some(kind) = validated.kind.as_deref() else {
                 warn!(
                     "validated bridge JWT carries no `kind` claim; rejecting request (ADR-058 D5)"
@@ -3672,7 +3678,23 @@ impl TunnelDispatcher {
             let speaks_for_itself = source_actor.hub_id.is_some()
                 && author_actor.identity_key == source_actor.identity_key
                 && author_actor.kind == source_actor.kind;
-            if !speaks_for_itself {
+            // ADR-146 D10: a person may write to a peko at its own door
+            // (its website widget, PekoHub's relay). The peko's computer
+            // then holds a post of theirs that none of their computers
+            // made, and passes it on. It is taken only in the DM of that
+            // person and that peko, whose id names the pair: the record
+            // their computers already read from the peko's computer when
+            // they catch up.
+            let written_at_its_door = source_actor.kind == "principal"
+                && author_actor.kind == "user"
+                && matches!(event, peko_protocol::channel::ChannelEvent::Posted { .. })
+                && author
+                    .parse::<ActorRef>()
+                    .is_ok_and(|a| a.canonical_address().starts_with("user:hub:"))
+                && channel_id
+                    == crate::tunnel::human_dm_channel_id(&source_actor.identity_key, author)
+                        .as_str();
+            if !speaks_for_itself && !written_at_its_door {
                 warn!(
                     request_id,
                     "Posted author does not match its authenticated actor"
@@ -8586,6 +8608,36 @@ mod tests {
                 .await
                 .unwrap(),
             channel
+        );
+
+        // ADR-146 D10: the person writes to the peko at its own door (its
+        // website widget). B holds a post of theirs that A never made;
+        // it reaches their record on A, as theirs.
+        b_port
+            .post_attributed(
+                &channel,
+                &ActorRef::from(&peko.id),
+                &human.canonical_address(),
+                peko_channel::PostMsg::root("written on the website"),
+            )
+            .await
+            .unwrap();
+        relay_until(&mut a, &mut b, || {
+            let a_port = Arc::clone(&a_port);
+            let channel = channel.clone();
+            async move {
+                posts(&a_port.peek(&channel, &Checkpoint::default()).await.unwrap())
+                    .iter()
+                    .any(|(_, t)| t == "written on the website")
+            }
+        })
+        .await;
+        let on_a = posts(&a_port.peek(&channel, &Checkpoint::default()).await.unwrap());
+        assert_eq!(
+            on_a.iter()
+                .filter(|(_, t)| t == "written on the website")
+                .count(),
+            1
         );
     }
 

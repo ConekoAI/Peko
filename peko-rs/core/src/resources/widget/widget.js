@@ -11,6 +11,15 @@
  * memory only, so nothing of theirs stays in the browser once the page
  * stops naming them. A page may set the attribute again with a fresh
  * token before the old one runs out.
+ *
+ * A page whose visitor is signed in to PekoHub adds
+ * `data-hub-identity="<token>"` instead: a door token PekoHub signed for
+ * them (`POST /v1/public/pekos/<owner>/<peko>/door-token`). The
+ * conversation is then the one their account has with the peko, the
+ * same one Peko Chat shows them.
+ *
+ * A site that lets no outside script run may serve its own copy of this
+ * file and name the door: `data-door="https://desk.example.com"`.
  */
 (function () {
   "use strict";
@@ -20,7 +29,9 @@
 
   var peko = script.getAttribute("data-peko");
   if (!peko) return;
-  var base = new URL(script.src).origin;
+  // The door is the host the script came from, unless the page serves
+  // its own copy of this file and names the door (`data-door`).
+  var base = (script.getAttribute("data-door") || new URL(script.src).origin).replace(/\/+$/, "");
   var storeKey = "peko.visitor." + base + "." + peko;
   var lang = (document.documentElement.lang || navigator.language || "en").slice(0, 2);
 
@@ -57,7 +68,7 @@
     ".g.note{align-self:center;background:none;color:#64748b;font-size:12px}" +
     ".q{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.q button{border:1px solid " + accent + ";color:" + accent + ";background:#fff;border-radius:999px;padding:4px 10px;font:inherit;cursor:pointer}" +
     ".f{display:flex;gap:8px;padding:10px;border-top:1px solid #e5e7eb;background:#fff}" +
-    ".f textarea{flex:1;resize:none;border:1px solid #d1d5db;border-radius:10px;padding:8px;font:inherit;height:40px;outline:none}" +
+    ".f textarea{flex:1;resize:none;border:1px solid #d1d5db;border-radius:10px;padding:8px;font:inherit;height:40px;outline:none;background:#fff;color:#111;color-scheme:light}" +
     ".f button{background:" + accent + ";color:#fff;border:0;border-radius:10px;padding:0 14px;font:inherit;font-weight:600;cursor:pointer}" +
     ".f button:disabled{opacity:.5;cursor:default}";
   var style = document.createElement("style");
@@ -153,10 +164,14 @@
   }
 
   function session() {
-    var identity = script.getAttribute("data-identity");
+    // `data-hub-identity`: a door token PekoHub signed for the person
+    // signed in there. The conversation is then the one their account
+    // has with the peko, the same one Peko Chat shows them.
+    var hubIdentity = script.getAttribute("data-hub-identity");
+    var identity = hubIdentity || script.getAttribute("data-identity");
     var body = { peko: peko };
     if (identity) {
-      body.identity = identity;
+      if (hubIdentity) body.hub_identity = hubIdentity; else body.identity = identity;
       // A stored anonymous token is not this customer's.
       if (!state.identified) state.token = null;
     } else if (state.identified) {
@@ -289,4 +304,15 @@
   };
 
   (document.body || document.documentElement).appendChild(root);
+
+  // A page that stops naming its visitor (they signed out) takes the
+  // widget away: `window.__pekoWidget.remove()`, then loads it again.
+  window.__pekoWidget = {
+    remove: function () {
+      state.open = false;
+      if (state.stream) state.stream.abort();
+      if (root.parentNode) root.parentNode.removeChild(root);
+      window.__pekoWidget = null;
+    }
+  };
 })();

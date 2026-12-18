@@ -32,7 +32,8 @@ on how they reach the peko:
 | Your backend, relaying their messages | `visitor:local:<your id for them>` | Your backend, with a `relay` key (below) |
 | The website widget, on a page where they are signed in | `visitor:local:<your id for them>` | Your backend, with an identity token (below) |
 | The website widget, signed out | `visitor:local:web.<random>` | No one: an anonymous visitor |
-| PekoHub | `visitor:hub:<uuid>` or `user:hub:<uuid>` | PekoHub, not your customer records |
+| The website widget, on a page where they are signed in to PekoHub | `user:hub:<uuid>` | PekoHub, with a door token ([On your website](../getting-started/RUN_ON_A_SERVER.md#what-the-visitor-door-does)) |
+| PekoHub, or Peko Chat | `visitor:hub:<uuid>` or `user:hub:<uuid>` | PekoHub, not your customer records |
 
 A customer reaching you both ways has one address, so they have one
 conversation, whichever way they come in.

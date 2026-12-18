@@ -3137,6 +3137,11 @@ async fn vouch_for_visitor(
     send_as: &crate::ipc::packet::SendAs,
 ) -> Result<peko_auth::ActorRef, String> {
     let refusal = "only this peko's owner, from this computer, may send a message as a visitor";
+    // ADR-146 D10: the website door sends for a PekoHub account whose
+    // door token it checked. No one else names an account here.
+    if send_as.actor.starts_with("user:") {
+        return vouched_hub_person(caller, principal, host, send_as).await;
+    }
     let visitor = parse_vouched_visitor(&send_as.actor)?;
     // The website door's visitors are its own (`web.<random>`, issued in
     // a signed token): no one else sends as one of them.
@@ -3167,6 +3172,60 @@ async fn vouch_for_visitor(
         .map_err(|_| refusal.to_string())?;
     }
     Ok(register_vouched(caller, principal, host, send_as, visitor).await)
+}
+
+/// The PekoHub account the website door sends for (ADR-146 D10): the one
+/// it holds a checked door token for, and no other.
+async fn vouched_hub_person(
+    caller: &CallerContext,
+    principal: &Principal,
+    host: &dyn PrincipalHost,
+    send_as: &crate::ipc::packet::SendAs,
+) -> Result<peko_auth::ActorRef, String> {
+    let checked = crate::principal::web_visitors::HUB_PERSON
+        .try_with(Clone::clone)
+        .ok()
+        .flatten();
+    let account = send_as.actor.strip_prefix("user:hub:").unwrap_or_default();
+    if !caller.is_terminal()
+        || checked.as_deref() != Some(send_as.actor.as_str())
+        || !crate::principal::web_visitors::is_account_id(account)
+    {
+        return Err(format!(
+            "`{}` is a person's own address: only they send as themselves. Send as \
+             `visitor:<id>`",
+            send_as.actor
+        ));
+    }
+    let person = peko_auth::ActorRef::User(peko_subject::Route::hub(account));
+    let name = send_as
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    if let Some(port) = host.principal_manager().channel_port() {
+        port.register_actor(
+            &person,
+            Some(account),
+            None,
+            None,
+            name,
+            peko_channel::Registration::Registered,
+        )
+        .await
+        .map_err(|e| format!("could not record who is writing: {e}"))?;
+    }
+    if let Some(audit) = host.observability() {
+        let _ = audit
+            .audit_security_with_caller(
+                Some(&caller.subject()),
+                "principal.hub_person_at_door",
+                Some(&principal.id.0),
+                serde_json::json!({ "person": person.canonical_address() }),
+            )
+            .await;
+    }
+    Ok(person)
 }
 
 /// Record that `caller` vouched for `visitor`: their name, if given, and
@@ -7907,6 +7966,36 @@ mod tests {
             )
             .await
             .expect("the door itself, on this computer, sends as its visitors");
+
+            // ADR-146 D10: the door sends for the PekoHub account whose
+            // door token it checked, and for no other; outside the door
+            // no one names an account.
+            let checked = Some("user:hub:acct-1".to_string());
+            let person = crate::principal::web_visitors::HUB_PERSON
+                .scope(
+                    checked.clone(),
+                    vouch_for_visitor(
+                        &local,
+                        &fx.principal,
+                        &fx.host,
+                        &send_as("user:hub:acct-1", Some("Maya")),
+                    ),
+                )
+                .await
+                .expect("the account the door checked");
+            assert_eq!(person.canonical_address(), "user:hub:acct-1");
+            let other = crate::principal::web_visitors::HUB_PERSON
+                .scope(
+                    checked,
+                    vouch_for_visitor(
+                        &local,
+                        &fx.principal,
+                        &fx.host,
+                        &send_as("user:hub:acct-2", None),
+                    ),
+                )
+                .await;
+            assert!(other.is_err(), "another account than the one checked");
 
             for bad in [
                 "user:local:test-owner",

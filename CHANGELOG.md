@@ -4,6 +4,30 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- A person signed in to PekoHub can talk to a peko on a website as
+  themselves (ADR-146 D10). The page asks PekoHub for a door token and puts
+  it on the widget (`data-hub-identity`); the visitor door checks
+  PekoHub's signature and files the conversation under their account, the
+  same conversation Peko Chat shows them. What they write on the website
+  reaches their Peko Chat, and the other way round.
+- The chat widget takes `data-door`, for a site that serves its own copy
+  of `widget.js`, and can be removed by the page
+  (`window.__pekoWidget.remove()`).
+- `docker/vps-setup.sh` prepares a small server for the Docker Compose
+  setup: a swapfile, Docker and the compose files
+  ([Run on a server](docs/getting-started/RUN_ON_A_SERVER.md#on-a-small-server)).
+
+### Fixed
+
+- A server unlocked by passphrase derived its vault key (64 MB for a
+  moment, by design) on every use, so a few visitors writing at once
+  could take several hundred MB and get the engine killed on a small
+  server. The engine now derives each key once and never two at a time.
+- The visitor door told the page a message had failed when it had been
+  queued behind a turn in progress.
+
 ## [0.17.0] - 2026-12-18
 
 ### Added
