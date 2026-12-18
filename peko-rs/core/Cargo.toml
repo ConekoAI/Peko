@@ -198,7 +198,7 @@ hpke = { version = "0.13", default-features = false, features = ["alloc", "x2551
 # hpke 0.13 draws its randomness through rand_core 0.9; `rand` here is 0.8.
 rand_core_hpke = { package = "rand_core", version = "0.9", features = ["os_rng"] }
 # ADR-111 D3: CPace over ristretto255 for joining a device by a short code.
-curve25519-dalek = "4.1"
+curve25519-dalek = "5.1"
 
 # Filesystem walking for the principal-config drift detector
 # (ADR-046): walks `{config_dir}/pekos/*/peko.toml` at
