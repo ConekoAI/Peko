@@ -52,58 +52,66 @@ impl TunnelChannelPort {
             .hub_id
     }
 
-    /// Who asks for `channel`'s history, and which runtime holds it: this
-    /// runtime's person for their DM with a remote peko (its host) or a
-    /// group they joined (its home, ADR-092 D3); else a peko hosted here
-    /// that is a member of a group whose home is elsewhere, by its signing
-    /// DID.
+    /// Who asks for a DM's history, and which runtime holds it: this
+    /// runtime's person for their DM with a remote peko (its host) or
+    /// another person; else a peko hosted here, by its signing DID, for
+    /// its DM with a peko elsewhere.
     async fn history_requester(
         &self,
         ctx: &crate::tunnel::cross_runtime_channel::CrossRuntimeChannelCtx,
         channel: &ChannelId,
     ) -> anyhow::Result<(String, String)> {
-        let home = self.local.group_home(channel).await?.map(|h| h.runtime);
         let account = self.current_account().await;
         let owner = self.local.remote_dm_account(channel).await?;
         if owner.is_some() {
             let account = account
                 .filter(|a| owner.as_deref() == Some(a.as_str()))
                 .ok_or_else(|| anyhow::anyhow!("{channel} is not your conversation"))?;
-            let host = match home {
-                Some(home) => home,
-                None => {
-                    // ADR-095 D3: the other member's copy first, then the
-                    // person's own other runtimes.
-                    let me = format!("user:hub:{account}");
-                    let rows = self.local.list_remote_members(channel).await?;
-                    rows.iter()
-                        .find(|m| m.principal_id != me)
-                        .or_else(|| rows.first())
-                        .map(|m| m.runtime_id.clone())
-                        .ok_or_else(|| {
-                            anyhow::anyhow!("No other computer in this conversation is known yet")
-                        })?
-                }
-            };
-            return Ok((format!("user:hub:{account}"), host));
+            // ADR-095 D3: the other member's copy first, then the
+            // person's own other runtimes.
+            let me = format!("user:hub:{account}");
+            let rows = self.local.list_remote_members(channel).await?;
+            let host = rows
+                .iter()
+                .find(|m| m.principal_id != me)
+                .or_else(|| rows.first())
+                .map(|m| m.runtime_id.clone())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("No other computer in this conversation is known yet")
+                })?;
+            return Ok((me, host));
         }
         // ADR-095 D2: a DM between a peko here and a peko elsewhere; the
         // peko here asks the other's copy, by its signing DID.
-        if home.is_none()
-            && self.local.conversation_kind(channel).await? == peko_channel::ConversationKind::Dm
-        {
-            return self.peko_dm_requester(ctx, channel).await;
+        self.peko_dm_requester(ctx, channel).await
+    }
+
+    /// Who on this computer asks for a group's history (ADR-150 D5): its
+    /// person when the chain names them, else a peko hosted here that it
+    /// names, by its signing DID. A group with no chain is on this
+    /// computer only, and asks nobody.
+    async fn group_requester(
+        &self,
+        ctx: &crate::tunnel::cross_runtime_channel::CrossRuntimeChannelCtx,
+        channel: &ChannelId,
+    ) -> anyhow::Result<String> {
+        let roster = self
+            .roster(channel)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("{channel} is on this computer only"))?;
+        if let Some(account) = self.current_account().await {
+            let me = format!("user:hub:{account}");
+            if roster.is_member(&me) {
+                return Ok(me);
+            }
         }
-        let home = home
-            .filter(|h| h != &ctx.caller_runtime_id)
-            .ok_or_else(|| {
-                anyhow::anyhow!("{channel} has no history to ask another runtime for")
-            })?;
         for member in self.local.list_members(channel).await? {
             if let ActorRef::Principal(id) = &member {
                 let pid = peko_subject::PrincipalId::from_did(id);
                 if let Some(did) = ctx.principal_keys.did_for_principal(&pid).await {
-                    return Ok((did, home));
+                    if roster.is_member(&did) {
+                        return Ok(did);
+                    }
                 }
             }
         }
@@ -141,33 +149,34 @@ impl TunnelChannelPort {
     }
 
     /// Who asks for `channel`'s history, and the computers to ask, in
-    /// order: the one [`Self::history_requester`] names (a group's home),
-    /// then, for a group, the other members' computers (ADR-150 D5: any
-    /// member's computer serves what it holds).
+    /// order: for a DM the one [`Self::history_requester`] names; for a
+    /// group every other member's computer (ADR-150 D5: any member's
+    /// computer serves what it holds).
     async fn history_hosts(
         &self,
         ctx: &crate::tunnel::cross_runtime_channel::CrossRuntimeChannelCtx,
         channel: &ChannelId,
     ) -> anyhow::Result<(String, Vec<String>)> {
-        let (requester, first) = self.history_requester(ctx, channel).await?;
-        let mut hosts = vec![first];
         if self.is_group(channel).await {
-            for runtime in self.member_computers(channel, &ctx.caller_runtime_id).await {
-                if !hosts.contains(&runtime) {
-                    hosts.push(runtime);
-                }
-            }
+            let requester = self.group_requester(ctx, channel).await?;
+            let hosts = self.member_computers(channel, &ctx.caller_runtime_id).await;
+            anyhow::ensure!(
+                !hosts.is_empty(),
+                "No other computer in this conversation is known yet"
+            );
+            return Ok((requester, hosts));
         }
-        Ok((requester, hosts))
+        let (requester, first) = self.history_requester(ctx, channel).await?;
+        Ok((requester, vec![first]))
     }
 
     /// One page of `channel` from the first computer that has one: the
-    /// computer `sticky` names when set, else the group's home, else each
-    /// other member's computer in turn (ADR-150 D5). The home's answer
-    /// settles it, as before; another member's does when it holds
-    /// something. A page from a computer that is not the group's home is
-    /// only what [`Self::accept_forwarded_post`] accepts of it. Returns
-    /// the page, who served it, and the last `msg_id` it named.
+    /// computer `sticky` names when set, else each member's computer in
+    /// turn (ADR-150 D5). The first one's answer settles it; another
+    /// member's does when it holds something. A group's page is only what
+    /// [`Self::accept_forwarded_post`] accepts of it, whoever serves it:
+    /// a post without its author's proof is not taken. Returns the page,
+    /// who served it, and the last `msg_id` it named.
     async fn history_from_any(
         &self,
         channel: &ChannelId,
@@ -188,7 +197,6 @@ impl TunnelChannelPort {
             Some(host) => vec![host],
             None => hosts,
         };
-        let home = self.local.group_home(channel).await?.map(|h| h.runtime);
         let group = self.is_group(channel).await;
         let mut failed = None;
         let mut empty = None;
@@ -214,13 +222,12 @@ impl TunnelChannelPort {
                 ChannelEvent::Posted { msg_id, .. } => msg_id.clone(),
                 _ => None,
             });
-            // Only the home is believed without proofs (ADR-092 D3).
-            if group && home.as_ref().is_some_and(|home| home != &host) {
+            // ADR-150 D5: every member's page is taken post by post, each
+            // by its author's proof.
+            if group {
                 page.events = self
                     .accepted_from(channel, &host, page.events, keep_held)
                     .await;
-            } else if group {
-                page.events = self.proofs_checked(channel, &host, page.events).await;
             }
             if host == first || !page.events.is_empty() || page.has_more {
                 *sticky = Some(host.clone());
@@ -475,9 +482,10 @@ impl TunnelChannelPort {
             if let Ok(dms) = self.local.remote_dms(&account).await {
                 channels.extend(dms);
             }
-            // ADR-092 D3: the groups this person joined catch up from their homes.
+            // ADR-150 D5: the groups this person is in catch up from any
+            // member.
             if let Ok(groups) = self.local.person_groups(&account).await {
-                channels.extend(groups.into_iter().map(|(channel, _, _)| channel));
+                channels.extend(groups.into_iter().map(|(channel, _)| channel));
             }
         }
         // ADR-095 D3: the DMs of pekos here with pekos elsewhere catch up

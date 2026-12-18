@@ -1,28 +1,20 @@
-//! A group a person owns (ADR-150 D1, phase 1). A child module of
+//! A group a person owns (ADR-150 D1). A child module of
 //! `tunnel_channel_port` so it shares the port's store, outbox and tunnel
 //! context.
 //!
-//! The owner's computer is the group's home (ADR-092 D1), as a peko's
-//! runtime is for a group a peko made. A person has no key of their own,
-//! so what this computer sends for the group is signed by the computer
-//! alone, and a receiver takes it only from a computer on the owner's
-//! device list (`dispatcher::person_owned_group_invite_refusal`).
+//! A person has no key of their own: the links of their group's roster
+//! chain are signed on one of their computers, in their account's name
+//! (ADR-150 D2), and a receiver takes them only when that computer is on
+//! their device list.
 //!
 //! - [`TunnelChannelPort::invite_as_person`]: this computer's person
 //!   invites someone, as the group's owner or an admin.
-//! - [`TunnelChannelPort::sync_person_roster`]: the roster goes to every
-//!   member's computer as a `TunnelChannelInvite` whose creator, creator
-//!   DID and source are the owner's `user:hub:<account>`, with no author
-//!   signature ([`TunnelChannelPort::person_roster_envelope`]).
 //! - A signed-out person's group works on their computer; sharing it
 //!   with someone elsewhere is refused with [`NOT_SIGNED_IN`].
 
-use super::{wire_subject, OutboxItem, TunnelChannelPort};
-use crate::tunnel::cross_runtime_channel::CrossRuntimeChannelCtx;
+use super::TunnelChannelPort;
 use peko_channel::{ChannelId, ChannelPort, ConversationKind, Registration};
-use peko_protocol::channel::InitialMember;
 use peko_subject::{ActorRef, PrincipalId, Route};
-use std::sync::Arc;
 
 /// What a signed-out person is told when they try to share a group.
 pub(crate) const NOT_SIGNED_IN: &str =
@@ -66,22 +58,17 @@ impl TunnelChannelPort {
                 "a DM keeps its two members; create a group to add someone",
             ));
         }
+        self.check_roster_change(channel, inviter).await?;
         let ctx = self.ctx.read().await.clone();
-        self.check_roster_change(channel, inviter, ctx.as_deref())
-            .await?;
 
         let known = self.local.actor_info(invitee).await;
         let remote_person = self.is_remote_person(invitee).await;
         if !remote_person && (known.local_id.is_some() || !invitee.is_hub_route()) {
-            // Someone on this computer.
+            // Someone on this computer: their link, in a group that has a
+            // chain, is signed by the caller (`invite_as`).
             self.local
                 .invite_as(channel, inviter, &known.subject())
                 .await?;
-            if let Some(ctx) = ctx {
-                self.sync_group_roster(&ctx, channel)
-                    .await
-                    .map_err(|e| adapter(e.to_string()))?;
-            }
             return Ok(());
         }
 
@@ -125,6 +112,10 @@ impl TunnelChannelPort {
             return Err(adapter("Directory substituted a different actor"));
         }
         let hosted_here = resolution.runtime_id == ctx.caller_runtime_id;
+        // ADR-150 §4.4: a peko elsewhere makes its copy from the chain.
+        if !hosted_here {
+            self.share_chain(channel, None).await.map_err(adapter)?;
+        }
         let subject = if hosted_here {
             let id = PrincipalId(resolution.local_id.clone());
             let actor = self
@@ -165,139 +156,8 @@ impl TunnelChannelPort {
             self.add_remote_member(channel, &resolution.runtime_id, &resolution.agent_did)
                 .await?;
         }
-        self.sync_group_roster(&ctx, channel)
-            .await
-            .map_err(|e| adapter(e.to_string()))
-    }
-
-    /// Send a person-owned group's roster to every route: each remote
-    /// peko's runtime and each computer a person joined from. With
-    /// `pekos_only` (a chain-backed group) only to the pekos' hosts:
-    /// people's computers follow the chain.
-    pub(super) async fn sync_person_roster(
-        &self,
-        ctx: &Arc<CrossRuntimeChannelCtx>,
-        channel: &ChannelId,
-        pekos_only: bool,
-    ) -> anyhow::Result<()> {
-        for member in self.local.list_remote_members(channel).await? {
-            if pekos_only && !member.principal_id.starts_with("did:key:") {
-                continue;
-            }
-            self.send_queued(
-                ctx,
-                &member.runtime_id,
-                OutboxItem::PersonRoster {
-                    channel: channel.clone(),
-                    invitee: member.principal_id,
-                },
-            )
-            .await
-            .map_err(|e| anyhow::anyhow!(e))?;
-        }
+        // Their `add` is signed by the caller (`invite_as`), which hands
+        // the chain to their computer.
         Ok(())
-    }
-
-    /// Build and sign a person-owned group's roster for `invitee` on
-    /// `invitee_runtime_id` (ADR-150 D1): creator, creator DID and source
-    /// are the owner's PekoHub address; the owner is named on this
-    /// computer; signed by this computer only.
-    pub(super) async fn person_roster_envelope(
-        &self,
-        ctx: &Arc<CrossRuntimeChannelCtx>,
-        request_id: &str,
-        channel: &ChannelId,
-        invitee: &str,
-        invitee_runtime_id: &str,
-    ) -> Result<crate::tunnel::TunnelMessage, String> {
-        let owner = self
-            .person_owner_here(channel)
-            .await
-            .ok_or_else(|| format!("{channel} is not a group this computer's person owns"))?;
-        let owner = self.local.actor_info(&owner).await;
-        let creator = owner
-            .hub_address()
-            .ok_or_else(|| NOT_SIGNED_IN.to_string())?;
-        let name = self
-            .local
-            .channel_name(channel)
-            .await
-            .map_err(|e| format!("read group name ({channel}): {e}"))?;
-        let created_at = self
-            .local
-            .channel_created_at(channel)
-            .await
-            .map_err(|e| format!("read group start ({channel}): {e}"))?
-            .to_rfc3339();
-
-        let mut initial_members = self
-            .roster_rows(ctx, channel, invitee, invitee_runtime_id)
-            .await?;
-        // The owner's own other computer: `roster_rows` leaves out this
-        // computer's row for the person it addresses. It is put back, so
-        // that computer too knows the owner here, where the group lives.
-        if !initial_members.iter().any(|m| {
-            m.principal_did == creator
-                && m.runtime_id.as_deref() == Some(ctx.caller_runtime_id.as_str())
-        }) {
-            initial_members.push(InitialMember {
-                principal_did: creator.clone(),
-                runtime_id: Some(ctx.caller_runtime_id.clone()),
-                hub_id: owner.hub_id.clone(),
-                identity_key: Some(owner.identity_key.clone()),
-                name: self.local.person_display_name().await,
-            });
-        }
-        let addressed = self.local.actor_info(&wire_subject(invitee)).await;
-        initial_members.push(InitialMember {
-            principal_did: invitee.to_string(),
-            runtime_id: None,
-            hub_id: addressed.hub_id,
-            identity_key: Some(addressed.identity_key),
-            name: addressed.name,
-        });
-        let initial_members_bytes = serde_json::to_vec(&initial_members)
-            .map_err(|e| format!("serialize initial_members for roster envelope: {e}"))?;
-        let kind = ConversationKind::Group;
-        let signed = crate::tunnel::ChannelInviteSignedFields {
-            request_id,
-            source_runtime_id: &ctx.caller_runtime_id,
-            recipient_runtime_id: invitee_runtime_id,
-            source_principal_did: &creator,
-            channel_id: channel.as_str(),
-            creator: &creator,
-            creator_did: &creator,
-            name: &name,
-            kind: kind.as_str(),
-            initial_members_bytes: &initial_members_bytes,
-            created_at: Some(&created_at),
-        };
-        let iat = chrono::Utc::now().timestamp();
-        let (signature, author_signature) =
-            crate::tunnel::sign_channel_invite(&ctx.signing_key, None, signed, iat, iat + 300);
-        crate::tunnel::emit_forwarded_outbound(
-            request_id,
-            &ctx.caller_runtime_id,
-            &creator,
-            channel.as_str(),
-            "channel_invite",
-            &crate::tunnel::tunnel_channel_audit::preview_event_payload(&String::from_utf8_lossy(
-                &initial_members_bytes,
-            )),
-        );
-        Ok(crate::tunnel::TunnelMessage::TunnelChannelInvite {
-            request_id: request_id.to_string(),
-            source_runtime_id: ctx.caller_runtime_id.clone(),
-            recipient_runtime_id: invitee_runtime_id.to_string(),
-            source_principal_did: creator.clone(),
-            channel_id: channel.as_str().to_string(),
-            creator: creator.clone(),
-            creator_did: creator,
-            name,
-            kind,
-            initial_members,
-            signature,
-            author_signature,
-        })
     }
 }

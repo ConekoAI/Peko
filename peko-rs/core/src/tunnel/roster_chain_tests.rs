@@ -158,7 +158,6 @@ fn a_chain_verifies_end_to_end_and_folds_to_its_roster() {
     let (folded, dropped) = taken(accept_roster_links(
         GROUP,
         Held::Nothing,
-        "did:key:zAnyone",
         roster.links(),
         &lists.check(),
     ));
@@ -179,7 +178,7 @@ fn a_chain_verifies_end_to_end_and_folds_to_its_roster() {
     // The same chain again, or less of it, changes nothing.
     for links in [roster.links(), &roster.links()[..3]] {
         assert!(matches!(
-            accept_roster_links(GROUP, Held::Chain(&roster), "x", links, &lists.check()),
+            accept_roster_links(GROUP, Held::Chain(&roster), links, &lists.check()),
             ChainVerdict::Unchanged
         ));
     }
@@ -188,7 +187,6 @@ fn a_chain_verifies_end_to_end_and_folds_to_its_roster() {
     let (extended, dropped) = taken(accept_roster_links(
         GROUP,
         Held::Chain(&roster),
-        "x",
         more.links(),
         &lists.check(),
     ));
@@ -240,7 +238,6 @@ fn a_link_that_does_not_follow_the_one_before_it_is_refused() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&next),
-        "x",
         &with(&next, sign_link(&owner.key, &payload)),
         &lists.check(),
     ));
@@ -256,7 +253,6 @@ fn a_link_that_does_not_follow_the_one_before_it_is_refused() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&next),
-        "x",
         &with(&next, sign_link(&owner.key, &payload)),
         &lists.check(),
     ));
@@ -272,7 +268,6 @@ fn a_link_that_does_not_follow_the_one_before_it_is_refused() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&next),
-        "x",
         &with(&next, sign_link(&owner.key, &payload)),
         &lists.check(),
     ));
@@ -288,7 +283,6 @@ fn a_link_that_does_not_follow_the_one_before_it_is_refused() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&next),
-        "x",
         &with(&next, sign_link(&owner.key, &payload)),
         &lists.check(),
     ));
@@ -298,7 +292,6 @@ fn a_link_that_does_not_follow_the_one_before_it_is_refused() {
     assert!(forged(accept_roster_links(
         GROUP,
         Held::Chain(&next),
-        "x",
         &with(&next, tampered),
         &lists.check(),
     ))
@@ -308,7 +301,6 @@ fn a_link_that_does_not_follow_the_one_before_it_is_refused() {
     forged(accept_roster_links(
         GROUP,
         Held::Chain(&next),
-        "x",
         &[],
         &lists.check(),
     ));
@@ -342,7 +334,6 @@ fn a_signer_does_only_what_their_standing_allows() {
         forged(accept_roster_links(
             GROUP,
             Held::Chain(&roster),
-            "x",
             &with(&roster, link(&roster, by, op)),
             &lists.check(),
         ))
@@ -443,7 +434,6 @@ fn in_a_public_group_any_member_adds_a_person() {
     let (public, _) = taken(accept_roster_links(
         GROUP,
         Held::Chain(&roster),
-        "x",
         &with(&roster, link(&roster, &member, add(&new))),
         &lists.check(),
     ));
@@ -452,7 +442,6 @@ fn in_a_public_group_any_member_adds_a_person() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&roster),
-        "x",
         &with(&roster, link(&roster, &member, add(&bot))),
         &lists.check(),
     ));
@@ -469,7 +458,6 @@ fn in_a_public_group_any_member_adds_a_person() {
     forged(accept_roster_links(
         GROUP,
         Held::Chain(&closed),
-        "x",
         &with(&closed, link(&closed, &member, add(&new))),
         &lists.check(),
     ));
@@ -485,7 +473,7 @@ fn a_persons_link_needs_a_computer_on_their_device_list() {
     // taken on first contact.
     let nobody = Lists::default();
     assert!(matches!(
-        accept_roster_links(GROUP, Held::Nothing, "x", &next, &nobody.check()),
+        accept_roster_links(GROUP, Held::Nothing, &next, &nobody.check()),
         ChainVerdict::Wait { account } if account == owner.address
     ));
     // Once it is held, the same chain is taken.
@@ -493,7 +481,6 @@ fn a_persons_link_needs_a_computer_on_their_device_list() {
     taken(accept_roster_links(
         GROUP,
         Held::Nothing,
-        "x",
         &next,
         &lists.check(),
     ));
@@ -506,7 +493,7 @@ fn a_persons_link_needs_a_computer_on_their_device_list() {
     };
     let stolen = with(&roster, link(&roster, &thief, add(&friend)));
     assert!(matches!(
-        accept_roster_links(GROUP, Held::Chain(&roster), "x", &stolen, &lists.check()),
+        accept_roster_links(GROUP, Held::Chain(&roster), &stolen, &lists.check()),
         ChainVerdict::Refused { account, .. } if account == owner.address
     ));
 
@@ -521,7 +508,6 @@ fn a_persons_link_needs_a_computer_on_their_device_list() {
     taken(accept_roster_links(
         GROUP,
         Held::Nothing,
-        "x",
         roster.links(),
         &later.check(),
     ));
@@ -531,7 +517,6 @@ fn a_persons_link_needs_a_computer_on_their_device_list() {
         accept_roster_links(
             GROUP,
             Held::Chain(&roster),
-            "x",
             &with(&roster, sign_link(&owner.key, &after)),
             &later.check()
         ),
@@ -545,7 +530,6 @@ fn a_persons_link_needs_a_computer_on_their_device_list() {
     forged(accept_roster_links(
         GROUP,
         Held::Chain(&roster),
-        "x",
         &with(&roster, bare),
         &lists.check(),
     ));
@@ -555,7 +539,6 @@ fn a_persons_link_needs_a_computer_on_their_device_list() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&roster),
-        "x",
         &with(&roster, relabelled),
         &Lists::of(&[&owner, &other]).check(),
     ));
@@ -583,7 +566,6 @@ fn a_held_chain_is_never_replaced_from_its_first_link() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&held),
-        "x",
         theirs.links(),
         &lists.check(),
     ));
@@ -596,48 +578,38 @@ fn a_held_chain_is_never_replaced_from_its_first_link() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&held),
-        "x",
         again.links(),
         &lists.check(),
     ));
     assert!(why.contains("first link"), "{why}");
 }
 
+/// ADR-150 §4.4, the upgrade rule: a copy held without a chain takes the
+/// first chain whose first link its recorded owner signed, from whichever
+/// computer hands it over; nobody else's.
 #[test]
 fn a_group_held_without_a_chain_keeps_its_owner() {
     let (owner, taker) = (person("owner"), person("taker"));
     let lists = Lists::of(&[&owner, &taker]);
-    let home = owner.device.clone().unwrap();
-    let legacy = Held::Legacy {
+    let unchained = Held::Unchained {
         owner: &owner.address,
         owner_key: None,
-        home: Some(&home),
     };
     let honest = grown(&created(&owner, false), &owner, add(&taker));
 
-    // From the home, naming the owner this copy records: taken once.
+    // Naming and signed by the owner this copy records: taken, whoever
+    // hands it over (a member's computer, or PekoHub's copy).
     taken(accept_roster_links(
         GROUP,
-        legacy,
-        &home,
+        unchained,
         honest.links(),
         &lists.check(),
     ));
-    // The same chain handed over by another computer.
-    let why = forged(accept_roster_links(
-        GROUP,
-        legacy,
-        taker.device.as_deref().unwrap(),
-        honest.links(),
-        &lists.check(),
-    ));
-    assert!(why.contains("does not come from the computer"), "{why}");
     // A member mints a chain that names themself owner.
     let theirs = created(&taker, false);
     let why = forged(accept_roster_links(
         GROUP,
-        legacy,
-        taker.device.as_deref().unwrap(),
+        unchained,
         theirs.links(),
         &lists.check(),
     ));
@@ -647,139 +619,83 @@ fn a_group_held_without_a_chain_keeps_its_owner() {
     let bot = peko();
     let why = forged(accept_roster_links(
         GROUP,
-        Held::Legacy {
+        Held::Unchained {
             owner: &owner.address,
             owner_key: Some(&bot.address),
-            home: Some(&home),
         },
-        &home,
         created(&bot, false).links(),
         &lists.check(),
     ));
     assert!(why.contains("names another owner"), "{why}");
-    // A copy that knows no home takes no chain.
-    let why = forged(accept_roster_links(
-        GROUP,
-        Held::Legacy {
-            owner: &owner.address,
-            owner_key: None,
-            home: None,
-        },
-        &home,
-        honest.links(),
-        &lists.check(),
+    // The owner's first link, signed on a computer not on their list.
+    let imposter = Who {
+        address: owner.address.clone(),
+        ..person("x")
+    };
+    assert!(matches!(
+        accept_roster_links(
+            GROUP,
+            unchained,
+            created(&imposter, false).links(),
+            &lists.check(),
+        ),
+        ChainVerdict::Refused { .. }
     ));
-    assert!(why.contains("does not come from the computer"), "{why}");
-    // PekoHub's copy is nobody's home.
-    let why = forged(accept_roster_links(
-        GROUP,
-        legacy,
-        "pekohub",
-        honest.links(),
-        &lists.check(),
-    ));
-    assert!(why.contains("does not come from the computer"), "{why}");
 }
 
-/// ADR-150 D9: a group a peko owns gets its chain from the computer its
-/// members know as the home, signed by the key they already hold for it.
+/// ADR-150 §4.4: a group a peko owns takes, once, the chain signed by the
+/// key its members already hold for that peko.
 #[test]
-fn a_peko_owned_group_held_without_a_chain_keeps_its_owner_and_home() {
+fn a_peko_owned_group_held_without_a_chain_keeps_its_owner() {
     let (bot, rival, member, admin) = (peko(), peko(), person("member"), person("admin"));
     let lists = Lists::of(&[&member, &admin]);
-    let home = "did:key:z6MkhomeHomeHomeHomeHomeHomeHomeHomeHomeHome".to_string();
-    let elsewhere = member.device.clone().unwrap();
     // The copy names its owner by PekoHub ID; the registry holds its key.
-    let legacy = Held::Legacy {
+    let unchained = Held::Unchained {
         owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
         owner_key: Some(&bot.address),
-        home: Some(&home),
     };
     let honest = grown(&created(&bot, false), &bot, add(&member));
 
-    // Signed by the key held for the owner, handed over by the home.
+    // Signed by the key held for the owner.
     let (roster, dropped) = taken(accept_roster_links(
         GROUP,
-        legacy,
-        &home,
+        unchained,
         honest.links(),
         &lists.check(),
     ));
     assert_eq!(roster.owner(), Some(bot.address.as_str()));
     assert!(dropped.is_empty());
 
-    let refused = |held: Held<'_>, from: &str, links: &[RosterLink]| {
-        forged(accept_roster_links(
-            GROUP,
-            held,
-            from,
-            links,
-            &lists.check(),
-        ))
+    let refused = |held: Held<'_>, links: &[RosterLink]| {
+        forged(accept_roster_links(GROUP, held, links, &lists.check()))
     };
-    // The same chain from a computer that is not the home (a member's,
-    // or PekoHub's copy): the group is not taken over from elsewhere.
-    for from in [elsewhere.as_str(), "pekohub"] {
-        let why = refused(legacy, from, honest.links());
-        assert!(why.contains("does not come from the computer"), "{why}");
-    }
-    // Another peko's chain, even from the home: the owner does not change.
-    let why = refused(legacy, &home, created(&rival, false).links());
+    // Another peko's chain: the owner does not change.
+    let why = refused(unchained, created(&rival, false).links());
     assert!(why.contains("names another owner"), "{why}");
-    // A person's chain for a group a peko owns, signed on the home.
-    let person_owned = created(&admin, false);
-    let why = refused(
-        legacy,
-        admin.device.as_deref().unwrap(),
-        person_owned.links(),
-    );
-    assert!(why.contains("names another owner"), "{why}");
-    let why = refused(
-        Held::Legacy {
-            owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
-            owner_key: Some(&bot.address),
-            home: admin.device.as_deref(),
-        },
-        admin.device.as_deref().unwrap(),
-        person_owned.links(),
-    );
+    // A person's chain for a group a peko owns.
+    let why = refused(unchained, created(&admin, false).links());
     assert!(why.contains("names another owner"), "{why}");
     // A copy that holds no key for its owner takes no chain.
     let why = refused(
-        Held::Legacy {
+        Held::Unchained {
             owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
             owner_key: None,
-            home: Some(&home),
         },
-        &home,
         honest.links(),
     );
     assert!(why.contains("names another owner"), "{why}");
-    // Nor one that knows no home.
-    let why = refused(
-        Held::Legacy {
-            owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
-            owner_key: Some(&bot.address),
-            home: None,
-        },
-        &home,
-        honest.links(),
-    );
-    assert!(why.contains("does not come from the computer"), "{why}");
     // A key that is not a peko's (a person's address) is no key.
     let why = refused(
-        Held::Legacy {
+        Held::Unchained {
             owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
             owner_key: Some(&member.address),
-            home: Some(&home),
         },
-        &home,
         honest.links(),
     );
     assert!(why.contains("names another owner"), "{why}");
-    // Once a chain is held, the legacy rule no longer applies: a second
+    // Once a chain is held, the upgrade rule no longer applies: a second
     // first link is refused whoever hands it over.
-    let why = refused(Held::Chain(&roster), &home, created(&rival, false).links());
+    let why = refused(Held::Chain(&roster), created(&rival, false).links());
     assert!(why.contains("first link"), "{why}");
 }
 
@@ -819,20 +735,13 @@ fn a_fork_goes_to_the_higher_rank_then_the_lower_hash() {
     let (after, dropped) = taken(accept_roster_links(
         GROUP,
         Held::Chain(loser),
-        "x",
         winner.links(),
         &lists.check(),
     ));
     assert_eq!(&after, winner);
     assert_eq!(dropped, loser.links()[loser.links().len() - 1..].to_vec());
     assert!(matches!(
-        accept_roster_links(
-            GROUP,
-            Held::Chain(winner),
-            "x",
-            loser.links(),
-            &lists.check()
-        ),
+        accept_roster_links(GROUP, Held::Chain(winner), loser.links(), &lists.check()),
         ChainVerdict::Lost
     ));
 
@@ -849,7 +758,6 @@ fn a_fork_goes_to_the_higher_rank_then_the_lower_hash() {
     let (after, dropped) = taken(accept_roster_links(
         GROUP,
         Held::Chain(&admin_branch),
-        "x",
         owner_branch.links(),
         &lists.check(),
     ));
@@ -859,7 +767,6 @@ fn a_fork_goes_to_the_higher_rank_then_the_lower_hash() {
         accept_roster_links(
             GROUP,
             Held::Chain(&owner_branch),
-            "x",
             admin_branch.links(),
             &lists.check()
         ),
@@ -887,7 +794,6 @@ fn a_fork_goes_to_the_higher_rank_then_the_lower_hash() {
             accept_roster_links(
                 GROUP,
                 Held::Chain(&handed_on),
-                "x",
                 rewrite.links(),
                 &lists.check()
             ),
@@ -896,7 +802,6 @@ fn a_fork_goes_to_the_higher_rank_then_the_lower_hash() {
         let (after, _) = taken(accept_roster_links(
             GROUP,
             Held::Chain(&rewrite),
-            "x",
             handed_on.links(),
             &lists.check(),
         ));
@@ -910,7 +815,6 @@ fn a_fork_goes_to_the_higher_rank_then_the_lower_hash() {
     forged(accept_roster_links(
         GROUP,
         Held::Chain(&by_a),
-        "x",
         &bad,
         &Lists::of(&[&owner, &a, &b, &outsider]).check(),
     ));
@@ -1202,35 +1106,21 @@ fn a_chain_from_pekohub_is_checked_like_any_other() {
     let lists = Lists::of(&[&owner, &admin, &joiner, &intruder]);
     let short = grown(&created(&owner, false), &owner, add(&admin));
     let held = grown(&short, &owner, add(&joiner));
-    let from = "pekohub";
 
     // An older copy (truncated): nothing changes.
     assert!(matches!(
-        accept_roster_links(
-            GROUP,
-            Held::Chain(&held),
-            from,
-            short.links(),
-            &lists.check()
-        ),
+        accept_roster_links(GROUP, Held::Chain(&held), short.links(), &lists.check()),
         ChainVerdict::Unchanged
     ));
     // The same chain: nothing changes.
     assert!(matches!(
-        accept_roster_links(
-            GROUP,
-            Held::Chain(&held),
-            from,
-            held.links(),
-            &lists.check()
-        ),
+        accept_roster_links(GROUP, Held::Chain(&held), held.links(), &lists.check()),
         ChainVerdict::Unchanged
     ));
     // A link nobody with standing signed (PekoHub adds a reader).
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&held),
-        from,
         &with(&held, link(&held, &intruder, add(&intruder))),
         &lists.check(),
     ));
@@ -1241,7 +1131,6 @@ fn a_chain_from_pekohub_is_checked_like_any_other() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&held),
-        from,
         &with(&held, fake),
         &lists.check(),
     ));
@@ -1255,7 +1144,6 @@ fn a_chain_from_pekohub_is_checked_like_any_other() {
         accept_roster_links(
             GROUP,
             Held::Chain(&held),
-            from,
             &with(&held, link(&held, &imposter, add(&intruder))),
             &lists.check(),
         ),
@@ -1266,7 +1154,6 @@ fn a_chain_from_pekohub_is_checked_like_any_other() {
     let why = forged(accept_roster_links(
         GROUP,
         Held::Chain(&held),
-        from,
         rival.links(),
         &lists.check(),
     ));
@@ -1276,7 +1163,6 @@ fn a_chain_from_pekohub_is_checked_like_any_other() {
     let (roster, dropped) = taken(accept_roster_links(
         GROUP,
         Held::Chain(&held),
-        from,
         more.links(),
         &lists.check(),
     ));

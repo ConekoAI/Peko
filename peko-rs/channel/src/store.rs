@@ -374,14 +374,21 @@ pub struct MetaJson {
     /// Hub account it was opened under. `None` everywhere else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-    /// ADR-092 D1: a group's home runtime (and, there, its owner).
+    /// ADR-150 D1: a group's owner (a canonical address), when this
+    /// copy records one; else its creator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<GroupHome>,
+    pub owner: Option<String>,
+    /// What a runtime before ADR-150 §4.4 recorded as the group's home.
+    /// Kept as it was read and never written anew; read once, when the
+    /// engine starts, to decide which computer gives an old group its
+    /// roster chain ([`ChannelStore::legacy_group_home`]).
+    #[serde(rename = "home", default, skip_serializing_if = "Option::is_none")]
+    pub legacy_home: Option<GroupHome>,
     /// ADR-092 D1: members the owner lets manage the roster (canonical
-    /// addresses). Kept at the home.
+    /// addresses).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub admins: Vec<String>,
-    /// ADR-092 D5: the group's PekoHub registration. Kept at the home.
+    /// ADR-092 D5: the group's PekoHub registration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<HubGroup>,
     /// ADR-095 D1: on the person's side of a DM with a remote peko, the
@@ -392,7 +399,7 @@ pub struct MetaJson {
     pub history_complete: bool,
 }
 
-/// A group as PekoHub knows it (ADR-092 D5), kept at its home.
+/// A group as PekoHub knows it (ADR-092 D5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HubGroup {
     /// The ID PekoHub assigned: a bare number, as a string.
@@ -401,7 +408,7 @@ pub struct HubGroup {
     #[serde(default)]
     pub page: String,
     pub visibility: GroupVisibility,
-    /// The invite links the home minted; checked when someone joins.
+    /// The invite links minted here; checked when someone joins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<InviteLink>,
 }
@@ -428,8 +435,8 @@ impl GroupVisibility {
     }
 }
 
-/// One invite link a group's home minted (ADR-092 D5). The token itself
-/// is signed by the home; the home keeps its nonce to honour or revoke it.
+/// One invite link minted on this computer (ADR-150 D6); its nonce is
+/// kept to revoke it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteLink {
     pub nonce: String,
@@ -448,8 +455,8 @@ pub struct GroupInvitation {
     pub name: String,
     /// The inviting member's address.
     pub inviter: String,
-    /// The computer that sent it: the group's home, or for a
-    /// chain-backed group any computer that may admit (ADR-150 D6).
+    /// The computer that sent it: a member's computer that may admit
+    /// (ADR-150 D6). The name is kept for clients that read it.
     pub home_runtime: String,
     /// The Hub account it is for.
     pub account: String,
@@ -528,13 +535,13 @@ struct BlockState {
 /// Per account, each person's last block decision.
 type BlockBook = std::collections::BTreeMap<String, std::collections::BTreeMap<String, BlockState>>;
 
-/// A group's home, owner and admins (ADR-092 D1), as `Channel info` shows.
+/// A group's owner and admins (ADR-092 D1, ADR-150 D2), as `Channel
+/// info` shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupInfo {
-    pub home: Option<GroupHome>,
-    /// The owner's address (the home's record, else the creator).
+    /// The owner's address (this copy's record, else the creator).
     pub owner: String,
-    /// Canonical addresses; kept at the home.
+    /// Canonical addresses.
     pub admins: Vec<String>,
     /// The group's PekoHub ID, once registered (ADR-092 D5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -560,18 +567,16 @@ pub struct GroupRosterView {
     pub owner: Option<ActorRef>,
     pub admins: Vec<ActorRef>,
     pub members: Vec<ActorRef>,
-    /// The computer the chain's first link was signed on: recorded as
-    /// the group's home when this copy has none.
-    pub home: String,
 }
 
-/// Where a group's record lives and who owns it (ADR-092 D1).
+/// `meta.json`'s `home`, as runtimes before ADR-150 §4.4 wrote it: the
+/// computer a group's roster came from, and there its owner. Read, never
+/// written anew.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupHome {
-    /// The home runtime's `did:key`.
+    /// That computer's `did:key`.
     pub runtime: String,
-    /// The owner's canonical address. Known at the home; other member
-    /// runtimes learn only where the home is.
+    /// The owner's canonical address, where that computer recorded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
 }
@@ -595,6 +600,8 @@ struct MetaJsonOnDisk {
     participants: Vec<String>,
     #[serde(default)]
     account: Option<String>,
+    #[serde(default)]
+    owner: Option<String>,
     #[serde(default)]
     home: Option<GroupHome>,
     #[serde(default)]
@@ -641,7 +648,10 @@ impl From<MetaJsonOnDisk> for MetaJson {
             bindings,
             participants: raw.participants,
             account: raw.account,
-            home: raw.home,
+            owner: raw
+                .owner
+                .or_else(|| raw.home.as_ref().and_then(|h| h.owner.clone())),
+            legacy_home: raw.home,
             admins: raw.admins,
             hub: raw.hub,
             history_complete: raw.history_complete,
@@ -1212,7 +1222,8 @@ impl ChannelStore {
             bindings: HashMap::new(),
             participants: expected,
             account: Some(account.to_string()),
-            home: None,
+            owner: None,
+            legacy_home: None,
             admins: Vec::new(),
             hub: None,
             history_complete: false,
@@ -1236,22 +1247,27 @@ impl ChannelStore {
         Ok(true)
     }
 
-    /// A group's home (ADR-092 D1); `None` for a DM, or a group that never
-    /// left its creator's runtime.
-    pub async fn group_home(&self, channel: &ChannelId) -> Result<Option<GroupHome>> {
+    /// The computer a runtime before ADR-150 §4.4 recorded as a group's
+    /// home; `None` for a DM, or a group none was recorded for. Read only
+    /// when the engine starts, to decide which computer gives a group
+    /// made before roster chains its chain. Nothing else asks.
+    pub async fn legacy_group_home(&self, channel: &ChannelId) -> Result<Option<String>> {
         let meta = MetaJson::load(&self.cfg.channel_dir(channel), channel).await?;
-        Ok(meta.home.filter(|_| meta.kind == ConversationKind::Group))
+        Ok(meta
+            .legacy_home
+            .filter(|_| meta.kind == ConversationKind::Group)
+            .map(|h| h.runtime))
     }
 
-    /// Record a group's home (ADR-092 D1).
-    pub async fn set_group_home(&self, channel: &ChannelId, home: GroupHome) -> Result<()> {
+    /// Record a group's owner (ADR-150 D1): whoever created it.
+    pub async fn set_group_owner(&self, channel: &ChannelId, owner: &str) -> Result<()> {
         let dir = self.cfg.channel_dir(channel);
         let _guard = self.lock_members(&dir).await?;
         let mut meta = MetaJson::load(&dir, channel).await?;
         if meta.kind != ConversationKind::Group {
             return Err(ChannelError::Adapter(format!("{channel} is not a group")));
         }
-        meta.home = Some(home);
+        meta.owner = Some(owner.to_string());
         meta.save(&dir).await
     }
 
@@ -1297,7 +1313,7 @@ impl ChannelStore {
     }
 
     /// Whether `actor` may change a group's roster and settings (ADR-092
-    /// D1): its owner, or an admin. The owner is the home's record, else
+    /// D1): its owner, or an admin. The owner is this copy's record, else
     /// the group's creator.
     pub async fn may_manage_group(&self, channel: &ChannelId, actor: &ActorRef) -> Result<bool> {
         let meta = MetaJson::load(&self.cfg.channel_dir(channel), channel).await?;
@@ -1305,7 +1321,7 @@ impl ChannelStore {
             return Ok(false);
         }
         let address = self.actor_info(actor).await.address;
-        let owner = match meta.home.as_ref().and_then(|h| h.owner.clone()) {
+        let owner = match meta.owner.clone() {
             Some(owner) => owner,
             None => self.creator_address(&meta.creator).await,
         };
@@ -1526,20 +1542,14 @@ impl ChannelStore {
         }
         let _guard = self.lock_members(&dir).await?;
         let mut meta = MetaJson::load(&dir, channel).await?;
-        let home = GroupHome {
-            runtime: meta
-                .home
-                .as_ref()
-                .map_or_else(|| roster.home.clone(), |h| h.runtime.clone()),
-            owner: owner.or_else(|| meta.home.as_ref().and_then(|h| h.owner.clone())),
-        };
+        let owner = owner.or_else(|| meta.owner.clone());
         let name = if roster.name.trim().is_empty() {
             meta.name.clone()
         } else {
             roster.name.clone()
         };
-        if meta.home.as_ref() != Some(&home) || meta.admins != admins || meta.name != name {
-            meta.home = Some(home);
+        if meta.owner != owner || meta.admins != admins || meta.name != name {
+            meta.owner = owner;
             meta.admins = admins;
             meta.name = name;
             meta.save(&dir).await?;
@@ -1547,11 +1557,11 @@ impl ChannelStore {
         Ok(gone)
     }
 
-    /// A group's owner as an address (ADR-092 D1): the home's record, else
-    /// the creator.
+    /// A group's owner as an address (ADR-092 D1): this copy's record,
+    /// else the creator.
     pub async fn group_owner(&self, channel: &ChannelId) -> Result<String> {
         let meta = MetaJson::load(&self.cfg.channel_dir(channel), channel).await?;
-        Ok(match meta.home.and_then(|h| h.owner) {
+        Ok(match meta.owner {
             Some(owner) => owner,
             None => self.creator_address(&meta.creator).await,
         })
@@ -2155,9 +2165,9 @@ impl ChannelStore {
     }
 
     /// The runtime's local user joins a group from another runtime (ADR-092
-    /// D2), or takes a newer roster for one it is in. `members` is the
-    /// home's roster; rows with a runtime become routes. The copy belongs
-    /// to `account` and lives at `home_runtime`.
+    /// D2, ADR-150 D6). `members` say where members are reached; rows with
+    /// a runtime become routes. Who is in the group is then what its
+    /// roster chain says. The copy belongs to `account`.
     pub async fn join_remote_person(
         &self,
         channel: &ChannelId,
@@ -2165,7 +2175,6 @@ impl ChannelStore {
         creator: &str,
         members: &[peko_protocol::channel::InitialMember],
         account: &str,
-        home_runtime: &str,
     ) -> Result<bool> {
         let _dm_guard = self.dm_lock.lock().await;
         let _provision_guard = self.lock_dm(channel).await?;
@@ -2226,10 +2235,8 @@ impl ChannelStore {
                 addresses
             },
             account: Some(account.to_string()),
-            home: Some(GroupHome {
-                runtime: home_runtime.to_string(),
-                owner: None,
-            }),
+            owner: None,
+            legacy_home: None,
             admins: Vec::new(),
             hub: None,
             history_complete: false,
@@ -2944,23 +2951,20 @@ impl ChannelStore {
 
     /// Every group `account`'s person is in: those joined from another
     /// runtime (ADR-092 D2) and those that began on this one with the
-    /// person in them (ADR-150 D1), with its name and home runtime.
-    pub async fn person_groups(
-        &self,
-        account: &str,
-    ) -> Result<Vec<(ChannelId, String, Option<String>)>> {
+    /// person in them (ADR-150 D1), with its name.
+    pub async fn person_groups(&self, account: &str) -> Result<Vec<(ChannelId, String)>> {
         let mut out = Vec::new();
         for channel in self
             .account_channels(account, ConversationKind::Group)
             .await?
         {
             let meta = MetaJson::load(&self.cfg.channel_dir(&channel), &channel).await?;
-            out.push((channel, meta.name, meta.home.map(|h| h.runtime)));
+            out.push((channel, meta.name));
         }
         // ADR-150 D1: and every group this computer's person is in that
         // began here, such as one they created themself.
         for channel in self.groups().await? {
-            if out.iter().any(|(held, _, _)| *held == channel) {
+            if out.iter().any(|(held, _)| *held == channel) {
                 continue;
             }
             let dir = self.cfg.channel_dir(&channel);
@@ -2971,7 +2975,7 @@ impl ChannelStore {
                 continue;
             }
             let meta = MetaJson::load(&dir, &channel).await?;
-            out.push((channel, meta.name, meta.home.map(|h| h.runtime)));
+            out.push((channel, meta.name));
         }
         Ok(out)
     }
@@ -3016,7 +3020,7 @@ impl ChannelStore {
     }
 
     /// A copy takes the start time its source signed (ADR-092 D1): a
-    /// group or DM began when its home made it, not when this copy was
+    /// group or DM began when it was made, not when this copy was
     /// made. Only an earlier time is taken, so a copy never moves later.
     /// Returns whether it changed.
     pub async fn adopt_created_at(
@@ -3035,7 +3039,7 @@ impl ChannelStore {
         Ok(true)
     }
 
-    /// A group's PekoHub registration, kept at its home (ADR-092 D5).
+    /// A group's PekoHub registration (ADR-092 D5).
     pub async fn hub_group(&self, channel: &ChannelId) -> Result<Option<HubGroup>> {
         let meta = MetaJson::load(&self.cfg.channel_dir(channel), channel).await?;
         Ok(meta.hub)
@@ -4514,9 +4518,8 @@ impl ChannelStore {
     ) -> Result<TaskId> {
         let tier = self.resolve_tier(channel).await?;
         // A post this copy already holds is the same message coming back
-        // (a group's home relays every member's post to every member
-        // runtime, the author's included) or arriving twice (history and
-        // live). It is applied once: a second line would show it twice and
+        // (a member passes on what another lacks, ADR-150 D5) or arriving
+        // twice (history and live). It is applied once: a second line would show it twice and
         // wake the peko for it again.
         if let Some(line) = match posted_msg_id(ev) {
             Some(id) => self.post_line(channel, id).await?,
@@ -4880,7 +4883,8 @@ impl ChannelStore {
                 addresses
             },
             account: None,
-            home: None,
+            owner: None,
+            legacy_home: None,
             admins: Vec::new(),
             hub: None,
             history_complete: false,
@@ -5714,7 +5718,6 @@ impl ChannelPort for ChannelStore {
             return Ok(None);
         }
         Ok(Some(GroupInfo {
-            home: self.group_home(channel).await?,
             owner: self.group_owner(channel).await?,
             admins: self.group_admins(channel).await?,
             hub_id: self.hub_group(channel).await?.map(|h| h.id),
@@ -5949,7 +5952,8 @@ impl ChannelPort for ChannelStore {
             bindings: HashMap::new(),
             participants: Vec::new(),
             account: None,
-            home: None,
+            owner: None,
+            legacy_home: None,
             admins: Vec::new(),
             hub: None,
             history_complete: false,
@@ -8764,7 +8768,8 @@ mod tests {
             )]),
             participants: Vec::new(),
             account: None,
-            home: None,
+            owner: None,
+            legacy_home: None,
             admins: Vec::new(),
             hub: None,
             history_complete: false,
@@ -9071,8 +9076,8 @@ mod tests {
         );
     }
 
-    /// A post that comes back from a group's home, or arrives a second
-    /// time, carries the `msg_id` this copy already holds: it is not
+    /// A post that comes back from another member's computer, or arrives
+    /// a second time, carries the `msg_id` this copy already holds: it is not
     /// appended again (2026-11-08 field test: every post made on a
     /// member runtime showed twice there and woke its peko twice).
     #[tokio::test]
@@ -10600,7 +10605,6 @@ mod tests {
                     owner: Some(bob.clone()),
                     admins: vec![me.clone()],
                     members: vec![me.clone(), bob.clone()],
-                    home: "did:key:zOwner".into(),
                 },
             )
             .await
@@ -10621,11 +10625,6 @@ mod tests {
             ["user:local:local"]
         );
         assert_eq!(store.channel_name(&channel).await.unwrap(), "the plans");
-        assert_eq!(
-            store.group_home(&channel).await.unwrap().unwrap().runtime,
-            "did:key:zOwner",
-            "a copy with no home takes the chain's first computer"
-        );
         let left = store
             .peek(&channel, &Checkpoint::zero())
             .await
@@ -10643,7 +10642,6 @@ mod tests {
                     owner: Some(bob.clone()),
                     admins: Vec::new(),
                     members: vec![me.clone(), bob.clone(), carol.clone()],
-                    home: "did:key:zElsewhere".into(),
                 },
             )
             .await
@@ -10651,9 +10649,47 @@ mod tests {
         assert!(again.is_empty());
         assert_eq!(store.list_members(&channel).await.unwrap().len(), 2);
         assert_eq!(store.channel_name(&channel).await.unwrap(), "the plans");
+    }
+
+    /// ADR-150 §4.4: a `meta.json` an older runtime wrote, with a `home`,
+    /// still loads. Its owner is the owner; the home is kept as it was
+    /// read, for the start-up decision alone, and never written anew.
+    #[tokio::test]
+    async fn an_old_home_record_loads_as_the_owner_and_stays_as_it_was() {
+        let store = ChannelStore::new(tmp_cfg("legacy-home"));
+        let me = ActorRef::User("local".into());
+        let channel = store
+            .create_as(&me, CreateOpts::runtime("old group"))
+            .await
+            .unwrap();
+        let dir = store.channel_dir(&channel);
+        let path = dir.join(META_FILE);
+        let mut raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        raw.as_object_mut().unwrap().remove("owner");
+        raw["home"] = serde_json::json!({
+            "runtime": "did:key:zOldHome",
+            "owner": "user:local:bob",
+        });
+        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+
+        assert_eq!(store.group_owner(&channel).await.unwrap(), "user:local:bob");
         assert_eq!(
-            store.group_home(&channel).await.unwrap().unwrap().runtime,
-            "did:key:zOwner"
+            store.legacy_group_home(&channel).await.unwrap().as_deref(),
+            Some("did:key:zOldHome")
+        );
+        // Any save keeps what was read.
+        store
+            .set_group_owner(&channel, "user:local:local")
+            .await
+            .unwrap();
+        assert_eq!(
+            store.group_owner(&channel).await.unwrap(),
+            "user:local:local"
+        );
+        assert_eq!(
+            store.legacy_group_home(&channel).await.unwrap().as_deref(),
+            Some("did:key:zOldHome")
         );
     }
 

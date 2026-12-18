@@ -180,6 +180,30 @@ All notable changes to Peko.
   this computer's person, their other computers are told to look the
   account's groups up again (that used to follow the `group_roster`
   report).
+- **Breaking (tunnel, on-disk): no computer is a group's home any more**
+  (ADR-150 §4.4; needs a minor release). Every group that reaches a second
+  computer runs on its roster chain, started on the owner's computer before
+  anything leaves it: the first invitation of someone elsewhere, adding a
+  peko hosted elsewhere, registering on PekoHub, making a link. A group
+  with someone a chain cannot name (a person not signed in, another person
+  on this computer, a visitor) is not shared; the error names them and says
+  to remove them or have them sign in. A peko's computer makes its copy of a
+  group from the chain (a `tunnel_group_roster`, queued until it confirms),
+  handed over by any member's computer, so an admin on a computer that is
+  not the owner's can add a peko hosted on a third computer; a private peko
+  that is not let in leaves with a link. Gone: the home-signed group roster
+  (`tunnel_channel_invite` for groups is confirmed and dropped; queued
+  `person_roster` and group `invite` entries are dropped), `member_left`
+  frames for groups, a removal asked of the home (`asked_home` is never
+  set), history believed from the home without proofs (a page is taken
+  post by post, from any member), and `meta.json` `home` as an authority:
+  `owner` is stored on its own, and an old `home` is read only when the
+  engine starts. Upgrading: the owner's computer gives a shared group made
+  before this its chain when it starts, and each copy takes it once if its
+  first link is signed by the owner that copy records (the upgrade rule),
+  from any member's computer or PekoHub. A group that cannot have a chain
+  stays on its computer and stops syncing. Older runtimes in a group stop
+  getting roster changes until they upgrade.
 
 ## [0.16.5] - 2026-12-15
 

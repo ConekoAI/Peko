@@ -635,12 +635,14 @@ async fn a_join_pekohub_hands_over_is_admitted_by_the_chain_alone() {
     assert!(!Box::pin(admitted(&mut c, &mut g, &channel, &stranger, request)).await);
 }
 
-/// ADR-150 D9: a group a peko owns gets a roster chain the peko signs
-/// with its own key. Its members take that chain once, only from the
-/// computer they know as the group's home, and only when it is signed
-/// with the key they already hold for its owner.
+/// ADR-150 D9, §4.4: a group a peko owns gets a roster chain the peko
+/// signs with its own key, when it is first shared. A copy held without
+/// one (made before every shared group had a chain) takes that chain
+/// once, by the upgrade rule: only when it is signed with the key that
+/// copy already holds for its owner, from whichever computer hands it
+/// over.
 #[tokio::test]
-async fn a_pekos_group_gets_a_chain_its_members_take_only_from_its_home() {
+async fn a_pekos_group_gets_a_chain_its_members_take_only_under_its_owners_key() {
     use crate::tunnel::hub_directory::FakeAgentDirectory;
     let accounts: Vec<String> = (0..2).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     let directory = Arc::new(FakeAgentDirectory::new());
@@ -671,8 +673,7 @@ async fn a_pekos_group_gets_a_chain_its_members_take_only_from_its_home() {
         h_port.roster(&channel).await.is_none(),
         "a group that never left its computer needs no chain"
     );
-    // The peko invites two people on other computers, as it did before
-    // chains; each accepts.
+    // The peko invites two people on other computers; each accepts.
     for (rt, account) in [(&mut p, &accounts[0]), (&mut q, &accounts[1])] {
         h_port
             .invite(
@@ -696,8 +697,9 @@ async fn a_pekos_group_gets_a_chain_its_members_take_only_from_its_home() {
         );
         relay(&mut h, rt).await;
     }
-    // Once the group reaches another computer it has a chain: created
-    // and extended by the peko's own key, no computer named.
+    // The group has had a chain since it first reached another
+    // computer: created and extended by the peko's own key, no computer
+    // named.
     settle(&mut [&mut h, &mut p, &mut q], &channel).await;
     let on_h = h_port.roster(&channel).await.unwrap();
     assert_eq!(on_h.owner(), Some(peko_did.as_str()));
@@ -737,8 +739,8 @@ async fn a_pekos_group_gets_a_chain_its_members_take_only_from_its_home() {
     );
     let real = links_of(&h, &channel).await;
 
-    // P's copy as it was before chains: the group, its owner, its home,
-    // and no chain.
+    // P's copy as it was before every shared group had a chain: the
+    // group, its owner, and no chain.
     p_port
         .local()
         .write_roster_links(&channel, &[])
@@ -754,7 +756,8 @@ async fn a_pekos_group_gets_a_chain_its_members_take_only_from_its_home() {
         }
     };
 
-    // Another peko's chain, even from the home: the owner does not change.
+    // Another peko's chain, even from the owner's computer: the owner
+    // does not change.
     let rival_key = ed25519_dalek::SigningKey::from_bytes(&rand::random::<[u8; 32]>());
     let rival_did = crate::tunnel::verifying_key_to_did_key(&rival_key.verifying_key());
     let rival = vec![sign_link(
@@ -769,8 +772,8 @@ async fn a_pekos_group_gets_a_chain_its_members_take_only_from_its_home() {
     )];
     from_hub(&p, roster_frame(&h, &p, &channel, rival.clone())).await;
     untaken("a chain signed with another key than the owner's").await;
-    // A person's chain for the peko's group, signed on the home computer
-    // itself (a home that turned on its members).
+    // A person's chain for the peko's group, signed on the owner's
+    // computer itself (a computer that turned on its members).
     let persons = vec![sign_link(
         &h.app.runtime_signing_key,
         &create_payload(
@@ -783,35 +786,28 @@ async fn a_pekos_group_gets_a_chain_its_members_take_only_from_its_home() {
     )];
     from_hub(&p, roster_frame(&h, &p, &channel, persons)).await;
     untaken("a chain that names a person the owner").await;
-    // The real chain, from a member's computer that is not the home.
-    from_hub(&p, roster_frame(&q, &p, &channel, real.clone())).await;
-    untaken("the real chain from a computer that is not the home").await;
-    // The real chain, from PekoHub's copy.
-    assert!(matches!(
-        p_port.take_hub_chain(&channel, &real).await,
-        RosterTaken::Refused(_)
-    ));
-    untaken("the real chain from PekoHub").await;
     // A link on a computer that is not its signer's is refused as an
-    // honest lag could cause it; the other three are logged at Security.
-    assert_eq!(roster_refusals(&p).await, before + 3);
+    // honest lag could cause it; the other is logged at Security.
+    assert_eq!(roster_refusals(&p).await, before + 1);
     assert_eq!(
         p_port.local().group_owner(&channel).await.unwrap(),
         owner_before
     );
 
-    // From the home, it is taken, and the copy says what it said before.
-    from_hub(&p, roster_frame(&h, &p, &channel, real)).await;
+    // The real chain, signed with the owner's key, from a member's
+    // computer that is not the owner's: taken, and the copy says what it
+    // said before.
+    from_hub(&p, roster_frame(&q, &p, &channel, real)).await;
     assert_eq!(head_of(&p, &channel).await, head_of(&h, &channel).await);
     assert_eq!(
         p_port.local().group_owner(&channel).await.unwrap(),
         owner_before
     );
-    assert_eq!(roster_refusals(&p).await, before + 3);
-    // And a second first link is refused from then on, home or not.
+    assert_eq!(roster_refusals(&p).await, before + 1);
+    // And a second first link is refused from then on, whoever hands it.
     from_hub(&p, roster_frame(&h, &p, &channel, rival)).await;
     assert_eq!(head_of(&p, &channel).await, head_of(&h, &channel).await);
-    assert_eq!(roster_refusals(&p).await, before + 4);
+    assert_eq!(roster_refusals(&p).await, before + 2);
     drop(q_port);
 }
 
@@ -913,29 +909,26 @@ async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
         steps.push((&forger, add(ada_did.clone(), "n1")));
         chain(&group, &forger, steps)
     };
-    port.keep_offered_chain(&group, "did:key:z6Mkforger", &forged)
-        .await;
-    assert!(!port.chain_answers_join_request(&wanted, &did(&forger), &ada_did));
-    assert!(!port.chain_answers_join_request(&wanted, &did(&owner), &ada_did));
+    let answers = |links: &[RosterLink], request: &peko_channel::PekoJoinRequest| {
+        let roster = Roster::replay(request.channel.as_str(), links).unwrap();
+        crate::tunnel::TunnelChannelPort::chain_answers_join_request(&roster, request, &ada_did)
+    };
+    assert!(!answers(&forged, &wanted));
 
     // The real group: the admin admits the peko with the link.
     let mut steps = appoint(&admin);
     steps.push((&admin, add(ada_did.clone(), "n1")));
-    port.keep_offered_chain(&group, "did:key:z6Mkhome", &chain(&group, &owner, steps))
-        .await;
-    assert!(port.chain_answers_join_request(&wanted, &did(&owner), &ada_did));
+    let real = chain(&group, &owner, steps);
+    assert!(answers(&real, &wanted));
     assert!(
-        !port.chain_answers_join_request(&wanted, &did(&forger), &ada_did),
-        "an invitation from someone else still answers nothing"
-    );
-    assert!(
-        !port.chain_answers_join_request(&request(&group, None), &did(&owner), &ada_did),
+        !answers(&real, &request(&group, None)),
         "a request with no link answers nothing"
     );
+    let real_roster = Roster::replay(group.as_str(), &real).unwrap();
     assert!(port
         .local()
         .take_peko_join_request(&ada.id.0, &group, |r| {
-            port.chain_answers_join_request(r, &did(&owner), &ada_did)
+            crate::tunnel::TunnelChannelPort::chain_answers_join_request(&real_roster, r, &ada_did)
         })
         .await
         .unwrap()
@@ -946,27 +939,17 @@ async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
     wait_for(&other, &admin).await;
     let mut steps = appoint(&admin);
     steps.push((&admin, add(ada_did.clone(), "n2")));
-    port.keep_offered_chain(&other, "did:key:z6Mkhome", &chain(&other, &owner, steps))
-        .await;
-    assert!(!port.chain_answers_join_request(
-        &request(&other, Some(did(&admin))),
-        &did(&owner),
-        &ada_did
+    assert!(!answers(
+        &chain(&other, &owner, steps),
+        &request(&other, Some(did(&admin)))
     ));
 
     // An owner's link: the owner's own `add` answers it, whoever signs.
     let owned = ChannelId("chan_joinownr".into());
     wait_for(&owned, &owner).await;
-    port.keep_offered_chain(
-        &owned,
-        "did:key:z6Mkhome",
+    assert!(answers(
         &chain(&owned, &owner, vec![(&owner, add(ada_did.clone(), "n1"))]),
-    )
-    .await;
-    assert!(port.chain_answers_join_request(
-        &request(&owned, Some(did(&owner))),
-        &did(&owner),
-        &ada_did
+        &request(&owned, Some(did(&owner)))
     ));
 
     // An admin's link whose `add` someone else signed (an admin the
@@ -976,15 +959,8 @@ async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
     let mut steps = appoint(&admin);
     steps.extend(appoint(&forger));
     steps.push((&forger, add(ada_did.clone(), "n1")));
-    port.keep_offered_chain(
-        &signed_by_other,
-        "did:key:z6Mkhome",
+    assert!(!answers(
         &chain(&signed_by_other, &owner, steps),
-    )
-    .await;
-    assert!(!port.chain_answers_join_request(
-        &request(&signed_by_other, Some(did(&admin))),
-        &did(&owner),
-        &ada_did
+        &request(&signed_by_other, Some(did(&admin)))
     ));
 }

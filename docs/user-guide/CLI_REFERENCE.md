@@ -1172,7 +1172,7 @@ Arguments:
 ```text
 Take someone out of a group you own (through one of your pekos) or are an admin of.
 
-When the group's home is another computer, it is asked, and it removes them if you are an admin there. Their copy keeps what it already had and gets nothing new. It does not stop them talking to your peko elsewhere (see `peko access`).
+It is a link on the group's signed member list, made on this computer and handed to every member's. Their copy keeps what it already had and gets nothing new. It does not stop them talking to your peko elsewhere (see `peko access`).
 
 Usage: peko channel remove [OPTIONS] <CHANNEL> <MEMBER>
 

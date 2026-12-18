@@ -1254,13 +1254,13 @@ pub enum TunnelMessage {
         signature: String,
     },
 
-    /// ADR-092 D2: a group's home invites a person by Hub account.
+    /// ADR-092 D2: a member's computer invites a person by Hub account.
     /// PekoHub delivers it to every runtime registered to
     /// `recipient_account` (`user:hub:<id>`); each keeps it as a pending
-    /// invitation until the person answers. `initial_members` is the
-    /// roster as the home sends it, `inviter` the inviting member's
-    /// address. `signature` is the home runtime's compact JWS over every
-    /// other field but `roster` (`sign_group_invitation`).
+    /// invitation until the person answers. `initial_members` say where
+    /// the sender reaches members, `inviter` names the group's owner.
+    /// `signature` is the sending runtime's compact JWS over every other
+    /// field but `roster` (`sign_group_invitation`).
     #[serde(rename = "tunnel_group_invitation", rename_all = "camelCase")]
     TunnelGroupInvitation {
         request_id: String,
@@ -1271,19 +1271,19 @@ pub enum TunnelMessage {
         inviter: String,
         initial_members: Vec<InitialMember>,
         signature: String,
-        /// ADR-150 D2: the group's roster chain, when it has one. Not
-        /// under `signature`: every link carries its own. The invitation
-        /// holds only when the chain checks out and names the invited
-        /// person a member.
+        /// ADR-150 D2: the group's roster chain. Not under `signature`:
+        /// every link carries its own. The invitation holds only when the
+        /// chain checks out and names the invited person a member; one
+        /// without a chain (an older runtime's) is dropped (§4.4).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         roster: Vec<peko_protocol::channel::RosterLink>,
     },
 
     /// ADR-092 D2: a person answers an invitation, from one of their
-    /// runtimes, to the group's home. `source_principal_did` is the
-    /// person (`user:hub:<id>`); PekoHub relays it only from a runtime
-    /// registered to that account. On `accept` the home records the
-    /// source runtime as the person's route.
+    /// runtimes, to the computer that invited them. `source_principal_did`
+    /// is the person (`user:hub:<id>`); PekoHub relays it only from a
+    /// runtime registered to that account. On `accept` that computer
+    /// records the source runtime as the person's route.
     #[serde(rename = "tunnel_group_join", rename_all = "camelCase")]
     TunnelGroupJoin {
         request_id: String,
@@ -1295,8 +1295,8 @@ pub enum TunnelMessage {
         signature: String,
     },
 
-    /// ADR-092 D5: a group's home registers it with PekoHub (or updates
-    /// its name and visibility). `owner_address` is the owner's Hub
+    /// ADR-092 D5: a computer of a group's owner registers it with
+    /// PekoHub (or updates its name and visibility). `owner_address` is the owner's Hub
     /// address (`principal:hub:<id>` or `user:hub:<id>`).
     #[serde(rename = "group_register", rename_all = "camelCase")]
     GroupRegister {
@@ -1307,7 +1307,7 @@ pub enum TunnelMessage {
         /// `invite_only` or `public`.
         visibility: String,
     },
-    /// Hub → home: the group's ID, a bare number, and its page on the
+    /// Hub → that computer: the group's ID, a bare number, and its page on the
     /// website, where invite links point.
     #[serde(rename = "group_registered", rename_all = "camelCase")]
     GroupRegistered {

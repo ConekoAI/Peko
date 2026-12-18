@@ -1083,17 +1083,35 @@ async fn an_invitation_holds_only_with_a_chain_that_names_the_invitee() {
     );
 }
 
-/// ADR-150 phase 3: a group a person made before chains keeps working
-/// by the old rules, and gets its chain from its owner's computer,
-/// which every member's copy takes from the computer it knew as the
-/// home, and from no other.
+/// Write what a runtime before ADR-150 §4.4 kept in `meta.json`: the
+/// computer it knew as the group's home.
+fn record_old_home(rt: &DmRuntime, channel: &ChannelId, home: &DmRuntime) {
+    let path = rt
+        .app
+        .tunnel_channel_port()
+        .local()
+        .channel_dir(channel)
+        .join("meta.json");
+    let mut meta: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    meta["home"] = serde_json::json!({ "runtime": home.app.runtime_did() });
+    std::fs::write(&path, serde_json::to_vec(&meta).unwrap()).unwrap();
+}
+
+/// ADR-150 §4.4, the upgrade: a group a person shared before every
+/// shared group had a chain (each copy made from the old home-signed
+/// roster) syncs nothing until it has one. Its owner's computer gives it
+/// one when it starts; each member's copy takes it once, by the upgrade
+/// rule (the first link names and is signed by the owner that copy
+/// records), from whichever member's computer hands it over. A chain
+/// naming anyone else as owner is refused.
 #[tokio::test]
 async fn a_group_from_before_chains_gets_one_from_its_owners_computer() {
     let accounts: Vec<String> = (0..3).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     let mut a = person_runtime(&accounts[0]).await;
     let mut b = person_runtime(&accounts[1]).await;
     let mut c = person_runtime(&accounts[2]).await;
-    // As before chains: nobody holds their own list yet.
+    // As before: the owner's computer does not hold its own list yet.
     for (holder, own) in [(&a, 0), (&b, 1), (&c, 2)] {
         for (i, computer) in [&a, &b, &c].into_iter().enumerate() {
             if i != own {
@@ -1113,16 +1131,53 @@ async fn a_group_from_before_chains_gets_one_from_its_owners_computer() {
         c.app.tunnel_channel_port(),
     );
     assert!(a_port.roster(&channel).await.is_none(), "no chain yet");
-    join(&mut a, &mut b, &channel, &accounts[1]).await;
-    join(&mut a, &mut c, &channel, &accounts[2]).await;
-    a_port.flush(true).await;
-    route_among(&mut [&mut a, &mut b, &mut c]).await;
+    // The copies an older runtime made: A routes B and C, each copy
+    // routes the others, and records A as the home.
+    let me = ActorRef::User("local".into());
+    for (rt, person) in [(&b, &pb), (&c, &pc)] {
+        let subject: ActorRef = person.parse().unwrap();
+        a_port
+            .local()
+            .invite_as(&channel, &me, &subject)
+            .await
+            .unwrap();
+        a_port
+            .local()
+            .add_remote_member(&channel, &rt.app.runtime_did(), person)
+            .await
+            .unwrap();
+    }
+    record_old_home(&a, &channel, &a);
+    let rows = |skip: &str| {
+        [(&a, &pa), (&b, &pb), (&c, &pc)]
+            .into_iter()
+            .filter(|(_, p)| p.as_str() != skip)
+            .map(|(rt, p)| peko_protocol::channel::InitialMember {
+                principal_did: p.clone(),
+                runtime_id: Some(rt.app.runtime_did()),
+                hub_id: None,
+                identity_key: None,
+                name: None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (rt, person, account) in [(&b, &pb, &accounts[1]), (&c, &pc, &accounts[2])] {
+        rt.app
+            .tunnel_channel_port()
+            .local()
+            .join_remote_person(&channel, "book club", &pa, &rows(person), account)
+            .await
+            .unwrap();
+        record_old_home(rt, &channel, &a);
+    }
+
+    // Held without a chain, the copies sync nothing.
     post_as_person(&b, &channel, "by the old rules").await;
     route_among(&mut [&mut a, &mut b, &mut c]).await;
-    assert!(held(&c, &channel, "by the old rules").await.is_some());
+    assert!(held(&c, &channel, "by the old rules").await.is_none());
+    assert!(held(&a, &channel, "by the old rules").await.is_none());
 
-    // A member cannot give the group a chain: not one naming themself,
-    // and not the owner's own chain handed over by someone else.
+    // A member cannot give the group a chain naming themself.
     let b_did = b.app.runtime_did();
     let theirs = sign_link(
         &b.app.runtime_signing_key,
@@ -1139,8 +1194,14 @@ async fn a_group_from_before_chains_gets_one_from_its_owners_computer() {
     assert!(c_port.roster(&channel).await.is_none());
     assert_eq!(roster_refusals(&c).await, 1);
 
-    // The owner's computer mints it: create, then an add per member.
-    for (rt, account) in [(&a, &accounts[0]), (&b, &accounts[1]), (&c, &accounts[2])] {
+    // A member's computer (B's, whose old home was A) does not start one.
+    holds_device_list(&b, &accounts[1], &[&b]);
+    b_port.mint_rosters().await;
+    assert!(b_port.roster(&channel).await.is_none());
+
+    // The owner's computer mints it when it starts: create, then an add
+    // per member.
+    for (rt, account) in [(&a, &accounts[0]), (&c, &accounts[2])] {
         holds_device_list(rt, account, &[rt]);
     }
     a_port.mint_rosters().await;
@@ -1155,18 +1216,19 @@ async fn a_group_from_before_chains_gets_one_from_its_owners_computer() {
     a_port.mint_rosters().await;
     assert_eq!(a_port.roster(&channel).await.unwrap().head(), minted.head());
 
-    // The owner's chain from another member's computer is not taken;
-    // from the owner's computer it is.
+    // The owner's chain is taken by the upgrade rule, whoever hands it
+    // over: here B's computer, for C.
+    let _ = a.sent();
     c.receive(roster_frame(&b, &c, &channel, minted.links().to_vec()))
         .await;
-    assert!(c_port.roster(&channel).await.is_none());
+    assert_eq!(head_of(&c, &channel).await, minted.head());
+    a_port.push_roster(&channel, &[]).await;
     route_until(&mut [&mut a, &mut b, &mut c], || async {
-        b_port.roster(&channel).await.is_some() && c_port.roster(&channel).await.is_some()
+        b_port.roster(&channel).await.is_some()
     })
     .await;
     assert_eq!(head_of(&b, &channel).await, minted.head());
-    assert_eq!(head_of(&c, &channel).await, minted.head());
-    // And the group goes on.
+    // And the group goes on, on its chain.
     post_as_person(&c, &channel, "with a chain").await;
     route_among(&mut [&mut a, &mut b, &mut c]).await;
     assert!(held(&a, &channel, "with a chain").await.is_some());
@@ -1174,9 +1236,9 @@ async fn a_group_from_before_chains_gets_one_from_its_owners_computer() {
 }
 
 /// A peko is a member of a chain-backed group like anyone: its `add`
-/// names its key and where it is hosted, its host's copy takes the chain
-/// from the owner's computer, a person who joins later reaches it from
-/// the chain alone, and its posts are taken by its own key.
+/// names its key and where it is hosted, its host makes its copy from
+/// the chain, a person who joins later reaches it from the chain alone,
+/// and its posts are taken by its own key.
 #[tokio::test]
 async fn a_peko_is_a_member_of_a_chain_backed_group() {
     use crate::tunnel::hub_directory::FakeAgentDirectory;
@@ -1229,7 +1291,7 @@ async fn a_peko_is_a_member_of_a_chain_backed_group() {
         "the owner's copy still lists the peko"
     );
 
-    // Its host takes the home-signed roster, then the chain.
+    // Its host makes its copy from the chain (ADR-150 §4.4).
     route_until(&mut [&mut a, &mut b], || async {
         b_port.roster(&channel).await.is_some()
     })
@@ -1297,4 +1359,116 @@ async fn a_peko_is_a_member_of_a_chain_backed_group() {
         .is_remote_member(&channel, &b.app.runtime_did(), &ada_did)
         .await
         .unwrap());
+}
+
+/// ADR-150 §4.4 (closing the §4.3 gap): a peko hosted on B is added to a
+/// group a person on A owns by an admin on C, with A off. B makes its
+/// copy from the chain C hands over (C's person signed the peko's `add`),
+/// the peko talks with C, and A catches up when it is back: no computer
+/// is the group's home.
+#[tokio::test]
+async fn an_admin_elsewhere_adds_a_peko_hosted_on_a_third_computer() {
+    use crate::tunnel::hub_directory::FakeAgentDirectory;
+    let accounts: Vec<String> = (0..2).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    let directory = Arc::new(FakeAgentDirectory::new());
+    let mut a = DmRuntime::new(Arc::clone(&directory)).await;
+    a.app
+        .tunnel_channel_port()
+        .local()
+        .link_local_user(&a.app.runtime_did(), &accounts[0])
+        .await
+        .unwrap();
+    let mut c = DmRuntime::new(Arc::clone(&directory)).await;
+    c.app
+        .tunnel_channel_port()
+        .local()
+        .link_local_user(&c.app.runtime_did(), &accounts[1])
+        .await
+        .unwrap();
+    let mut b = DmRuntime::new(Arc::clone(&directory)).await;
+    let (ada, ada_hub) = hub_peko(&b, &directory, "ada", peko_auth::Exposure::Public).await;
+    for holder in [&a, &b, &c] {
+        holds_device_list(holder, &accounts[0], &[&a]);
+        holds_device_list(holder, &accounts[1], &[&c]);
+    }
+    let (a_port, b_port, c_port) = (
+        a.app.tunnel_channel_port(),
+        b.app.tunnel_channel_port(),
+        c.app.tunnel_channel_port(),
+    );
+    let ada_did = TunnelHost::principal_signing_keys(&b.app)
+        .did_for_principal(&ada.id)
+        .await
+        .expect("ada has a key");
+    let channel = create_as_person(&a, "repo").await;
+    join(&mut a, &mut c, &channel, &accounts[1]).await;
+    make_admin(&a, &channel, &person_of(&accounts[1])).await;
+    settle(&mut [&mut a, &mut c], &channel).await;
+    let _ = a.sent();
+
+    // A is off. The admin on C adds the peko on B.
+    let invited = invite_as_person(&c, &channel, &format!("peko:hub:{ada_hub}")).await;
+    assert!(
+        matches!(invited, ResponsePacket::ChannelInvited { .. }),
+        "{invited:?}"
+    );
+    route_until(&mut [&mut b, &mut c], || async {
+        b_port.roster(&channel).await.is_some()
+    })
+    .await;
+    let on_c = c_port.roster(&channel).await.unwrap();
+    assert_eq!(b_port.roster(&channel).await.unwrap().head(), on_c.head());
+    let add = on_c
+        .payloads()
+        .iter()
+        .rev()
+        .find(|p| matches!(&p.op, RosterOp::Add { member, .. } if member.address == ada_did))
+        .expect("the peko's add");
+    assert_eq!(add.by, person_of(&accounts[1]), "signed by the admin");
+    assert_eq!(add.device.as_deref(), Some(c.app.runtime_did().as_str()));
+    assert!(b_port
+        .list_members(&channel)
+        .await
+        .unwrap()
+        .contains(&ActorRef::from(&ada.id)));
+    assert!(b_port
+        .binding_for(&channel, &ada.id)
+        .await
+        .unwrap()
+        .is_some());
+    assert!(
+        b_port
+            .local()
+            .legacy_group_home(&channel)
+            .await
+            .unwrap()
+            .is_none(),
+        "no home is recorded"
+    );
+
+    // The peko and the admin talk without A.
+    b_port
+        .post(
+            &channel,
+            &ActorRef::from(&ada.id),
+            peko_channel::PostMsg::root("ada here"),
+        )
+        .await
+        .unwrap();
+    post_as_person(&c, &channel, "hello ada").await;
+    route_until(&mut [&mut b, &mut c], || async {
+        held_on(&c_port, &channel, "ada here").await.is_some()
+            && held_on(&b_port, &channel, "hello ada").await.is_some()
+    })
+    .await;
+
+    // A is back: it takes the chain and what it missed from a member.
+    settle(&mut [&mut a, &mut b, &mut c], &channel).await;
+    assert!(a_port.roster(&channel).await.unwrap().is_member(&ada_did));
+    a_port.group_catch_up(&channel, None, true).await;
+    route_until(&mut [&mut a, &mut b, &mut c], || async {
+        held_on(&a_port, &channel, "ada here").await.is_some()
+            && held_on(&a_port, &channel, "hello ada").await.is_some()
+    })
+    .await;
 }

@@ -53,10 +53,6 @@ pub struct DmChannelInviteBootstrap {
     /// binds its mirror to its own peer child; bindings never cross
     /// runtimes.
     pub kind: peko_protocol::channel::ConversationKind,
-    /// ADR-150 D1: the dispatcher's person-owned group check passed
-    /// (`dispatcher::check_person_owned_group_invite`). A group invite
-    /// whose creator is a person is bootstrapped only with this set.
-    pub person_owned: bool,
 }
 
 /// Narrow host interface the tunnel dispatcher uses to reach daemon services.
@@ -140,14 +136,35 @@ pub trait TunnelHost: Send + Sync {
     ///   kickoff, so the mirror's subscriber starts immediately
     ///   (closing the Phase 10 live-hook gap).
     ///
-    /// Group invites bootstrap a mirror with no binding yet and still
-    /// get the subscriber, matching the boot sweep's treatment of
-    /// groups. An invite whose invitee DID matches no loaded
-    /// principal is logged and skipped (Ok) — invites are push-only.
+    /// Only DMs: a group reaches this computer by its roster chain
+    /// ([`Self::group_copy_from_chain`], ADR-150 §4.4). An invite whose
+    /// invitee DID matches no loaded principal is logged and skipped
+    /// (Ok) — invites are push-only.
     async fn dm_channel_mirror_bootstrap(
         &self,
         invite: DmChannelInviteBootstrap,
     ) -> anyhow::Result<()>;
+
+    /// ADR-150 §4.4: a group's roster chain names pekos hosted here that
+    /// are not in this computer's copy of it (there may be no copy). The
+    /// port checked the chain and that a member's computer handed it
+    /// over. For each peko the host decides as for any invitation (a
+    /// private peko takes it only from someone it may chat with, as a
+    /// contact, or as the answer to its own join request), then makes or
+    /// joins the copy with its group session and subscriber; a peko that
+    /// does not take it leaves with a link.
+    ///
+    /// # Errors
+    ///
+    /// The copy could not be made; the frame is not confirmed and comes
+    /// again.
+    async fn group_copy_from_chain(
+        &self,
+        copy: crate::tunnel::tunnel_channel_port::group_roster::GroupChainCopy,
+    ) -> anyhow::Result<()> {
+        let _ = copy;
+        anyhow::bail!("this host does not keep groups")
+    }
 
     /// ADR-090 D5: a person's root post arrived over the tunnel and was
     /// appended to `channel`. When `channel` is a DM, the host starts the

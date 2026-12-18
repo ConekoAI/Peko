@@ -380,18 +380,19 @@ impl ChannelHandler {
                             .filter(|p| !p.is_empty()),
                         None => None,
                     };
-                    // ADR-150 D7: a group with a roster chain has no home;
-                    // it is managed wherever its owner or an admin is.
+                    // ADR-150 D7: a group with a roster chain is managed
+                    // wherever its owner or an admin is; one without is on
+                    // its owner's computer only (§4.4).
                     let managed_here = match self.host.tunnel_channel_port() {
                         Some(tunnel) => tunnel.managed_here(&ch).await,
                         None => None,
                     };
+                    let owner_here = port
+                        .resolve_actor(&info.owner)
+                        .await
+                        .is_ok_and(|owner| owner.local_id.is_some());
                     Some(crate::ipc::packet::ChannelGroupSummary {
-                        // Without a chain, only the home records the owner
-                        // in its `GroupHome`.
-                        home_here: managed_here.unwrap_or_else(|| {
-                            info.home.as_ref().is_none_or(|h| h.owner.is_some())
-                        }),
+                        home_here: managed_here.unwrap_or(owner_here),
                         owner: info.owner,
                         hub_id: info.hub_id,
                         page,
@@ -1656,7 +1657,7 @@ impl ChannelHandler {
             return error_reply(sink, request_id, format!("invalid ChannelId: {channel}")).await;
         };
         // As the group's owner peko when the caller owns it; otherwise as
-        // the person, which the group's home allows if they are an admin.
+        // the person, which the group's chain allows if they are an admin.
         let by = match self.group_owner_for_caller(&ch, caller).await {
             Ok(by) => ActorRef::from(&by),
             Err(_) if caller.is_local() => caller.subject(),
@@ -1670,14 +1671,14 @@ impl ChannelHandler {
             }
         };
         match port.remove_member(&ch, &by, &subject).await {
-            Ok(removal) => {
+            Ok(_) => {
                 send_response(
                     sink,
                     ResponsePacket::ChannelMemberLeft {
                         request_id,
                         channel: ch,
                         member: subject,
-                        asked_home: matches!(removal, peko_channel::MemberRemoval::Asked { .. }),
+                        asked_home: false,
                     },
                 )
                 .await
@@ -1906,16 +1907,8 @@ impl ChannelHandler {
         };
         match port.answer_group_invitation(&channel, accept).await {
             Ok(()) => {
-                // ADR-092 D3: a group just joined catches up from its home.
-                if accept {
-                    let sync = Arc::clone(&port);
-                    let joined = channel.clone();
-                    tokio::spawn(async move {
-                        if let Err(e) = sync.sync_history(&joined).await {
-                            tracing::debug!(channel = %joined, "group catch-up skipped: {e}");
-                        }
-                    });
-                }
+                // ADR-150 D5: a group just joined catches up from any
+                // member (`join_by_roster` started it).
                 send_response(
                     sink,
                     ResponsePacket::Done {
@@ -2181,8 +2174,8 @@ impl ChannelHandler {
                             created_at: a.created_at,
                             expires_at: a.expires_at,
                             kind: a.kind,
-                            // Removal happens at the group's home, not
-                            // through another computer.
+                            // A removal is a link signed where it is
+                            // made, not asked of another computer.
                             group: None,
                         })
                         .collect(),
@@ -3424,10 +3417,10 @@ impl RequestHandler for ChannelHandler {
                                 request_id,
                                 groups: groups
                                     .into_iter()
-                                    .map(|(channel, name, home)| crate::ipc::packet::PersonGroup {
+                                    .map(|(channel, name)| crate::ipc::packet::PersonGroup {
                                         channel,
                                         name,
-                                        home,
+                                        home: None,
                                     })
                                     .collect(),
                             },

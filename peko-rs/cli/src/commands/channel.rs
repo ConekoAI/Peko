@@ -169,8 +169,8 @@ pub enum ChannelCommands {
     /// Take someone out of a group you own (through one of your pekos) or
     /// are an admin of.
     ///
-    /// When the group's home is another computer, it is asked, and it
-    /// removes them if you are an admin there. Their copy keeps what it
+    /// It is a link on the group's signed member list, made on this
+    /// computer and handed to every member's. Their copy keeps what it
     /// already had and gets nothing new. It does not stop them talking to
     /// your peko elsewhere (see `peko access`).
     Remove {
@@ -1191,7 +1191,7 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                     |p| format!("peko {p}"),
                 );
                 println!(
-                    "Asked to join \"{name}\" ({channel}) as {as_whom}. It appears here when its home lets them in."
+                    "Asked to join \"{name}\" ({channel}) as {as_whom}. It appears here when the computer of its owner or an admin lets them in."
                 );
             }
             Ok(())
@@ -1311,10 +1311,7 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
             })
             .await?;
             let ResponsePacket::ChannelMemberLeft {
-                channel,
-                member,
-                asked_home,
-                ..
+                channel, member, ..
             } = resp
             else {
                 anyhow::bail!("unexpected reply: {resp:?}");
@@ -1325,13 +1322,7 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                     serde_json::json!({
                         "channel": channel,
                         "removed": member.to_string(),
-                        "asked_home": asked_home,
                     })
-                );
-            } else if asked_home {
-                println!(
-                    "Asked {channel}'s home to remove {member}. It does if you are an admin \
-                     there; the member list changes when it does."
                 );
             } else {
                 println!("Removed {member} from {channel}.");
@@ -1672,7 +1663,8 @@ async fn answer_invitation(channel: &str, accept: bool, json: bool) -> Result<()
         );
     } else if accept {
         println!(
-            "Joined {channel}. Its home is told; the group's messages arrive here from now on."
+            "Joined {channel}. The computer that invited you is told; the group's messages arrive \
+             here from now on."
         );
     } else {
         println!("Declined {channel}.");

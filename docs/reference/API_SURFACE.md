@@ -334,9 +334,7 @@ answered with `Done`). CLI: `peko channel admin <channel> <who>
 [--remove]`, `peko channel transfer <channel> <who>`.
 
 **A registered group has no home (ADR-150 D6, D7, D9).**
-`tunnel::roster_chain`: `Held::Legacy { owner, owner_key, home }` and
-`legacy_chain_allowed` (rule 3 of `accept_roster_links`, for a person's
-group and a peko's), `InviteLinkToken`, `INVITE_LINK_VERSION`,
+`tunnel::roster_chain`: `InviteLinkToken`, `INVITE_LINK_VERSION`,
 `sign_invite_link`, `peek_invite_link`, `link_admits`, `join_admission`
 (the admission check), `Roster::used_links`.
 `tunnel::tunnel_channel_port::group_chain_hub`: `PEKOHUB`, and on
@@ -369,6 +367,34 @@ admin's computer. CLI: `peko channel rename <channel> <name>`. Removed in
 `peko_join_requests_for` lists a channel's; the runtime's predicate is
 `TunnelChannelPort::chain_answers_join_request`),
 `TunnelChannelPort::on_group_join_request`.
+
+**Every shared group on its chain (ADR-150 §4.4).**
+`tunnel::roster_chain`: `Held::Unchained { owner, owner_key }` and
+`upgrade_chain_allowed` (rule 3 of `accept_roster_links`, the upgrade
+rule; replace `Held::Legacy` and `legacy_chain_allowed`, which also took
+the home); `accept_roster_links` no longer takes `from`.
+`tunnel::tunnel_channel_port::group_roster`: `GroupChainCopy`,
+`RosterArrival`, `NOT_SHAREABLE`, and on `TunnelChannelPort`
+`share_chain`, `mint_chain`, `queue_peko_copies`, `decline_from_chain`,
+`roster_envelope`; `on_group_roster` takes the frame's `request_id` and
+returns what came of it; `chain_answers_join_request(roster, request,
+peko)` is an associated function on the chain itself.
+`TunnelHost::group_copy_from_chain` (a peko's copy of a group, made from
+its chain). Outbox kind `roster` (`OutboxItem::Roster { channel }`).
+`peko_channel`: `ChannelStore::{legacy_group_home, set_group_owner}`,
+`MetaJson.owner` (`legacy_home` keeps an older `home` as read); removed:
+`ChannelStore::{group_home, set_group_home}`, `GroupInfo.home`,
+`GroupRosterView.home`, `MemberRemoval::Asked`, the `home_runtime`
+parameter of `join_remote_person`; `person_groups` returns `(channel,
+name)`. Removed from `core::tunnel`: `TunnelChannelPort::{is_home_here,
+is_group_home, remove_here, removal_asked, sync_person_roster,
+person_roster_envelope, on_person_roster, keep_offered_chain,
+start_roster_with}`, `OutboxItem::PersonRoster`,
+`DmChannelInviteBootstrap.person_owned`, the dispatcher's
+`check_person_owned_group_invite`. IPC unchanged in shape:
+`PersonGroup.home` and `ChannelMemberLeft.asked_home` are never set,
+`ChannelGroupSummary.home_here` is, for a group without a chain, whether
+its owner is on this computer.
 CLI: `peko device add | join <code> | list | requests | allow [<request>]
 [--number N] | decline [<request>] | stop-reset | remove <id> | approve <id> |
 deny <id>`.
@@ -462,8 +488,8 @@ it is answered.
 | `TunnelMessage::{TunnelChannelHistoryRequest, TunnelChannelHistory}`, `sign_history`, `verify_history_request`, `verify_history`, `ChannelHistoryRequestPayload`, `ChannelHistoryPayload` | `core::tunnel` | ✅ New (ADR-091) | The runtime-signed history request and page |
 | `RequestPacket::ChannelHistoryOlder` / `ResponsePacket::ChannelHistoryPage`; `RuntimeUnregister.discard_unsent` | `ipc::packet` | ✅ New (ADR-091) | Scroll-back for the desktop; unregistering past undelivered messages |
 | `registration::unregister_runtime(…, discard_unsent)` | `core::tunnel::registration` | ⚠️ Changed (ADR-091) | Refuses while remote-DM posts are unsent; deletes the person's remote DMs |
-| `GroupHome`, `GroupInfo`; `ChannelStore::{group_home, set_group_home, group_admins, write_group_admin, may_manage_group, group_owner, creator_address}`; `ChannelPort::{group_info, set_group_admin}` | `peko_channel` | ✅ New (ADR-092 D1) | A group's home runtime, owner and admins; who may change its roster |
-| `TunnelChannelPort::check_roster_change` | `core::tunnel` | ✅ New (ADR-092 D1) | Roster changes at the group's home, by its owner or an admin |
+| `GroupHome`, `GroupInfo`; `ChannelStore::{group_admins, write_group_admin, may_manage_group, group_owner, creator_address}`; `ChannelPort::{group_info, set_group_admin}` | `peko_channel` | ✅ New (ADR-092 D1; home removed by ADR-150 §4.4) | A group's owner and admins; who may change its roster |
+| `TunnelChannelPort::check_roster_change` | `core::tunnel` | ✅ New (ADR-092 D1) | Who may change a group's roster: by its chain, or (a group only on this computer) its owner or an admin |
 | `TunnelMessage::{TunnelGroupInvitation, TunnelGroupJoin}`, `GroupInvitationPayload`, `GroupJoinPayload`, `verify_group_invitation`, `verify_group_join` | `core::tunnel` | ✅ New (ADR-092 D2) | A group's invitation to a person's account; their answer to the home |
 | `TunnelChannelPort::{group_invitations, answer_group_invitation, person_groups}` | `core::tunnel` | ✅ New (ADR-092 D2) | The person's pending invitations, their answer, the groups they joined |
 | `HistoryVisibility`; `ChannelStore::{history_visibility, set_history_visibility, joined_at, history_page_since}`; `ChannelPort::set_group_history`; `TunnelChannelPort::group_history_page` | `peko_channel`, `core::tunnel` | ✅ New (ADR-092 D3) | A group's history visibility and the pages its home serves to members |
@@ -506,7 +532,7 @@ it is answered.
 | `peko_channel::local_principal` | `peko_channel::port` | ✅ New | The hosted peko an `ActorRef` names, if any |
 | `ChannelStore::channel_created_at` | `peko_channel::store` | ✅ New | A channel's start time |
 | `DmChannelInviteBootstrap::person_owned` | `tunnel::host` | ✅ New | Set by the dispatcher when its person-owned group check passed; a group invite with a `user:` creator is bootstrapped only with it |
-| Inbound `TunnelChannelInvite` | `tunnel::dispatcher` | ⚠️ Changed | A `group` invite whose creator is `user:hub:<account>` is taken under `check_person_owned_group_invite` (device list, owner named on the sender, no change of a held copy's owner or home); `TunnelGroupInvitation` in a person's name also needs the sender on their device list |
+| Inbound `TunnelChannelInvite` | `tunnel::dispatcher` | ⚠️ Changed | ADR-150 §4.4: a `group` invite is confirmed and dropped (groups reach another computer by their roster chain); a `TunnelGroupInvitation` without a chain is dropped |
 
 ## Channel kind, bindings, and group management (ADR-082)
 
