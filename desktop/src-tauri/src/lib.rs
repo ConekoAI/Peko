@@ -6,6 +6,7 @@ pub mod computer;
 pub mod external_links;
 pub mod home;
 pub mod ipc;
+pub mod mods;
 pub mod people;
 pub mod sidecar;
 pub mod state;
@@ -107,22 +108,15 @@ pub fn run() {
                 }
             }
 
-            // PR #6: forward incoming URLs from the OS to the React
-            // layer as a `deep-link-received` event. The handler on
-            // the JS side parses the URL, distinguishes
-            // `peko://add-peko?url=...` (legacy:
-            // `peko://add-principal?url=...`) from
-            // `https://${hub}/${owner}/${name}?token=...`, and either calls
-            // `remotePrincipalAdd` directly or opens
-            // the AddRemotePrincipalModal pre-filled. The runtime
-            // path keeps both shapes routed through one parser so
-            // the JS contract is uniform.
+            // Bring the window forward for live links. Chat handles share links
+            // and mod previews here, and reads launch URLs once on startup.
             #[cfg(desktop)]
             {
                 use tauri::Emitter;
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let deep_link_handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
+                    tray::show_main_window(&deep_link_handle);
                     for url in event.urls() {
                         let _ = deep_link_handle.emit("deep-link-received", url.as_str());
                     }

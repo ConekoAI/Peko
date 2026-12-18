@@ -1,11 +1,12 @@
 {
   "title": "Hub",
-  "intro": "Сервисы, посты, peko, люди и семена на <hub/>",
+  "intro": "Сервисы, посты, peko, люди, семена и моды на <hub/>",
   "newPost": "Новый пост",
   "search": {
     "placeholder": "Поиск по Hub",
     "filter": "Вид результата",
     "kinds": {
+      "mods": "Моды",
       "all": "Все",
       "services": "Сервисы",
       "posts": "Посты",

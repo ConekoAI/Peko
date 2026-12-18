@@ -21,6 +21,18 @@
     "placeholder": "Votre nom",
     "saving": "Enregistrement…"
   },
+  "mods": {
+    "preview": "Aperçu du thème",
+    "title": "Mods de thème",
+    "scope": "Change uniquement les couleurs sur cet ordinateur. Aucun accès aux discussions, aux fichiers ou au moteur.",
+    "install": "Installer et utiliser",
+    "replace": "Remplacer et utiliser",
+    "disable": "Désactiver",
+    "use": "Utiliser",
+    "browse": "Voir les mods",
+    "import": "Importer mod.toml",
+    "error": "Impossible de charger le thème. Vérifiez le fichier et réessayez."
+  },
   "appearance": {
     "title": "Apparence",
     "hint": "Le thème sombre correspond à PekoHub.",

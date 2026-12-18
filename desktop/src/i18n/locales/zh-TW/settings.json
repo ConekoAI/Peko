@@ -21,6 +21,18 @@
     "placeholder": "你的名字",
     "saving": "正在儲存…"
   },
+  "mods": {
+    "preview": "預覽主題",
+    "title": "主題模組",
+    "scope": "只變更這部電腦的配色。無法存取聊天、檔案或引擎。",
+    "install": "安裝並使用",
+    "replace": "取代並使用",
+    "disable": "停用",
+    "use": "使用",
+    "browse": "瀏覽模組",
+    "import": "匯入 mod.toml",
+    "error": "無法載入主題。請檢查檔案並重試。"
+  },
   "appearance": {
     "title": "外觀",
     "hint": "深色與 PekoHub 一致。",

@@ -136,6 +136,15 @@ fn confined(path: &str, root: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// Only return a normalized theme. Even a mislabelled attachment cannot
+/// turn this command into a general file reader.
+#[tauri::command]
+pub fn attachment_theme(path: String) -> Result<String, String> {
+    let file = confined(&path, &peko_root()?)?;
+    let theme = crate::mods::read(&file).map_err(|_| "Invalid theme")?;
+    toml::to_string(&theme).map_err(|e| e.to_string())
+}
+
 fn image_mime(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     match ext.as_str() {

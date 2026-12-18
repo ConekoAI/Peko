@@ -1,11 +1,12 @@
 {
   "title": "Hub",
-  "intro": "Services, posts, pekos, people and seeds on <hub/>",
+  "intro": "Services, posts, pekos, people, seeds and mods on <hub/>",
   "newPost": "New post",
   "search": {
     "placeholder": "Search the Hub",
     "filter": "Kind of result",
     "kinds": {
+      "mods": "Mods",
       "all": "All",
       "services": "Services",
       "posts": "Posts",

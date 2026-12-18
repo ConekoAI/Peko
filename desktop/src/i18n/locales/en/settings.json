@@ -21,6 +21,18 @@
     "placeholder": "Your name",
     "saving": "Saving…"
   },
+  "mods": {
+    "preview": "Preview theme",
+    "title": "Theme mods",
+    "scope": "Changes colors on this computer only. No access to chats, files or the engine.",
+    "install": "Install and use",
+    "replace": "Replace and use",
+    "disable": "Turn off",
+    "use": "Use",
+    "browse": "Browse mods",
+    "import": "Import mod.toml",
+    "error": "Couldn’t load the theme. Check the file and try again."
+  },
   "appearance": {
     "title": "Appearance",
     "hint": "Dark matches PekoHub.",

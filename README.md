@@ -35,6 +35,8 @@ your computer.**
 
 ### Peko Chat
 
+[See Chat and the engine](https://pekohub.ai/chat) · [Browse themes](https://pekohub.ai/search?kinds=mod) · [Make a theme](mods/)
+
 **[Download Peko Chat](https://github.com/ConekoAI/Peko/releases/latest)**
 for macOS, Windows or Linux. It includes everything: create pekos, chat with
 them, approve what they ask, and decide who may talk to them, without a

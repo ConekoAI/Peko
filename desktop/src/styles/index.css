@@ -574,3 +574,23 @@ select option {
 input[type="checkbox"], input[type="radio"], input[type="range"] {
   accent-color: var(--brand);
 }
+
+/* ADR-158. Only native-validated colors and a 0–10% tint reach this rule. */
+:root[data-mod] {
+  --brand: var(--mod-light);
+  --brand-hover: color-mix(in srgb, var(--brand), black 15%);
+  --brand-text: var(--brand);
+  --brand-soft: color-mix(in srgb, var(--brand) 12%, var(--surface-card));
+  --accent: var(--brand);
+  --accent-soft: color-mix(in srgb, var(--brand) 22%, transparent);
+  --surface: color-mix(in srgb, var(--brand) var(--mod-tint), #fafafa);
+  --surface-raised: color-mix(in srgb, var(--brand) var(--mod-tint), #f4f4f4);
+  --surface-rail: color-mix(in srgb, var(--brand) var(--mod-tint), #efefef);
+}
+:root.dark[data-mod] {
+  --brand: var(--mod-dark);
+  --brand-hover: color-mix(in srgb, var(--brand), white 15%);
+  --surface: color-mix(in srgb, var(--brand) var(--mod-tint), #17181b);
+  --surface-raised: color-mix(in srgb, var(--brand) var(--mod-tint), #1a1b1e);
+  --surface-rail: color-mix(in srgb, var(--brand) var(--mod-tint), #121316);
+}

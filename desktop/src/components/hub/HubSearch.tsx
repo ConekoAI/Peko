@@ -19,6 +19,9 @@ import {
   type SearchGroup,
   type SeedRow,
 } from "../../lib/hubSearch";
+import { openSettings } from "../../lib/settingsModal";
+import { Swatches } from "../Mods";
+import { offerMod } from "../../lib/mods";
 import { pekoIdentity } from "../../lib/pekoIdentity";
 import { HandleFace } from "../PersonFace";
 import PekoAvatar from "../peko/PekoAvatar";
@@ -96,6 +99,11 @@ export default function HubSearch({ hubUrl }: { hubUrl: string }) {
           ))}
         </div>
       </div>
+      {group === "mods" && (
+        <button className="btn-ghost btn-sm mt-2" onClick={() => openSettings("appearance")}>
+          {t("settings.title")} → {t("settings.appearance.title")}
+        </button>
+      )}
       {q && (group === null || group === "posts") && (
         <label className="mt-2 inline-flex items-center gap-2 text-xs text-fg-muted">
           <input
@@ -109,7 +117,7 @@ export default function HubSearch({ hubUrl }: { hubUrl: string }) {
       )}
 
       <div className="pt-5">
-        {q ? (
+        {q || group ? (
           <Results hubUrl={hubUrl} q={q} group={group} includeClosed={includeClosed} onOpenPost={setOpen} />
         ) : (
           <Newest hubUrl={hubUrl} onOpenPost={setOpen} />
@@ -249,7 +257,13 @@ function Results({
               more={data.more[name]}
             />
             <ul className="rows">
-              {name === "posts"
+              {name === "mods" ? data.groups.mods.map(mod => (
+                <li key={mod.theme.id} className="flex items-center justify-between gap-2 p-4 text-sm">
+                  <Swatches theme={mod.theme} />
+                  <span className="min-w-0 flex-1 truncate">{mod.theme.name} · v{mod.theme.version}</span>
+                  <button className="btn-secondary btn-sm" onClick={() => offerMod(mod.manifest)}>{t("settings.mods.preview")}</button>
+                </li>
+              )) : name === "posts"
                 ? data.groups.posts.map((post) => (
                     <li key={post.id}>
                       <PostRow post={post} onOpen={() => onOpenPost(post)} />

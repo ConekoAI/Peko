@@ -1,7 +1,8 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { offerMod } from "../../lib/mods";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   AppWindow,
   ExternalLink,
@@ -469,8 +470,27 @@ function MissingChip({ attachment }: { attachment: ChatLogAttachment }) {
 }
 
 /** One file: an image as a thumbnail (opening in the viewer), audio or video playable, else a chip. */
+function ThemeAttachment({ attachment }: { attachment: ChatLogAttachment }) {
+  const { t } = useTranslation();
+  const review = async () => {
+    const source = await invoke<string>("attachment_theme", { path: attachment.path }).catch(() => "");
+    offerMod(source);
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <FileChip attachment={attachment} />
+      <button className="btn-secondary btn-sm" onClick={() => void review()}>
+        {t("settings.mods.preview")}
+      </button>
+    </div>
+  );
+}
+
 export function AttachmentView({ attachment }: { attachment: ChatLogAttachment }) {
   if (!attachment.path) return <MissingChip attachment={attachment} />;
+  if (attachment.name === "mod.toml" && attachment.size <= 1024) {
+    return <ThemeAttachment attachment={attachment} />;
+  }
   const kind = attachmentKind(attachment.name, attachment.mime);
   if (kind === "image") return <Thumbnail attachment={attachment} />;
   if (kind === "page" && attachment.size <= MAX_PAGE_BYTES) return <PageView attachment={attachment} />;

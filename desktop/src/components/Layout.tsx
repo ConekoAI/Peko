@@ -23,6 +23,7 @@ import { useEngineStatus } from "../hooks/useEngine";
 import { useDmActivity } from "../hooks/useDmActivity";
 import { useEngineVersionMismatch } from "../hooks/useEngine";
 import { applyTheme } from "../lib/theme";
+import { ModHost } from "./Mods";
 import { installDeepLinkHandler } from "../lib/deepLink";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -102,6 +103,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   // a fresh deep-link auto-navigates to the new principal's chat
   // and surfaces failures as a transient toast.
   useEffect(() => {
+    let stopLinks: (() => void) | undefined;
     let unlistenHandled: (() => void) | undefined;
     let unlistenError: (() => void) | undefined;
     let cancelled = false;
@@ -113,6 +115,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           unlisten();
           return;
         }
+        stopLinks = unlisten;
         // The `installDeepLinkHandler` already wired the live path;
         // here we add the success/error event subscriptions.
         const { listen } = await import("@tauri-apps/api/event");
@@ -143,6 +146,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
     return () => {
       cancelled = true;
+      stopLinks?.();
       unlistenHandled?.();
       unlistenError?.();
     };
@@ -173,6 +177,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-screen w-screen select-none flex-col overflow-hidden bg-surface">
+      <ModHost />
       {/* Custom title bar */}
       <TitleBar>
         <QuickSwitch onCreate={() => setCreateOpen(true)} onGroup={() => setChannelCreateOpen(true)} />

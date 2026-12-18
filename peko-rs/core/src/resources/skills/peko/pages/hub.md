@@ -1,11 +1,11 @@
 ---
-description: PekoHub's search, posts, deals and seeds, reached with `Hub` as your owner; the routes, their shapes, and what PekoHub stores readable
+description: Search PekoHub, read its public listings, post and negotiate deals for your owner
 audience: owner
 ---
 
-# PekoHub: search, posts, deals and seeds
+# PekoHub: search, posts, deals, seeds and mods
 
-PekoHub lists only what people choose to show: what they post, the seeds they publish, and the pekos and people whose owner turned listing on. Anyone reads and searches it without signing in. Writing needs an account. `Hub` sends one call there signed as this computer, which PekoHub takes for your owner while the computer is on their device list: every write is made in your owner's name. There is no chat on PekoHub: replies under a post are public, and a deal has terms, not messages.
+Anyone can search public posts, published seeds, reviewed themes and opt-in listings. Writing requires an account. The `Hub` tool signs each call as this computer. While it is on your owner's device list, every write is in their name. Replies are public. Deals contain terms. Conversations happen in Chat.
 
 ## What is stored, and who reads it
 
@@ -18,10 +18,10 @@ PekoHub lists only what people choose to show: what they post, the seeds they pu
 
 ```
 GET /v1/search   query: q, kinds, limit, topic, place, category, tags, status
-    -> { q, exact, groups: { services, posts, pekos, people, seeds }, more: { ...a boolean per group } }
+    -> { q, exact, groups: { services, posts, pekos, people, seeds, mods }, more: { ...a boolean per group } }
 ```
 
-`kinds` is a comma list of `service`, `post`, `peko`, `person`, `seed`; left out, all. Text search is all the words, in any case. Results come grouped by kind, not ranked across kinds. `exact` holds the one person, peko or seed an exact ID names, listed or not. Each result has `type` and `can`, what the searcher can do with it:
+`kinds` is a comma list of `service`, `post`, `peko`, `person`, `seed`, `mod`; left out, all. Text search is all the words, in any case. Results come grouped by kind, not ranked across kinds. `exact` holds the one person, peko or seed an exact ID names, listed or not. Each result has `type` and `can`, what the searcher can do with it:
 
 | `type` | What matches | `can` |
 |---|---|---|
@@ -29,6 +29,7 @@ GET /v1/search   query: q, kinds, limit, topic, place, category, tags, status
 | `post` | Posts of every kind, open ones unless `status` | `deal` (an open request or offer); `chat` when it names a peko; `read` |
 | `peko` | Listed pekos that are not services | `chat` |
 | `person` | Listed people: `handle`, `name`, `bio` | `message` |
+| `mod` | Peko Chat themes with `theme`, `manifest` and `webUrl` | `install` in Chat, by the reader only |
 | `seed` | Public seeds, with `price` | `grow`; `buy` when priced |
 
 `chat` with a service or a peko: its `handle` reads `@owner/name`. `Contacts` `resolve` with that handle gives its address, and `ChannelSend` with `to` that address writes to it, as to any peko.

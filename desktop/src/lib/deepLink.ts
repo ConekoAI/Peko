@@ -1,6 +1,7 @@
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { onOpenUrl, getCurrent as getCurrentDeepLinks } from "@tauri-apps/plugin-deep-link";
+import { getCurrent as getCurrentDeepLinks } from "@tauri-apps/plugin-deep-link";
 
+import { offerMod } from "./mods";
 import { remotePrincipalAdd } from "./api";
 import { t } from "../i18n";
 import { parseShareUrl } from "../hooks/useRemotePrincipals";
@@ -8,7 +9,7 @@ import { parseShareUrl } from "../hooks/useRemotePrincipals";
 /**
  * PR #6: deep-link handler for share URLs from chat apps / browsers.
  *
- * Two URL shapes are accepted:
+ * Mod links carry a small manifest for owner preview. Two share URL shapes are accepted:
  *
  * 1. `peko://add-peko?url=<encoded share URL>`
  *    The explicit "share with peko-desktop" link form, generated
@@ -43,6 +44,7 @@ import { parseShareUrl } from "../hooks/useRemotePrincipals";
  * `peko://add-principal` forms.
  */
 export type DeepLinkIntent =
+  | { kind: "install-mod"; manifest: string }
   | { kind: "add-principal"; shareUrl: string }
   | { kind: "pekohub-share"; shareUrl: string };
 
@@ -63,6 +65,12 @@ export function parseDeepLink(raw: string): DeepLinkIntent | null {
   // `peko://add-principal?url=...` (legacy — accepted on receipt,
   // never emitted).
   if (url.protocol === "peko:") {
+    if (url.hostname === "install-mod") {
+      const manifest = url.searchParams.get("manifest");
+      if (!manifest || manifest.length > 1024 || url.username || url.password || url.port ||
+          url.hash || (url.pathname && url.pathname !== "/") || url.searchParams.size !== 1) return null;
+      return { kind: "install-mod", manifest };
+    }
     if (url.hostname !== "add-peko" && url.hostname !== "add-principal") {
       return null;
     }
@@ -84,57 +92,23 @@ export function parseDeepLink(raw: string): DeepLinkIntent | null {
   return null;
 }
 
-/**
- * Wire the deep-link handler to the OS. Returns an `unlisten`
- * function that disconnects every active listener (the
- * `deep-link-received` event from the Rust side, the
- * `onOpenUrl` callback for live URLs, and drains any cold-start
- * URLs).
- *
- * Calls `remotePrincipalAdd` for every accepted intent. Errors
- * are surfaced as a `deep-link-error` event so the React layer
- * can show an inline toast; we never silently drop a URL.
- */
+// The plugin retains its last URL. Never replay a launch across logins.
+// Rust forwards live URLs, so another plugin listener would handle them twice.
+let checkedLaunch = false;
 export async function installDeepLinkHandler(): Promise<UnlistenFn> {
-  // (1) Hot path: Rust side forwards every URL the OS hands us as
-  // a `deep-link-received` string event. We re-parse + route here.
-  const unlistenRust = await listen<string>("deep-link-received", (event) => {
+  const stop = await listen<string>("deep-link-received", (event) => {
     void handleRawUrl(event.payload);
   });
-
-  // (2) Cold path: if the app was launched BY a deep link (rather
-  // than already running), `getCurrent()` returns the URLs the OS
-  // passed on launch. Drain them once at startup.
-  let initialUnlisten: (() => void) | undefined;
-  try {
-    const initial = await getCurrentDeepLinks();
-    if (initial && initial.length > 0) {
-      for (const url of initial) {
-        void handleRawUrl(url);
-      }
+  if (!checkedLaunch) {
+    checkedLaunch = true;
+    try {
+      const initial = await getCurrentDeepLinks();
+      for (const url of initial ?? []) void handleRawUrl(url);
+    } catch {
+      // No plugin in browser development.
     }
-  } catch {
-    // Plugin not available in dev / non-desktop builds; ignore.
   }
-
-  // (3) Live path: URLs arriving while the app is running.
-  // `onOpenUrl` is the plugin's primary callback for the live case.
-  let unlistenPlugin: UnlistenFn | undefined;
-  try {
-    unlistenPlugin = await onOpenUrl((urls) => {
-      for (const url of urls) {
-        void handleRawUrl(url);
-      }
-    });
-  } catch {
-    // Same fallback as above — dev / non-desktop.
-  }
-
-  return async () => {
-    unlistenRust();
-    if (unlistenPlugin) await unlistenPlugin();
-    if (initialUnlisten) initialUnlisten();
-  };
+  return stop;
 }
 
 async function handleRawUrl(raw: string): Promise<void> {
@@ -143,6 +117,7 @@ async function handleRawUrl(raw: string): Promise<void> {
     await emit("deep-link-error", t("errors.unsupportedLink", { link: raw }));
     return;
   }
+  if (intent.kind === "install-mod") return offerMod(intent.manifest);
   try {
     await remotePrincipalAdd(intent.shareUrl);
     await emit("deep-link-handled", intent);

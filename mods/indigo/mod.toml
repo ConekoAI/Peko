@@ -1,0 +1,7 @@
+kind = "theme"
+id = "indigo"
+name = "Indigo"
+version = 1
+light = "#5146ac"
+dark = "#bbb5ff"
+tint = 6

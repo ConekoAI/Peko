@@ -1,11 +1,12 @@
 {
   "title": "Hub",
-  "intro": "<hub/>의 서비스, 게시글, peko, 사용자, 시드",
+  "intro": "<hub/>의 서비스, 게시글, peko, 사용자, 시드, 모드",
   "newPost": "새 게시글",
   "search": {
     "placeholder": "Hub 검색",
     "filter": "결과 종류",
     "kinds": {
+      "mods": "모드",
       "all": "전체",
       "services": "서비스",
       "posts": "게시글",

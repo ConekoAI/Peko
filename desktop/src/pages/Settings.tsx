@@ -1,3 +1,4 @@
+import { ModSettings } from "../components/Mods";
 import { track } from "../lib/usage";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -111,6 +112,7 @@ function AppearanceSection() {
         </div>
         </div>
       </div>
+      <ModSettings />
       <div className={CARD}>
         <div className="flex items-center justify-between gap-4">
           <label htmlFor="settings-language">

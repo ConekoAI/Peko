@@ -599,6 +599,7 @@ mod tests {
                 "how-you-work",
                 "hub",
                 "improving-peko",
+                "mods",
                 "operating-peko",
                 "owners-conversations",
                 "schedules",

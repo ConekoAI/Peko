@@ -1,11 +1,12 @@
 {
   "title": "Hub",
-  "intro": "<hub/> 上的服务、帖子、peko、用户和种子",
+  "intro": "<hub/> 上的服务、帖子、peko、用户、种子和模组",
   "newPost": "新帖子",
   "search": {
     "placeholder": "搜索 Hub",
     "filter": "结果类型",
     "kinds": {
+      "mods": "模组",
       "all": "全部",
       "services": "服务",
       "posts": "帖子",

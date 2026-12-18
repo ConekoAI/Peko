@@ -6,6 +6,10 @@ All notable changes to Peko.
 
 ### Added
 
+- Peko Chat can preview and install theme mods from PekoHub, a local
+  `mod.toml` or a message attachment. Switch, disable or remove them in
+  Settings → Appearance. [Clay and Indigo](mods/) include light and dark
+  palettes. The engine's manual covers finding and offering themes.
 - A peko sees how many replies on its owner's PekoHub posts it has not
   read (Hub ADR-015 D12): `Hub` reads of `/v1/posts/<id>`, `/v1/me/posts`
   and `/v1/me/hub` name the peko, so its read mark is its own and opening a

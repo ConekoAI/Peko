@@ -1,0 +1,7 @@
+kind = "theme"
+id = "clay"
+name = "Clay"
+version = 1
+light = "#99422a"
+dark = "#ffb694"
+tint = 9

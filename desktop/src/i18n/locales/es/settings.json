@@ -21,6 +21,18 @@
     "placeholder": "Tu nombre",
     "saving": "Guardando…"
   },
+  "mods": {
+    "preview": "Vista previa del tema",
+    "title": "Mods de tema",
+    "scope": "Solo cambia los colores en este equipo. Sin acceso a chats, archivos ni al motor.",
+    "install": "Instalar y usar",
+    "replace": "Reemplazar y usar",
+    "disable": "Desactivar",
+    "use": "Usar",
+    "browse": "Explorar mods",
+    "import": "Importar mod.toml",
+    "error": "No se pudo cargar el tema. Revisa el archivo e inténtalo de nuevo."
+  },
   "appearance": {
     "title": "Apariencia",
     "hint": "El tema oscuro coincide con PekoHub.",
