@@ -163,7 +163,14 @@ export default function ChannelEventRow({
       // Written by the runtime in the peko's place: a notice from Peko,
       // not the peko's message.
       if (event.notice) {
-        return <NoticeLine notice={event.notice} text={event.text} at={event.at} />;
+        return (
+          <NoticeLine
+            notice={event.notice}
+            text={event.text}
+            at={event.at}
+            from={directory.resolve(event.author).label}
+          />
+        );
       }
       const who = directory.resolve(event.author);
       // You have one note of your own on a post: writing again replaces it,

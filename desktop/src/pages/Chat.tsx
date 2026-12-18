@@ -1455,6 +1455,8 @@ export default function Chat() {
                         notice={item.notice}
                         text={item.event.content ?? ""}
                         at={item.event.timestamp}
+                        // A peko on another computer: its computer wrote this.
+                        from={remotePeko ? (pekoShownAs ?? selectedPrincipal) : undefined}
                       />
                     ) : (
                     <ChatMessage

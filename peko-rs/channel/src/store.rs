@@ -780,6 +780,13 @@ fn is_principal_author(author: &str) -> bool {
     )
 }
 
+/// Whether a notice `code` asks the owner for something (ADR-148): the
+/// runtime posts these only in the owner's direct message with the peko.
+fn owner_request_notice(code: &str) -> bool {
+    code == peko_protocol::channel::NOTICE_APPROVAL_NEEDED
+        || code == peko_protocol::channel::NOTICE_SECRET_REQUESTED
+}
+
 /// A `Posted` event's stable id, if it has one.
 fn posted_msg_id(ev: &ChannelEvent) -> Option<&str> {
     match ev {
@@ -4400,12 +4407,28 @@ impl ChannelStore {
             board,
             ask,
             answers,
+            notice,
             ..
         } = ev
         else {
             return Ok(None);
         };
         let principal = is_principal_author(author);
+        // ADR-148 notices are the runtime writing in its own peko's place.
+        // From another computer one is believed only on a peko's post, and
+        // a request to the owner (an approval, a secret) only in a direct
+        // message, where the runtime sends them: a modified engine cannot
+        // put a line in its own words into a group as if this runtime
+        // wrote it (ADR-158 D3).
+        let bad_notice = match notice {
+            None => false,
+            Some(_) if !principal => true,
+            Some(notice) if owner_request_notice(&notice.code) => {
+                let tier = self.resolve_tier(channel).await?;
+                self.is_group(tier, channel).await
+            }
+            Some(_) => false,
+        };
         let bad_options = crate::port::validate_options(options).is_err();
         let bad_board = board
             .as_ref()
@@ -4421,7 +4444,7 @@ impl ChannelStore {
                 None => true,
             },
         };
-        if !(bad_options || bad_board || bad_ask || bad_answers) {
+        if !(bad_options || bad_board || bad_ask || bad_answers || bad_notice) {
             return Ok(None);
         }
         let mut copy = ev.clone();
@@ -4430,9 +4453,13 @@ impl ChannelStore {
             board,
             ask,
             answers,
+            notice,
             ..
         } = &mut copy
         {
+            if bad_notice {
+                *notice = None;
+            }
             if bad_options {
                 options.clear();
             }
@@ -9083,6 +9110,66 @@ mod tests {
         );
         let plain = serde_json::to_string(&remote(Vec::new())).unwrap();
         assert!(!plain.contains("options"), "{plain}");
+    }
+
+    /// ADR-158 D3: a notice from another computer is kept on a peko's
+    /// post; a person's post never carries one, and a request to the owner
+    /// is kept only in a direct message, where the runtime sends them.
+    #[tokio::test]
+    async fn remote_notices_are_kept_only_where_a_runtime_writes_them() {
+        use peko_protocol::channel::{
+            Notice, NOTICE_APPROVAL_NEEDED, NOTICE_BUDGET_SPENT, NOTICE_REPLY_WITHHELD,
+        };
+        let store = ChannelStore::new(tmp_cfg("remote-notices"));
+        let group = store
+            .create(&pid("prin_alice"), CreateOpts::runtime("team"))
+            .await
+            .unwrap();
+        let dm = remote_dm(&store, "acct-1").await;
+        let post = |channel: &ChannelId, id: &str, author: &str, code: &str| {
+            let mut post = synced_post(channel, id, "2026-12-18T10:00:00Z");
+            if let ChannelEvent::Posted {
+                author: by, notice, ..
+            } = &mut post
+            {
+                *by = author.into();
+                *notice = Some(Notice::new(code));
+            }
+            post
+        };
+        let peko = "principal:hub:peko-acct-1";
+        for ev in [
+            post(&group, "g1", peko, NOTICE_BUDGET_SPENT),
+            post(&group, "g2", peko, NOTICE_APPROVAL_NEEDED),
+            post(&group, "g3", "user:hub:acct-1", NOTICE_REPLY_WITHHELD),
+        ] {
+            store.append_remote_event(&group, &ev).await.unwrap();
+        }
+        store
+            .append_remote_event(&dm, &post(&dm, "d1", peko, NOTICE_APPROVAL_NEEDED))
+            .await
+            .unwrap();
+
+        let notices = |events: Vec<ChannelEvent>| -> Vec<Option<String>> {
+            events
+                .into_iter()
+                .filter_map(|ev| match ev {
+                    ChannelEvent::Posted { text, notice, .. } if text.starts_with("message") => {
+                        Some(notice.map(|n| n.code))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let all = Checkpoint::default();
+        assert_eq!(
+            notices(store.peek(&group, &all).await.unwrap()),
+            vec![Some(NOTICE_BUDGET_SPENT.to_string()), None, None]
+        );
+        assert_eq!(
+            notices(store.peek(&dm, &all).await.unwrap()),
+            vec![Some(NOTICE_APPROVAL_NEEDED.to_string())]
+        );
     }
 
     /// ADR-126 D1, D2: a reaction is checked, threaded onto the post it

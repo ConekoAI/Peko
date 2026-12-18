@@ -137,6 +137,13 @@ All notable changes to Peko.
   `root_posts_carry_the_calling_sessions_slug_path` fail about one full run
   in three. They are serial now.
 
+- A notice from another computer can no longer pass for your own Peko.
+  The engine keeps a notice (ADR-148) from another computer only on a
+  peko's post, and an approval or secret request only in a direct
+  message, where a runtime sends them. Peko Chat names the peko beside
+  every notice line in a conversation, and beside a notice from a peko on
+  another computer.
+
 - Desktop: the profile of a peko on another computer shows its bio. The bio
   never left the computer the peko runs on, so its card elsewhere had none.
   The engine now tells PekoHub a peko's bio with its name and picture, and
