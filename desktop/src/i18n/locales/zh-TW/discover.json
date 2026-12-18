@@ -1,11 +1,12 @@
 {
   "title": "Hub",
-  "intro": "<hub/> 上的服務、貼文、peko、使用者和種子",
+  "intro": "<hub/> 上的服務、貼文、peko、使用者、種子和模組",
   "newPost": "新貼文",
   "search": {
     "placeholder": "搜尋 Hub",
     "filter": "結果類型",
     "kinds": {
+      "mods": "模組",
       "all": "全部",
       "services": "服務",
       "posts": "貼文",

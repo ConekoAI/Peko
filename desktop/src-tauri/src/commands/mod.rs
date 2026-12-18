@@ -11,6 +11,7 @@ pub mod hub_links;
 pub mod hub_listing;
 pub mod lending;
 pub mod model_admin;
+pub mod mods;
 pub mod network;
 pub mod oauth_callback;
 pub mod principal;
@@ -25,6 +26,11 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
 {
     tauri::generate_handler![
         daemon::daemon_status,
+        mods::mods_list,
+        mods::mod_preview,
+        mods::mod_install,
+        mods::mod_select,
+        mods::mod_remove,
         engine::engine_status,
         engine::engine_diagnostics,
         engine::engine_restart,
@@ -166,6 +172,7 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         crate::home::person_log_out,
         crate::tray::tray_set_labels,
         attachments::attachment_preview,
+        attachments::attachment_theme,
         attachments::attachment_pending_preview,
         attachments::attachment_open,
         attachments::attachment_stage,

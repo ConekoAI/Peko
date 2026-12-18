@@ -21,6 +21,18 @@
     "placeholder": "Dein Name",
     "saving": "Wird gespeichert…"
   },
+  "mods": {
+    "preview": "Designvorschau",
+    "title": "Design-Mods",
+    "scope": "Ändert nur Farben auf diesem Computer. Kein Zugriff auf Chats, Dateien oder die Engine.",
+    "install": "Installieren und nutzen",
+    "replace": "Ersetzen und nutzen",
+    "disable": "Deaktivieren",
+    "use": "Nutzen",
+    "browse": "Mods entdecken",
+    "import": "mod.toml importieren",
+    "error": "Design konnte nicht geladen werden. Prüfe die Datei und versuche es erneut."
+  },
   "appearance": {
     "title": "Erscheinungsbild",
     "hint": "Dunkel entspricht PekoHub.",

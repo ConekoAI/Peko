@@ -22,6 +22,14 @@ This document defines every on-disk and in-memory data format used by the Peko r
 
 ---
 
+## Chat themes (ADR-158)
+
+Inside the open person's place, Chat keeps one normalized [theme manifest](../../mods/)
+at `mods/theme-<id>/mod.toml` per installed theme. `mods/active.toml` holds
+the chosen values. A missing or invalid selection, or a mismatch with the
+installed manifest, uses the default palette. Disabling deletes only the
+selection. These files are local to Chat and outside principal snapshots.
+
 ## Where the Peko folder is (`home.toml`)
 
 Peko's folder is `PEKO_HOME` when that is set, else the folder named in a

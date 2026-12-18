@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "deep-link:allow-get-current",
     "opener:default",
     "notification:default",
     "dialog:allow-open",

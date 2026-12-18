@@ -8,6 +8,18 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 const now = Date.now();
 
+// The browser demo accepts only these fixtures. Real imports use the Rust validator.
+const mockMods = [
+  { id: "clay", name: "Clay", light: "#99422a", dark: "#ffb694", tint: 9 },
+  { id: "indigo", name: "Indigo", light: "#5146ac", dark: "#bbb5ff", tint: 6 },
+].map(({ id, name, ...colors }) => {
+  const theme = { kind: "theme", id, name, version: 1, ...colors };
+  const manifest = Object.entries(theme).map(([key, value]) => key + " = " + JSON.stringify(value)).join("\n") + "\n";
+  return { theme, manifest };
+});
+const mockInstalled = new Set<string>();
+let mockActive: string | null = null;
+
 /** A picture shaped like a pairing code (not a real one). */
 function mockCode(): string {
   const n = 33;
@@ -1260,6 +1272,28 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return settings;
     case "settings_get":
       return settings.find((s) => s.key === args.key)?.value ?? null;
+    case "mods_list":
+      return {
+        installed: mockMods.map(m => m.theme).filter(m => mockInstalled.has(m.id)),
+        active: mockActive,
+        broken: [],
+      };
+    case "mod_install":
+    case "mod_preview": {
+      const mod = mockMods.find(m => m.manifest === args.manifest);
+      if (!mod) throw new Error("Unknown test theme");
+      if (cmd === "mod_preview") return mod.theme;
+      mockActive = mod.theme.id;
+      mockInstalled.add(mockActive);
+      return null;
+    }
+    case "mod_select":
+      mockActive = args.id as string | null;
+      return null;
+    case "mod_remove":
+      mockInstalled.delete(String(args.id));
+      if (mockActive === args.id) mockActive = null;
+      return null;
     case "peko_home_dir":
       return setupHome;
     case "credential_list_generic":
@@ -1353,9 +1387,10 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
             body: JSON.stringify({ queryKind: hit ? "peko" : "text", exact, items: seeds, total: seeds.length }),
           };
         }
-        const kinds = (query.get("kinds") ?? "service,post,peko,person,seed").split(",");
+        const kinds = (query.get("kinds") ?? "service,post,peko,person,seed,mod").split(",");
         const of = <T,>(kind: string, rows: T[]) => (kinds.includes(kind) && !hit ? rows : []);
         const groups = {
+          mods: of("mod", mockMods.filter(m => has(m.theme.name, "Peko Chat theme mods"))),
           services: of("service", MOCK_SERVICES.filter((p) => has(p.name, p.about, p.owner.name, ...p.topics, p.place))),
           posts: of("post", MOCK_POSTS.filter((post) => has(post.title, post.body)).map((post) => ({ type: "post", ...post }))),
           pekos: of("peko", MOCK_PEKOS.filter((p) => has(p.name, p.description, p.owner.name))),

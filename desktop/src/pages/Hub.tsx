@@ -10,7 +10,7 @@ import { newPostUrlFor } from "../lib/hubPosts";
 /**
  * The Hub: what is on the selected PekoHub, read from inside the app,
  * under one search field (pekohub ADR-016). It finds services, posts,
- * pekos, people and seeds that their owners chose to show, and anyone
+ * pekos, people, seeds and mods, and anyone
  * or anything by its exact ID.
  *
  * The app reads; writing a post, replying and making a deal happen on

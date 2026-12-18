@@ -21,6 +21,18 @@
     "placeholder": "你的名字",
     "saving": "正在保存…"
   },
+  "mods": {
+    "preview": "预览主题",
+    "title": "主题模组",
+    "scope": "仅更改此电脑上的配色。无法访问聊天、文件或引擎。",
+    "install": "安装并使用",
+    "replace": "替换并使用",
+    "disable": "停用",
+    "use": "使用",
+    "browse": "浏览模组",
+    "import": "导入 mod.toml",
+    "error": "无法加载主题。请检查文件并重试。"
+  },
   "appearance": {
     "title": "外观",
     "hint": "深色与 PekoHub 一致。",

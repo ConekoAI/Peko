@@ -21,6 +21,18 @@
     "placeholder": "Seu nome",
     "saving": "Salvando…"
   },
+  "mods": {
+    "preview": "Prévia do tema",
+    "title": "Mods de tema",
+    "scope": "Só altera as cores neste computador. Sem acesso a conversas, arquivos ou ao motor.",
+    "install": "Instalar e usar",
+    "replace": "Substituir e usar",
+    "disable": "Desativar",
+    "use": "Usar",
+    "browse": "Explorar mods",
+    "import": "Importar mod.toml",
+    "error": "Não foi possível carregar o tema. Confira o arquivo e tente novamente."
+  },
   "appearance": {
     "title": "Aparência",
     "hint": "O tema escuro combina com o PekoHub.",

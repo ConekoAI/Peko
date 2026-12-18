@@ -182,6 +182,7 @@ describe("Hub", () => {
       "Pekos",
       "People",
       "Seeds",
+      "Mods",
     ]);
     expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
     // Nothing typed: the newest posts.

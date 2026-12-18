@@ -1,6 +1,6 @@
 /**
  * The Hub's one search (pekohub ADR-016 D3): services, posts, pekos,
- * people and seeds from one call, grouped by kind, each result saying
+ * people, seeds and mods from one call, grouped by kind, each result saying
  * what the searcher can do with it (`can`).
  *
  * Only what its owner chose to show is found by words. An exact ID still
@@ -13,13 +13,14 @@
  * an older hub; there are just no services, pekos or people to list.
  */
 
+import { isOffer, type ModOffer } from "./mods";
 import { hubGet, hubJson } from "./api";
 import { t } from "../i18n";
 import type { ExactHit } from "./discovery";
 import { hubPosts, postsIn, type HubPost } from "./hubPosts";
 
 /** The groups of an answer, in the order they are shown. */
-export const SEARCH_GROUPS = ["services", "posts", "pekos", "people", "seeds"] as const;
+export const SEARCH_GROUPS = ["services", "posts", "pekos", "people", "seeds", "mods"] as const;
 export type SearchGroup = (typeof SEARCH_GROUPS)[number];
 
 /** The `kinds` value that asks for one group. */
@@ -29,6 +30,7 @@ const KIND_OF: Record<SearchGroup, string> = {
   pekos: "peko",
   people: "person",
   seeds: "seed",
+  mods: "mod",
 };
 
 export interface Money {
@@ -87,6 +89,7 @@ export interface SearchGroups {
   pekos: PekoHit[];
   people: PersonHit[];
   seeds: SeedRow[];
+  mods: ModOffer[];
 }
 
 export interface HubSearchAnswer {
@@ -143,6 +146,7 @@ export async function hubSearchAll(
         pekos: listOf(groups.pekos, isPeko),
         people: listOf(groups.people, isPeko) as PersonHit[],
         seeds: listOf(groups.seeds, isSeed),
+        mods: listOf(groups.mods, isOffer),
       },
       more: Object.fromEntries(
         SEARCH_GROUPS.map((name) => [name, Boolean(body?.more?.[name])]),
@@ -158,8 +162,8 @@ export async function hubSearchAll(
   return {
     grouped: false,
     exact,
-    groups: { services: [], posts, pekos: [], people: [], seeds },
-    more: { services: false, posts: false, pekos: false, people: false, seeds: false },
+    groups: { services: [], posts, pekos: [], people: [], seeds, mods: [] },
+    more: { services: false, posts: false, pekos: false, people: false, seeds: false, mods: false },
   };
 }
 

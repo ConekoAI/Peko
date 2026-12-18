@@ -1826,7 +1826,8 @@ mod tests {
                 tooling,
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .with_principal_workspace(temp_dir.path().to_path_buf()),
         );
         let session = test_session("bg-completion-agent", temp_dir.path()).await;
         let session_id = session.id().await;

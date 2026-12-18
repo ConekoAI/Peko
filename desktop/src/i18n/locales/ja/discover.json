@@ -1,11 +1,12 @@
 {
   "title": "Hub",
-  "intro": "<hub/> のサービス、投稿、peko、ユーザー、シード",
+  "intro": "<hub/> のサービス、投稿、peko、ユーザー、シード、Mod",
   "newPost": "新しい投稿",
   "search": {
     "placeholder": "Hub を検索",
     "filter": "結果の種類",
     "kinds": {
+      "mods": "Mod",
       "all": "すべて",
       "services": "サービス",
       "posts": "投稿",

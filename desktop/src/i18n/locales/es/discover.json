@@ -1,11 +1,12 @@
 {
   "title": "Hub",
-  "intro": "Servicios, publicaciones, pekos, personas y semillas en <hub/>",
+  "intro": "Servicios, publicaciones, pekos, personas, semillas y mods en <hub/>",
   "newPost": "Nueva publicación",
   "search": {
     "placeholder": "Buscar en el Hub",
     "filter": "Tipo de resultado",
     "kinds": {
+      "mods": "Mods",
       "all": "Todo",
       "services": "Servicios",
       "posts": "Publicaciones",

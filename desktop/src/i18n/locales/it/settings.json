@@ -21,6 +21,18 @@
     "placeholder": "Il tuo nome",
     "saving": "Salvataggio…"
   },
+  "mods": {
+    "preview": "Anteprima del tema",
+    "title": "Mod dei temi",
+    "scope": "Cambia solo i colori su questo computer. Nessun accesso a chat, file o motore.",
+    "install": "Installa e usa",
+    "replace": "Sostituisci e usa",
+    "disable": "Disattiva",
+    "use": "Usa",
+    "browse": "Esplora mod",
+    "import": "Importa mod.toml",
+    "error": "Impossibile caricare il tema. Controlla il file e riprova."
+  },
   "appearance": {
     "title": "Aspetto",
     "hint": "Il tema scuro è uguale a quello di PekoHub.",

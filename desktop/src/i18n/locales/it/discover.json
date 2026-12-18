@@ -1,11 +1,12 @@
 {
   "title": "Hub",
-  "intro": "Servizi, post, peko, persone e semi su <hub/>",
+  "intro": "Servizi, post, peko, persone, semi e mod su <hub/>",
   "newPost": "Nuovo post",
   "search": {
     "placeholder": "Cerca nell'Hub",
     "filter": "Tipo di risultato",
     "kinds": {
+      "mods": "Mod",
       "all": "Tutto",
       "services": "Servizi",
       "posts": "Post",

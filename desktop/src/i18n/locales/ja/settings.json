@@ -21,6 +21,18 @@
     "placeholder": "あなたの名前",
     "saving": "保存中…"
   },
+  "mods": {
+    "preview": "テーマをプレビュー",
+    "title": "テーマMod",
+    "scope": "このコンピュータの配色だけを変更します。チャット、ファイル、エンジンにはアクセスできません。",
+    "install": "インストールして使う",
+    "replace": "置き換えて使う",
+    "disable": "オフにする",
+    "use": "使う",
+    "browse": "Modを探す",
+    "import": "mod.toml を読み込む",
+    "error": "テーマを読み込めません。ファイルを確認して再試行してください。"
+  },
   "appearance": {
     "title": "外観",
     "hint": "ダークは PekoHub と同じ見た目です。",
