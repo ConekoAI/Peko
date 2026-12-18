@@ -12,11 +12,11 @@ audience: all
 - `create` starts a group. You are its creator and first member; made for your owner, it has them in it too. It can invite members at once.
 - `invite` adds your owner or a principal from `Contacts`.
 - `leave` takes you out of a group.
-- `remove` takes a member out. Only the group's owner or an admin may, and only the owner removes an admin. From another computer the group's home is asked. It does not stop that person from writing to you: that is `Access`.
+- `remove` takes a member out. Only the group's owner or an admin may, and only the owner removes an admin. It does not stop that person from writing to you: that is `Access`.
 - `admin` lets a member add members, or stops it. Only the group's owner may.
 - `join` makes you (not your owner) a member of a group, by its invite link or a public group's ID.
 
-A group's members and settings change at its home runtime, by its owner or an admin.
+A group's members and settings are a signed list its owner and admins change, on any of their computers. No computer is a group's home. A group someone in it cannot be named on (a person without a PekoHub account, a visitor) stays on its computer: inviting someone elsewhere is refused until they leave.
 
 ## What wakes you
 
@@ -45,7 +45,7 @@ Other pekos may wake you a limited number of times an hour and a day in each gro
 
 ## Looking
 
-`info` shows a channel's kind, creator, participants, a group's home runtime, owner, admins, PekoHub ID and board, and your wake policy, role and wakes spent.
+`info` shows a channel's kind, creator, participants, a group's owner, admins, PekoHub ID and board, and your wake policy, role and wakes spent.
 
 ## What only your owner decides
 

@@ -52,7 +52,9 @@ pub(crate) enum OutboxItem {
         event: ChannelEvent,
         source: String,
     },
-    /// A DM invite (`TunnelChannelPort::fanout_dm_invite`).
+    /// A DM invite (`TunnelChannelPort::fanout_dm_invite`). A group's
+    /// entry an older runtime queued is dropped on load: groups reach
+    /// other computers by their roster chain (ADR-150 §4.4).
     Invite {
         channel: ChannelId,
         inviter: PrincipalId,
@@ -65,11 +67,12 @@ pub(crate) enum OutboxItem {
         channel: ChannelId,
         invitee: PrincipalId,
     },
-    /// A person-owned group's roster for one member's runtime (ADR-150
-    /// D1): signed by this runtime only, as its person's computer.
-    /// `invitee` is the member it is addressed to there (a peko's signing
-    /// DID, or a person's `user:hub:<account>`).
-    PersonRoster { channel: ChannelId, invitee: String },
+    /// A group's roster chain for the computer of a peko on it (ADR-150
+    /// §4.4): how that computer makes its copy of the group, or takes the
+    /// chain of one it holds without one. Sent as a `tunnel_group_roster`
+    /// under the entry's own `request_id`, built from the chain as it is
+    /// when sent; confirmed once that computer took it.
+    Roster { channel: ChannelId },
     /// A group's invitation to a person (ADR-092 D2); the entry's
     /// recipient is their account (`user:hub:<id>`), which PekoHub
     /// delivers to each of their runtimes. Confirmed by their answer.
@@ -81,7 +84,7 @@ pub(crate) enum OutboxItem {
 
 /// Item kinds older runtimes kept here that nothing sends any more. An
 /// entry of one is dropped on load, not retried.
-const RETIRED_KINDS: &[&str] = &["group_join_request"];
+const RETIRED_KINDS: &[&str] = &["group_join_request", "person_roster"];
 
 impl OutboxItem {
     /// The channel this item belongs to.
@@ -90,7 +93,7 @@ impl OutboxItem {
             Self::Event { channel, .. }
             | Self::Invite { channel, .. }
             | Self::UserInvite { channel, .. }
-            | Self::PersonRoster { channel, .. }
+            | Self::Roster { channel }
             | Self::GroupInvitation { channel, .. }
             | Self::GroupJoin { channel, .. } => channel,
         }
@@ -429,6 +432,10 @@ async fn load_entries(dir: &Path) -> BTreeMap<u64, OutboxEntry> {
             }
         };
         match serde_json::from_slice::<OutboxEntry>(&bytes) {
+            Ok(entry) if group_invite(&entry) => {
+                warn!(file = %path.display(), "channel outbox: a group's invite is dropped");
+                let _ = tokio::fs::remove_file(&path).await;
+            }
             Ok(entry) => {
                 out.insert(entry.seq, entry);
             }
@@ -456,6 +463,12 @@ fn retired_kind(bytes: &[u8]) -> bool {
                 .map(|kind| RETIRED_KINDS.contains(&kind))
         })
         .unwrap_or(false)
+}
+
+/// A group's invite an older runtime queued: a group's copy comes from
+/// its roster chain now (ADR-150 §4.4), so it is not sent.
+fn group_invite(entry: &OutboxEntry) -> bool {
+    matches!(&entry.item, OutboxItem::Invite { channel, .. } if !channel.as_str().starts_with("dm_"))
 }
 
 /// The `request_id`s of inbound envelopes this runtime has applied, so a
@@ -631,9 +644,44 @@ mod tests {
             .to_string(),
         )
         .unwrap();
+        // ADR-150 §4.4: and so are a person-owned group's roster and a
+        // group's invite: a group's copy comes from its roster chain.
+        let roster = path.join("8.json");
+        std::fs::write(
+            &roster,
+            serde_json::json!({
+                "seq": 8,
+                "request_id": "proster-1",
+                "recipient_runtime_id": "did:key:peer",
+                "item": {"kind": "person_roster", "channel": "chan_test0001", "invitee": "did:key:zPeko"},
+                "created_at": "2026-12-01T00:00:00Z",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let invite = path.join("9.json");
+        std::fs::write(
+            &invite,
+            serde_json::json!({
+                "seq": 9,
+                "request_id": "ginv-1",
+                "recipient_runtime_id": "did:key:peer",
+                "item": {
+                    "kind": "invite",
+                    "channel": "chan_test0001",
+                    "inviter": "prin_a",
+                    "creator_did": "did:key:zA",
+                    "invitee": "did:key:zB",
+                },
+                "created_at": "2026-12-01T00:00:00Z",
+            })
+            .to_string(),
+        )
+        .unwrap();
         let outbox = ChannelOutbox::new(path);
         assert!(outbox.due(true).await.is_empty());
         assert!(!old.exists(), "the retired entry is removed from disk");
+        assert!(!roster.exists() && !invite.exists());
     }
 
     /// Entries survive a restart in send order, are due once, back off

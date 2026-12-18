@@ -46,7 +46,7 @@ use peko_channel::{
 use peko_protocol::channel::ChannelEvent;
 use peko_subject::{ActorRef, PrincipalId};
 use tokio::sync::RwLock;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 /// Type alias re-exported so the trait impl below reads naturally.
@@ -83,7 +83,7 @@ pub(crate) mod group_sync;
 // ADR-150 D2: a group's roster chain on this computer.
 #[path = "group_roster.rs"]
 pub(crate) mod group_roster;
-// ADR-150 D6/D7: a registered group has no home computer.
+// ADR-150 D6/D7: a registered group's chain on PekoHub, and joining it.
 #[path = "group_chain_hub.rs"]
 pub(crate) mod group_chain_hub;
 
@@ -771,6 +771,12 @@ impl TunnelChannelPort {
                 creator_did,
                 invitee,
             } => {
+                // ADR-150 §4.4: a group's copy comes from its chain.
+                if self.is_group(channel).await {
+                    return Err(format!(
+                        "{channel} is a group: it is shared by its roster chain"
+                    ));
+                }
                 self.invite_envelope(
                     ctx,
                     &entry.request_id,
@@ -792,15 +798,9 @@ impl TunnelChannelPort {
                 )
                 .await
             }
-            OutboxItem::PersonRoster { channel, invitee } => {
-                self.person_roster_envelope(
-                    ctx,
-                    &entry.request_id,
-                    channel,
-                    invitee,
-                    &entry.recipient_runtime_id,
-                )
-                .await
+            OutboxItem::Roster { channel } => {
+                self.roster_envelope(ctx, &entry.request_id, channel, &entry.recipient_runtime_id)
+                    .await
             }
             OutboxItem::GroupInvitation { channel, account } => {
                 self.group_invitation_envelope(ctx, &entry.request_id, channel, account)
@@ -845,7 +845,9 @@ impl TunnelChannelPort {
             .filter(|e| {
                 matches!(
                     e.item,
-                    OutboxItem::Invite { .. } | OutboxItem::UserInvite { .. }
+                    OutboxItem::Invite { .. }
+                        | OutboxItem::UserInvite { .. }
+                        | OutboxItem::Roster { .. }
                 )
             })
             .map(|e| e.item.channel())
@@ -884,7 +886,7 @@ impl TunnelChannelPort {
     }
 
     /// Whether this copy of `channel` already holds the post `msg_id`:
-    /// a member runtime gets its own posts back from the group's home.
+    /// a member's computer may hand back a post this copy wrote.
     pub(crate) async fn holds_post(&self, channel: &ChannelId, msg_id: &str) -> bool {
         matches!(self.local.post_line(channel, msg_id).await, Ok(Some(_)))
     }
@@ -1029,6 +1031,12 @@ impl TunnelChannelPort {
             // commit 3 flips production to `Some(...)`).
             None => return Ok(()),
         };
+
+        // ADR-150 §4.4: a group without a roster chain is on this
+        // computer only; nothing of it crosses.
+        if self.is_group(channel).await && self.roster(channel).await.is_none() {
+            return Ok(());
+        }
 
         // Read remote members from the local mirror, following each
         // registered principal's online link (ADR-081 D7) so delivery
@@ -1247,121 +1255,6 @@ impl TunnelChannelPort {
             .await
     }
 
-    /// Whether `runtime_id` is this copy's record of a group's home
-    /// (ADR-092 D1): the one runtime whose word removes a member (ADR-133
-    /// D11).
-    /// ADR-133 D11, at the home: remove `member` for `by` and tell every
-    /// copy, sending the `MemberLeft` as `source`, which copies take only
-    /// from someone this home hosts.
-    async fn remove_here(
-        &self,
-        channel: &ChannelId,
-        by: &ActorRef,
-        member: &ActorRef,
-        source: &ActorRef,
-    ) -> Result<MemberRemoval> {
-        let ctx = self.ctx.read().await.clone();
-        // The removed member's own runtimes hear of it too, so they stop
-        // taking the group's posts; read their routes before they go.
-        let leaving = self.local.actor_info(member).await;
-        let mut routes = Vec::new();
-        for remote in self.local.list_remote_members(channel).await? {
-            let subject = remote
-                .principal_id
-                .parse::<ActorRef>()
-                .unwrap_or_else(|_| ActorRef::Principal(remote.principal_id.clone().into()));
-            let actor = self.local.actor_info(&subject).await;
-            if actor.kind == leaving.kind && actor.identity_key == leaving.identity_key {
-                routes.push(remote.runtime_id);
-            }
-        }
-        let address = self.local.remove_group_member(channel, by, member).await?;
-        let Some(ctx) = ctx else {
-            return Ok(MemberRemoval::Removed(address));
-        };
-        let event = ChannelEvent::MemberLeft {
-            channel: channel.clone(),
-            member: member.canonical_address(),
-            at: chrono::Utc::now().to_rfc3339(),
-        };
-        let source = source.clone();
-        let mut failures = Vec::new();
-        if let Err(e) = self.fanout_event(channel, &event, &source).await {
-            failures.push(e);
-        }
-        let staying: HashSet<String> = self
-            .local
-            .list_remote_members(channel)
-            .await?
-            .into_iter()
-            .map(|m| m.runtime_id)
-            .collect();
-        routes.sort();
-        routes.dedup();
-        for runtime in routes.iter().filter(|r| !staying.contains(*r)) {
-            let item = OutboxItem::Event {
-                channel: channel.clone(),
-                event: event.clone(),
-                source: source.to_string(),
-            };
-            if let Err(e) = self.send_queued(&ctx, runtime, item).await {
-                failures.push(e);
-            }
-        }
-        if !failures.is_empty() {
-            warn!(
-                %channel,
-                "removed {address}, but telling some members failed (they are sent again): {}",
-                failures.join("; ")
-            );
-        }
-        Ok(MemberRemoval::Removed(address))
-    }
-
-    /// ADR-133 D11: a `MemberLeft` about someone else from a member on
-    /// another computer (`by`) asks this home to remove them. It is
-    /// applied only if `by` is the group's owner or an admin here, and
-    /// confirmed either way, so a refused one is not sent again.
-    pub(crate) async fn removal_asked(
-        &self,
-        request_id: &str,
-        source_runtime_id: &str,
-        channel: &ChannelId,
-        by: &ActorRef,
-        member: &ActorRef,
-    ) {
-        if !self.already_applied(request_id).await {
-            // An admin elsewhere is not hosted here: the home tells the
-            // copies as the group's owner.
-            let owner = match self.local.group_owner(channel).await {
-                // A peko hosted here, or this computer's person (ADR-150 D1).
-                Ok(owner) => self
-                    .local
-                    .resolve_actor(&owner)
-                    .await
-                    .ok()
-                    .filter(|o| {
-                        o.local_id.is_some() && matches!(o.kind.as_str(), "principal" | "user")
-                    })
-                    .map(|o| o.subject()),
-                Err(_) => None,
-            };
-            let source = owner.unwrap_or_else(|| by.clone());
-            match self.remove_here(channel, by, member, &source).await {
-                Ok(removed) => info!(
-                    %channel,
-                    by = %by,
-                    "removed {} at an admin's request",
-                    removed.address()
-                ),
-                Err(e) => warn!(%channel, by = %by, "refused a removal request: {e}"),
-            }
-            self.mark_applied(request_id).await;
-        }
-        self.send_receipt(source_runtime_id, channel, vec![request_id.to_string()])
-            .await;
-    }
-
     /// ADR-134 `[mine]`: ask the directory about every peko on PekoHub this
     /// computer knows, so the owner's pekos on their other computers are
     /// known as theirs (the directory records each answer, `owners::note_remote`).
@@ -1439,21 +1332,6 @@ impl TunnelChannelPort {
         answered
     }
 
-    /// Whether this runtime is `channel`'s home.
-    pub async fn is_home_here(&self, channel: &ChannelId) -> bool {
-        let Some(ctx) = self.ctx.read().await.clone() else {
-            return false;
-        };
-        self.is_group_home(channel, &ctx.caller_runtime_id).await
-    }
-
-    pub async fn is_group_home(&self, channel: &ChannelId, runtime_id: &str) -> bool {
-        matches!(
-            self.local.group_home(channel).await,
-            Ok(Some(home)) if home.runtime == runtime_id
-        )
-    }
-
     /// Predicate: is the `(runtime_id, principal_id)` pair registered
     /// as a remote member of `channel`? ADR-058 D2: the inbound
     /// dispatcher gates `did:key`-authored events on this check —
@@ -1524,10 +1402,9 @@ impl TunnelChannelPort {
             })?;
 
         if !channel.as_str().starts_with("dm_") {
-            return self
-                .sync_group_membership(channel, inviter, creator_did)
-                .await
-                .map_err(|e| e.to_string());
+            return Err(format!(
+                "{channel} is a group: a peko elsewhere gets it by its roster chain"
+            ));
         }
         // Queue the invite; it is sent now if the tunnel is up and resent
         // until the invitee's runtime confirms it.
@@ -1544,15 +1421,13 @@ impl TunnelChannelPort {
         .await
     }
 
-    /// Announce the current roster to every remote principal after a group addition.
-    /// ADR-092 D1: a group's roster changes at its home, by its owner or
-    /// an admin. A group with no home recorded never left its creator's
-    /// runtime, so this is its home.
+    /// Whether `actor` may change who is in a group (ADR-092 D1, ADR-150
+    /// D2): by its chain when it has one, else (a group only on this
+    /// computer) its owner or an admin here.
     pub(crate) async fn check_roster_change(
         &self,
         channel: &ChannelId,
         actor: &ActorRef,
-        ctx: Option<&CrossRuntimeChannelCtx>,
     ) -> Result<()> {
         // ADR-150 D2, D6: a chain-backed group's roster is changed by
         // whoever its chain allows, on any of their computers. Who is
@@ -1580,92 +1455,24 @@ impl TunnelChannelPort {
                 "Only the group's owner ({owner}) or an admin changes who is in it; ask them"
             )));
         }
-        let Some(ctx) = ctx else {
-            return Ok(());
-        };
-        match self.local.group_home(channel).await? {
-            Some(home) if home.runtime != ctx.caller_runtime_id => {
-                Err(peko_channel::ChannelError::Adapter(format!(
-                    "Members are added at the group's home runtime ({}); ask its owner",
-                    home.runtime
-                )))
-            }
-            Some(_) => Ok(()),
-            None => {
-                let owner = self.local.group_owner(channel).await?;
-                self.local
-                    .set_group_home(
-                        channel,
-                        peko_channel::GroupHome {
-                            runtime: ctx.caller_runtime_id.clone(),
-                            owner: Some(owner),
-                        },
-                    )
-                    .await
-            }
-        }
+        Ok(())
     }
 
-    async fn sync_group_membership(
+    /// A peko hosted elsewhere (`did`, on `runtime`) was added to group
+    /// `channel` here by `inviter`: the group gets its chain first when it
+    /// has none, and the peko's `add` link is signed (ADR-150 §4.4); its
+    /// computer gets the chain queued, and makes its copy from it.
+    async fn add_remote_peko(
         &self,
         channel: &ChannelId,
         inviter: &PrincipalId,
-        creator_did: &str,
+        did: &str,
+        runtime: &str,
     ) -> Result<()> {
-        if channel.as_str().starts_with("dm_") {
-            return Ok(());
-        }
-        let Some(ctx) = self.ctx.read().await.clone() else {
-            return Ok(());
-        };
-        // ADR-150 D9: a group that now reaches another computer gets
-        // its chain, when its owner is here.
-        let minted =
-            self.roster(channel).await.is_none() && Box::pin(self.start_roster(channel)).await;
-        // ADR-150 D2: whoever was just added gets their link.
-        let chain = self.roster(channel).await.is_some();
-        if chain {
-            self.roster_settle(channel, Some(&ActorRef::from(inviter)), None)
-                .await
-                .map_err(peko_channel::ChannelError::Adapter)?;
-            if !self.is_home_here(channel).await {
-                return Ok(());
-            }
-        }
-        // ADR-150 D1: a person's group sends its roster as its owner
-        // (in a chain-backed group, only to the pekos' hosts).
-        if self.person_owner_here(channel).await.is_some() {
-            return self
-                .sync_person_roster(&ctx, channel, chain)
-                .await
-                .map_err(|e| peko_channel::ChannelError::Adapter(e.to_string()));
-        }
-        // The home-signed roster is how a peko's host on another computer
-        // gets its copy of the group; a copy that holds the chain confirms
-        // it and changes nothing by it.
-        for member in self.local.list_remote_members(channel).await? {
-            if !member.principal_id.starts_with("did:key:") {
-                continue;
-            }
-            self.send_queued(
-                &ctx,
-                &member.runtime_id,
-                OutboxItem::Invite {
-                    channel: channel.clone(),
-                    inviter: inviter.clone(),
-                    creator_did: creator_did.into(),
-                    invitee: PrincipalId(member.principal_id),
-                },
-            )
+        self.add_remote_member(channel, runtime, did).await?;
+        self.roster_settle(channel, Some(&ActorRef::from(inviter)), None)
             .await
-            .map_err(peko_channel::ChannelError::Adapter)?;
-        }
-        // The chain after the roster a new copy was just made from: that
-        // copy takes its chain from this computer, its home.
-        if minted {
-            self.push_roster(channel, &[]).await;
-        }
-        Ok(())
+            .map_err(peko_channel::ChannelError::Adapter)
     }
 
     /// A group's roster as the receiver at `invitee_runtime_id` sees it:
@@ -2111,16 +1918,7 @@ impl ChannelPort for TunnelChannelPort {
                 .map(|_| ())
                 .map_err(peko_channel::ChannelError::Adapter);
         }
-        // ADR-092 D1: admins are kept, and checked, at the home.
-        let ctx = self.ctx.read().await.clone();
-        if let (Some(ctx), Some(home)) = (ctx, self.local.group_home(channel).await?) {
-            if home.runtime != ctx.caller_runtime_id {
-                return Err(peko_channel::ChannelError::Adapter(format!(
-                    "Admins are chosen at the group's home runtime ({})",
-                    home.runtime
-                )));
-            }
-        }
+        // A group only on this computer keeps its admins here.
         self.local
             .set_group_admin_as(channel, by, actor, admin)
             .await
@@ -2164,7 +1962,6 @@ impl ChannelPort for TunnelChannelPort {
         by: &ActorRef,
         member: &ActorRef,
     ) -> Result<MemberRemoval> {
-        let ctx = self.ctx.read().await.clone();
         // ADR-150 D2: in a chain-backed group a removal is a link `by`
         // signs, on any of their computers; the link tells every copy.
         if let Some(roster) = self.roster(channel).await {
@@ -2199,34 +1996,10 @@ impl ChannelPort for TunnelChannelPort {
                 .map_err(peko_channel::ChannelError::Adapter)?;
             return Ok(MemberRemoval::Removed(shown));
         }
-        // ADR-133 D11: a group without a chain keeps its roster at its
-        // home, which removes the member and tells every copy. An admin on
-        // another computer asks the home with the same `MemberLeft`; the
-        // home checks they are one.
-        if let (Some(ctx), Some(home)) = (ctx.as_ref(), self.local.group_home(channel).await?) {
-            if home.runtime != ctx.caller_runtime_id {
-                // The home keeps the roster and decides; this copy may not
-                // know every member's keys.
-                let address = self.local.actor_info(member).await.address;
-                let item = OutboxItem::Event {
-                    channel: channel.clone(),
-                    event: ChannelEvent::MemberLeft {
-                        channel: channel.clone(),
-                        member: member.canonical_address(),
-                        at: chrono::Utc::now().to_rfc3339(),
-                    },
-                    source: by.to_string(),
-                };
-                self.send_queued(ctx, &home.runtime, item)
-                    .await
-                    .map_err(peko_channel::ChannelError::Adapter)?;
-                return Ok(MemberRemoval::Asked {
-                    address,
-                    home: home.runtime,
-                });
-            }
-        }
-        self.remove_here(channel, by, member, by).await
+        // A group without a chain is on this computer only (ADR-150
+        // §4.4): the removal is made here, and nobody elsewhere is told.
+        let address = self.local.remove_group_member(channel, by, member).await?;
+        Ok(MemberRemoval::Removed(address))
     }
 
     async fn register_group(
@@ -2245,7 +2018,7 @@ impl ChannelPort for TunnelChannelPort {
         visibility: peko_channel::GroupVisibility,
     ) -> Result<peko_channel::HubGroup> {
         self.may_manage(channel, by, "registers it").await?;
-        self.register_group_at_home(channel, visibility)
+        self.register_on_hub(channel, visibility)
             .await
             .map_err(|e| peko_channel::ChannelError::Adapter(e.to_string()))
     }
@@ -2270,7 +2043,7 @@ impl ChannelPort for TunnelChannelPort {
         days: u32,
     ) -> Result<(String, i64)> {
         self.may_manage(channel, by, "makes invite links").await?;
-        self.invite_link_at_home(channel, days)
+        self.invite_link(channel, days)
             .await
             .map_err(|e| peko_channel::ChannelError::Adapter(e.to_string()))
     }
@@ -2280,7 +2053,7 @@ impl ChannelPort for TunnelChannelPort {
     }
     async fn revoke_group_links_as(&self, channel: &ChannelId, by: &ActorRef) -> Result<usize> {
         self.may_manage(channel, by, "revokes invite links").await?;
-        self.revoke_links_at_home(channel)
+        self.revoke_links(channel)
             .await
             .map_err(|e| peko_channel::ChannelError::Adapter(e.to_string()))
     }
@@ -2312,21 +2085,13 @@ impl ChannelPort for TunnelChannelPort {
 
     async fn create_as(&self, creator: &ActorRef, opts: CreateOpts) -> Result<ChannelId> {
         let channel = self.local.create_as(creator, opts).await?;
-        // ADR-092 D1: a group's home is where it is created. ADR-150 D1:
-        // its owner is whoever created it, a peko or this computer's person.
+        // ADR-150 D1: a group's owner is whoever created it, a peko or
+        // this computer's person.
         if self.local.conversation_kind(&channel).await? == peko_channel::ConversationKind::Group {
-            if let Some(ctx) = self.ctx.read().await.clone() {
-                let owner = self.local.actor_info(creator).await.address;
-                self.local
-                    .set_group_home(
-                        &channel,
-                        peko_channel::GroupHome {
-                            runtime: ctx.caller_runtime_id.clone(),
-                            owner: Some(owner),
-                        },
-                    )
-                    .await?;
-                // ADR-150 D2: a person's group starts its roster chain.
+            let owner = self.local.actor_info(creator).await.address;
+            self.local.set_group_owner(&channel, &owner).await?;
+            // ADR-150 D2: a person's group starts its roster chain.
+            if self.ctx.read().await.is_some() {
                 self.start_roster(&channel).await;
             }
         }
@@ -2358,17 +2123,17 @@ impl ChannelPort for TunnelChannelPort {
         invitee: &ActorRef,
     ) -> Result<()> {
         let ctx = self.ctx.read().await.clone();
-        if self.local.conversation_kind(channel).await? == peko_channel::ConversationKind::Group {
-            self.check_roster_change(channel, &ActorRef::from(inviter), ctx.as_deref())
+        let group =
+            self.local.conversation_kind(channel).await? == peko_channel::ConversationKind::Group;
+        if group {
+            self.check_roster_change(channel, &ActorRef::from(inviter))
                 .await?;
         }
         let Some(ctx) = ctx else {
             return self.local.invite(channel, inviter, invitee).await;
         };
         // ADR-092 D2: a person on other runtimes is invited by account.
-        if self.local.conversation_kind(channel).await? == peko_channel::ConversationKind::Group
-            && self.is_remote_person(invitee).await
-        {
+        if group && self.is_remote_person(invitee).await {
             return self
                 .invite_person(&ctx, channel, &ActorRef::from(inviter), invitee)
                 .await;
@@ -2386,12 +2151,15 @@ impl ChannelPort for TunnelChannelPort {
             || !matches!(invitee, ActorRef::Principal(_))
             || hosted
         {
+            // Someone on this computer: in a group with a chain, their
+            // link.
             self.local
                 .invite(channel, inviter, &known.subject())
                 .await?;
-            if let Some(signer) = ctx.principal_keys.did_for_principal(inviter).await {
-                self.sync_group_membership(channel, inviter, &signer)
-                    .await?;
+            if group {
+                self.roster_settle(channel, Some(&ActorRef::from(inviter)), None)
+                    .await
+                    .map_err(peko_channel::ChannelError::Adapter)?;
             }
             return Ok(());
         }
@@ -2426,7 +2194,15 @@ impl ChannelPort for TunnelChannelPort {
                 "Directory substituted a different actor".into(),
             ));
         }
-        let subject = if resolution.runtime_id == ctx.caller_runtime_id {
+        let elsewhere = resolution.runtime_id != ctx.caller_runtime_id;
+        // ADR-150 §4.4: nothing of a group leaves this computer without
+        // its roster chain.
+        if group && elsewhere {
+            self.share_chain(channel, None)
+                .await
+                .map_err(peko_channel::ChannelError::Adapter)?;
+        }
+        let subject = if !elsewhere {
             let id = PrincipalId(resolution.local_id.clone());
             let actor = self
                 .local
@@ -2462,7 +2238,15 @@ impl ChannelPort for TunnelChannelPort {
         self.local
             .invite(channel, inviter, &actor.subject())
             .await?;
-        if resolution.runtime_id != ctx.caller_runtime_id {
+        if group && elsewhere {
+            self.add_remote_peko(
+                channel,
+                inviter,
+                &resolution.agent_did,
+                &resolution.runtime_id,
+            )
+            .await?;
+        } else if elsewhere {
             self.fanout_dm_invite(
                 channel,
                 inviter,
@@ -2472,9 +2256,6 @@ impl ChannelPort for TunnelChannelPort {
             )
             .await
             .map_err(peko_channel::ChannelError::Adapter)?;
-        } else {
-            self.sync_group_membership(channel, inviter, &creator_did)
-                .await?;
         }
         Ok(())
     }
@@ -2625,11 +2406,11 @@ impl ChannelPort for TunnelChannelPort {
                 .map_err(peko_channel::ChannelError::Adapter)?;
             }
         }
-        let chain = self.roster(channel).await.is_some();
+        let group = self.is_group(channel).await;
         self.local.leave_actor(channel, &subject).await?;
-        // A chain-backed group's members heard of it from the `leave`
-        // link; the others by a `MemberLeft`.
-        if chain {
+        // A group's members hear of it from the `leave` link (a group
+        // without a chain is on this computer only, ADR-150 §4.4).
+        if group {
             return Ok(());
         }
         let event = ChannelEvent::MemberLeft {
@@ -3171,18 +2952,23 @@ mod tests {
     /// Build a `CrossRuntimeChannelCtx` for unit tests. Centralizes
     /// the boilerplate so the fan-out tests stay focused on the
     /// assertion shape.
-    /// The next frame other than a roster chain: a group that reaches
-    /// another computer also hands over its chain (`tunnel_group_roster`,
-    /// ADR-150 D9), which these tests skip.
-    async fn recv_legacy(
-        rx: &mut mpsc::Receiver<crate::tunnel::TunnelMessage>,
-    ) -> crate::tunnel::TunnelMessage {
-        loop {
-            match rx.recv().await.unwrap() {
-                crate::tunnel::TunnelMessage::TunnelGroupRoster { .. } => {}
-                other => return other,
-            }
+    /// A peko on another computer, by its signing DID.
+    fn far_peko(name: &str) -> String {
+        let mut seed = [0u8; 32];
+        for (i, b) in name.bytes().enumerate() {
+            seed[i % 32] ^= b;
         }
+        seed[31] ^= 0x5a;
+        crate::tunnel::verifying_key_to_did_key(
+            &ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key(),
+        )
+    }
+
+    /// `channel`, made here with its remote rows, gets its roster chain
+    /// as sharing it would (ADR-150 §4.4), with nothing sent: a group
+    /// without one is on this computer only.
+    async fn on_chain(port: &TunnelChannelPort, channel: &ChannelId) {
+        port.mint_chain(channel, None).await.unwrap();
     }
 
     async fn build_test_ctx(
@@ -3346,6 +3132,7 @@ mod tests {
             .replace_peer_route(&channel, &remote_did, "did:key:zRuntimeOld")
             .await
             .unwrap();
+        on_chain(&port, &channel).await;
         port.post(&channel, &ActorRef::from(&alice), PostMsg::root("hello"))
             .await
             .unwrap();
@@ -3376,43 +3163,103 @@ mod tests {
         recipients
     }
 
-    /// ADR-092 D1: a group lives where it was created, owned by its
-    /// creator; a copy whose home is elsewhere adds no one.
+    /// The chains of `tunnel_group_roster` frames sent, by recipient.
+    fn roster_frames(
+        rx: &mut tokio::sync::mpsc::Receiver<crate::tunnel::TunnelMessage>,
+    ) -> Vec<(String, crate::tunnel::roster_chain::Roster)> {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        let mut out = Vec::new();
+        while let Ok(message) = rx.try_recv() {
+            if let crate::tunnel::TunnelMessage::TunnelGroupRoster {
+                recipient_runtime_id,
+                statement,
+                ..
+            } = message
+            {
+                let body = statement.split('.').nth(1).unwrap();
+                let statement: group_roster::GroupRosterStatement =
+                    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(body).unwrap()).unwrap();
+                let roster = crate::tunnel::roster_chain::Roster::replay(
+                    &statement.channel_id,
+                    &statement.links,
+                )
+                .unwrap();
+                out.push((recipient_runtime_id, roster));
+            }
+        }
+        out
+    }
+
+    /// ADR-150 D1, §4.4: a group is owned by whoever created it, and
+    /// stays on its computer (with no chain) until it is shared. A group
+    /// with someone a chain cannot name is not shared: the refusal names
+    /// them, and nothing leaves the computer.
     #[tokio::test]
-    async fn a_group_lives_where_it_was_created() {
+    async fn a_group_with_someone_a_chain_cannot_name_is_not_shared() {
         let tmp = TempDir::new().unwrap();
         let store = Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
             runtime_dir: tmp.path().to_path_buf(),
             shared_dir: None,
         }));
         let port = TunnelChannelPort::new(store.clone());
-        let (ctx, _rx) = build_test_ctx(&port, "did:key:zRuntimeLocal").await;
+        let (ctx, mut rx) = build_test_ctx(&port, "did:key:zRuntimeLocal").await;
         port.set_ctx(ctx).await;
         let alice = PrincipalId("prin_alice".into());
         let channel = port
             .create(&alice, CreateOpts::runtime("team"))
             .await
             .unwrap();
-        let home = store.group_home(&channel).await.unwrap().unwrap();
-        assert_eq!(home.runtime, "did:key:zRuntimeLocal");
-        assert_eq!(home.owner.as_deref(), Some("principal:local:prin_alice"));
+        assert_eq!(
+            store.group_owner(&channel).await.unwrap(),
+            "principal:local:prin_alice"
+        );
+        assert!(port.roster(&channel).await.is_none(), "not shared yet");
 
-        store
-            .set_group_home(
-                &channel,
-                peko_channel::GroupHome {
-                    runtime: "did:key:zElsewhere".into(),
-                    owner: home.owner.clone(),
-                },
-            )
+        // Someone on this computer with no PekoHub account joins.
+        port.invite(&channel, &alice, &ActorRef::User("bob".into()))
             .await
             .unwrap();
+        assert!(port.roster(&channel).await.is_none());
+
+        // A peko elsewhere is refused, with who blocks it and what to do.
+        let remote: ActorRef = "principal:hub:remote-hub".parse().unwrap();
         let err = port
-            .invite(&channel, &alice, &ActorRef::User("bob".into()))
+            .invite(&channel, &alice, &remote)
             .await
             .unwrap_err()
             .to_string();
-        assert!(err.contains("home runtime"), "{err}");
+        assert!(err.contains(group_roster::NOT_SHAREABLE), "{err}");
+        assert!(err.contains("bob") && err.contains("Remove them"), "{err}");
+        assert!(port.roster(&channel).await.is_none());
+        assert!(store
+            .list_remote_members(&channel)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(
+            !store
+                .list_members(&channel)
+                .await
+                .unwrap()
+                .iter()
+                .any(|m| m.to_string().contains("remote-hub")),
+            "not added"
+        );
+        assert!(rx.try_recv().is_err(), "nothing left this computer");
+
+        // Without them, it is shared: on its chain, from its first step.
+        port.remove_member(
+            &channel,
+            &ActorRef::from(&alice),
+            &ActorRef::User("bob".into()),
+        )
+        .await
+        .unwrap();
+        port.invite_as(&channel, &ActorRef::from(&alice), &remote)
+            .await
+            .unwrap();
+        let roster = port.roster(&channel).await.expect("a chain");
+        assert_eq!(roster.members().count(), 2);
     }
 
     /// `peer_runtime_online`: what waits for that runtime is resent at
@@ -3446,6 +3293,7 @@ mod tests {
                 .unwrap()
                 .insert(member, (runtime.into(), std::time::Instant::now()));
         }
+        on_chain(&port, &channel).await;
         port.post(&channel, &ActorRef::from(&alice), PostMsg::root("hello"))
             .await
             .unwrap();
@@ -3491,7 +3339,7 @@ mod tests {
                 .unwrap();
             if other_member_stays {
                 store
-                    .add_remote_member(&channel, "did:key:zRuntimeOld", "did:key:zStays")
+                    .add_remote_member(&channel, "did:key:zRuntimeOld", &far_peko("stays"))
                     .await
                     .unwrap();
             }
@@ -3501,6 +3349,7 @@ mod tests {
                 remote_did.clone(),
                 ("did:key:zRuntimeOld".into(), std::time::Instant::now()),
             );
+            on_chain(&port, &channel).await;
             port.post(&channel, &ActorRef::from(&alice), PostMsg::root("hello"))
                 .await
                 .unwrap();
@@ -3584,11 +3433,12 @@ mod tests {
             )
             .await
             .unwrap();
-        port.add_remote_member(&channel, "did:key:zRuntimeB", "prin_bob")
+        port.add_remote_member(&channel, "did:key:zRuntimeB", &far_peko("bob"))
             .await
             .unwrap();
 
         // Post a message — fans out to runtime B.
+        on_chain(&port, &channel).await;
         let line = port
             .post(
                 &channel,
@@ -3724,13 +3574,14 @@ mod tests {
             .await
             .unwrap();
         // Two remote members both on runtime B → dedupe to 1.
-        port.add_remote_member(&channel, "did:key:zRuntimeB", "prin_bob")
+        port.add_remote_member(&channel, "did:key:zRuntimeB", &far_peko("bob"))
             .await
             .unwrap();
-        port.add_remote_member(&channel, "did:key:zRuntimeB", "prin_carol")
+        port.add_remote_member(&channel, "did:key:zRuntimeB", &far_peko("carol"))
             .await
             .unwrap();
 
+        on_chain(&port, &channel).await;
         port.post(
             &channel,
             &ActorRef::from(&PrincipalId("prin_alice".into())),
@@ -3775,13 +3626,14 @@ mod tests {
             )
             .await
             .unwrap();
-        port.add_remote_member(&channel, "did:key:zRuntimeB", "prin_bob")
+        port.add_remote_member(&channel, "did:key:zRuntimeB", &far_peko("bob"))
             .await
             .unwrap();
-        port.add_remote_member(&channel, "did:key:zRuntimeC", "prin_dave")
+        port.add_remote_member(&channel, "did:key:zRuntimeC", &far_peko("dave"))
             .await
             .unwrap();
 
+        on_chain(&port, &channel).await;
         port.post(
             &channel,
             &ActorRef::from(&PrincipalId("prin_alice".into())),
@@ -3888,7 +3740,7 @@ mod tests {
             )
             .await
             .unwrap();
-        port.add_remote_member(&channel, "did:key:zRuntimeB", "prin_bob")
+        port.add_remote_member(&channel, "did:key:zRuntimeB", &far_peko("bob"))
             .await
             .unwrap();
 
@@ -3952,7 +3804,7 @@ mod tests {
             .await
             .unwrap();
         port_a
-            .add_remote_member(&channel, &runtime_b, "prin_bob")
+            .add_remote_member(&channel, &runtime_b, &far_peko("bob"))
             .await
             .unwrap();
         port_a
@@ -4029,6 +3881,25 @@ mod tests {
         assert!(board.list().is_empty());
     }
 
+    /// The next `TunnelChannelEvent` sent (a chain-backed group's start
+    /// also hands PekoHub its chain, which these tests skip).
+    async fn next_event(
+        rx: &mut tokio::sync::mpsc::Receiver<crate::tunnel::TunnelMessage>,
+    ) -> crate::tunnel::TunnelMessage {
+        loop {
+            let message = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+                .await
+                .expect("a channel event within 1s")
+                .unwrap();
+            if matches!(
+                message,
+                crate::tunnel::TunnelMessage::TunnelChannelEvent { .. }
+            ) {
+                return message;
+            }
+        }
+    }
+
     /// The request id of a `TunnelChannelEvent`, plus its signature.
     fn event_ids(message: &crate::tunnel::TunnelMessage) -> (String, String) {
         match message {
@@ -4064,9 +3935,10 @@ mod tests {
             )
             .await
             .unwrap();
-        port.add_remote_member(&channel, "did:key:zRuntimeB", "prin_bob")
+        port.add_remote_member(&channel, "did:key:zRuntimeB", &far_peko("bob"))
             .await
             .unwrap();
+        on_chain(&port, &channel).await;
         port.post(
             &channel,
             &ActorRef::from(&PrincipalId("prin_alice".into())),
@@ -4084,13 +3956,13 @@ mod tests {
         // The tunnel comes back: the queued post goes out.
         *ctx.tunnel.write().await = live;
         port.on_tunnel_ready().await;
-        let (request_id, first_signature) = event_ids(&rx.try_recv().unwrap());
+        let (request_id, first_signature) = event_ids(&next_event(&mut rx).await);
 
         // Unconfirmed, it is sent again on the next reconnect — same
         // request id, fresh signature.
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         port.on_tunnel_ready().await;
-        let (again, second_signature) = event_ids(&rx.try_recv().unwrap());
+        let (again, second_signature) = event_ids(&next_event(&mut rx).await);
         assert_eq!(again, request_id);
         assert_ne!(second_signature, first_signature, "re-signed for freshness");
 
@@ -4109,7 +3981,12 @@ mod tests {
                 .await
         );
         port.on_tunnel_ready().await;
-        assert!(rx.try_recv().is_err(), "a confirmed post is not resent");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !std::iter::from_fn(|| rx.try_recv().ok())
+                .any(|m| matches!(m, crate::tunnel::TunnelMessage::TunnelChannelEvent { .. })),
+            "a confirmed post is not resent"
+        );
 
         // The queue is on disk: a fresh port after a restart has nothing.
         let restarted = TunnelChannelPort::new(Arc::clone(port.local()));
@@ -4140,9 +4017,10 @@ mod tests {
             )
             .await
             .unwrap();
-        port.add_remote_member(&channel, "did:key:zRuntimeB", "prin_bob")
+        port.add_remote_member(&channel, "did:key:zRuntimeB", &far_peko("bob"))
             .await
             .unwrap();
+        on_chain(&port, &channel).await;
         port.post(
             &channel,
             &ActorRef::from(&PrincipalId("prin_alice".into())),
@@ -4221,21 +4099,43 @@ mod tests {
         )
         .await
         .unwrap();
-        let _ = recv_legacy(&mut rx).await;
+        // ADR-150 §4.4: a peko group's first share carries its chain: the
+        // remote peko's computer gets it, and makes its copy from it.
+        let frames = roster_frames(&mut rx);
+        let remote_did = crate::tunnel::verifying_key_to_did_key(
+            &ed25519_dalek::SigningKey::from_bytes(&[10; 32]).verifying_key(),
+        );
+        let to_b: Vec<_> = frames
+            .iter()
+            .filter(|(to, _)| to == "did:key:zRuntimeB")
+            .collect();
+        assert!(!to_b.is_empty(), "{frames:?}");
+        assert!(to_b.iter().all(|(_, chain)| chain.is_member(&remote_did)
+            && chain
+                .members()
+                .any(|m| m.address == remote_did
+                    && m.runtime.as_deref() == Some("did:key:zRuntimeB"))));
+        assert!(
+            port.outbox
+                .pending_for("did:key:zRuntimeB")
+                .await
+                .iter()
+                .any(|e| matches!(e.item, OutboxItem::Roster { .. })),
+            "queued until that computer has it"
+        );
         port.invite(&channel, &alice, &ActorRef::from(&bob))
             .await
             .unwrap();
-        match recv_legacy(&mut rx).await {
-            crate::tunnel::TunnelMessage::TunnelChannelInvite {
-                initial_members, ..
-            } => {
-                assert_eq!(initial_members.len(), 3);
-                assert!(initial_members
-                    .iter()
-                    .any(|m| m.hub_id.as_deref() == Some("hub-prin_bob_local")));
-            }
-            other => panic!("Expected updated roster, got {other:?}"),
-        }
+        let bob_did = crate::tunnel::verifying_key_to_did_key(
+            &ed25519_dalek::SigningKey::from_bytes(&[9; 32]).verifying_key(),
+        );
+        let frames = roster_frames(&mut rx);
+        assert!(
+            frames
+                .iter()
+                .any(|(to, chain)| to == "did:key:zRuntimeB" && chain.is_member(&bob_did)),
+            "an addition reaches the copies as a link: {frames:?}"
+        );
         // The group reached another computer, so it has a roster chain
         // (ADR-150 D9): leaving is a `leave` link, handed to that
         // computer, and no `MemberLeft`.
@@ -4264,12 +4164,12 @@ mod tests {
         );
     }
 
-    /// ADR-133 D11, ADR-150 D2: the home removes a member on another
-    /// runtime. The group has a roster chain, so the removal is a link
-    /// the removed member's runtime is handed too, with no `MemberLeft`,
-    /// and the copy no longer names them.
+    /// ADR-133 D11, ADR-150 D2: the owner removes a member on another
+    /// computer. The removal is a link the removed member's computer is
+    /// handed too, with no `MemberLeft`, and the copy no longer names
+    /// them.
     #[tokio::test]
-    async fn the_home_removes_a_remote_member_and_tells_its_runtime() {
+    async fn the_owner_removes_a_remote_member_by_a_link() {
         let temp = TempDir::new().unwrap();
         let port =
             TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
@@ -4285,16 +4185,7 @@ mod tests {
             .unwrap();
         let remote: ActorRef = "principal:hub:remote-hub".parse().unwrap();
         port.invite(&channel, &alice, &remote).await.unwrap();
-        let crate::tunnel::TunnelMessage::TunnelChannelInvite {
-            recipient_runtime_id: remote_runtime,
-            ..
-        } = rx.recv().await.unwrap()
-        else {
-            panic!("expected the invite");
-        };
-        assert!(port.is_group_home(&channel, "did:key:zRuntimeA").await);
-        assert!(!port.is_group_home(&channel, &remote_runtime).await);
-
+        let remote_runtime = "did:key:zRuntimeB".to_string();
         assert!(
             port.roster(&channel).await.is_some(),
             "a shared group's chain"
@@ -4364,131 +4255,6 @@ mod tests {
             serde_json::to_value(&info).unwrap()["display_name"],
             "Remote Reader"
         );
-    }
-
-    /// ADR-133 D11: an admin on another computer asks the home, which
-    /// removes the member only for an admin, and confirms either way.
-    #[tokio::test]
-    async fn the_home_removes_a_member_when_a_remote_admin_asks() {
-        let temp = TempDir::new().unwrap();
-        let port =
-            TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
-                runtime_dir: temp.path().into(),
-                shared_dir: None,
-            })));
-        let (ctx, mut rx) = build_test_ctx(&port, "did:key:zRuntimeA").await;
-        port.set_ctx(ctx).await;
-        let alice = PrincipalId("prin_alice".into());
-        let channel = port
-            .create(&alice, CreateOpts::runtime("team"))
-            .await
-            .unwrap();
-        let admin: ActorRef = "principal:hub:admin-hub".parse().unwrap();
-        let other: ActorRef = "principal:hub:other-hub".parse().unwrap();
-        let target: ActorRef = "principal:hub:target-hub".parse().unwrap();
-        for member in [&admin, &other, &target] {
-            port.invite(&channel, &alice, member).await.unwrap();
-        }
-        port.set_group_admin(&channel, &alice, &admin, true)
-            .await
-            .unwrap();
-        while rx.try_recv().is_ok() {}
-        assert!(port.is_home_here(&channel).await);
-        let present = |port: &TunnelChannelPort| {
-            let port = port.local.clone();
-            let channel = channel.clone();
-            async move {
-                port.list_members(&channel)
-                    .await
-                    .unwrap()
-                    .iter()
-                    .any(|m| m.to_string().contains("target-hub"))
-            }
-        };
-
-        // Someone who is not an admin is refused.
-        port.removal_asked("req_other", "did:key:zOther", &channel, &other, &target)
-            .await;
-        assert!(present(&port).await);
-        assert!(port.already_applied("req_other").await);
-
-        port.removal_asked("req_admin", "did:key:zAdmin", &channel, &admin, &target)
-            .await;
-        assert!(!present(&port).await);
-        // Copies take it only from someone the home hosts: it goes out as
-        // the group's owner peko, signed by it.
-        let mut signed = false;
-        while let Ok(message) = rx.try_recv() {
-            if let crate::tunnel::TunnelMessage::TunnelChannelEvent {
-                event: ChannelEvent::MemberLeft { .. },
-                author_signature,
-                ..
-            } = message
-            {
-                signed |= !author_signature.is_empty();
-            }
-        }
-        assert!(signed, "the home's MemberLeft is signed by the owner peko");
-    }
-
-    /// ADR-133 D11: on a copy whose home is elsewhere, a removal is sent
-    /// to the home as a `MemberLeft` naming the member, from the remover.
-    #[tokio::test]
-    async fn a_copy_asks_the_home_to_remove_a_member() {
-        let temp = TempDir::new().unwrap();
-        let port =
-            TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
-                runtime_dir: temp.path().into(),
-                shared_dir: None,
-            })));
-        let (ctx, mut rx) = build_test_ctx(&port, "did:key:zRuntimeA").await;
-        port.set_ctx(ctx).await;
-        let alice = PrincipalId("prin_alice".into());
-        let channel = port
-            .create(&alice, CreateOpts::runtime("team"))
-            .await
-            .unwrap();
-        let target: ActorRef = "principal:hub:target-hub".parse().unwrap();
-        port.invite(&channel, &alice, &target).await.unwrap();
-        while rx.try_recv().is_ok() {}
-        port.local
-            .set_group_home(
-                &channel,
-                peko_channel::GroupHome {
-                    runtime: "did:key:zHome".into(),
-                    owner: None,
-                },
-            )
-            .await
-            .unwrap();
-        // A copy from before chains: its roster is the home's.
-        port.local.write_roster_links(&channel, &[]).await.unwrap();
-        let removal = port
-            .remove_member(&channel, &ActorRef::from(&alice), &target)
-            .await
-            .unwrap();
-        assert!(
-            matches!(&removal, MemberRemoval::Asked { home, .. } if home == "did:key:zHome"),
-            "{removal:?}"
-        );
-        match rx.recv().await.unwrap() {
-            crate::tunnel::TunnelMessage::TunnelChannelEvent {
-                event: ChannelEvent::MemberLeft { member, .. },
-                recipient_runtime_id,
-                ..
-            } => {
-                assert_eq!(member, "principal:hub:target-hub");
-                assert_eq!(recipient_runtime_id, "did:key:zHome");
-            }
-            other => panic!("Expected the request, got {other:?}"),
-        }
-        // Nothing changes here until the home says so.
-        assert!(port
-            .local
-            .list_members(&channel)
-            .await
-            .unwrap()
-            .contains(&target));
     }
 
     async fn registered_outbound_invite(dm: bool) {
@@ -4565,10 +4331,6 @@ mod tests {
                 .len(),
             1
         );
-    }
-    #[tokio::test]
-    async fn invite_with_remote_invitee_emits_signed_envelope() {
-        registered_outbound_invite(false).await;
     }
     #[tokio::test]
     async fn dm_invite_carries_both_ids_and_a_channel_binding_marker() {

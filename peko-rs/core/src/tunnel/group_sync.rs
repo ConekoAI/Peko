@@ -16,8 +16,7 @@
 //!   [`TunnelChannelPort::accept_forwarded_post`].
 //!
 //! Posts written before this (no `from`, no `proof`) are never passed on:
-//! they reach a copy from their author's computer or the group's home, as
-//! before.
+//! they reach a copy only from their author's computer.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
@@ -225,14 +224,12 @@ impl TunnelChannelPort {
     /// is on their device list (or the list is not held yet: the rule
     /// live posts are sent by, [`Self::routes_allowed`]).
     pub(crate) async fn is_member_computer(&self, channel: &ChannelId, runtime: &str) -> bool {
-        // ADR-150 D2: a chain-backed group's members are its chain's.
-        if let Some(roster) = self.roster(channel).await {
-            return self.chain_member_computer(channel, &roster, runtime).await;
+        // ADR-150 D2: a group's members are its chain's. A group without
+        // one is on this computer only (§4.4).
+        match self.roster(channel).await {
+            Some(roster) => self.chain_member_computer(channel, &roster, runtime).await,
+            None => false,
         }
-        let Ok(rows) = self.local.list_remote_members(channel).await else {
-            return false;
-        };
-        rows.iter().any(|m| m.runtime_id == runtime) && self.routes_allowed(channel, runtime).await
     }
 
     /// The other computers `channel`'s members are on.
@@ -249,7 +246,7 @@ impl TunnelChannelPort {
         out
     }
 
-    pub(super) async fn is_group(&self, channel: &ChannelId) -> bool {
+    pub(crate) async fn is_group(&self, channel: &ChannelId) -> bool {
         matches!(
             self.local.conversation_kind(channel).await,
             Ok(ConversationKind::Group)
@@ -268,72 +265,23 @@ impl TunnelChannelPort {
             .parse::<ActorRef>()
             .map_err(|_| "its author is not an actor address")?;
         let actor = self.local.actor_info(&subject).await;
-        // ADR-150 D2: a chain-backed group's members are its chain's,
-        // and a peko's key is the one its `add` link names.
-        if let Some(roster) = self.roster(channel).await {
-            let address = self
-                .roster_address(Some(&roster), &subject)
-                .await
-                .filter(|a| roster.is_member(a))
-                .ok_or("its author is not a member of the group")?;
-            return Ok(if actor.kind == "user" {
-                ProofAuthor::Person(address)
-            } else {
-                ProofAuthor::Peko(address)
-            });
-        }
-        let mut member = false;
-        for m in self
-            .list_members(channel)
+        // ADR-150 D2: a group's members are its chain's, and a peko's key
+        // is the one its `add` link names. A group without a chain is on
+        // this computer only (§4.4).
+        let roster = self
+            .roster(channel)
             .await
-            .map_err(|_| "this copy has no roster")?
-        {
-            if self.local.actor_info(&m).await.identity_key == actor.identity_key {
-                member = true;
-                break;
-            }
-        }
-        if !member {
-            return Err("its author is not a member of the group");
-        }
-        match actor.kind.as_str() {
-            "user" => actor
-                .hub_address()
-                .map(ProofAuthor::Person)
-                .ok_or("its author has no PekoHub account"),
-            "principal" => {
-                // The key the roster routes this peko by.
-                let rows = self
-                    .local
-                    .list_remote_members(channel)
-                    .await
-                    .map_err(|_| "this copy has no roster")?;
-                for row in rows
-                    .iter()
-                    .filter(|r| r.principal_id.starts_with("did:key:"))
-                {
-                    let known = self
-                        .local
-                        .actor_info(&ActorRef::Principal(row.principal_id.clone().into()))
-                        .await;
-                    if known.identity_key == actor.identity_key {
-                        return Ok(ProofAuthor::Peko(row.principal_id.clone()));
-                    }
-                }
-                // A peko hosted here: the key this computer registered.
-                if actor.local_id.is_some() {
-                    if let Some(did) = self
-                        .local
-                        .signing_did_of(&subject)
-                        .filter(|did| did.starts_with("did:key:"))
-                    {
-                        return Ok(ProofAuthor::Peko(did));
-                    }
-                }
-                Err("this copy's roster holds no key for its author")
-            }
-            _ => Err("its author is neither a person nor a peko"),
-        }
+            .ok_or("this group has no roster chain here")?;
+        let address = self
+            .roster_address(Some(&roster), &subject)
+            .await
+            .filter(|a| roster.is_member(a))
+            .ok_or("its author is not a member of the group")?;
+        Ok(if actor.kind == "user" {
+            ProofAuthor::Person(address)
+        } else {
+            ProofAuthor::Peko(address)
+        })
     }
 
     /// ADR-111 D5, strict: whether `device` is a computer on `person`'s
@@ -384,8 +332,7 @@ impl TunnelChannelPort {
     ///
     /// 1. It is a post of `channel`, which is a group here, and carries a
     ///    `msg_id`, a `from { device, n }` and a `proof`. A post without
-    ///    a proof is never taken from anyone but its author's computer or
-    ///    the group's home (the paths that existed before proofs).
+    ///    a proof is never taken from anyone but its author's computer.
     /// 2. `forwarder` is a computer of a current member of the group on
     ///    this copy's roster ([`Self::is_member_computer`]).
     /// 3. The post's author is a current member on this copy's roster.
@@ -696,42 +643,6 @@ impl TunnelChannelPort {
                 .or_default()
                 .insert(from.n);
         }
-    }
-
-    /// Posts `host` served as a group's home (ADR-092 D3: the home is
-    /// believed for what a post says, as before proofs). A post's `from`
-    /// and `proof` are kept only when [`Self::accept_forwarded_post`]
-    /// takes them, so this copy never passes on a proof others would
-    /// refuse; otherwise the post is kept without them.
-    pub(super) async fn proofs_checked(
-        &self,
-        channel: &ChannelId,
-        host: &str,
-        posts: Vec<ChannelEvent>,
-    ) -> Vec<ChannelEvent> {
-        let mut out = Vec::with_capacity(posts.len());
-        for mut post in posts {
-            if post.post_from().is_none() && post.proof().is_none() {
-                out.push(post);
-                continue;
-            }
-            match self.accept_forwarded_post(channel, host, &post).await {
-                Forwarded::Accept(accepted) => out.push(*accepted),
-                verdict => {
-                    if let Forwarded::Forged(why) = &verdict {
-                        self.audit_forged(channel, host, why).await;
-                    }
-                    if !matches!(verdict, Forwarded::Held) {
-                        if let ChannelEvent::Posted { from, proof, .. } = &mut post {
-                            *from = None;
-                            *proof = None;
-                        }
-                    }
-                    out.push(post);
-                }
-            }
-        }
-        out
     }
 
     /// Store a post [`Self::accept_forwarded_post`] accepted, exactly as
@@ -1124,6 +1035,22 @@ impl TunnelChannelPort {
             }
             None => false,
         };
+        // ADR-150 §4.4: a copy held without a chain (made before every
+        // shared group had one) tells a computer it routes members at
+        // where it stands, so that computer hands over the chain.
+        if let Some(held) = channel.as_ref().filter(|_| !member) {
+            if self.is_group(held).await
+                && self.roster(held).await.is_none()
+                && self
+                    .local
+                    .list_remote_members(held)
+                    .await
+                    .is_ok_and(|rows| rows.iter().any(|r| r.runtime_id == source))
+            {
+                self.send_heads(held, source, false).await;
+                return;
+            }
+        }
         let Some(channel) = channel.filter(|_| member) else {
             if statement.want {
                 self.send_posts(&statement.channel_id, source, Vec::new(), false)

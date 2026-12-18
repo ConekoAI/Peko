@@ -1716,9 +1716,9 @@ pub enum RequestPacket {
 
     /// Take `member` out of a group (ADR-133 D11). As the group's owner
     /// peko when the caller owns it, else as the caller, who must be an
-    /// admin at the group's home (which another computer asks). The
-    /// group's owner is never removed. Answered with `ChannelMemberLeft`
-    /// (`asked_home` when the home was asked).
+    /// admin: a `remove` link on the group's roster chain (ADR-150 D2).
+    /// The group's owner is never removed. Answered with
+    /// `ChannelMemberLeft`.
     #[serde(rename = "channel_remove")]
     ChannelRemove {
         request_id: u64,
@@ -2682,13 +2682,14 @@ impl PrincipalLogMessage {
 }
 
 /// Response sent from Daemon → CLI
-/// A group this runtime's person joined from another runtime (ADR-092 D2).
+/// A group this runtime's person is in (ADR-092 D2, ADR-150 D1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PersonGroup {
     pub channel: peko_protocol::channel::ChannelId,
     pub name: String,
-    /// The group's home runtime.
+    /// Never set since ADR-150 §4.4 (a group has no home); kept for
+    /// clients that read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
 }
@@ -3110,8 +3111,9 @@ pub enum ResponsePacket {
         request_id: u64,
         channel: peko_protocol::channel::ChannelId,
         member: peko_subject::ActorRef,
-        /// The group's home is on another computer and was asked to
-        /// remove `member` (ADR-133 D11); the roster changes when it does.
+        /// Never set since ADR-150 §4.4 (no computer is asked to remove
+        /// someone; the link is signed where they are removed); kept for
+        /// clients that read it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         asked_home: bool,
     },
@@ -4815,8 +4817,8 @@ impl std::fmt::Debug for ModelDiscoverArgs {
 pub struct ChannelGroupSummary {
     /// The group is managed on this computer: its settings, roster and
     /// invite links. For a group with a signed roster (ADR-150) that is
-    /// any computer of its owner or an admin, since it has no home;
-    /// otherwise the group's home.
+    /// any computer of its owner or an admin; a group without one is on
+    /// its owner's computer only. The name is kept for clients.
     pub home_here: bool,
     /// The owner's address.
     pub owner: String,
@@ -4830,7 +4832,7 @@ pub struct ChannelGroupSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
     /// The admins' addresses, as this computer holds them: every copy of
-    /// a group with a signed roster, else the home's.
+    /// a group with a signed roster, else the owner's computer's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub admins: Vec<String>,
     /// The group has a signed roster (ADR-150 D2), so it can be renamed

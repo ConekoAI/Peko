@@ -78,25 +78,26 @@ struct Trio {
 }
 
 /// `c_holds_a`: whether C holds A's device list (ADR-111).
-async fn trio(c_holds_a: bool) -> Trio {
+async fn trio(c_holds_b: bool) -> Trio {
     let account_a = uuid::Uuid::new_v4().to_string();
     let account_b = uuid::Uuid::new_v4().to_string();
     let account_c = uuid::Uuid::new_v4().to_string();
     let mut a = person_runtime(&account_a).await;
     let mut b = person_runtime(&account_b).await;
     let mut c = person_runtime(&account_c).await;
+    holds_device_list(&a, &account_a, &[&a]);
     holds_device_list(&a, &account_b, &[&b]);
     holds_device_list(&a, &account_c, &[&c]);
     holds_device_list(&b, &account_a, &[&a]);
     holds_device_list(&b, &account_c, &[&c]);
-    holds_device_list(&c, &account_b, &[&b]);
-    if c_holds_a {
-        holds_device_list(&c, &account_a, &[&a]);
+    holds_device_list(&c, &account_a, &[&a]);
+    if c_holds_b {
+        holds_device_list(&c, &account_b, &[&b]);
     }
     let channel = person_group_joined_on(&mut a, &mut b, &account_b).await;
     join(&mut a, &mut c, &channel, &account_c).await;
-    // The roster with C in it reaches B.
-    a.app.tunnel_channel_port().flush(true).await;
+    // The chain with C on it reaches B (roster frames are not queued).
+    a.app.tunnel_channel_port().push_roster(&channel, &[]).await;
     relay(&mut a, &mut b).await;
     for (rt, other, account) in [(&b, &c, &account_c), (&c, &b, &account_b)] {
         assert!(
@@ -536,28 +537,35 @@ async fn a_forwarded_post_waits_for_its_authors_device_list() {
         mut a,
         mut b,
         mut c,
-        account_a,
         channel,
         ..
     } = trio(false).await;
-    post_as_person(&a, &channel, "from a").await;
+    let account_b = b
+        .app
+        .tunnel_channel_port()
+        .local()
+        .actor_info(&ActorRef::User("local".into()))
+        .await
+        .hub_id
+        .unwrap();
+    post_as_person(&b, &channel, "from b").await;
     route_among(&mut [&mut a, &mut b]).await;
     let c_port = c.app.tunnel_channel_port();
 
-    b.app
+    a.app
         .tunnel_channel_port()
         .group_catch_up(&channel, Some(&c.app.runtime_did()), true)
         .await;
-    let for_hub = route_among(&mut [&mut b, &mut c]).await;
+    let for_hub = route_among(&mut [&mut a, &mut c]).await;
     assert!(
-        held(&c, &channel, "from a").await.is_none(),
+        held(&c, &channel, "from b").await.is_none(),
         "no first-contact allowance for a forwarded post"
     );
-    let person = format!("user:hub:{account_a}");
-    let on_b = held(&b, &channel, "from a").await.unwrap();
+    let person = format!("user:hub:{account_b}");
+    let on_a = held(&a, &channel, "from b").await.unwrap();
     assert!(matches!(
         c_port
-            .accept_forwarded_post(&channel, &b.app.runtime_did(), &on_b)
+            .accept_forwarded_post(&channel, &a.app.runtime_did(), &on_a)
             .await,
         Forwarded::Later { account } if account == person
     ));
@@ -569,7 +577,7 @@ async fn a_forwarded_post_waits_for_its_authors_device_list() {
         "the author's list is asked for: {for_hub:?}"
     );
 
-    // PekoHub answers with A's list: C asks B for the post again.
+    // PekoHub answers with B's list: C asks A for the post again.
     let handle = c.app.tunnel_handle_slot().read().await.clone().unwrap();
     c.dispatcher
         .dispatch(
@@ -577,14 +585,14 @@ async fn a_forwarded_post_waits_for_its_authors_device_list() {
                 request_id: None,
                 account: person.clone(),
                 from: 0,
-                links: device_chain(&[&a], &account_a),
+                links: device_chain(&[&b], &account_b),
             },
             handle,
         )
         .await
         .unwrap();
-    route_until(&mut [&mut b, &mut c], || async {
-        held_on(&c_port, &channel, "from a").await.is_some()
+    route_until(&mut [&mut a, &mut c], || async {
+        held_on(&c_port, &channel, "from b").await.is_some()
     })
     .await;
 }
@@ -610,6 +618,7 @@ async fn a_pekos_forwarded_post_is_checked_against_the_rosters_key() {
     let (ada, ada_hub) = hub_peko(&b, &directory, "ada", peko_auth::Exposure::Public).await;
     let ada_did = ada.config.read().await.did.as_ref().unwrap().0.clone();
     let mut c = person_runtime(&account_c).await;
+    holds_device_list(&a, &account_a, &[&a]);
     holds_device_list(&b, &account_a, &[&a]);
     holds_device_list(&c, &account_a, &[&a]);
     holds_device_list(&a, &account_c, &[&c]);
@@ -622,7 +631,7 @@ async fn a_pekos_forwarded_post_is_checked_against_the_rosters_key() {
     );
     relay(&mut a, &mut b).await;
     join(&mut a, &mut c, &channel, &account_c).await;
-    a.app.tunnel_channel_port().flush(true).await;
+    a.app.tunnel_channel_port().push_roster(&channel, &[]).await;
     relay(&mut a, &mut b).await;
     let c_port = c.app.tunnel_channel_port();
     assert!(
@@ -720,11 +729,11 @@ async fn a_copy_asks_for_the_post_it_knows_it_lacks() {
     assert_eq!(order_on(&c, &channel).await, order_on(&a, &channel).await);
 }
 
-/// ADR-150 D5: with the group's home off, a member's computer serves its
-/// history to another member's computer, and what it serves is checked
-/// post by post.
+/// ADR-150 D5: with the owner's computer off, another member's computer
+/// serves the group's history, and what it serves is checked post by
+/// post: no computer is believed without proofs.
 #[tokio::test]
-async fn history_comes_from_a_member_when_the_home_is_off() {
+async fn history_comes_from_a_member_when_the_owners_computer_is_off() {
     let Trio {
         mut a,
         mut b,
@@ -736,9 +745,7 @@ async fn history_comes_from_a_member_when_the_home_is_off() {
     route_among(&mut [&mut a, &mut b]).await;
     post_as_person(&a, &channel, "two").await;
     route_among(&mut [&mut a, &mut b]).await;
-    assert!(a.app.tunnel_channel_port().is_home_here(&channel).await);
-
-    // A (the home) is off: C asks it, hears nothing, and asks B.
+    // A (the owner's) is off: C asks it, hears nothing, and asks B.
     let c_port = c.app.tunnel_channel_port();
     c_port.set_history_wait(std::time::Duration::from_millis(300));
     let syncing = {

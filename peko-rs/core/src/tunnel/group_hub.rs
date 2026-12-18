@@ -40,8 +40,7 @@ pub const INVITE_LINK_DAYS: u32 = 7;
 pub const INVITE_LINK_MAX_DAYS: u32 = 30;
 
 /// What registering a group without a roster chain is refused with.
-const NO_CHAIN: &str = "This group cannot go on PekoHub: everyone in it must have a PekoHub \
-     account or be a peko registered there, and its owner must be signed in on this computer";
+const NO_CHAIN: &str = "This group cannot go on PekoHub yet";
 
 /// `user:hub:<account>`.
 fn person_address(account: &str) -> String {
@@ -130,42 +129,21 @@ impl TunnelChannelPort {
         waiting.is_some_and(|reply| reply.send(message).is_ok())
     }
 
-    /// Whether this runtime is `channel`'s home (or the group has none
-    /// recorded, which only a group created here lacks).
-    async fn is_home_of(
-        &self,
-        ctx: &CrossRuntimeChannelCtx,
-        channel: &ChannelId,
-    ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.local.conversation_kind(channel).await? == ConversationKind::Group,
-            "{channel} is not a group"
-        );
-        if let Some(home) = self.local.group_home(channel).await? {
-            anyhow::ensure!(
-                home.runtime == ctx.caller_runtime_id,
-                "A group is registered by its home runtime ({})",
-                home.runtime
-            );
-        }
-        Ok(())
-    }
-
     // ── Registering, and invite links ───────────────────────────────────
 
     /// Register `channel` with PekoHub, or change its visibility (ADR-092
     /// D5). The caller already checked that the asker may manage it.
     ///
-    /// A group without a roster chain gets one first (ADR-150 D9), here
-    /// at its home; one that cannot (someone in it a chain cannot name,
-    /// or an owner not signed in here) is refused, since nobody could
-    /// join it from PekoHub.
-    pub(super) async fn register_group_at_home(
+    /// A group without a roster chain gets one first (ADR-150 §4.4), on
+    /// its owner's computer; one that cannot (someone in it a chain cannot
+    /// name, or an owner not signed in here) is refused, since nobody
+    /// could join it from PekoHub.
+    pub(super) async fn register_on_hub(
         &self,
         channel: &ChannelId,
         visibility: GroupVisibility,
     ) -> anyhow::Result<HubGroup> {
-        let ctx = self.hub_ctx().await?;
+        self.hub_ctx().await?;
         // ADR-150 D6/D7: who may join a registered chain-backed group is
         // on its chain. Its owner or an admin switches it on any of
         // their computers, with one `settings` link; PekoHub follows the
@@ -205,18 +183,17 @@ impl TunnelChannelPort {
                 anyhow::bail!("The group's owner ({owner}) must be registered with PekoHub first")
             }
         };
-        // ADR-150 D9: a registered group has a chain. A chain-backed
-        // group is registered from a computer of its owner (PekoHub
-        // checks that); one without starts it here, at its home.
-        if self.roster(channel).await.is_none() {
-            self.is_home_of(&ctx, channel).await?;
-            let public = visibility == GroupVisibility::Public;
-            anyhow::ensure!(
-                Box::pin(self.start_roster_with(channel, Some(public))).await,
-                NO_CHAIN
-            );
-            self.push_roster(channel, &[]).await;
-        }
+        // ADR-150 §4.4: a registered group has a chain. It is registered
+        // from a computer of its owner (PekoHub checks that); one without
+        // a chain starts it here first.
+        anyhow::ensure!(
+            self.local.conversation_kind(channel).await? == ConversationKind::Group,
+            "{channel} is not a group"
+        );
+        let public = visibility == GroupVisibility::Public;
+        self.share_chain(channel, Some(public))
+            .await
+            .map_err(|why| anyhow::anyhow!("{NO_CHAIN}: {why}"))?;
         let name = self.local.channel_name(channel).await?;
         let request_id = uuid::Uuid::new_v4().to_string();
         let answer = self
@@ -275,7 +252,7 @@ impl TunnelChannelPort {
 
     /// Mint an invite link to a registered group, good for `days` (ADR-150
     /// D6). The caller already checked that the asker may manage it.
-    pub(super) async fn invite_link_at_home(
+    pub(super) async fn invite_link(
         &self,
         channel: &ChannelId,
         days: u32,
@@ -288,7 +265,7 @@ impl TunnelChannelPort {
 
     /// Stop every invite link to `channel` from working. Returns how many
     /// were live.
-    pub(super) async fn revoke_links_at_home(&self, channel: &ChannelId) -> anyhow::Result<usize> {
+    pub(super) async fn revoke_links(&self, channel: &ChannelId) -> anyhow::Result<usize> {
         // ADR-150 D6: revoked links are on the roster chain, so every
         // computer that admits people agrees on them. A group without a
         // chain has no link that admits anyone.

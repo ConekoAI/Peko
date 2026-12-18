@@ -23,8 +23,8 @@
 //!   checks each chain itself and catches up from any member
 //!   ([`TunnelChannelPort::join_from_hub_chain`]).
 //!
-//! A group held without a chain (one that never left its computer, or
-//! holds someone a chain cannot name) is not joined from PekoHub.
+//! A group held without a chain never left its computer (ADR-150 §4.4)
+//! and is not joined from PekoHub.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -52,8 +52,7 @@ use crate::tunnel::{
 };
 
 /// What `from` is when a chain comes from PekoHub's copy and not from a
-/// computer. It is no `did:key`, so it is nobody's home and no member's
-/// computer: rule 3 of `accept_roster_links` never passes it, and no
+/// computer. It is no `did:key`, so it is no member's computer, and no
 /// route is taken from it.
 pub(crate) const PEKOHUB: &str = "pekohub";
 
@@ -220,8 +219,9 @@ impl TunnelChannelPort {
     ///   refused and logged at Security severity, as is any link that
     ///   does not check out;
     /// - a shorter copy of what is held changes nothing;
-    /// - a group held without a chain takes none from PekoHub (rule 3:
-    ///   only from its home);
+    /// - a group held without a chain takes one only when its first link
+    ///   is signed by the owner that copy records (rule 3, the upgrade
+    ///   rule of ADR-150 §4.4);
     /// - no route is taken from PekoHub.
     ///
     /// So PekoHub can withhold a chain or serve an old one, and cannot
@@ -377,7 +377,7 @@ impl TunnelChannelPort {
     ) -> anyhow::Result<()> {
         let links = self.fetch_hub_chain(Some(&group.group_id), channel).await?;
         anyhow::ensure!(!links.is_empty(), "PekoHub holds no roster chain for it");
-        let roster = match self.check_offered_roster(channel, PEKOHUB, &links) {
+        let roster = match self.check_offered_roster(channel, &links) {
             ChainVerdict::Taken { roster, .. } => *roster,
             ChainVerdict::Wait { account: signer }
             | ChainVerdict::Refused {
@@ -448,16 +448,11 @@ impl TunnelChannelPort {
                 });
             }
         }
-        let home = first
-            .device
-            .clone()
-            .or_else(|| owner.runtime.clone())
-            .unwrap_or_default();
         let invitation = GroupInvitation {
             channel: channel.clone(),
             name: roster.name().to_string(),
             inviter: owner.address.clone(),
-            home_runtime: home,
+            home_runtime: PEKOHUB.to_string(),
             account: account.to_string(),
             initial_members: rows,
             received_at: chrono::Utc::now(),
@@ -508,7 +503,8 @@ impl TunnelChannelPort {
 
     /// Whether a chain-backed group is managed on this computer: its
     /// owner or an admin is this computer's person or a peko hosted
-    /// here. `None` for a group without a chain, which its home manages.
+    /// here. `None` for a group without a chain, which is on this
+    /// computer only.
     pub async fn managed_here(&self, channel: &ChannelId) -> Option<bool> {
         let roster = self.roster(channel).await?;
         let manages = RosterOp::Settings {
@@ -631,7 +627,7 @@ impl TunnelChannelPort {
 
     // ── Joining: the asker ──────────────────────────────────────────────
 
-    /// ADR-150 D6: ask to join a registered group that has no home.
+    /// ADR-150 D6: ask to join a registered group.
     /// PekoHub hands the request to a computer that admits, or keeps it
     /// until one connects. `peko` is the peko hosted here that asks for
     /// itself; otherwise this computer's person asks.

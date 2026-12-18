@@ -2261,17 +2261,14 @@ impl crate::tunnel::TunnelHost for AppState {
         &self,
         invite: crate::tunnel::DmChannelInviteBootstrap,
     ) -> anyhow::Result<()> {
+        // ADR-150 §4.4: a group reaches this computer by its roster
+        // chain (`group_copy_from_chain`), never by an invite.
+        anyhow::ensure!(
+            invite.kind == peko_channel::ConversationKind::Dm,
+            "A group is shared by its roster chain, not by an invite"
+        );
         // ADR-090 D3: the dispatcher let a person's DM invite through.
         if invite.creator.starts_with("user:") {
-            // ADR-150 D1: a person's group, let through only by the
-            // dispatcher's person-owned check.
-            if invite.kind == peko_channel::ConversationKind::Group {
-                anyhow::ensure!(
-                    invite.person_owned,
-                    "A group invite in a person's name did not pass the person-owned check"
-                );
-                return self.person_group_mirror_bootstrap(invite).await;
-            }
             return self.human_dm_mirror_bootstrap(invite).await;
         }
         // 1. WHICH local principal was invited: the invitee row (the
@@ -2351,12 +2348,11 @@ impl crate::tunnel::TunnelHost for AppState {
             .await?;
         self.register_invite_members(&invite, &directory, &principal.did().await.0)
             .await?;
-        let pair_id = peko_channel::ChannelId(invite.channel_id.clone()).is_pair_id();
         anyhow::ensure!(
-            pair_id == (invite.kind == peko_channel::ConversationKind::Dm),
-            "Only a DM invite may carry a pair id, and it must"
+            peko_channel::ChannelId(invite.channel_id.clone()).is_pair_id(),
+            "A DM invite must carry a pair id"
         );
-        if invite.kind == peko_channel::ConversationKind::Dm {
+        {
             let me = self
                 .tunnel_channel_port
                 .actor_info(&ActorRef::from(&principal.id))
@@ -2389,26 +2385,6 @@ impl crate::tunnel::TunnelHost for AppState {
             )
             .await
             .unwrap_or(false);
-        // ADR-098 D2, ADR-150 D6: the peko asked to join this group with
-        // a link. This invitation answers the request only when the
-        // group's chain, signed by the owner who sent it, shows the link's
-        // maker admitted the peko with that link.
-        let requested = invite.kind == peko_channel::ConversationKind::Group && {
-            let peko_did = principal.did().await.0;
-            let port = &self.tunnel_channel_port;
-            port.local()
-                .take_peko_join_request(
-                    &principal.id.0,
-                    &peko_channel::ChannelId(invite.channel_id.clone()),
-                    |request| {
-                        port.chain_answers_join_request(request, &invite.creator_did, &peko_did)
-                    },
-                )
-                .await
-                .ok()
-                .flatten()
-                .is_some()
-        };
         if config.exposure == peko_auth::Exposure::Private && !already_member {
             let granted = peko_auth::ownership::check_permission(
                 &peko_auth::ownership::principal_resource(&*config),
@@ -2418,9 +2394,7 @@ impl crate::tunnel::TunnelHost for AppState {
             );
             if let Err(denied) = granted {
                 // ADR-098 D3: or it shares something with the sender here.
-                let reason = if requested {
-                    Some("its own join request")
-                } else {
+                let reason = {
                     let runtime = self.principal_manager.runtime_did().to_string();
                     let contacts: Vec<ActorRef> =
                         crate::principal::contacts::ContactBook::of(&principal)
@@ -2458,7 +2432,7 @@ impl crate::tunnel::TunnelHost for AppState {
         }
         drop(config);
 
-        // 2. DM invites (binding marker present): CHILD-ONLY ensure
+        // 2. The DM's binding: a CHILD-ONLY ensure
         //    of the receiver's peer child for the creator and derive
         //    the receiver-local binding from the child's real slug.
         //    Deliberately NOT `ensure_child_ingress` — that would also
@@ -2466,8 +2440,8 @@ impl crate::tunnel::TunnelHost for AppState {
         //    channel for the same peer). The wire binding VALUE is
         //    ignored: each side's binding names its own child, and
         //    `-N` slug suffixes are runtime-local.
-        let binding = match invite.kind {
-            peko_channel::ConversationKind::Dm => {
+        let binding = {
+            {
                 let (owner, agent_name) = {
                     let config = principal.config.read().await;
                     (
@@ -2499,7 +2473,6 @@ impl crate::tunnel::TunnelHost for AppState {
                 .await?;
                 Some(format!("/{slug}"))
             }
-            peko_channel::ConversationKind::Group => None,
         };
 
         // 3. Bootstrap the mirror. `join_remote` is idempotent on the
@@ -2519,26 +2492,19 @@ impl crate::tunnel::TunnelHost for AppState {
             )
             .await?;
 
-        // A group the peko joined, by invitation or by its own link
-        // request, gets its group session and binding here, as one it
-        // creates does: without them its keepalive has no conversation
-        // to answer other pekos' posts in (ADR-096 D1).
-        if invite.kind == peko_channel::ConversationKind::Group {
-            if let Err(e) = self
-                .principal_manager
-                .ensure_group_binding(&principal, &channel)
-                .await
-            {
-                tracing::warn!(%channel, "group mirror: no group session bound: {e:#}");
-            }
-        }
-
         // 4. Live subscriber — closes the Phase 10 live-hook gap:
         //    the mirror gets its subscriber immediately, with the same
         //    responder the boot sweep would pick (`select_responder`).
         self.channel_binding_supervisor()
             .ensure_subscriber(principal.id.clone(), channel);
         Ok(())
+    }
+
+    async fn group_copy_from_chain(
+        &self,
+        copy: crate::tunnel::tunnel_channel_port::group_roster::GroupChainCopy,
+    ) -> anyhow::Result<()> {
+        self.group_from_chain(copy).await
     }
 
     async fn peko_models_for_owner(
@@ -2928,184 +2894,232 @@ impl AppState {
         Ok(())
     }
 
-    /// ADR-150 D1: a peko hosted here is added to a group a person owns.
-    /// The dispatcher checked the roster comes from a computer on the
-    /// owner's device list and names the owner there
-    /// (`invite.person_owned`). The person is to this peko what a peko
-    /// inviting it is: admitted to a private peko only with a `Chat`
-    /// grant, as a contact its owner added, or when the peko asked to
-    /// join.
-    async fn person_group_mirror_bootstrap(
+    /// ADR-150 §4.4: see [`crate::tunnel::TunnelHost::group_copy_from_chain`].
+    async fn group_from_chain(
         &self,
-        invite: crate::tunnel::DmChannelInviteBootstrap,
+        copy: crate::tunnel::tunnel_channel_port::group_roster::GroupChainCopy,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            invite.person_owned && invite.kind == peko_channel::ConversationKind::Group,
-            "Not a person-owned group invite"
-        );
-        let channel = peko_channel::ChannelId(invite.channel_id.clone());
-        anyhow::ensure!(
-            !channel.is_pair_id(),
-            "Only a DM invite may carry a pair id"
-        );
-        let human: ActorRef = invite
-            .creator
-            .parse()
-            .map_err(|_| anyhow::anyhow!("Invalid human creator"))?;
-        let account = human
-            .route()
-            .filter(|r| r.is_hub() && matches!(human, ActorRef::User(_)))
-            .map(|r| r.id().to_string())
-            .ok_or_else(|| anyhow::anyhow!("A person's invite needs a Hub account"))?;
-        anyhow::ensure!(
-            invite.creator == invite.creator_did
-                && invite.initial_members.iter().any(|m| {
-                    m.principal_did == invite.creator
-                        && m.runtime_id.as_deref() == Some(invite.source_runtime_id.as_str())
-                }),
-            "A person's group roster names its owner on the computer that sent it"
-        );
-        let Some(addressed) = invite
-            .initial_members
-            .iter()
-            .find(|m| m.runtime_id.is_none())
-        else {
-            tracing::warn!(channel = %channel, "group mirror: invite carries no invitee row; skipping");
-            return Ok(());
-        };
-        let Some(principal) = self
-            .principal_manager
-            .find_by_did(&addressed.principal_did)
-            .await
-        else {
-            tracing::warn!(
-                channel = %channel,
-                invitee_did = %addressed.principal_did,
-                "group mirror: invitee DID matches no loaded principal; skipping"
-            );
-            return Ok(());
-        };
+        use crate::tunnel::roster_chain::{is_person, RosterOp};
         let port = &self.tunnel_channel_port;
-        let me = ActorRef::from(&principal.id);
-        let target = port.actor_info(&me).await;
-        anyhow::ensure!(
-            target.hub_id.is_some()
-                && addressed.hub_id == target.hub_id
-                && addressed.identity_key.as_deref() == Some(target.identity_key.as_str()),
-            "Invite target is not this registered actor"
-        );
-        let person_actor = port
-            .register_actor(
-                &human,
-                Some(&account),
-                None,
-                None,
-                None,
-                peko_channel::Registration::Registered,
-            )
-            .await?;
+        let channel = copy.channel.clone();
+        anyhow::ensure!(!channel.is_pair_id(), "Only a DM carries a pair id");
+        let roster = &copy.roster;
         let directory = self
             .tool_runtime
             .tooling()
             .services()
             .cross_runtime_a2a_ctx()
-            .and_then(|ctx| Arc::downcast::<crate::tunnel::CrossRuntimeA2aCtx>(ctx).ok())
-            .ok_or_else(|| anyhow::anyhow!("Hub directory unavailable"))?;
-        self.register_invite_members(&invite, &directory, &principal.did().await.0)
-            .await?;
-
-        // A roster for a group this peko is already in asks nothing
-        // again. Another peko's membership of the same copy does not
-        // count: each peko is admitted for itself.
-        let already_member = {
-            // The members on this computer, not the roster's routes.
-            let mine = port.key_of(&me);
-            peko_channel::ChannelPort::list_members(port.local().as_ref(), &channel)
-                .await
-                .is_ok_and(|members| members.iter().any(|m| port.key_of(m) == mine))
+            .and_then(|ctx| Arc::downcast::<crate::tunnel::CrossRuntimeA2aCtx>(ctx).ok());
+        // The owner (else whoever added the peko) is the copy's creator,
+        // routed where the chain says they are.
+        let route_of = |address: &str| {
+            roster
+                .members()
+                .find(|m| m.address == address)
+                .and_then(|m| m.runtime.clone())
+                .or_else(|| {
+                    roster.payloads()[0]
+                        .device
+                        .clone()
+                        .filter(|_| roster.payloads()[0].by == address)
+                })
+                .unwrap_or_else(|| copy.source_runtime_id.clone())
         };
-        // ADR-150 D6: as for a peko's group, by the chain, whose owner is
-        // the person this invitation's computer speaks for.
-        let peko_did = principal.did().await.0;
-        let requested = port
-            .local()
-            .take_peko_join_request(&principal.id.0, &channel, |request| {
-                port.chain_answers_join_request(request, &invite.creator, &peko_did)
-            })
-            .await
-            .ok()
-            .flatten()
-            .is_some();
-        {
-            let config = principal.config.read().await;
-            anyhow::ensure!(
-                config.exposure != peko_auth::Exposure::LocalOnly,
-                "Channel target is local-only"
-            );
-            if config.exposure == peko_auth::Exposure::Private && !already_member {
-                let granted = peko_auth::ownership::check_permission(
-                    &peko_auth::ownership::principal_resource(&*config),
-                    peko_auth::ownership::Permission::Chat,
-                    &person_actor.subject(),
-                    &peko_channel::PortKeys(port.as_ref()),
-                );
-                if let Err(denied) = granted {
-                    let reason = if requested {
-                        Some("its own join request")
-                    } else {
-                        let runtime = self.principal_manager.runtime_did().to_string();
-                        let contacts: Vec<ActorRef> =
-                            crate::principal::contacts::ContactBook::of(&principal)
-                                .list()
-                                .unwrap_or_default()
-                                .iter()
-                                .filter_map(|c| c.subject_on(&runtime))
-                                .collect();
-                        crate::principal::first_contact::admits(
-                            port.local(),
-                            &crate::principal::first_contact::FirstContact {
-                                me: &me,
-                                my_owner: &config.owner,
-                                contacts: &contacts,
-                                sender: &person_actor.subject(),
-                                sender_owner_account: None,
-                            },
-                            invite.kind,
+        let mut joined = false;
+        for did in &copy.pekos {
+            let Some(principal) = self.principal_manager.find_by_did(did).await else {
+                continue;
+            };
+            // Who added it: the signer of its newest `add`.
+            let Some(adder) = roster.payloads().iter().rev().find_map(|p| match &p.op {
+                RosterOp::Add { member, .. } if member.address == *did => Some(p.by.clone()),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let me = ActorRef::from(&principal.id);
+            let target = port.actor_info(&me).await;
+            // The adder as this computer names them, for the decision.
+            let mut sender_owner_account = None;
+            let sender = if is_person(&adder) {
+                match adder.parse::<ActorRef>() {
+                    Ok(person) => {
+                        let account = person.route().map(|r| r.id().to_string());
+                        port.register_actor(
+                            &person,
+                            account.as_deref(),
+                            None,
+                            None,
+                            None,
+                            peko_channel::Registration::Registered,
                         )
                         .await
-                    };
-                    match reason {
-                        Some(reason) => tracing::info!(
-                            channel = %channel,
-                            sender = %person_actor.address,
-                            "Group invite admitted without a Chat grant: {reason}"
-                        ),
-                        None => anyhow::bail!("Channel invite denied: {denied}"),
+                        .ok()
+                        .map(|a| a.subject())
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                let hub = roster
+                    .members()
+                    .find(|m| m.address == adder)
+                    .and_then(|m| m.hub_id.clone());
+                match (hub, directory.as_ref()) {
+                    (Some(hub), Some(directory)) => {
+                        match directory
+                            .directory
+                            .resolve_by_hub_id_as(&hub, &principal.did().await.0)
+                            .await
+                        {
+                            Ok(resolved)
+                                if resolved.agent_did == adder && resolved.hub_id == hub =>
+                            {
+                                if let ActorRef::User(route) = &resolved.owner_principal {
+                                    sender_owner_account = Some(route.id().to_string());
+                                }
+                                match directory.actor_subject(&resolved).await {
+                                    Ok(subject) => port
+                                        .register_actor(
+                                            &subject,
+                                            Some(&hub),
+                                            Some(&resolved.agent_did),
+                                            Some(&resolved.identity_key),
+                                            None,
+                                            if resolved.exposure
+                                                == crate::tunnel::hub_directory::ResolvedExposure::Public
+                                            {
+                                                peko_channel::Registration::Public
+                                            } else {
+                                                peko_channel::Registration::Private
+                                            },
+                                        )
+                                        .await
+                                        .ok()
+                                        .map(|a| a.subject()),
+                                    Err(_) => None,
+                                }
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            };
+            // ADR-098 D2, ADR-150 D6: the peko asked to join with a link,
+            // and the chain shows the link's maker admitted it with it.
+            let requested = port
+                .local()
+                .take_peko_join_request(&principal.id.0, &channel, |request| {
+                    crate::tunnel::TunnelChannelPort::chain_answers_join_request(
+                        roster, request, did,
+                    )
+                })
+                .await
+                .ok()
+                .flatten()
+                .is_some();
+            let admitted = {
+                let config = principal.config.read().await;
+                if target.hub_id.is_none() || config.exposure == peko_auth::Exposure::LocalOnly {
+                    Err("it is local-only".to_string())
+                } else if config.exposure != peko_auth::Exposure::Private || requested {
+                    Ok(())
+                } else {
+                    let granted = sender.as_ref().is_some_and(|sender| {
+                        peko_auth::ownership::check_permission(
+                            &peko_auth::ownership::principal_resource(&*config),
+                            peko_auth::ownership::Permission::Chat,
+                            sender,
+                            &peko_channel::PortKeys(port.as_ref()),
+                        )
+                        .is_ok()
+                    });
+                    if granted {
+                        Ok(())
+                    } else {
+                        let reason = match &sender {
+                            Some(sender) => {
+                                let runtime = self.principal_manager.runtime_did().to_string();
+                                let contacts: Vec<ActorRef> =
+                                    crate::principal::contacts::ContactBook::of(&principal)
+                                        .list()
+                                        .unwrap_or_default()
+                                        .iter()
+                                        .filter_map(|c| c.subject_on(&runtime))
+                                        .collect();
+                                crate::principal::first_contact::admits(
+                                    port.local(),
+                                    &crate::principal::first_contact::FirstContact {
+                                        me: &me,
+                                        my_owner: &config.owner,
+                                        contacts: &contacts,
+                                        sender,
+                                        sender_owner_account: sender_owner_account.as_deref(),
+                                    },
+                                    peko_channel::ConversationKind::Group,
+                                )
+                                .await
+                            }
+                            None => None,
+                        };
+                        match reason {
+                            Some(reason) => {
+                                tracing::info!(%channel, %adder, "group admitted without a Chat grant: {reason}");
+                                Ok(())
+                            }
+                            None => Err(format!("{adder} may not add it to a group")),
+                        }
                     }
                 }
+            };
+            if let Err(why) = admitted {
+                tracing::info!(%channel, peko = %did, "a group's chain named a peko here, which leaves it: {why}");
+                port.decline_from_chain(&copy, did).await;
+                continue;
             }
+            let creator = roster.owner().map_or_else(|| adder.clone(), str::to_owned);
+            port.join_remote(
+                &channel,
+                &creator,
+                roster.name(),
+                &[],
+                &principal.id,
+                &route_of(&creator),
+                peko_channel::ConversationKind::Group,
+                None,
+            )
+            .await?;
+            // A group session and binding, as one it creates gets: without
+            // them its keepalive has no conversation to answer other pekos'
+            // posts in (ADR-096 D1).
+            if let Err(e) = self
+                .principal_manager
+                .ensure_group_binding(&principal, &channel)
+                .await
+            {
+                tracing::warn!(%channel, "group copy: no group session bound: {e:#}");
+            }
+            self.channel_binding_supervisor()
+                .ensure_subscriber(principal.id.clone(), channel.clone());
+            joined = true;
         }
-
-        port.join_remote(
+        if !joined {
+            return Ok(());
+        }
+        // Who is in it is what the chain says; where they are reached,
+        // what it and the member's computer that handed it over say.
+        port.adopt_roster(
             &channel,
-            &invite.creator,
-            &invite.name,
-            &invite.initial_members,
-            &principal.id,
-            &invite.source_runtime_id,
-            invite.kind,
-            None,
+            (*copy.roster).clone(),
+            &copy.source_runtime_id,
+            &copy.routes,
         )
         .await?;
-        if let Err(e) = self
-            .principal_manager
-            .ensure_group_binding(&principal, &channel)
-            .await
-        {
-            tracing::warn!(%channel, "group mirror: no group session bound: {e:#}");
-        }
-        self.channel_binding_supervisor()
-            .ensure_subscriber(principal.id.clone(), channel);
+        // ADR-150 D5: what was said before comes from any member.
+        let sync = Arc::clone(port);
+        tokio::spawn(async move {
+            sync.group_catch_up(&channel, None, true).await;
+        });
         Ok(())
     }
 

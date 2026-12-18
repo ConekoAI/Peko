@@ -720,14 +720,13 @@ pub fn sign_link(key: &SigningKey, payload: &RosterPayload) -> RosterLink {
 pub enum Held<'a> {
     /// Nothing: the group is not here.
     Nothing,
-    /// The group, without a chain (made before chains): the owner this
-    /// copy records (a canonical address), the signing key this copy's
-    /// registry holds for that owner when it is a peko, and the computer
-    /// this copy knows as the group's home.
-    Legacy {
+    /// The group, without a chain (a copy made before every shared group
+    /// had one, ADR-150 §4.4): the owner this copy records (a canonical
+    /// address), and the signing key this copy's registry holds for that
+    /// owner when it is a peko.
+    Unchained {
         owner: &'a str,
         owner_key: Option<&'a str>,
-        home: Option<&'a str>,
     },
     /// The group, with this chain.
     Chain(&'a Roster),
@@ -762,11 +761,11 @@ pub enum ChainVerdict {
 }
 
 /// ADR-150 D2: whether `offered`, a roster chain of `group` from its
-/// first link that the computer `from` handed over, is taken by this
+/// first link that another computer (or PekoHub) handed over, is taken by this
 /// computer. This is the only way a roster chain, or more of one, gets
 /// in: an invitation's chain, a member's catch-up, and a link this
 /// computer signs itself all pass through here. The caller has already
-/// checked the envelope (sealed to this computer, signed by `from`).
+/// checked the envelope (sealed to this computer, signed by its sender).
 ///
 /// `devices(account, computer)` says whether a computer is on a person's
 /// device list as this computer holds it.
@@ -778,21 +777,20 @@ pub enum ChainVerdict {
 ///    chain for the group, the offered first link is that same link,
 ///    byte for byte. A chain from another first link is never taken,
 ///    whoever signed it.
-/// 3. **A group held without a chain keeps its owner and its home** (a
-///    group made before chains, D9). Its chain is taken once, and only
-///    when that copy knows a home for the group, the computer that hands
-///    the chain over is that home, and the first link names the owner
-///    this copy records:
+/// 3. **The upgrade rule: a group held without a chain keeps its
+///    owner** (a copy made before every shared group had a chain, ADR-150
+///    §4.4). Its chain is taken once, and only when the first link names,
+///    and is signed by, the owner this copy records:
 ///    - a **person** owner (`user:hub:<account>`): the first link names
-///      that account and was signed on the home computer;
+///      that account and was signed on a computer on their device list
+///      (rule 4d);
 ///    - a **peko** owner: the first link names, and is signed by, the
 ///      signing key this copy's registry already holds for that peko
 ///      (`owner_key`), and names no computer. A copy that holds no key
 ///      for its owner takes no chain.
 ///
-///    A chain from PekoHub's copy never passes this rule (PekoHub is not
-///    a computer, so it is nobody's home): a group held without a chain
-///    gets its chain from its home, or not at all.
+///    Nobody but the owner can sign that link, so it does not matter
+///    which computer hands it over.
 /// 4. Links this computer already holds (the common start of both
 ///    chains) are not checked again. Every link after them must be, in
 ///    order, all of:
@@ -827,11 +825,11 @@ pub enum ChainVerdict {
 ///
 /// Whether this computer then *joins* a group it did not hold is not
 /// decided here: the caller does that only for a group its own person
-/// accepted or asked for, and only when the chain names them a member.
+/// accepted or asked for, or one that names a peko hosted here, and
+/// only when the chain names them a member (ADR-150 §4.4).
 pub fn accept_roster_links(
     group: &str,
     held: Held<'_>,
-    from: &str,
     offered: &[RosterLink],
     devices: &dyn Fn(&str, &str) -> SignerDevice,
 ) -> ChainVerdict {
@@ -888,15 +886,9 @@ pub fn accept_roster_links(
             }
         }
     }
-    // 3. A group held without a chain keeps its owner and its home.
-    if let Held::Legacy {
-        owner,
-        owner_key,
-        home,
-    } = held
-    {
-        if let Err(why) = legacy_chain_allowed(&roster.payloads()[0], owner, owner_key, home, from)
-        {
+    // 3. A group held without a chain keeps its owner.
+    if let Held::Unchained { owner, owner_key } = held {
+        if let Err(why) = upgrade_chain_allowed(&roster.payloads()[0], owner, owner_key) {
             return ChainVerdict::Forged(why.into());
         }
     }
@@ -944,25 +936,21 @@ pub fn accept_roster_links(
     }
 }
 
-/// ADR-150 D9, rule 3 of [`accept_roster_links`]: whether `first`, the
-/// first link of a chain that already passed every signature and rule,
-/// may become the chain of a group this computer holds without one.
-/// `owner` is the owner this copy records, `owner_key` the signing key
-/// its registry holds for a peko owner, `home` the computer it knows as
-/// the group's home, `from` the computer that hands the chain over.
+/// ADR-150 §4.4, rule 3 of [`accept_roster_links`] (the upgrade rule):
+/// whether `first`, the first link of a chain that already passed every
+/// signature and rule, may become the chain of a group this computer
+/// holds without one. `owner` is the owner this copy records, `owner_key`
+/// the signing key its registry holds for a peko owner.
 ///
 /// # Errors
 ///
 /// Why not. Every refusal is logged at Security severity by the caller.
-pub fn legacy_chain_allowed(
+pub fn upgrade_chain_allowed(
     first: &RosterPayload,
     owner: &str,
     owner_key: Option<&str>,
-    home: Option<&str>,
-    from: &str,
 ) -> Result<(), &'static str> {
     const OWNER: &str = "it names another owner than the group has on this computer";
-    const HOME: &str = "it does not come from the computer this group's roster comes from";
     let RosterOp::Create { owner: named, .. } = &first.op else {
         return Err("its first link does not create the group");
     };
@@ -986,16 +974,9 @@ pub fn legacy_chain_allowed(
             return Err(OWNER);
         }
     }
-    // The home is known, and it is the computer handing the chain over.
-    let Some(home) = home else {
-        return Err(HOME);
-    };
-    if from != home {
-        return Err(HOME);
-    }
-    // A person's first link was signed on the home computer.
-    if is_person(owner) && first.device.as_deref() != Some(home) {
-        return Err(HOME);
+    // A person's first link was signed on one of their computers.
+    if is_person(owner) && first.device.is_none() {
+        return Err(OWNER);
     }
     Ok(())
 }

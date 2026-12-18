@@ -44,11 +44,9 @@ pub struct CoveredBy {
 /// What `ChannelPort::remove_member` did (ADR-133 D11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemberRemoval {
-    /// Removed here, at the group's home; the member's address.
+    /// Removed; the member's address. In a shared group the removal is a
+    /// roster-chain link every member's computer takes (ADR-150 D2).
     Removed(String),
-    /// The group's home (`home`, a runtime) was asked to remove the
-    /// member (`address`); the roster changes when it does.
-    Asked { address: String, home: String },
 }
 
 impl MemberRemoval {
@@ -56,7 +54,7 @@ impl MemberRemoval {
     #[must_use]
     pub fn address(&self) -> &str {
         match self {
-            Self::Removed(address) | Self::Asked { address, .. } => address,
+            Self::Removed(address) => address,
         }
     }
 }
@@ -224,7 +222,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-092 D1: a group's home, owner and admins; `None` for a DM.
+    /// ADR-092 D1: a group's owner and admins; `None` for a DM.
     async fn group_info(&self, channel: &ChannelId) -> Result<Option<crate::store::GroupInfo>> {
         let _ = channel;
         Ok(None)
@@ -245,9 +243,8 @@ pub trait ChannelPort: Send + Sync + 'static {
     }
 
     /// ADR-133 D11: a group's owner or admin (`by`, a peko or a person)
-    /// removes a member. At the group's home it is done here; on a copy
-    /// whose home is elsewhere, the home is asked, and it removes the
-    /// member only if `by` is its owner or an admin there.
+    /// removes a member: a `remove` link on the group's roster chain
+    /// (ADR-150 D2), signed by `by` on any of their computers.
     async fn remove_member(
         &self,
         channel: &ChannelId,
@@ -276,7 +273,8 @@ pub trait ChannelPort: Send + Sync + 'static {
 
     /// ADR-098 D2: a peko hosted here (`peko`) joins a group by its invite
     /// link (or a public group by its ID), for itself. Returns the group's
-    /// channel and name; the home's invitation completes the join.
+    /// channel and name; the admitting computer's roster chain completes
+    /// the join.
     async fn join_group_as(&self, peko: &PrincipalId, link: &str) -> Result<(ChannelId, String)> {
         let _ = (peko, link);
         Err(ChannelError::Adapter(

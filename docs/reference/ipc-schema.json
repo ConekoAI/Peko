@@ -4485,7 +4485,7 @@
           "type": "object"
         },
         {
-          "description": "Take `member` out of a group (ADR-133 D11). As the group's owner\npeko when the caller owns it, else as the caller, who must be an\nadmin at the group's home (which another computer asks). The\ngroup's owner is never removed. Answered with `ChannelMemberLeft`\n(`asked_home` when the home was asked).",
+          "description": "Take `member` out of a group (ADR-133 D11). As the group's owner\npeko when the caller owns it, else as the caller, who must be an\nadmin: a `remove` link on the group's roster chain (ADR-150 D2).\nThe group's owner is never removed. Answered with\n`ChannelMemberLeft`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -6135,14 +6135,14 @@
       "description": "A group's home and PekoHub registration in a `ChannelInfoResult`\n(ADR-092 D1/D5).",
       "properties": {
         "admins": {
-          "description": "The admins' addresses, as this computer holds them: every copy of\na group with a signed roster, else the home's.",
+          "description": "The admins' addresses, as this computer holds them: every copy of\na group with a signed roster, else the owner's computer's.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "home_here": {
-          "description": "The group is managed on this computer: its settings, roster and\ninvite links. For a group with a signed roster (ADR-150) that is\nany computer of its owner or an admin, since it has no home;\notherwise the group's home.",
+          "description": "The group is managed on this computer: its settings, roster and\ninvite links. For a group with a signed roster (ADR-150) that is\nany computer of its owner or an admin; a group without one is on\nits owner's computer only. The name is kept for clients.",
           "type": "boolean"
         },
         "hub_id": {
@@ -6791,7 +6791,7 @@
           "$ref": "#/$defs/ChannelId"
         },
         "home_runtime": {
-          "description": "The computer that sent it: the group's home, or for a\nchain-backed group any computer that may admit (ADR-150 D6).",
+          "description": "The computer that sent it: a member's computer that may admit\n(ADR-150 D6). The name is kept for clients that read it.",
           "type": "string"
         },
         "initial_members": {
@@ -8008,13 +8008,13 @@
       "type": "object"
     },
     "PersonGroup": {
-      "description": "Response sent from Daemon → CLI\nA group this runtime's person joined from another runtime (ADR-092 D2).",
+      "description": "Response sent from Daemon → CLI\nA group this runtime's person is in (ADR-092 D2, ADR-150 D1).",
       "properties": {
         "channel": {
           "$ref": "#/$defs/ChannelId"
         },
         "home": {
-          "description": "The group's home runtime.",
+          "description": "Never set since ADR-150 §4.4 (a group has no home); kept for\nclients that read it.",
           "type": [
             "string",
             "null"
@@ -12734,7 +12734,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Take `member` out of a group (ADR-133 D11). As the group's owner\npeko when the caller owns it, else as the caller, who must be an\nadmin at the group's home (which another computer asks). The\ngroup's owner is never removed. Answered with `ChannelMemberLeft`\n(`asked_home` when the home was asked).",
+          "description": "Take `member` out of a group (ADR-133 D11). As the group's owner\npeko when the caller owns it, else as the caller, who must be an\nadmin: a `remove` link on the group's roster chain (ADR-150 D2).\nThe group's owner is never removed. Answered with\n`ChannelMemberLeft`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -14482,7 +14482,7 @@
           "description": "Response to a `ChannelLeave` without `principal_name`: the\ncaller (`member`) left the group.",
           "properties": {
             "asked_home": {
-              "description": "The group's home is on another computer and was asked to\nremove `member` (ADR-133 D11); the roster changes when it does.",
+              "description": "Never set since ADR-150 §4.4 (no computer is asked to remove\nsomeone; the link is signed where they are removed); kept for\nclients that read it.",
               "type": "boolean"
             },
             "channel": {

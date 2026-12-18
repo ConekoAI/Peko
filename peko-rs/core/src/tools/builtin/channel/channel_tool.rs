@@ -444,12 +444,11 @@ impl ChannelTool {
             "participants": self.port.participants(channel).await?,
             "you": you,
         });
-        // ADR-092 D1: where the group lives and who runs it.
+        // ADR-092 D1: who runs the group.
         if let Some(group) = self.port.group_info(channel).await? {
             let me = self.port.actor_info(&ActorRef::from(id)).await.address;
             info["you"]["owner"] = json!(group.owner == me);
             info["you"]["admin"] = json!(group.admins.contains(&me));
-            info["home"] = json!(group.home.map(|h| h.runtime));
             info["owner"] = json!(group.owner);
             info["admins"] = json!(group.admins);
             // ADR-101: the group's board.
@@ -644,16 +643,7 @@ impl Tool for ChannelTool {
                     .remove_member(&channel, &ActorRef::from(&id), &actor)
                     .await
                     .map_err(|e| anyhow::anyhow!("Channel: remove: {e}"))?;
-                Ok(match removal {
-                    peko_channel::MemberRemoval::Removed(address) => {
-                        json!({"channel": channel.as_str(), "removed": address})
-                    }
-                    peko_channel::MemberRemoval::Asked { address, .. } => json!({
-                        "channel": channel.as_str(),
-                        "asked_home": address,
-                        "note": "The group's home was asked; it removes them if you are an admin there, and the roster changes when it does.",
-                    }),
-                })
+                Ok(json!({"channel": channel.as_str(), "removed": removal.address()}))
             }
             Some("board") => {
                 let channel = self.channel_arg(&params, &stamp).await?;
@@ -714,8 +704,9 @@ impl Tool for ChannelTool {
                 Ok(json!({"channel": channel.as_str(), "link": link, "expires": expires}))
             }
             Some("join") => {
-                // ADR-098 D2: the peko joins, for itself; the home's
-                // invitation arrives at its runtime and completes it.
+                // ADR-098 D2: the peko joins, for itself; the admitting
+                // computer's roster chain reaches its runtime and completes
+                // it (ADR-150 §4.4).
                 let link = params["link"].as_str().unwrap_or_default();
                 let (channel, name) = self
                     .port
@@ -734,8 +725,9 @@ impl Tool for ChannelTool {
                     "note": if joined {
                         "You are a member; post there with ChannelSend."
                     } else {
-                        "Asked the group's home; you become a member when it answers (its \
-                         computer must be online). Contacts list shows the group then."
+                        "Asked to join; you become a member when the computer of the group's \
+                         owner or an admin lets you in (one of them must be online). Contacts \
+                         list shows the group then."
                     },
                 }))
             }
