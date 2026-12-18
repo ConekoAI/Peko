@@ -61,6 +61,9 @@ pub struct Site {
     /// one of the business's customers (`identity_key`). Empty: every web
     /// visitor is anonymous.
     pub identity_keys: Vec<String>,
+    /// D11: whether a visitor no one names gets a conversation. Off:
+    /// only one a website names (an identity token, a PekoHub door token).
+    pub anonymous: bool,
 }
 
 /// The budgets that hold when the owner set none for all visitors.
@@ -107,6 +110,7 @@ impl Site {
                 .map_or_else(default_budgets_all, |b| vec![b]),
             new_visitors: visitors.new_visitors.unwrap_or(DEFAULT_NEW_VISITORS),
             identity_keys: visitors.identity_keys.clone(),
+            anonymous: visitors.anonymous.unwrap_or(true),
         })
     }
 
@@ -329,6 +333,7 @@ pub fn website_view(
         "budget_all": budgets_words(&budget_all),
         "new_visitors": visitors.new_visitors.unwrap_or(DEFAULT_NEW_VISITORS),
         "identity_keys": visitors.identity_keys.len(),
+        "anonymous": if visitors.anonymous.unwrap_or(true) { "on" } else { "off" },
         "each_visitor": budgets_words(&each),
         "note": "A dollar budget counts only what your model's price says. If your model has no price, set budgets in tokens (like 2M tokens/day).",
         "door": match door {
@@ -563,6 +568,7 @@ pub(crate) mod tests {
             budget_all: default_budgets_all(),
             new_visitors,
             identity_keys: Vec::new(),
+            anonymous: true,
         }
     }
 

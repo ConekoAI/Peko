@@ -1013,8 +1013,8 @@ impl Tool for AccessTool {
                         "resource":{"type":"string", "minLength":1},
                         "cell":{"type":"string", "enum":["allow", "review", "ask", "propose", "deny", "default"]},
                         "until":{"type":"string", "description":"RFC 3339: the cell lapses then."},
-                        "setting":{"type":"string", "enum":["clearance", "unlisted", "unclear", "cap", "budget", "origins", "greeting", "budget_all", "new_visitors"]},
-                        "value":{"type":"string", "description":"owner/visitors, ask/deny, least/driver, a budget like 1.50/day or 2M tokens/day, or default to remove. On visitors only: origins (the websites whose visitors may chat with you, like https://bakery.example, several separated by spaces), greeting, budget_all (all visitors together, like 5/day or 10M tokens/day), new_visitors (a day, like 300)."}
+                        "setting":{"type":"string", "enum":["clearance", "unlisted", "unclear", "cap", "budget", "origins", "greeting", "budget_all", "new_visitors", "anonymous"]},
+                        "value":{"type":"string", "description":"owner/visitors, ask/deny, least/driver, a budget like 1.50/day or 2M tokens/day, or default to remove. On visitors only: origins (the websites whose visitors may chat with you, like https://bakery.example, several separated by spaces), greeting, budget_all (all visitors together, like 5/day or 10M tokens/day), new_visitors (a day, like 300), anonymous (on or off: off turns away website visitors no one names, so only people the website says are signed in may chat)."}
                     }, "required":["column"], "additionalProperties":false}},
                     "words":{"type":"string", "description":"Your owner's words that asked for this, quoted."}
                 }, "required":["changes"], "additionalProperties":false}),

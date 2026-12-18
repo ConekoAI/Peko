@@ -16,6 +16,7 @@ fn site() -> Site {
         budget_all: web_visitors::default_budgets_all(),
         new_visitors: 300,
         identity_keys: vec![web_visitors::tests::public(&business_key())],
+        anonymous: true,
     }
 }
 
@@ -50,6 +51,8 @@ struct FakeHost {
     failure: StdMutex<Option<crate::ipc::packet::RunFailureInfo>>,
     /// The watch sends no live reply: the visitor's post stays the last.
     no_reply: StdMutex<bool>,
+    /// D11: the peko talks only to visitors a website names.
+    named_only: StdMutex<bool>,
 }
 
 impl FakeHost {
@@ -58,7 +61,10 @@ impl FakeHost {
             id: "p_desk".into(),
             name: "desk".into(),
             shown: "Bakery Desk".into(),
-            site: site(),
+            site: Site {
+                anonymous: !*self.named_only.lock().unwrap(),
+                ..site()
+            },
         }
     }
 
@@ -466,6 +472,54 @@ async fn pekohub_names_the_person_as_their_account() {
     .await
     .unwrap();
     assert_eq!(both.status(), 400);
+}
+
+/// D11: a peko may talk only to visitors a website names. Someone no
+/// one names gets no conversation, and a token from before the setting
+/// stops working; a named visitor is let in as before.
+#[tokio::test]
+async fn a_peko_may_take_only_visitors_a_website_names() {
+    let run = door().await;
+    let (old_token, _) = open_session(&run).await;
+    *run.host.named_only.lock().unwrap() = true;
+
+    let session = |body: serde_json::Value, token: Option<&str>| {
+        let mut req = client()
+            .post(format!("{}/v1/visitor/session", run.base))
+            .header("Origin", ORIGIN_OK)
+            .json(&body);
+        if let Some(token) = token {
+            req = req.bearer_auth(token);
+        }
+        req.send()
+    };
+    for token in [None, Some(old_token.as_str())] {
+        let refused = session(serde_json::json!({"peko": "desk"}), token)
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), 401);
+        let body: serde_json::Value = refused.json().await.unwrap();
+        assert_eq!(body["limit"], "sign_in");
+    }
+    // The token they held no longer sends anything.
+    let sent = client()
+        .post(format!("{}/v1/visitor/messages", run.base))
+        .header("Origin", ORIGIN_OK)
+        .bearer_auth(&old_token)
+        .json(&serde_json::json!({ "text": "hello?" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), 401);
+    assert!(run.host.calls.lock().unwrap().is_empty());
+
+    // PekoHub's word, or the business's, still opens a conversation.
+    for body in [
+        serde_json::json!({"peko": "desk", "hub_identity": "acct-1"}),
+        serde_json::json!({"peko": "desk", "identity": identity("cust123")}),
+    ] {
+        assert_eq!(session(body, None).await.unwrap().status(), 200);
+    }
 }
 
 /// A door token is PekoHub's word for one account and one peko, never

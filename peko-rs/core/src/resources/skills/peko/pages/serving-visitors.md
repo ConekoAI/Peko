@@ -33,6 +33,7 @@ Set these with `Access set` on the column `visitors`, in one call, quoting your 
 - Dollars count only what your model's price says. If `ModelList` shows no price for your model, a dollar budget stops nothing; a budget in tokens does.
 - These are yours to set when your owner asks. What you as a whole may spend, for your owner's work too, is your quota: only your owner sets it.
 - `new_visitors`: how many new people a day may start a conversation, like `300`.
+- `anonymous`: `off` turns away website visitors no one names, so only people the website says are signed in may chat. `on`, the default, lets anyone who opens the page write.
 
 When a budget or limit is reached, visitors are shown the runtime's notice of it (a post marked `notice`, not your words), and your owner is asked whether to allow more.
 
