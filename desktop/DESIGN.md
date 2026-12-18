@@ -417,8 +417,9 @@ A new component earns a class here when it appears a third time.
 - Decisions are buttons, never typed keywords. Name the button for what it
   does ("Approve", "Remove peko"), not "OK" / "Yes".
 - An error says what happened and what to do next, in that order.
-- The slogan is "Where minds meet." It appears on the landing page and
-  nowhere inside the apps.
+- Peko and Peko Chat's line is "Intelligence of your own." It appears on
+  Peko Chat's welcome screen and nowhere else inside the apps. PekoHub's
+  slogan, "Bring worlds together.", belongs to the website.
 
 ---
 
