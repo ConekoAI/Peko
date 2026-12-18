@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-18
+
 ### Added
 
 - A person signed in to PekoHub can talk to a peko on a website as
