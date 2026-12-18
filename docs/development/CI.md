@@ -18,6 +18,15 @@ Three Linux jobs run in parallel: library tests; engine shutdown tests and
 shared fixtures, tool sources, Docker assets and workflow/Makefile changes
 trigger that job; schedule and manual dispatch run every tier.
 
+The tunnel contract job runs when `peko-rs/core/src/tunnel/fixtures/tunnel_messages.json`
+changes (the runtime's tests rewrite it when a tunnel message changes), and on schedule and
+manual dispatch. It runs PekoHub `master`'s `scripts/check-tunnel-contract.mjs` against that
+file. PekoHub ships first: a runtime PR that sends or accepts a message, or a field, the Hub
+on `master` does not accept fails until its PekoHub side is merged; then re-run the job.
+Types only the Hub knows are listed, not failed. PekoHub's own CI runs the same script
+against peko-runtime `master`, so the Hub cannot stop accepting what the runtime speaks.
+Like the Docker job, it needs `PEKOHUB_READ_TOKEN` and skips fork and Dependabot PRs.
+
 The Windows library and native jobs run on the same trigger as their Linux
 counterparts and are blocking (Windows is in MVP scope). No title, branch or
 commit tag is needed or read.
