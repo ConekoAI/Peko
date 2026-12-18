@@ -2389,21 +2389,26 @@ impl crate::tunnel::TunnelHost for AppState {
             )
             .await
             .unwrap_or(false);
-        // ADR-098 D2: the peko asked this home to let it in. The request is
-        // answered by this invitation whatever else admits it.
-        let requested = invite.kind == peko_channel::ConversationKind::Group
-            && self
-                .tunnel_channel_port
-                .local()
+        // ADR-098 D2, ADR-150 D6: the peko asked to join this group with
+        // a link. This invitation answers the request only when the
+        // group's chain, signed by the owner who sent it, shows the link's
+        // maker admitted the peko with that link.
+        let requested = invite.kind == peko_channel::ConversationKind::Group && {
+            let peko_did = principal.did().await.0;
+            let port = &self.tunnel_channel_port;
+            port.local()
                 .take_peko_join_request(
                     &principal.id.0,
                     &peko_channel::ChannelId(invite.channel_id.clone()),
-                    &invite.source_runtime_id,
+                    |request| {
+                        port.chain_answers_join_request(request, &invite.creator_did, &peko_did)
+                    },
                 )
                 .await
                 .ok()
                 .flatten()
-                .is_some();
+                .is_some()
+        };
         if config.exposure == peko_auth::Exposure::Private && !already_member {
             let granted = peko_auth::ownership::check_permission(
                 &peko_auth::ownership::principal_resource(&*config),
@@ -3019,9 +3024,14 @@ impl AppState {
                 .await
                 .is_ok_and(|members| members.iter().any(|m| port.key_of(m) == mine))
         };
+        // ADR-150 D6: as for a peko's group, by the chain, whose owner is
+        // the person this invitation's computer speaks for.
+        let peko_did = principal.did().await.0;
         let requested = port
             .local()
-            .take_peko_join_request(&principal.id.0, &channel, &invite.source_runtime_id)
+            .take_peko_join_request(&principal.id.0, &channel, |request| {
+                port.chain_answers_join_request(request, &invite.creator, &peko_did)
+            })
             .await
             .ok()
             .flatten()

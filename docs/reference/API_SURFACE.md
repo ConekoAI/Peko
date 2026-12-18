@@ -350,8 +350,7 @@ GROUP_JOIN_ASK_VERSION, GROUP_JOIN_ASK_SECS}`. Tunnel messages to and from
 PekoHub, unsealed: `group_chain_publish`, `group_chain_published`,
 `group_chain_rejected`, `group_chain_request`, `group_chain`,
 `group_chain_head`, `group_join_ask`, `group_join_asked`; `AccountGroup`
-gains `chain` and `page_url`, and its `home_runtime` is optional and
-deprecated. `peko_channel::ChannelPort::rename_group`. IPC
+gains `chain` and `page_url`. `peko_channel::ChannelPort::rename_group`. IPC
 `channel_rename { channel, name }` (`stable`, answered with `Done`);
 `ChannelGroupSummary.home_here` is, for a group with a chain, whether its
 owner or an admin is on this computer; it also carries `admins` (the
@@ -360,10 +359,16 @@ none) and `signed` (the group has a roster chain, so it can be renamed and
 handed over and its admins manage it; left out when false), both optional
 so older clients are unaffected; `channel_group_register` switches a
 registered chain-backed group between public and invite-only on any
-admin's computer. CLI: `peko channel rename <channel> <name>`. Deprecated,
-for one minor release: `tunnel_group_join_request`, home-signed invite
-tokens (`GroupInviteToken`), `group_roster` reports and the home-signed
-roster of a peko's group.
+admin's computer. CLI: `peko channel rename <channel> <name>`. Removed in
+0.17 (ADR-150 D9): `TunnelMessage::{TunnelGroupJoinRequest, GroupRoster}`,
+`GroupJoinRequestPayload`, `verify_group_join_request`,
+`GROUP_JOIN_REQUEST_VERSION`, `GroupInviteToken`,
+`GROUP_INVITE_TOKEN_VERSION`, `AccountGroup.home_runtime`,
+`PekoJoinRequest.home_runtime` (it gains `link_by` and `link_nonce`;
+`ChannelStore::take_peko_join_request` takes a predicate, and
+`peko_join_requests_for` lists a channel's; the runtime's predicate is
+`TunnelChannelPort::chain_answers_join_request`),
+`TunnelChannelPort::on_group_join_request`.
 CLI: `peko device add | join <code> | list | requests | allow [<request>]
 [--number N] | decline [<request>] | stop-reset | remove <id> | approve <id> |
 deny <id>`.

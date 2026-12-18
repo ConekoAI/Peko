@@ -208,11 +208,6 @@ fn own_account_speaker(msg: &TunnelMessage) -> Option<(&str, &str, Option<&str>)
             source_runtime_id,
             source_principal_did,
             ..
-        }
-        | TunnelMessage::TunnelGroupJoinRequest {
-            source_runtime_id,
-            source_principal_did,
-            ..
         } => Some((source_runtime_id, source_principal_did, None)),
         TunnelMessage::TunnelAccountDmsRequest {
             source_runtime_id,
@@ -2060,30 +2055,6 @@ impl TunnelDispatcher {
                     )
                     .await;
             }
-            TunnelMessage::TunnelGroupJoinRequest {
-                request_id,
-                source_runtime_id,
-                recipient_runtime_id,
-                source_principal_did,
-                channel_id,
-                invite,
-                source_hub_id,
-                signature,
-            } => {
-                self.host
-                    .tunnel_channel_port()
-                    .on_group_join_request(
-                        request_id,
-                        source_runtime_id,
-                        recipient_runtime_id,
-                        source_principal_did,
-                        channel_id,
-                        invite,
-                        source_hub_id,
-                        signature,
-                    )
-                    .await;
-            }
             // ADR-150 D7: PekoHub's copy of a group's roster chain ends
             // somewhere new. Its links are taken only through
             // `take_hub_chain`, so `accept_roster_links`.
@@ -3642,14 +3613,17 @@ impl TunnelDispatcher {
             }
         }
         // ADR-150 D2: a group this computer holds a roster chain for
-        // loses a member only by a link. A `MemberLeft` an older runtime
-        // sends is confirmed and never applied as it is; a member's own
-        // leave is put on the chain by whoever here may sign it.
+        // loses a member only by a link. A `MemberLeft` is confirmed and
+        // dropped, whoever sent it.
         if let peko_protocol::channel::ChannelEvent::MemberLeft { member, .. } = &event {
             let port = self.host.tunnel_channel_port();
             if port.roster(&channel_id_typed).await.is_some() {
-                port.legacy_member_left(&channel_id_typed, &payload.source_principal_did, member)
-                    .await;
+                debug!(
+                    request_id,
+                    channel_id,
+                    member,
+                    "MemberLeft in a chain-backed group dropped: members leave by a link"
+                );
                 port.mark_applied(&request_id).await;
                 port.send_receipt(
                     &source_runtime_id,
@@ -8324,7 +8298,6 @@ mod tests {
                 | TunnelMessage::TunnelAttachmentChunk { .. }
                 | TunnelMessage::TunnelGroupInvitation { .. }
                 | TunnelMessage::TunnelGroupJoin { .. }
-                | TunnelMessage::TunnelGroupJoinRequest { .. }
                 | TunnelMessage::TunnelAccountDmsRequest { .. }
                 | TunnelMessage::TunnelAccountDms { .. }
                 | TunnelMessage::TunnelPersonDmInvite { .. }
@@ -8347,8 +8320,7 @@ mod tests {
                 }
                 // To PekoHub itself (ADR-092 D4–D6, ADR-111), not to a
                 // runtime.
-                TunnelMessage::GroupRoster { .. }
-                | TunnelMessage::GroupRegister { .. }
+                TunnelMessage::GroupRegister { .. }
                 | TunnelMessage::AccountGroupsRequest { .. }
                 | TunnelMessage::GroupLookupRequest { .. }
                 | TunnelMessage::GroupChainPublish { .. }
@@ -9263,18 +9235,96 @@ mod tests {
         panic!("the runtime never asked PekoHub; sent {seen:?}");
     }
 
-    /// ADR-092 D4–D6 end to end: the home registers its group on PekoHub
-    /// and mints an invite link; a person joins with it from their
-    /// runtime, which becomes their route; their second device finds the
-    /// group through PekoHub and joins as a member, with no link; a
-    /// revoked link and a link-less request to an invite-only group admit
-    /// no one; and a member without a runtime reads the group's history
-    /// through PekoHub's proxy.
-    /// ADR-092 D4: a peko registers its group first and adds its owner
-    /// after. The home tells PekoHub again, so the group follows the owner
-    /// to their other computers; leaving is reported the same way.
+    /// What `joiner` asks PekoHub next to join a group (`group_join_ask`,
+    /// ADR-150 D6): PekoHub takes it, and hands it, as it is, to
+    /// `admitter`, a computer that may admit.
+    async fn hand_join_ask_to(joiner: &mut DmRuntime, admitter: &DmRuntime) {
+        let asked = std::sync::Mutex::new(None);
+        hub_answers(
+            joiner,
+            |m| match m {
+                TunnelMessage::GroupJoinAsk { request_id, .. } => {
+                    *asked.lock().unwrap() = Some(m.clone());
+                    Some(request_id.clone())
+                }
+                _ => None,
+            },
+            |request_id| TunnelMessage::GroupJoinAsked {
+                request_id,
+                delivered: true,
+                waiting: false,
+                message: None,
+            },
+        )
+        .await;
+        let request = asked.into_inner().unwrap().expect("a join request");
+        let handle = admitter
+            .app
+            .tunnel_handle_slot()
+            .read()
+            .await
+            .clone()
+            .unwrap();
+        admitter.dispatcher.dispatch(request, handle).await.unwrap();
+    }
+
+    /// PekoHub takes every roster chain `rt` hands it (ADR-150 D7) until
+    /// `rt` sends what `wanted` takes. Returns everything `rt` sent.
+    async fn hub_takes_chains_until(
+        rt: &mut DmRuntime,
+        group_id: &str,
+        wanted: impl Fn(&TunnelMessage) -> bool,
+    ) -> Vec<TunnelMessage> {
+        let mut seen = Vec::new();
+        for _ in 0..1000 {
+            for message in rt.sent() {
+                if let TunnelMessage::GroupChainPublish { request_id, .. } = &message {
+                    let handle = rt.app.tunnel_handle_slot().read().await.clone().unwrap();
+                    rt.dispatcher
+                        .dispatch(
+                            TunnelMessage::GroupChainPublished {
+                                request_id: request_id.clone(),
+                                group_id: group_id.to_string(),
+                                seq: 0,
+                                hash: String::new(),
+                            },
+                            handle,
+                        )
+                        .await
+                        .unwrap();
+                }
+                let found = wanted(&message);
+                seen.push(message);
+                if found {
+                    return seen;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the runtime never sent what was waited for; sent {seen:?}");
+    }
+
+    /// A group with a roster chain, as PekoHub lists it (ADR-150 D7).
+    fn chain_listing(
+        group_id: &str,
+        name: &str,
+        channel: &peko_channel::ChannelId,
+    ) -> crate::tunnel::AccountGroup {
+        crate::tunnel::AccountGroup {
+            group_id: group_id.into(),
+            name: name.into(),
+            channel_id: channel.as_str().into(),
+            chain: true,
+            page_url: None,
+        }
+    }
+
+    /// ADR-092 D4, ADR-150 D7: a peko registers its group first and adds
+    /// its owner after. Once PekoHub holds the chain that names the owner,
+    /// their other computers are told to look the account's groups up
+    /// again, and not before.
     #[tokio::test]
-    async fn the_home_reports_its_person_added_after_registering() {
+    async fn the_owners_other_computers_hear_once_pekohub_holds_a_chain_naming_them() {
         use crate::tunnel::hub_directory::FakeAgentDirectory;
         use peko_channel::{ChannelPort, CreateOpts, GroupVisibility};
 
@@ -9341,32 +9391,53 @@ mod tests {
         )
         .await;
         registering.await.unwrap().unwrap();
-        let _ = h.sent();
+        assert!(
+            h_port.roster(&channel).await.is_some(),
+            "a registered group has a roster chain"
+        );
+        // PekoHub takes the chain, which does not name the owner yet.
+        hub_takes_chains_until(&mut h, &group_id, |m| {
+            matches!(m, TunnelMessage::GroupChainPublish { .. })
+        })
+        .await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !h.sent()
+                .iter()
+                .any(|m| matches!(m, TunnelMessage::TunnelAccountDmsRequest { .. })),
+            "nothing to tell the owner's other computers yet"
+        );
 
-        // A registered group has a roster chain (ADR-150 D9): a person's
-        // own links are signed on their computer, which is on their
-        // device list.
+        // A person's own links are signed on their computer, which is on
+        // their device list.
         holds_device_list(&h, &owner_account, &[&h]);
         let owner = ActorRef::User(peko_subject::Route::hub(owner_account.clone()));
         h_port.invite(&channel, &peko.id, &owner).await.unwrap();
+        let sent = hub_takes_chains_until(&mut h, &group_id, |m| {
+            matches!(m, TunnelMessage::TunnelAccountDmsRequest { recipient_account, .. }
+                if *recipient_account == format!("user:hub:{owner_account}"))
+        })
+        .await;
+        let published = sent
+            .iter()
+            .position(
+                |m| matches!(m, TunnelMessage::GroupChainPublish { links, .. } if links.len() > 1),
+            )
+            .expect("the chain naming the owner is handed to PekoHub");
         assert!(
-            h.sent().iter().any(|m| matches!(m,
-                TunnelMessage::GroupRoster { group_id: g, accounts }
-                    if *g == group_id && *accounts == vec![owner_account.clone()])),
-            "adding its own person after registering is reported"
-        );
-
-        h_port.leave_actor(&channel, &owner).await.unwrap();
-        assert!(
-            h.sent().iter().any(|m| matches!(m,
-                TunnelMessage::GroupRoster { group_id: g, accounts }
-                    if *g == group_id && accounts.is_empty())),
-            "and so is their leaving"
+            published < sent.len() - 1,
+            "PekoHub holds the chain before the owner's other computers hear"
         );
     }
 
+    /// ADR-092 D5, ADR-150 D6 end to end: the home registers its group on
+    /// PekoHub, with a roster chain, and mints an invite link; a person
+    /// joins with it from their runtime, which becomes their route; a
+    /// revoked link and a link-less request to an invite-only group admit
+    /// no one; and a member without a runtime reads the group's history
+    /// through PekoHub's proxy.
     #[tokio::test]
-    async fn people_join_a_registered_group_by_link_and_on_new_devices() {
+    async fn people_join_a_registered_group_by_link() {
         use crate::tunnel::hub_directory::FakeAgentDirectory;
         use peko_channel::{ChannelPort, CreateOpts, GroupVisibility};
 
@@ -9474,33 +9545,23 @@ mod tests {
             },
         )
         .await;
-        assert!(sent_before.is_empty(), "{sent_before:?}");
+        // The chain starts before PekoHub is asked; it names a person,
+        // whose device list is asked for, to reach them at every computer
+        // of theirs.
+        assert!(
+            sent_before
+                .iter()
+                .all(|m| matches!(m, TunnelMessage::DeviceListRequest { .. })),
+            "{sent_before:?}"
+        );
         let hub = registering.await.unwrap().unwrap();
         assert_eq!(hub.id, group_id);
-        // The old report and the old "tell my other devices", for
-        // runtimes and a PekoHub that do not know chains (ADR-150 D9);
-        // and the group's roster chain, handed to PekoHub (D7) from a
-        // task of its own, which may send after `register_group` returns.
+        // The group's roster chain, handed to PekoHub (ADR-150 D7) from
+        // a task of its own, which may send after `register_group`
+        // returns.
         let sent = h
             .sent_until(|m| matches!(m, TunnelMessage::GroupChainPublish { .. }))
             .await;
-        let old: Vec<&TunnelMessage> = sent
-            .iter()
-            .filter(|m| {
-                // Also asked: the device lists of the people the chain
-                // names, to reach them at every computer of theirs.
-                !matches!(
-                    m,
-                    TunnelMessage::GroupChainPublish { .. }
-                        | TunnelMessage::DeviceListRequest { .. }
-                )
-            })
-            .collect();
-        assert!(
-            matches!(&old[..], [TunnelMessage::GroupRoster { group_id: g, accounts }, TunnelMessage::TunnelAccountDmsRequest { .. }]
-                if *g == group_id && *accounts == vec![owner_account.clone()]),
-            "the home reports who is in it: its own person, so far; and tells their other devices: {old:?}"
-        );
         let on_h = h_port
             .roster(&channel)
             .await
@@ -9537,17 +9598,12 @@ mod tests {
             .set_person_display_name(Some("Pat"))
             .await
             .unwrap();
-        let lookup = |home: String, channel: String, gid: String| {
+        // The home checks who asks against their device list (ADR-111).
+        holds_device_list(&h, &account, &[&p]);
+        let lookup = |channel: peko_channel::ChannelId, gid: String| {
             move |request_id: String| TunnelMessage::GroupLookup {
                 request_id,
-                group: Some(crate::tunnel::AccountGroup {
-                    group_id: gid,
-                    name: "book club".into(),
-                    home_runtime: Some(home),
-                    chain: false,
-                    page_url: None,
-                    channel_id: channel,
-                }),
+                group: Some(chain_listing(&gid, "book club", &channel)),
             }
         };
         let joining = {
@@ -9569,13 +9625,11 @@ mod tests {
                 }
                 _ => None,
             },
-            lookup(
-                h.app.runtime_did(),
-                channel.as_str().into(),
-                group_id.clone(),
-            ),
+            lookup(channel.clone(), group_id.clone()),
         )
         .await;
+        // PekoHub hands the request to the home, which admits by the chain.
+        hand_join_ask_to(&mut p, &h).await;
         let (joined, name) = joining.await.unwrap().unwrap();
         assert_eq!(
             (joined.clone(), name.as_str()),
@@ -9587,7 +9641,24 @@ mod tests {
                 .matches_empty_invitations(),
             "a request is not an invitation to answer"
         );
-        route(&mut [&mut h, &mut p]).await;
+        {
+            let (p_port, channel, account) =
+                (Arc::clone(&p_port), channel.clone(), account.clone());
+            relay_until(&mut h, &mut p, move || {
+                let (p_port, channel, account) =
+                    (Arc::clone(&p_port), channel.clone(), account.clone());
+                async move {
+                    p_port
+                        .local()
+                        .remote_dm_account(&channel)
+                        .await
+                        .ok()
+                        .flatten()
+                        == Some(account)
+                }
+            })
+            .await;
+        }
         assert!(h_port
             .local()
             .is_remote_member(
@@ -9605,7 +9676,7 @@ mod tests {
                 .unwrap()
                 .as_deref(),
             Some(account.as_str()),
-            "the home's roster completes the join"
+            "the home's invitation completes the join"
         );
         assert_eq!(
             h_port.local().actor_info(&person).await.name.as_deref(),
@@ -9615,7 +9686,7 @@ mod tests {
         // …and the group catches up from its home.
         let mut caught_up = false;
         for _ in 0..100 {
-            route(&mut [&mut h, &mut p]).await;
+            relay(&mut h, &mut p).await;
             let events = p_port
                 .local()
                 .peek(&channel, &peko_channel::Checkpoint::zero())
@@ -9654,90 +9725,6 @@ mod tests {
             }
         }
 
-        // P2: the same person's new device (on their device list, ADR-111)
-        // finds the group through PekoHub and joins as a member, with no
-        // link.
-        let mut p2 = DmRuntime::new(Arc::new(FakeAgentDirectory::new())).await;
-        let p2_port = p2.app.tunnel_channel_port();
-        p2_port
-            .local()
-            .link_local_user(&p2.app.runtime_did(), &account)
-            .await
-            .unwrap();
-        approve_each_other(&[&p, &p2], &account);
-        let syncing = {
-            let port = Arc::clone(&p2_port);
-            tokio::spawn(async move { port.sync_account_groups().await })
-        };
-        let (home, chan, gid) = (
-            h.app.runtime_did(),
-            channel.as_str().to_string(),
-            group_id.clone(),
-        );
-        hub_answers(
-            &mut p2,
-            |m| match m {
-                TunnelMessage::AccountGroupsRequest { request_id } => Some(request_id.clone()),
-                _ => None,
-            },
-            move |request_id| TunnelMessage::AccountGroups {
-                request_id,
-                groups: vec![crate::tunnel::AccountGroup {
-                    group_id: gid,
-                    name: "book club".into(),
-                    home_runtime: Some(home),
-                    chain: false,
-                    page_url: None,
-                    channel_id: chan,
-                }],
-            },
-        )
-        .await;
-        syncing.await.unwrap();
-        route(&mut [&mut h, &mut p, &mut p2]).await;
-        assert_eq!(
-            p2_port
-                .local()
-                .remote_dm_account(&channel)
-                .await
-                .unwrap()
-                .as_deref(),
-            Some(account.as_str()),
-            "a member's new device joins without a link"
-        );
-
-        // A post from one of their devices reaches the other.
-        p2.ipc(RequestPacket::ChannelPost {
-            request_id: 10,
-            channel: channel.as_str().into(),
-            sender_name: None,
-            text: "from my laptop".into(),
-            parent: None,
-            attachments: Vec::new(),
-            model: None,
-            answers: None,
-            reply_to: None,
-            react: None,
-        })
-        .await;
-        route(&mut [&mut h, &mut p, &mut p2]).await;
-        for rt in [&h, &p] {
-            let events = rt
-                .app
-                .tunnel_channel_port()
-                .local()
-                .peek(&channel, &peko_channel::Checkpoint::zero())
-                .await
-                .unwrap();
-            assert!(
-                posts(&events)
-                    .iter()
-                    .any(|(_, text)| text == "from my laptop"),
-                "{:?}",
-                posts(&events)
-            );
-        }
-
         // Q: someone else. A revoked link and a link-less request to an
         // invite-only group admit no one.
         assert_eq!(
@@ -9753,6 +9740,7 @@ mod tests {
                 .link_local_user(&q.app.runtime_did(), &stranger)
                 .await
                 .unwrap();
+            holds_device_list(&h, &stranger, &[&q]);
             let input = invite.clone().unwrap_or_else(|| group_id.clone());
             let joining = {
                 let port = Arc::clone(&q_port);
@@ -9766,15 +9754,15 @@ mod tests {
                     }
                     _ => None,
                 },
-                lookup(
-                    h.app.runtime_did(),
-                    channel.as_str().into(),
-                    group_id.clone(),
-                ),
+                lookup(channel.clone(), group_id.clone()),
             )
             .await;
+            hand_join_ask_to(&mut q, &h).await;
             joining.await.unwrap().unwrap();
-            route(&mut [&mut h, &mut q]).await;
+            for _ in 0..10 {
+                relay(&mut h, &mut q).await;
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
             assert!(
                 !h_port
                     .local()
@@ -9802,7 +9790,7 @@ mod tests {
                 .into_iter()
                 .map(|(_, text)| text)
                 .collect::<Vec<_>>(),
-            vec!["welcome, readers".to_string(), "from my laptop".to_string()]
+            vec!["welcome, readers".to_string()]
         );
         let stranger = ActorRef::User(peko_subject::Route::hub(uuid::Uuid::new_v4().to_string()));
         assert!(h
@@ -9878,9 +9866,9 @@ mod tests {
         (peko, hub_id)
     }
 
-    /// ADR-098 D2/D3 end to end: a private peko on another runtime joins a
-    /// registered group by its invite link, for itself — not its owner —
-    /// with no `Chat` grant; then the group's peko opens a first DM with
+    /// ADR-098 D2/D3, ADR-150 D6 end to end: a private peko on another
+    /// runtime joins a registered group by its invite link, for itself —
+    /// not its owner — with no `Chat` grant, admitted by the chain; then the group's peko opens a first DM with
     /// it, which it takes because they share the group. A peko it shares
     /// nothing with is still refused.
     #[tokio::test]
@@ -9897,6 +9885,7 @@ mod tests {
         let (ada, ada_hub) = hub_peko(&p, &directory, "ada", private.clone()).await;
         let (zed, _) = hub_peko(&s, &directory, "zed", private).await;
         let ada_ref = ActorRef::Principal(peko_subject::Route::hub(ada_hub.clone()));
+        let ada_did = ada.config.read().await.did.as_ref().unwrap().0.clone();
         let group_id = "2234567890123456789".to_string();
 
         let h_port = h.app.tunnel_channel_port();
@@ -9939,11 +9928,7 @@ mod tests {
             let (id, link) = (ada.id.clone(), link.clone());
             tokio::spawn(async move { port.join_group_as(&id, &link).await })
         };
-        let (home, chan, gid) = (
-            h.app.runtime_did(),
-            channel.as_str().to_string(),
-            group_id.clone(),
-        );
+        let listed = chain_listing(&group_id, "repo", &channel);
         hub_answers(
             &mut p,
             |m| match m {
@@ -9952,17 +9937,13 @@ mod tests {
             },
             move |request_id| TunnelMessage::GroupLookup {
                 request_id,
-                group: Some(crate::tunnel::AccountGroup {
-                    group_id: gid,
-                    name: "repo".into(),
-                    home_runtime: Some(home),
-                    chain: false,
-                    page_url: None,
-                    channel_id: chan,
-                }),
+                group: Some(listed),
             },
         )
         .await;
+        // ADR-150 D6: PekoHub hands the request to a computer that admits,
+        // which decides by the chain.
+        hand_join_ask_to(&mut p, &h).await;
         let (joined, name) = joining.await.unwrap().unwrap();
         assert_eq!((joined, name.as_str()), (channel.clone(), "repo"));
         let ada_member = || async {
@@ -9981,15 +9962,18 @@ mod tests {
         }
         assert!(
             ada_member().await,
-            "the home's invitation completes the join"
+            "the admitting computer's invitation completes the join"
+        );
+        assert!(
+            h_port.roster(&channel).await.unwrap().is_member(&ada_did),
+            "ada is on the group's roster chain"
         );
         assert!(
             p_port
                 .local()
-                .take_peko_join_request(&ada.id.0, &channel, &h.app.runtime_did())
+                .peko_join_requests_for(&channel)
                 .await
-                .unwrap()
-                .is_none(),
+                .is_empty(),
             "the invitation answered the request"
         );
         let ada_key = h_port.key_of(&ada_ref);
@@ -10064,10 +10048,10 @@ mod tests {
 
     /// ADR-092 D4, found live: a group follows its person to a computer
     /// that was signed in before the group existed. The home's own person
-    /// is in the group; registering it tells their other devices, and the
-    /// desktop on the second computer looks the account's groups up again,
-    /// asks the home with no link, and gets the group with its history,
-    /// its real start time, and everyone's names.
+    /// is in the group; once PekoHub holds its chain the home tells their
+    /// other devices, and the second computer looks the account's groups
+    /// up again, joins from PekoHub's copy of the chain (ADR-150 D7), and
+    /// gets the group with its history and everyone's names.
     #[tokio::test]
     async fn a_group_follows_its_person_to_a_computer_already_signed_in() {
         use crate::tunnel::hub_directory::FakeAgentDirectory;
@@ -10168,31 +10152,31 @@ mod tests {
         .await;
         registering.await.unwrap().unwrap();
 
-        // The home reports the roster, then tells Frank's other devices.
-        let sent = h.sent();
-        let roster_at = sent
-            .iter()
-            .position(|m| {
-                matches!(m, TunnelMessage::GroupRoster { accounts, .. } if *accounts == vec![account.clone()])
-            })
-            .expect("the roster names Frank's account");
-        let nudge_at = sent
-            .iter()
-            .position(|m| {
-                matches!(m, TunnelMessage::TunnelAccountDmsRequest { recipient_account, .. }
-                    if *recipient_account == format!("user:hub:{account}"))
-            })
-            .expect("the home tells the person's other devices");
-        assert!(roster_at < nudge_at, "PekoHub hears the roster first");
-
-        // D hears it (PekoHub delivers it to the account's runtimes) and
-        // looks the account's groups up again.
-        d.receive(sent[nudge_at].clone()).await;
-        let (home, chan, gid) = (
-            h.app.runtime_did(),
-            channel.as_str().to_string(),
-            group_id.clone(),
+        // PekoHub takes the group's chain, which names Frank; then the
+        // home tells Frank's other devices.
+        let sent = hub_takes_chains_until(&mut h, &group_id, |m| {
+            matches!(m, TunnelMessage::TunnelAccountDmsRequest { recipient_account, .. }
+                if *recipient_account == format!("user:hub:{account}"))
+        })
+        .await;
+        let links = h_port
+            .roster(&channel)
+            .await
+            .expect("a registered group has a roster chain")
+            .links()
+            .to_vec();
+        assert!(
+            sent.iter().any(
+                |m| matches!(m, TunnelMessage::GroupChainPublish { links: l, .. } if *l == links)
+            ),
+            "PekoHub holds the chain first"
         );
+
+        // D hears it (PekoHub delivers it to the account's runtimes),
+        // looks the account's groups up again and takes PekoHub's copy
+        // of the chain.
+        d.receive(sent.last().unwrap().clone()).await;
+        let listed = chain_listing(&group_id, "tinytodo", &channel);
         hub_answers(
             &mut d,
             |m| match m {
@@ -10201,14 +10185,23 @@ mod tests {
             },
             move |request_id| TunnelMessage::AccountGroups {
                 request_id,
-                groups: vec![crate::tunnel::AccountGroup {
-                    group_id: gid,
-                    name: "tinytodo".into(),
-                    home_runtime: Some(home),
-                    chain: false,
-                    page_url: None,
-                    channel_id: chan,
-                }],
+                groups: vec![listed],
+            },
+        )
+        .await;
+        let (chan, gid) = (channel.as_str().to_string(), group_id.clone());
+        hub_answers(
+            &mut d,
+            |m| match m {
+                TunnelMessage::GroupChainRequest { request_id, .. } => Some(request_id.clone()),
+                _ => None,
+            },
+            move |request_id| TunnelMessage::GroupChain {
+                request_id,
+                group_id: Some(gid),
+                channel_id: chan,
+                from_seq: 0,
+                links,
             },
         )
         .await;
@@ -10231,7 +10224,7 @@ mod tests {
         }
         assert!(
             joined,
-            "the second computer joins as a member, with no link"
+            "the second computer joins as a member, from the chain"
         );
         match d
             .ipc(RequestPacket::ChannelPersonGroups { request_id: 1 })
@@ -10279,7 +10272,9 @@ mod tests {
         let (home_people, home_start) = info(&h, &channel).await;
         let (people, start) = info(&d, &channel).await;
         assert!(home_start.is_some());
-        assert_eq!(start, home_start, "the copy began when the group did");
+        // A copy joined from the chain shows a start of its own: the
+        // chain carries no creation time.
+        assert!(start.is_some());
         let ada = people
             .iter()
             .find(|p| p.kind == "principal")
@@ -14051,6 +14046,7 @@ mod tests {
         let group_id = "1234567890123456777".to_string();
         let mut a = person_runtime(&account_a).await;
         let mut b = person_runtime(&account_b).await;
+        holds_device_list(&a, &account_a, &[&a]);
         holds_device_list(&b, &account_a, &[&a]);
         holds_device_list(&a, &account_b, &[&b]);
         let (a_port, b_port) = (a.app.tunnel_channel_port(), b.app.tunnel_channel_port());
@@ -14120,11 +14116,8 @@ mod tests {
             "{registered:?}"
         );
         assert!(
-            a.sent().iter().any(
-                |m| matches!(m, TunnelMessage::GroupRoster { group_id: g, accounts }
-                if *g == group_id && *accounts == vec![account_a.clone()])
-            ),
-            "PekoHub hears the owner's account is in it, so their other computers find it"
+            a.app.tunnel_channel_port().roster(&channel).await.is_some(),
+            "the group has a roster chain"
         );
 
         let link = match a
@@ -14148,11 +14141,7 @@ mod tests {
             let link = link.clone();
             tokio::spawn(async move { port.join_group(&link).await })
         };
-        let (home, chan, gid) = (
-            a.app.runtime_did(),
-            channel.as_str().to_string(),
-            group_id.clone(),
-        );
+        let listed = chain_listing(&group_id, "book club", &channel);
         hub_answers(
             &mut b,
             |m| match m {
@@ -14161,19 +14150,30 @@ mod tests {
             },
             move |request_id| TunnelMessage::GroupLookup {
                 request_id,
-                group: Some(crate::tunnel::AccountGroup {
-                    group_id: gid,
-                    name: "book club".into(),
-                    home_runtime: Some(home),
-                    chain: false,
-                    page_url: None,
-                    channel_id: chan,
-                }),
+                group: Some(listed),
             },
         )
         .await;
+        hand_join_ask_to(&mut b, &a).await;
         joining.await.unwrap().unwrap();
-        route(&mut [&mut a, &mut b]).await;
+        {
+            let (b_port, channel, account) =
+                (Arc::clone(&b_port), channel.clone(), account_b.clone());
+            relay_until(&mut a, &mut b, move || {
+                let (b_port, channel, account) =
+                    (Arc::clone(&b_port), channel.clone(), account.clone());
+                async move {
+                    b_port
+                        .local()
+                        .remote_dm_account(&channel)
+                        .await
+                        .ok()
+                        .flatten()
+                        == Some(account)
+                }
+            })
+            .await;
+        }
         assert!(a_port
             .local()
             .is_remote_member(
@@ -14191,12 +14191,12 @@ mod tests {
                 .unwrap()
                 .as_deref(),
             Some(account_b.as_str()),
-            "the owner's roster completes the join"
+            "the owner's computer's invitation completes the join"
         );
         // …and B catches up from the owner's computer, the group's home.
         let mut caught_up = false;
         for _ in 0..100 {
-            route(&mut [&mut a, &mut b]).await;
+            relay(&mut a, &mut b).await;
             if texts(&b, &channel)
                 .await
                 .contains(&"welcome, readers".to_string())

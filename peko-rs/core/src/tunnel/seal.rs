@@ -104,7 +104,6 @@ pub const SEALED_TYPES: &[&str] = &[
     "tunnel_read_mark",
     "tunnel_group_invitation",
     "tunnel_group_join",
-    "tunnel_group_join_request",
     "tunnel_device_request",
     "tunnel_device_response",
     "tunnel_device_event",

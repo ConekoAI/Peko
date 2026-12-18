@@ -19,11 +19,10 @@
 
 use super::{wire_subject, OutboxItem, TunnelChannelPort};
 use crate::tunnel::cross_runtime_channel::CrossRuntimeChannelCtx;
-use peko_channel::{ChannelId, ChannelPort, ConversationKind, HubGroup, Registration};
+use peko_channel::{ChannelId, ChannelPort, ConversationKind, Registration};
 use peko_protocol::channel::InitialMember;
 use peko_subject::{ActorRef, PrincipalId, Route};
 use std::sync::Arc;
-use tracing::warn;
 
 /// What a signed-out person is told when they try to share a group.
 pub(crate) const NOT_SIGNED_IN: &str =
@@ -172,13 +171,19 @@ impl TunnelChannelPort {
     }
 
     /// Send a person-owned group's roster to every route: each remote
-    /// peko's runtime and each computer a person joined from.
+    /// peko's runtime and each computer a person joined from. With
+    /// `pekos_only` (a chain-backed group) only to the pekos' hosts:
+    /// people's computers follow the chain.
     pub(super) async fn sync_person_roster(
         &self,
         ctx: &Arc<CrossRuntimeChannelCtx>,
         channel: &ChannelId,
+        pekos_only: bool,
     ) -> anyhow::Result<()> {
         for member in self.local.list_remote_members(channel).await? {
+            if pekos_only && !member.principal_id.starts_with("did:key:") {
+                continue;
+            }
             self.send_queued(
                 ctx,
                 &member.runtime_id,
@@ -294,71 +299,5 @@ impl TunnelChannelPort {
             signature,
             author_signature,
         })
-    }
-
-    /// A peko on another runtime asks to join a registered group this
-    /// computer's person owns (ADR-098 D2, ADR-150 D1). As
-    /// `admit_peko`, with the owner's computer asking the directory for
-    /// its person and no peko signing the roster.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn admit_peko_as_person(
-        &self,
-        ctx: &Arc<CrossRuntimeChannelCtx>,
-        channel: &ChannelId,
-        owner: &ActorRef,
-        signing_did: &str,
-        hub_id: &str,
-        route: &str,
-        hub: &HubGroup,
-        invite: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let resolved = ctx
-            .directory
-            .resolve_by_hub_id_for_user(hub_id, None)
-            .await?;
-        anyhow::ensure!(
-            resolved.hub_id == hub_id
-                && resolved.agent_did == signing_did
-                && resolved.runtime_id == route,
-            "the asking peko's Hub ID does not name its key and runtime"
-        );
-        let peko = ActorRef::Principal(Route::hub(hub_id));
-        let key = self.local.key_of(&peko);
-        let mut member = false;
-        for m in self.local.list_members(channel).await? {
-            if self.local.key_of(&m) == key {
-                member = true;
-            }
-        }
-        if !member {
-            Box::pin(self.invite_admits_here(ctx, channel, hub, signing_did, invite)).await?;
-        }
-        if member {
-            // Asked again: the roster goes out once more.
-            return self.sync_person_roster(ctx, channel).await;
-        }
-        // Adds the member, its route, and sends the roster.
-        ChannelPort::invite_as(self, channel, owner, &peko)
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        if let Some(name) = resolved.name.as_deref().filter(|n| !n.trim().is_empty()) {
-            let registration = match resolved.exposure {
-                crate::tunnel::hub_directory::ResolvedExposure::Public => Registration::Public,
-                _ => Registration::Private,
-            };
-            if let Err(e) = self
-                .local
-                .register_actor(&peko, Some(hub_id), None, None, Some(name), registration)
-                .await
-            {
-                warn!(%channel, "the joining peko's name is not recorded: {e}");
-            }
-            let _ = self
-                .local
-                .set_display_name(&peko, resolved.display_name.as_deref())
-                .await;
-            return self.sync_group_roster(ctx, channel).await;
-        }
-        Ok(())
     }
 }

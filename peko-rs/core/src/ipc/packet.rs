@@ -1640,9 +1640,11 @@ pub enum RequestPacket {
     },
 
     /// Join a group by its invite link, or a public one by its ID
-    /// (ADR-092 D5): PekoHub says where it lives, and its home decides.
-    /// Local callers only; answered with `ChannelGroupJoined` once the
-    /// request is on its way (the group arrives with the home's roster).
+    /// (ADR-092 D5, ADR-150 D6): PekoHub hands the request to a computer
+    /// of the group's owner or an admin, which decides by the group's
+    /// roster chain. Local callers only; answered with `ChannelGroupJoined`
+    /// once the request is on its way (the group arrives with that
+    /// computer's invitation).
     /// With `peko` (a name or local id of a peko the caller owns), that
     /// peko joins, for itself (ADR-098 D2); without, the person does.
     #[serde(rename = "channel_group_join")]

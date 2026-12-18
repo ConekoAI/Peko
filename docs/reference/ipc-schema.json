@@ -4306,7 +4306,7 @@
           "type": "object"
         },
         {
-          "description": "Join a group by its invite link, or a public one by its ID\n(ADR-092 D5): PekoHub says where it lives, and its home decides.\nLocal callers only; answered with `ChannelGroupJoined` once the\nrequest is on its way (the group arrives with the home's roster).\nWith `peko` (a name or local id of a peko the caller owns), that\npeko joins, for itself (ADR-098 D2); without, the person does.",
+          "description": "Join a group by its invite link, or a public one by its ID\n(ADR-092 D5, ADR-150 D6): PekoHub hands the request to a computer\nof the group's owner or an admin, which decides by the group's\nroster chain. Local callers only; answered with `ChannelGroupJoined`\nonce the request is on its way (the group arrives with that\ncomputer's invitation).\nWith `peko` (a name or local id of a peko the caller owns), that\npeko joins, for itself (ADR-098 D2); without, the person does.",
           "properties": {
             "link": {
               "type": "string"
@@ -6791,11 +6791,11 @@
           "$ref": "#/$defs/ChannelId"
         },
         "home_runtime": {
-          "description": "The group's home runtime, which sent it.",
+          "description": "The computer that sent it: the group's home, or for a\nchain-backed group any computer that may admit (ADR-150 D6).",
           "type": "string"
         },
         "initial_members": {
-          "description": "The roster as the home sent it.",
+          "description": "The roster as that computer sent it.",
           "items": {
             "$ref": "#/$defs/InitialMember"
           },
@@ -6813,7 +6813,7 @@
           "type": "string"
         },
         "requested": {
-          "description": "The person asked to join (with a link or a group's ID, or from a\nnew device, ADR-092 D4/D5); it waits for the home's roster, not\nfor an answer.",
+          "description": "The person asked to join (with a link or a group's ID, ADR-150\nD6); it waits for the admitting computer's invitation, not for an\nanswer.",
           "type": "boolean"
         },
         "roster": {
@@ -12549,7 +12549,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Join a group by its invite link, or a public one by its ID\n(ADR-092 D5): PekoHub says where it lives, and its home decides.\nLocal callers only; answered with `ChannelGroupJoined` once the\nrequest is on its way (the group arrives with the home's roster).\nWith `peko` (a name or local id of a peko the caller owns), that\npeko joins, for itself (ADR-098 D2); without, the person does.",
+          "description": "Join a group by its invite link, or a public one by its ID\n(ADR-092 D5, ADR-150 D6): PekoHub hands the request to a computer\nof the group's owner or an admin, which decides by the group's\nroster chain. Local callers only; answered with `ChannelGroupJoined`\nonce the request is on its way (the group arrives with that\ncomputer's invitation).\nWith `peko` (a name or local id of a peko the caller owns), that\npeko joins, for itself (ADR-098 D2); without, the person does.",
           "properties": {
             "link": {
               "type": "string"

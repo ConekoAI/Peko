@@ -74,7 +74,6 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::TunnelAttachmentChunk { .. } => "tunnel_attachment_chunk",
         TunnelMessage::TunnelGroupInvitation { .. } => "tunnel_group_invitation",
         TunnelMessage::TunnelGroupJoin { .. } => "tunnel_group_join",
-        TunnelMessage::TunnelGroupJoinRequest { .. } => "tunnel_group_join_request",
         TunnelMessage::TunnelAccountDmsRequest { .. } => "tunnel_account_dms_request",
         TunnelMessage::TunnelAccountDms { .. } => "tunnel_account_dms",
         TunnelMessage::TunnelPersonDmInvite { .. } => "tunnel_person_dm_invite",
@@ -114,7 +113,6 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::GroupRegister { .. } => "group_register",
         TunnelMessage::GroupRegistered { .. } => "group_registered",
         TunnelMessage::GroupRegisterRejected { .. } => "group_register_rejected",
-        TunnelMessage::GroupRoster { .. } => "group_roster",
         TunnelMessage::AccountGroupsRequest { .. } => "account_groups_request",
         TunnelMessage::AccountGroups { .. } => "account_groups",
         TunnelMessage::GroupLookupRequest { .. } => "group_lookup_request",
@@ -182,7 +180,6 @@ const ALL_VARIANTS: &[&str] = &[
     "tunnel_attachment_chunk",
     "tunnel_group_invitation",
     "tunnel_group_join",
-    "tunnel_group_join_request",
     "tunnel_account_dms_request",
     "tunnel_account_dms",
     "tunnel_person_dm_invite",
@@ -222,7 +219,6 @@ const ALL_VARIANTS: &[&str] = &[
     "group_register",
     "group_registered",
     "group_register_rejected",
-    "group_roster",
     "account_groups_request",
     "account_groups",
     "group_lookup_request",
@@ -1010,16 +1006,6 @@ fn samples() -> Vec<TunnelMessage> {
             accept: true,
             signature: "runtime-signature".into(),
         },
-        TunnelMessage::TunnelGroupJoinRequest {
-            request_id: "gjreq-1".into(),
-            source_runtime_id: RUNTIME_A.into(),
-            recipient_runtime_id: RUNTIME_B.into(),
-            source_principal_did: format!("user:hub:{ACCOUNT}"),
-            channel_id: "chan_0123abcd".into(),
-            invite: Some("home-signed-invite".into()),
-            source_hub_id: Some(HUB_ID.into()),
-            signature: "runtime-signature".into(),
-        },
         TunnelMessage::GroupRegister {
             request_id: "greg-1".into(),
             channel_id: "chan_0123abcd".into(),
@@ -1036,10 +1022,6 @@ fn samples() -> Vec<TunnelMessage> {
             request_id: "greg-2".into(),
             message: "this runtime is not registered".into(),
         },
-        TunnelMessage::GroupRoster {
-            group_id: "1234567890123456789".into(),
-            accounts: vec![ACCOUNT.into()],
-        },
         TunnelMessage::AccountGroupsRequest {
             request_id: "agroups-1".into(),
         },
@@ -1048,7 +1030,6 @@ fn samples() -> Vec<TunnelMessage> {
             groups: vec![AccountGroup {
                 group_id: "1234567890123456789".into(),
                 name: "book club".into(),
-                home_runtime: Some(RUNTIME_B.into()),
                 channel_id: "chan_0123abcd".into(),
                 chain: true,
                 page_url: Some("https://pekohub.ai/g/1234567890123456789".into()),
@@ -1057,14 +1038,13 @@ fn samples() -> Vec<TunnelMessage> {
         TunnelMessage::GroupLookupRequest {
             request_id: "glookup-1".into(),
             group_id: "1234567890123456789".into(),
-            invite: Some("home-signed-invite".into()),
+            invite: Some("admin-signed-invite".into()),
         },
         TunnelMessage::GroupLookup {
             request_id: "glookup-1".into(),
             group: Some(AccountGroup {
                 group_id: "1234567890123456789".into(),
                 name: "book club".into(),
-                home_runtime: Some(RUNTIME_B.into()),
                 channel_id: "chan_0123abcd".into(),
                 chain: true,
                 page_url: Some("https://pekohub.ai/g/1234567890123456789".into()),

@@ -31,7 +31,6 @@ fn listing(channel: &ChannelId) -> AccountGroup {
     AccountGroup {
         group_id: GROUP_ID.into(),
         name: "book club".into(),
-        home_runtime: None,
         channel_id: channel.as_str().into(),
         chain: true,
         page_url: Some(format!("https://hub.test/g/{GROUP_ID}")),
@@ -814,4 +813,178 @@ async fn a_pekos_group_gets_a_chain_its_members_take_only_from_its_home() {
     assert_eq!(head_of(&p, &channel).await, head_of(&h, &channel).await);
     assert_eq!(roster_refusals(&p).await, before + 4);
     drop(q_port);
+}
+
+/// ADR-150 D6: a peko's request to join by link is answered only by an
+/// invitation from the group's owner whose chain shows the link's maker
+/// admitted the peko with that link. A chain someone else starts for the
+/// same channel id, making the real admin an admin of theirs, answers
+/// nothing; nor does an `add` naming another nonce, nor a request with
+/// no link.
+#[tokio::test]
+async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
+    use crate::tunnel::hub_directory::FakeAgentDirectory;
+    use crate::tunnel::roster_chain::Roster;
+    use ed25519_dalek::SigningKey;
+
+    let directory = Arc::new(FakeAgentDirectory::new());
+    let p = DmRuntime::new(Arc::clone(&directory)).await;
+    let (ada, _) = hub_peko(&p, &directory, "ada", peko_auth::Exposure::Private).await;
+    let ada_did = TunnelHost::principal_signing_keys(&p.app)
+        .did_for_principal(&ada.id)
+        .await
+        .expect("ada has a key");
+    let port = p.app.tunnel_channel_port();
+    let key = || SigningKey::from_bytes(&rand::random::<[u8; 32]>());
+    let did = |k: &SigningKey| crate::tunnel::verifying_key_to_did_key(&k.verifying_key());
+    let (owner, admin, forger) = (key(), key(), key());
+    let peko = |address: String| RosterMember {
+        address,
+        hub_id: None,
+        identity_key: None,
+        name: None,
+        runtime: Some("did:key:z6Mkhost".into()),
+    };
+    // A chain `first` creates, then each `(signer, op)` in turn.
+    let chain = |channel: &ChannelId, first: &SigningKey, steps: Vec<(&SigningKey, RosterOp)>| {
+        let create = create_payload(channel.as_str(), peko(did(first)), None, "repo", false);
+        let mut links = vec![sign_link(first, &create)];
+        for (signer, op) in steps {
+            let roster = Roster::replay(channel.as_str(), &links).unwrap();
+            links.push(sign_link(
+                signer,
+                &roster.next_payload(&did(signer), None, op),
+            ));
+        }
+        links
+    };
+    let add = |address: String, nonce: &str| RosterOp::Add {
+        member: peko(address),
+        link: Some(nonce.to_string()),
+    };
+    let appoint = |admin: &SigningKey| {
+        vec![
+            (
+                &owner,
+                RosterOp::Add {
+                    member: peko(did(admin)),
+                    link: None,
+                },
+            ),
+            (&owner, RosterOp::Admin { member: did(admin) }),
+        ]
+    };
+    let request = |channel: &ChannelId, by: Option<String>| peko_channel::PekoJoinRequest {
+        channel: channel.clone(),
+        principal: ada.id.0.clone(),
+        link_by: by,
+        link_nonce: Some("n1".into()),
+        requested_at: chrono::Utc::now(),
+    };
+    let wait_for = |channel: &ChannelId, by: &SigningKey| {
+        let (port, request) = (Arc::clone(&port), request(channel, Some(did(by))));
+        async move { port.local().save_peko_join_request(&request).await.unwrap() }
+    };
+
+    // An admin's link to a group the real owner keeps.
+    let group = ChannelId("chan_joinreal".into());
+    wait_for(&group, &admin).await;
+    let wanted = request(&group, Some(did(&admin)));
+
+    // Someone else starts a chain for the same channel id, makes the
+    // real admin an admin of theirs, and adds the peko with the link's
+    // nonce: an invitation from them answers nothing.
+    let forged = {
+        let mut steps = vec![
+            (
+                &forger,
+                RosterOp::Add {
+                    member: peko(did(&admin)),
+                    link: None,
+                },
+            ),
+            (
+                &forger,
+                RosterOp::Admin {
+                    member: did(&admin),
+                },
+            ),
+        ];
+        steps.push((&forger, add(ada_did.clone(), "n1")));
+        chain(&group, &forger, steps)
+    };
+    port.keep_offered_chain(&group, "did:key:z6Mkforger", &forged)
+        .await;
+    assert!(!port.chain_answers_join_request(&wanted, &did(&forger), &ada_did));
+    assert!(!port.chain_answers_join_request(&wanted, &did(&owner), &ada_did));
+
+    // The real group: the admin admits the peko with the link.
+    let mut steps = appoint(&admin);
+    steps.push((&admin, add(ada_did.clone(), "n1")));
+    port.keep_offered_chain(&group, "did:key:z6Mkhome", &chain(&group, &owner, steps))
+        .await;
+    assert!(port.chain_answers_join_request(&wanted, &did(&owner), &ada_did));
+    assert!(
+        !port.chain_answers_join_request(&wanted, &did(&forger), &ada_did),
+        "an invitation from someone else still answers nothing"
+    );
+    assert!(
+        !port.chain_answers_join_request(&request(&group, None), &did(&owner), &ada_did),
+        "a request with no link answers nothing"
+    );
+    assert!(port
+        .local()
+        .take_peko_join_request(&ada.id.0, &group, |r| {
+            port.chain_answers_join_request(r, &did(&owner), &ada_did)
+        })
+        .await
+        .unwrap()
+        .is_some());
+
+    // The real group, but the `add` names another link's nonce.
+    let other = ChannelId("chan_joinnonc".into());
+    wait_for(&other, &admin).await;
+    let mut steps = appoint(&admin);
+    steps.push((&admin, add(ada_did.clone(), "n2")));
+    port.keep_offered_chain(&other, "did:key:z6Mkhome", &chain(&other, &owner, steps))
+        .await;
+    assert!(!port.chain_answers_join_request(
+        &request(&other, Some(did(&admin))),
+        &did(&owner),
+        &ada_did
+    ));
+
+    // An owner's link: the owner's own `add` answers it, whoever signs.
+    let owned = ChannelId("chan_joinownr".into());
+    wait_for(&owned, &owner).await;
+    port.keep_offered_chain(
+        &owned,
+        "did:key:z6Mkhome",
+        &chain(&owned, &owner, vec![(&owner, add(ada_did.clone(), "n1"))]),
+    )
+    .await;
+    assert!(port.chain_answers_join_request(
+        &request(&owned, Some(did(&owner))),
+        &did(&owner),
+        &ada_did
+    ));
+
+    // An admin's link whose `add` someone else signed (an admin the
+    // forger made, in the real group's chain shape): not answered.
+    let signed_by_other = ChannelId("chan_joinothr".into());
+    wait_for(&signed_by_other, &admin).await;
+    let mut steps = appoint(&admin);
+    steps.extend(appoint(&forger));
+    steps.push((&forger, add(ada_did.clone(), "n1")));
+    port.keep_offered_chain(
+        &signed_by_other,
+        "did:key:z6Mkhome",
+        &chain(&signed_by_other, &owner, steps),
+    )
+    .await;
+    assert!(!port.chain_answers_join_request(
+        &request(&signed_by_other, Some(did(&admin))),
+        &did(&owner),
+        &ada_did
+    ));
 }
