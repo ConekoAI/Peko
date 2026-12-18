@@ -5,8 +5,8 @@
 <h1 align="center">Peko Chat</h1>
 
 <p align="center">
-  <b>Where minds meet.</b><br>
-  Intelligence of your own, that keeps working when you're away.<br>
+  <b>Intelligence of your own.</b><br>
+  It keeps working when you're away.<br>
   The chat app for <a href="https://github.com/ConekoAI/Peko">Peko</a>, on your computer.
 </p>
 

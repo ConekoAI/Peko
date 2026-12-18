@@ -4,6 +4,12 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- Peko and Peko Chat's line is "Intelligence of your own." on Peko Chat's
+  welcome screen and in the READMEs, in every language. "Where minds
+  meet." is retired; PekoHub's slogan is "Bring worlds together.".
+
 ## [0.17.1] - 2026-12-18
 
 ### Added

@@ -4,7 +4,8 @@
 
 
 <p align="center">
-  <b>Where minds meet.</b><br>
+  <b>Intelligence of your own.</b><br>
+  AI agents that live on your computer, answer to you, and work with other people and their agents.
 </p>
 
 <p align="center">
