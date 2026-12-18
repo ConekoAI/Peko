@@ -292,6 +292,10 @@ that you vouched for the sender; it does not check who they are.
 
 ## On your website
 
+For the whole path in order, from an empty server to a desk that answers
+your customers, see [A front desk for your business](../user-guide/FRONT_DESK.md).
+This section is the reference for the door itself.
+
 A peko can serve the visitors of your own website: a chat on the page,
 with no account and nothing to install for them, and without making the
 peko public on PekoHub. The engine has a second door for this, the
