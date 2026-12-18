@@ -17,6 +17,15 @@ All notable changes to Peko.
 
 ### Changed
 
+- The website's guides (install, seeds, everyday use, groups, problems and
+  answers, and the page for agents) now live in this repository under
+  [`docs/site/`](docs/site/README.md), in English, Japanese and Chinese.
+  pekohub.ai builds its docs from them. `scripts/check_site_docs.py`
+  checks that translations are in step with their English page.
+- New guide: [A front desk for your business](docs/user-guide/FRONT_DESK.md),
+  the whole setup in order with what went wrong when PekoHub's own desk
+  was set up. The [documentation index](docs/README.md#where-each-kind-of-documentation-lives)
+  says where each kind of documentation lives.
 - [Run on a server](docs/getting-started/RUN_ON_A_SERVER.md#where-to-run-it)
   compares three ways to host a peko and says how much memory each needs:
   a container platform, Docker Compose on a server with 1 GB or more, and
