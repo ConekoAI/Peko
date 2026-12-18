@@ -316,6 +316,11 @@ pub struct Column {
     /// Only `[visitors]` holds them; empty leaves every web visitor
     /// anonymous.
     pub identity_keys: Vec<String>,
+    /// ADR-146 D11: whether a visitor no one names gets a conversation
+    /// at the visitor door. `Some(false)`: only a visitor a website names
+    /// (an identity token, or a PekoHub door token) does. Only
+    /// `[visitors]` holds it; unset means yes.
+    pub anonymous: Option<bool>,
 }
 
 /// What a peko on the visitor door may spend for all visitors together
@@ -522,6 +527,7 @@ const COLUMN_SETTINGS: &[&str] = &[
     "budget_all",
     "new_visitors",
     "identity_key",
+    "anonymous",
 ];
 
 /// ADR-146: the settings only `[visitors]` holds.
@@ -531,6 +537,7 @@ pub const WEB_SETTINGS: &[&str] = &[
     "budget_all",
     "new_visitors",
     "identity_key",
+    "anonymous",
 ];
 
 /// An Ed25519 public key as `identity_key` gives it: 32 bytes in base64
@@ -1284,6 +1291,13 @@ fn column(
     }
     if let Some(count) = t.get("new_visitors") {
         col.new_visitors = Some(parse_new_visitors(count).map_err(|e| format!("{section}: {e}"))?);
+    }
+    if let Some(anonymous) = t.get("anonymous") {
+        col.anonymous = Some(
+            anonymous
+                .as_bool()
+                .ok_or_else(|| format!("{section}: `anonymous` is true or false"))?,
+        );
     }
     // One key, or several while the business rotates them.
     let identity_keys = match t.get("identity_key") {

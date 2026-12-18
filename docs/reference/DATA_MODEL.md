@@ -881,7 +881,12 @@ registered to, while the computer is on their device list; the answer is
     `visitor_limit`, id `apr_web_budget` or `apr_web_new_visitors`): approve
     allows as much again until the period ends. The count of new visitors
     is in memory and starts again when the engine restarts. Older engines
-    refuse a file with any of the four in it. `identity_key = "<base64>"`
+    refuse a file with any of the four in it. `anonymous = false` (ADR-146
+    D11, default `true`): a visitor no one names gets no conversation; the
+    door answers `401` with `"limit": "sign_in"` to a session without an
+    identity token or a PekoHub door token, and to an anonymous visitor's
+    earlier token. Engines before 0.18 refuse a file with it.
+    `identity_key = "<base64>"`
     (or a list of them, while rotating): Ed25519 public keys (32 bytes,
     standard or URL-safe base64). A session that carries an `identity`
     token signed with one (`alg` `EdDSA`; `sub` the customer's id, 1–128 of

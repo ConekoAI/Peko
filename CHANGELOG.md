@@ -4,6 +4,17 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- A peko on a website can take only visitors the website names (ADR-146
+  D11): `anonymous` on `[visitors]` in `ACCESS.toml`, `off` to turn away
+  anyone without an identity token or a PekoHub door token. They are
+  answered before a model is reached, and the widget tells them to sign
+  in. Set it by telling the peko, or with
+  `peko access <peko> set visitors --setting anonymous --value off`. An
+  engine older than this one refuses an `ACCESS.toml` that has the
+  setting.
+
 ### Changed
 
 - [Run on a server](docs/getting-started/RUN_ON_A_SERVER.md#where-to-run-it)

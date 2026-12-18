@@ -413,6 +413,9 @@ to paste into your site (most site builders have a "custom code" or
   server's own account is refused: you reach your peko from Peko Chat.
 - A site that lets no outside script run can serve its own copy of
   `widget.js` and name the door: `data-door="https://desk.example.com"`.
+- A page hiding the widget from people who are not signed in does not
+  close the door: anyone can call its routes. To serve only people your
+  page names, set `anonymous` to `off` (below).
 - No route of step 5 exists on this door, and no key opens it.
 
 To use your own chat instead of the widget, call these routes from your
@@ -429,6 +432,7 @@ peko, or with `Access` settings on `visitors`:
 | `budget_all` | `5.00/day` and `10M tokens/day` | What all visitors together may spend on models. |
 | `new_visitors` | `300` a day | New people who may start a conversation. |
 | `budget` | `0.50/day` and `1M tokens/day` for an anonymous website visitor | What each visitor may spend. A customer your page names has no default: set one. |
+| `anonymous` | `on` | Whether a visitor no one names gets a conversation. `off`: only a visitor your page names (an identity token, or a PekoHub door token) does; anyone else is answered `401` before a model is reached, and the widget tells them to sign in. |
 
 A budget is in dollars (`5/day`) or in tokens (`10M tokens/day`). Dollars
 count only what the model's price says: a model added without a price is
