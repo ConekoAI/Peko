@@ -75,19 +75,13 @@ pub(crate) enum OutboxItem {
     /// delivers to each of their runtimes. Confirmed by their answer.
     GroupInvitation { channel: ChannelId, account: String },
     /// The local user's answer to a group's invitation (ADR-092 D2),
-    /// to the group's home.
+    /// to the computer that invited them.
     GroupJoin { channel: ChannelId, accept: bool },
-    /// The local user's request to join a group (ADR-092 D5), to its
-    /// home: with an invite link's token, or none for a public group.
-    GroupJoinRequest {
-        channel: ChannelId,
-        invite: Option<String>,
-        /// ADR-098 D2: a peko hosted here asks for itself (its local
-        /// principal id); absent, the local user asks.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        peko: Option<String>,
-    },
 }
+
+/// Item kinds older runtimes kept here that nothing sends any more. An
+/// entry of one is dropped on load, not retried.
+const RETIRED_KINDS: &[&str] = &["group_join_request"];
 
 impl OutboxItem {
     /// The channel this item belongs to.
@@ -98,8 +92,7 @@ impl OutboxItem {
             | Self::UserInvite { channel, .. }
             | Self::PersonRoster { channel, .. }
             | Self::GroupInvitation { channel, .. }
-            | Self::GroupJoin { channel, .. }
-            | Self::GroupJoinRequest { channel, .. } => channel,
+            | Self::GroupJoin { channel, .. } => channel,
         }
     }
 }
@@ -428,13 +421,20 @@ async fn load_entries(dir: &Path) -> BTreeMap<u64, OutboxEntry> {
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        match tokio::fs::read(&path)
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|bytes| Ok(serde_json::from_slice::<OutboxEntry>(&bytes)?))
-        {
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                warn!(file = %path.display(), "channel outbox: unreadable entry skipped: {e}");
+                continue;
+            }
+        };
+        match serde_json::from_slice::<OutboxEntry>(&bytes) {
             Ok(entry) => {
                 out.insert(entry.seq, entry);
+            }
+            Err(_) if retired_kind(&bytes) => {
+                warn!(file = %path.display(), "channel outbox: an entry of a retired kind is dropped");
+                let _ = tokio::fs::remove_file(&path).await;
             }
             Err(e) => {
                 warn!(file = %path.display(), "channel outbox: unreadable entry skipped: {e}")
@@ -442,6 +442,20 @@ async fn load_entries(dir: &Path) -> BTreeMap<u64, OutboxEntry> {
         }
     }
     out
+}
+
+/// Whether a stored entry carries an item of a kind nothing sends any
+/// more ([`RETIRED_KINDS`]).
+fn retired_kind(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|entry| {
+            entry
+                .pointer("/item/kind")
+                .and_then(|kind| kind.as_str())
+                .map(|kind| RETIRED_KINDS.contains(&kind))
+        })
+        .unwrap_or(false)
 }
 
 /// The `request_id`s of inbound envelopes this runtime has applied, so a
@@ -595,6 +609,31 @@ mod tests {
             },
             source: "prin_a".into(),
         }
+    }
+
+    /// A join request an older runtime queued for a group's home is
+    /// dropped on load: nothing answers it any more.
+    #[tokio::test]
+    async fn an_entry_of_a_retired_kind_is_dropped_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("outbox");
+        std::fs::create_dir_all(&path).unwrap();
+        let old = path.join("7.json");
+        std::fs::write(
+            &old,
+            serde_json::json!({
+                "seq": 7,
+                "request_id": "gjreq-1",
+                "recipient_runtime_id": "did:key:home",
+                "item": {"kind": "group_join_request", "channel": "chan_test0001", "invite": null},
+                "created_at": "2026-12-01T00:00:00Z",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let outbox = ChannelOutbox::new(path);
+        assert!(outbox.due(true).await.is_empty());
+        assert!(!old.exists(), "the retired entry is removed from disk");
     }
 
     /// Entries survive a restart in send order, are due once, back off

@@ -1,40 +1,27 @@
-//! Groups on PekoHub (ADR-092 D4–D6). A child module of
+//! Groups on PekoHub (ADR-092 D4–D6, ADR-150 D6–D7). A child module of
 //! `tunnel_channel_port` so it shares the port's store, outbox and
 //! tunnel context.
 //!
-//! - The home registers a group ([`TunnelChannelPort::register_group`]):
-//!   PekoHub gives it a bare-number ID and a page, and from then on hears
-//!   which accounts are in it ([`TunnelChannelPort::report_group_roster`]).
-//! - The home mints invite links ([`TunnelChannelPort::group_invite_link`]):
-//!   a token signed by the home runtime, whose nonce the home keeps so it
-//!   can revoke it.
-//! - A person joins by link or, for a public group, by ID
-//!   ([`TunnelChannelPort::join_group`]): PekoHub says where the group
-//!   lives, the person's runtime asks the home
-//!   (`tunnel_group_join_request`), and the home decides
-//!   ([`TunnelChannelPort::on_group_join_request`]).
-//! - A person's new device finds their groups
-//!   ([`TunnelChannelPort::sync_account_groups`]) and asks each home to
-//!   add it as a route.
-//!
-//! **Deprecated (ADR-150 D7, D9).** A registered group whose roster
-//! chain PekoHub holds has no home: joins, invite links and a person's
-//! new computer go through `group_chain_hub.rs`. What is here that asks
-//! or answers as "the home" (`tunnel_group_join_request`, home-signed
-//! invite tokens, `group_roster` reports, `home_runtime`) is kept for
-//! one minor release, for groups without a chain and runtimes that do
-//! not know chains, and is removed after it.
+//! - A group is registered from a computer of its owner
+//!   ([`TunnelChannelPort::register_group`]): PekoHub gives it a
+//!   bare-number ID and a page. Only a group with a roster chain is
+//!   registered, since joining goes by the chain.
+//! - Its owner or an admin makes invite links on any of their computers
+//!   ([`TunnelChannelPort::group_invite_link`], `group_chain_hub.rs`).
+//! - A person or a peko joins by link or, for a public group, by ID
+//!   ([`TunnelChannelPort::join_group`], [`TunnelChannelPort::join_group_as`]):
+//!   PekoHub hands the request to a computer that may admit, which
+//!   decides by the chain (`group_chain_hub.rs`).
+//! - A person's new computer finds their groups
+//!   ([`TunnelChannelPort::sync_account_groups`]) and joins each from
+//!   PekoHub's copy of its chain.
 
-use super::{OutboxItem, TunnelChannelPort};
+use super::TunnelChannelPort;
 use crate::tunnel::cross_runtime_channel::CrossRuntimeChannelCtx;
-use crate::tunnel::{
-    did_key_to_verifying_key, sign_history, verify_group_join_request, AccountGroup,
-    GroupInviteToken, GroupJoinRequestPayload, TunnelMessage, GROUP_INVITE_TOKEN_VERSION,
-    GROUP_JOIN_REQUEST_VERSION,
-};
+use crate::tunnel::roster_chain::{RosterMember, RosterOp};
+use crate::tunnel::{AccountGroup, TunnelMessage};
 use peko_channel::{
     ChannelId, ChannelPort, ConversationKind, GroupInvitation, GroupVisibility, HubGroup,
-    InviteLink, Registration,
 };
 use peko_subject::{ActorRef, PrincipalId};
 use std::collections::HashMap;
@@ -52,12 +39,16 @@ const HUB_WAIT: Duration = Duration::from_secs(15);
 pub const INVITE_LINK_DAYS: u32 = 7;
 pub const INVITE_LINK_MAX_DAYS: u32 = 30;
 
+/// What registering a group without a roster chain is refused with.
+const NO_CHAIN: &str = "This group cannot go on PekoHub: everyone in it must have a PekoHub \
+     account or be a peko registered there, and its owner must be signed in on this computer";
+
 /// `user:hub:<account>`.
 fn person_address(account: &str) -> String {
     format!("user:hub:{account}")
 }
 
-/// A group's ID and invite token from what a person pasted: a link
+/// A group's ID and invite link from what a person pasted: a link
 /// (`…/g/<id>?invite=<token>`), a bare token, or a bare ID.
 fn parse_group_ref(input: &str) -> Option<(String, Option<String>)> {
     let input = input.trim();
@@ -68,13 +59,10 @@ fn parse_group_ref(input: &str) -> Option<(String, Option<String>)> {
         .split_once("invite=")
         .map(|(_, rest)| rest.split(['&', '#']).next().unwrap_or_default())
         .unwrap_or(input);
-    // ADR-150 D6: a link an owner or admin signed, or (deprecated) one
-    // the group's home signed.
-    let group = match crate::tunnel::roster_chain::peek_invite_link(invite) {
-        Some(token) if token.v == crate::tunnel::roster_chain::INVITE_LINK_VERSION => token.g,
-        _ => GroupInviteToken::read_unverified(invite).ok()?.g,
-    };
-    Some((group, Some(invite.to_string())))
+    // ADR-150 D6: a link an owner or admin signed.
+    let token = crate::tunnel::roster_chain::peek_invite_link(invite)
+        .filter(|token| token.v == crate::tunnel::roster_chain::INVITE_LINK_VERSION)?;
+    Some((token.g, Some(invite.to_string())))
 }
 
 impl TunnelChannelPort {
@@ -163,10 +151,15 @@ impl TunnelChannelPort {
         Ok(())
     }
 
-    // ── The home ────────────────────────────────────────────────────────
+    // ── Registering, and invite links ───────────────────────────────────
 
     /// Register `channel` with PekoHub, or change its visibility (ADR-092
     /// D5). The caller already checked that the asker may manage it.
+    ///
+    /// A group without a roster chain gets one first (ADR-150 D9), here
+    /// at its home; one that cannot (someone in it a chain cannot name,
+    /// or an owner not signed in here) is refused, since nobody could
+    /// join it from PekoHub.
     pub(super) async fn register_group_at_home(
         &self,
         channel: &ChannelId,
@@ -185,7 +178,7 @@ impl TunnelChannelPort {
             if roster.public() != public {
                 self.roster_append_here(
                     channel,
-                    crate::tunnel::roster_chain::RosterOp::Settings {
+                    RosterOp::Settings {
                         public: Some(public),
                         revoke: Vec::new(),
                     },
@@ -203,11 +196,6 @@ impl TunnelChannelPort {
             self.publish_chain_soon(channel);
             return Ok(hub);
         }
-        // ADR-150 D7: a chain-backed group is registered from a computer
-        // of its owner (PekoHub checks that); it has no home to ask.
-        if self.roster(channel).await.is_none() {
-            self.is_home_of(&ctx, channel).await?;
-        }
         let owner = self.local.group_owner(channel).await?;
         let owner_address = match self.local.resolve_actor(&owner).await.ok() {
             Some(a) if a.hub_address().is_some() => a.hub_address().expect("checked"),
@@ -217,6 +205,18 @@ impl TunnelChannelPort {
                 anyhow::bail!("The group's owner ({owner}) must be registered with PekoHub first")
             }
         };
+        // ADR-150 D9: a registered group has a chain. A chain-backed
+        // group is registered from a computer of its owner (PekoHub
+        // checks that); one without starts it here, at its home.
+        if self.roster(channel).await.is_none() {
+            self.is_home_of(&ctx, channel).await?;
+            let public = visibility == GroupVisibility::Public;
+            anyhow::ensure!(
+                Box::pin(self.start_roster_with(channel, Some(public))).await,
+                NO_CHAIN
+            );
+            self.push_roster(channel, &[]).await;
+        }
         let name = self.local.channel_name(channel).await?;
         let request_id = uuid::Uuid::new_v4().to_string();
         let answer = self
@@ -249,11 +249,6 @@ impl TunnelChannelPort {
                 links: old.map(|o| o.links).unwrap_or_default(),
             })
             .await?;
-        // ADR-150 D9: a registered group has a chain, when its owner is
-        // here and everyone in it can be named by one.
-        if self.roster(channel).await.is_none() && Box::pin(self.start_roster(channel)).await {
-            self.push_roster(channel, &[]).await;
-        }
         // ADR-150 D6: whether any member may admit people is on the
         // roster chain, so every copy agrees on it.
         if let Some(roster) = self.roster(channel).await {
@@ -262,7 +257,7 @@ impl TunnelChannelPort {
                 if let Err(e) = self
                     .roster_append_here(
                         channel,
-                        crate::tunnel::roster_chain::RosterOp::Settings {
+                        RosterOp::Settings {
                             public: Some(public),
                             revoke: Vec::new(),
                         },
@@ -273,529 +268,71 @@ impl TunnelChannelPort {
                 }
             }
         }
-        self.report_group_roster(&ctx, channel).await;
         // ADR-150 D7: PekoHub keeps the chain of a registered group.
         self.publish_chain_soon(channel);
         Ok(hub)
     }
 
-    /// Mint an invite link to a registered group, good for `days` (ADR-092
-    /// D5). The caller already checked that the asker may manage it.
+    /// Mint an invite link to a registered group, good for `days` (ADR-150
+    /// D6). The caller already checked that the asker may manage it.
     pub(super) async fn invite_link_at_home(
         &self,
         channel: &ChannelId,
         days: u32,
     ) -> anyhow::Result<(String, i64)> {
-        let ctx = self.hub_ctx().await?;
-        // ADR-150 D6: a chain-backed group's links are signed by its
-        // owner or an admin, on any of their computers.
-        if let Some(roster) = self.roster(channel).await {
-            return Box::pin(self.invite_link_by_chain(channel, &roster, days)).await;
-        }
-        // Deprecated (ADR-150 D9): a group without a chain, at its home.
-        self.is_home_of(&ctx, channel).await?;
-        let hub = self.local.hub_group(channel).await?.ok_or_else(|| {
+        let roster = self.roster(channel).await.ok_or_else(|| {
             anyhow::anyhow!("Register {channel} with PekoHub first (Channel register)")
         })?;
-        let days = days.clamp(1, INVITE_LINK_MAX_DAYS);
-        let now = chrono::Utc::now().timestamp();
-        let exp = now + i64::from(days) * 86_400;
-        let token = GroupInviteToken {
-            v: GROUP_INVITE_TOKEN_VERSION.into(),
-            g: hub.id.clone(),
-            c: channel.as_str().into(),
-            h: ctx.caller_runtime_id.clone(),
-            exp,
-            n: uuid::Uuid::new_v4().to_string(),
-        };
-        let compact = sign_history(&ctx.signing_key, &token);
-        let page = if hub.page.is_empty() {
-            format!("https://pekohub.ai/g/{}", hub.id)
-        } else {
-            hub.page.clone()
-        };
-        self.local
-            .update_hub_group(channel, |old| {
-                let mut hub = old.unwrap_or(hub);
-                hub.links.retain(|l| l.exp > now);
-                hub.links.push(InviteLink {
-                    nonce: token.n.clone(),
-                    exp,
-                    revoked: false,
-                });
-                hub
-            })
-            .await?;
-        Ok((format!("{page}?invite={compact}"), exp))
+        Box::pin(self.invite_link_by_chain(channel, &roster, days)).await
     }
 
     /// Stop every invite link to `channel` from working. Returns how many
     /// were live.
     pub(super) async fn revoke_links_at_home(&self, channel: &ChannelId) -> anyhow::Result<usize> {
-        let ctx = self.hub_ctx().await?;
         // ADR-150 D6: revoked links are on the roster chain, so every
-        // computer that admits people agrees on them.
-        if let Some(roster) = self.roster(channel).await {
-            return Box::pin(self.revoke_links_by_chain(channel, &roster)).await;
+        // computer that admits people agrees on them. A group without a
+        // chain has no link that admits anyone.
+        match self.roster(channel).await {
+            Some(roster) => Box::pin(self.revoke_links_by_chain(channel, &roster)).await,
+            None => Ok(0),
         }
-        // Deprecated (ADR-150 D9): a group without a chain, at its home.
-        self.is_home_of(&ctx, channel).await?;
-        let now = chrono::Utc::now().timestamp();
-        let mut live = 0;
-        if self.local.hub_group(channel).await?.is_some() {
-            self.local
-                .update_hub_group(channel, |old| {
-                    let mut hub = old.expect("registered");
-                    hub.links.retain(|l| l.exp > now);
-                    for link in &mut hub.links {
-                        live += usize::from(!link.revoked);
-                        link.revoked = true;
-                    }
-                    hub
-                })
-                .await?;
-        }
-        Ok(live)
-    }
-
-    /// After the home changes who is in a group itself (its own person
-    /// added or leaving), tell PekoHub again, so the group follows the
-    /// person to their other computers (ADR-092 D4). Elsewhere, and for a
-    /// group PekoHub does not know, nothing is sent.
-    pub(super) async fn report_group_roster_at_home(
-        &self,
-        ctx: &CrossRuntimeChannelCtx,
-        channel: &ChannelId,
-    ) {
-        if self.is_home_of(ctx, channel).await.is_ok() {
-            self.report_group_roster(ctx, channel).await;
-        }
-    }
-
-    /// Tell PekoHub which accounts are in a registered group (ADR-092
-    /// D4/D6): persons who joined (from a route), and this runtime's own
-    /// person when a member. Invited but not yet joined is not in.
-    pub(super) async fn report_group_roster(
-        &self,
-        ctx: &CrossRuntimeChannelCtx,
-        channel: &ChannelId,
-    ) {
-        let Ok(Some(hub)) = self.local.hub_group(channel).await else {
-            return;
-        };
-        let mut accounts = Vec::new();
-        if let Ok(remote) = self.local.list_remote_members(channel).await {
-            for member in remote {
-                if let Some(account) = member.principal_id.strip_prefix("user:hub:") {
-                    if !accounts.iter().any(|a| a == account) {
-                        accounts.push(account.to_string());
-                    }
-                }
-            }
-        }
-        if let (Some(account), Ok(members)) = (
-            self.hub_account().await,
-            self.local.list_members(channel).await,
-        ) {
-            // This runtime's person: `user:local:local`, or by their Hub
-            // address once the runtime is registered.
-            for member in members {
-                let info = self.local.actor_info(&member).await;
-                let mine = info.kind == "user"
-                    && (info.local_id.as_deref() == Some("local")
-                        || info.hub_id.as_deref() == Some(account.as_str()));
-                if mine && !accounts.contains(&account) {
-                    accounts.push(account.clone());
-                }
-            }
-        }
-        let Some(handle) = ctx.tunnel.read().await.clone() else {
-            return;
-        };
-        let mine = match self.hub_account().await {
-            Some(account) => accounts.contains(&account),
-            None => false,
-        };
-        if let Err(e) = handle.send(TunnelMessage::GroupRoster {
-            group_id: hub.id,
-            accounts,
-        }) {
-            debug!(%channel, "group roster not reported: {e}");
-            return;
-        }
-        // The home's own person is in it: their other computers, signed
-        // in already, look the account's groups up again (D4). PekoHub
-        // took the roster first; it reads this runtime's messages in order.
-        if mine {
-            self.tell_other_devices().await;
-        }
-    }
-
-    /// A person asks to join, from `source_runtime_id` (ADR-092 D5).
-    /// PekoHub relayed it only from a runtime registered to their account.
-    /// The home admits them with a live invite link it minted, or to a
-    /// public group without one; that runtime becomes their route.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn on_group_join_request(
-        &self,
-        request_id: String,
-        source_runtime_id: String,
-        recipient_runtime_id: String,
-        source_principal_did: String,
-        channel_id: String,
-        invite: Option<String>,
-        source_hub_id: Option<String>,
-        signature: String,
-    ) {
-        let Some(ctx) = self.ctx.read().await.clone() else {
-            return;
-        };
-        if recipient_runtime_id != ctx.caller_runtime_id {
-            return;
-        }
-        let verified = did_key_to_verifying_key(&source_runtime_id)
-            .map_err(|e| anyhow::anyhow!("{e}"))
-            .and_then(|key| verify_group_join_request(&key, &signature));
-        let agrees = verified.as_ref().is_ok_and(|p| {
-            p.request_id == request_id
-                && p.source_runtime_id == source_runtime_id
-                && p.recipient_runtime_id == recipient_runtime_id
-                && p.source_principal_did == source_principal_did
-                && p.channel_id == channel_id
-                && p.invite == invite
-                && p.source_hub_id == source_hub_id
-        });
-        if !agrees {
-            warn!(
-                request_id,
-                "group join request failed verification; dropped"
-            );
-            return;
-        }
-        let name = verified.ok().and_then(|p| p.name);
-        let Some(channel) = ChannelId::parse(&channel_id) else {
-            return;
-        };
-        let admitted = if source_principal_did.starts_with("did:key:") {
-            self.admit_peko(
-                &ctx,
-                &channel,
-                &source_principal_did,
-                source_hub_id.as_deref(),
-                &source_runtime_id,
-                invite.as_deref(),
-            )
-            .await
-        } else {
-            self.admit(
-                &ctx,
-                &channel,
-                &source_principal_did,
-                &source_runtime_id,
-                invite.as_deref(),
-                name.as_deref(),
-            )
-            .await
-        };
-        match admitted {
-            Ok(()) => {}
-            Err(e) => debug!(%channel, "group join request refused: {e}"),
-        }
-        // Confirmed either way: a refusal is final until they ask again.
-        self.send_receipt(&source_runtime_id, &channel, vec![request_id])
-            .await;
-    }
-
-    async fn admit(
-        &self,
-        ctx: &Arc<CrossRuntimeChannelCtx>,
-        channel: &ChannelId,
-        person_address_: &str,
-        route: &str,
-        invite: Option<&str>,
-        name: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let person = match person_address_.parse::<ActorRef>() {
-            Ok(person @ ActorRef::User(_))
-                if person.is_hub_route() && person.canonical_address() == person_address_ =>
-            {
-                person
-            }
-            _ => anyhow::bail!("only a person on PekoHub asks to join"),
-        };
-        let account = person
-            .route()
-            .map(|r| r.id().to_string())
-            .ok_or_else(|| anyhow::anyhow!("no account"))?;
-        self.is_home_of(ctx, channel).await?;
-        let hub = self
-            .local
-            .hub_group(channel)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("not registered"))?;
-        let address = self.local.actor_info(&person).await.address;
-        let mut member = false;
-        for m in self.local.list_members(channel).await? {
-            if self.local.actor_info(&m).await.address == address {
-                member = true;
-            }
-        }
-        // A member (invited, or joined from another device, D4) needs no
-        // link; anyone else needs a live one, or a public group.
-        let nonce = if member {
-            None
-        } else {
-            Box::pin(self.invite_admits_here(ctx, channel, &hub, person_address_, invite)).await?
-        };
-
-        // The group names them as PekoHub does (the home's own person
-        // keeps the name it has here).
-        let mine = self.hub_account().await.as_deref() == Some(account.as_str());
-        if !member || (name.is_some() && !mine) {
-            self.local
-                .register_actor(
-                    &person,
-                    Some(&account),
-                    None,
-                    None,
-                    name.filter(|_| !mine),
-                    Registration::Registered,
-                )
-                .await?;
-        }
-        if !member {
-            // The owner admits them: a peko hosted here, or this
-            // computer's person (ADR-150 D1).
-            let owner = self.local.group_owner(channel).await?;
-            let owner = self.local.resolve_actor(&owner).await?;
-            anyhow::ensure!(
-                owner.local_id.is_some() && matches!(owner.kind.as_str(), "principal" | "user"),
-                "the group's owner is not on this computer"
-            );
-            self.local
-                .invite_as(channel, &owner.subject(), &person)
-                .await?;
-            self.roster_settle(channel, Some(&owner.subject()), nonce.as_deref())
-                .await
-                .map_err(|e| anyhow::anyhow!(e))?;
-        }
-        if !self
-            .local
-            .is_remote_member(channel, route, &person_address(&account))
-            .await?
-        {
-            self.local
-                .add_remote_member(channel, route, &person_address(&account))
-                .await?;
-        }
-        self.sync_group_roster(ctx, channel).await
     }
 
     /// Whether `joiner`, who is not in the group yet, is let in at this
-    /// computer with `invite` (or without one). Returns the nonce their
-    /// `add` names.
-    ///
-    /// ADR-150 D6: a chain-backed group decides by its chain
-    /// (`roster_chain::join_admission`). A link the home minted before
-    /// the group had a chain (deprecated, at most 30 days old) still
-    /// admits here, unless the chain revoked its nonce. A group without a
-    /// chain decides as before.
-    pub(super) async fn invite_admits_here(
+    /// computer with `invite` (or without one), by the group's roster
+    /// chain (ADR-150 D6, `roster_chain::join_admission`). Returns the
+    /// nonce their `add` names.
+    async fn invite_admits_here(
         &self,
-        ctx: &CrossRuntimeChannelCtx,
         channel: &ChannelId,
-        hub: &HubGroup,
         joiner: &str,
         invite: Option<&str>,
     ) -> anyhow::Result<Option<String>> {
-        let Some(roster) = self.roster(channel).await else {
-            anyhow::ensure!(
-                Self::link_admits(ctx, channel, hub, invite)?,
-                "no live invite, and the group is not public"
-            );
-            return Ok(None);
-        };
+        let roster = self
+            .roster(channel)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("this group has no roster chain here"))?;
         let now = chrono::Utc::now().timestamp();
-        match crate::tunnel::roster_chain::join_admission(
+        crate::tunnel::roster_chain::join_admission(
             &roster,
             joiner,
             invite,
             now,
             &|account, device| self.signer_device(account, device),
-        ) {
-            Ok(nonce) => Ok(nonce),
-            Err(why) => {
-                // Deprecated (ADR-150 D9): a link this home signed itself.
-                let old = invite
-                    .filter(|compact| {
-                        Self::link_admits(ctx, channel, hub, Some(compact)).unwrap_or(false)
-                    })
-                    .and_then(|compact| GroupInviteToken::read_unverified(compact).ok())
-                    .map(|token| token.n)
-                    .filter(|nonce| !roster.link_revoked(nonce));
-                match old {
-                    Some(nonce) => Ok(Some(nonce)),
-                    None => anyhow::bail!(why),
-                }
-            }
-        }
-    }
-
-    /// Deprecated (ADR-150 D9; a group without a roster chain): whether
-    /// `invite` is a live link this home minted for `channel`, or,
-    /// without one, whether the group is public.
-    pub(super) fn link_admits(
-        ctx: &CrossRuntimeChannelCtx,
-        channel: &ChannelId,
-        hub: &HubGroup,
-        invite: Option<&str>,
-    ) -> anyhow::Result<bool> {
-        Ok(match invite {
-            Some(compact) => {
-                let home_key = did_key_to_verifying_key(&ctx.caller_runtime_id)
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
-                let token = GroupInviteToken::verify(&home_key, compact)?;
-                let now = chrono::Utc::now().timestamp();
-                token.g == hub.id
-                    && token.c == channel.as_str()
-                    && token.h == ctx.caller_runtime_id
-                    && token.exp > now
-                    && hub
-                        .links
-                        .iter()
-                        .any(|l| l.nonce == token.n && !l.revoked && l.exp > now)
-            }
-            None => hub.visibility == GroupVisibility::Public,
-        })
-    }
-
-    /// The group's owning peko, hosted here (only a peko owns a registered
-    /// group, ADR-092 phase 4 notes), and its signing DID.
-    async fn owning_peko(
-        &self,
-        ctx: &CrossRuntimeChannelCtx,
-        channel: &ChannelId,
-    ) -> anyhow::Result<(PrincipalId, String)> {
-        let owner = self.local.group_owner(channel).await?;
-        let owner = self.local.resolve_actor(&owner).await?;
-        let inviter = owner
-            .local_id
-            .filter(|_| owner.kind == "principal")
-            .map(PrincipalId)
-            .ok_or_else(|| anyhow::anyhow!("the group's owner is not a peko hosted here"))?;
-        let did = ctx
-            .principal_keys
-            .did_for_principal(&inviter)
-            .await
-            .ok_or_else(|| anyhow::anyhow!("the group's owner has no signing key"))?;
-        Ok((inviter, did))
-    }
-
-    /// A peko asks to join, for itself (ADR-098 D2): `signing_did` from the
-    /// runtime `route`, which PekoHub relayed only because the peko's online
-    /// link points there. The home checks the Hub ID names that key and
-    /// admits it as it does a person; the owner's invitation then goes to
-    /// the peko's runtime, where the waiting request takes it.
-    async fn admit_peko(
-        &self,
-        ctx: &Arc<CrossRuntimeChannelCtx>,
-        channel: &ChannelId,
-        signing_did: &str,
-        hub_id: Option<&str>,
-        route: &str,
-        invite: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let hub_id = hub_id.ok_or_else(|| anyhow::anyhow!("a peko asks with its Hub ID"))?;
-        self.is_home_of(ctx, channel).await?;
-        let hub = self
-            .local
-            .hub_group(channel)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("not registered"))?;
-        // ADR-150 D1: a person's group admits a peko as its owner, with
-        // no peko of its own to ask the directory or sign the roster.
-        if let Some(owner) = self.person_owner_here(channel).await {
-            return self
-                .admit_peko_as_person(
-                    ctx,
-                    channel,
-                    &owner,
-                    signing_did,
-                    hub_id,
-                    route,
-                    &hub,
-                    invite,
-                )
-                .await;
-        }
-        let (inviter, owner_did) = self.owning_peko(ctx, channel).await?;
-        let resolved = ctx
-            .directory
-            .resolve_by_hub_id_as(hub_id, &owner_did)
-            .await?;
-        anyhow::ensure!(
-            resolved.hub_id == hub_id
-                && resolved.agent_did == signing_did
-                && resolved.runtime_id == route,
-            "the asking peko's Hub ID does not name its key and runtime"
-        );
-        let peko = ActorRef::Principal(peko_subject::Route::hub(hub_id));
-        let key = self.local.key_of(&peko);
-        let mut member = false;
-        for m in self.local.list_members(channel).await? {
-            if self.local.key_of(&m) == key {
-                member = true;
-            }
-        }
-        if !member {
-            Box::pin(self.invite_admits_here(ctx, channel, &hub, signing_did, invite)).await?;
-        }
-        if member {
-            // Asked again (a lost invitation, a moved peko): the roster
-            // goes out once more.
-            return self
-                .sync_group_membership(channel, &inviter, &owner_did)
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}"));
-        }
-        ChannelPort::invite(self, channel, &inviter, &peko)
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        // The group names the peko as PekoHub does. Without a name, short
-        // `@name` mentions stop working for everyone in the group, since
-        // a mention by name needs every peko in it named. Recorded once
-        // the peko is a member, so its actor record is the invite's.
-        if let Some(name) = resolved.name.as_deref().filter(|n| !n.trim().is_empty()) {
-            let registration = match resolved.exposure {
-                crate::tunnel::hub_directory::ResolvedExposure::Public => Registration::Public,
-                _ => Registration::Private,
-            };
-            if let Err(e) = self
-                .local
-                .register_actor(&peko, Some(hub_id), None, None, Some(name), registration)
-                .await
-            {
-                warn!(%channel, "the joining peko's name is not recorded: {e}");
-            }
-            // ADR-142 D7: and the name it shows.
-            let _ = self
-                .local
-                .set_display_name(&peko, resolved.display_name.as_deref())
-                .await;
-        }
-        self.sync_group_roster(ctx, channel).await
+        )
+        .map_err(|why| anyhow::anyhow!(why))
     }
 
     // ── The peko's runtime ──────────────────────────────────────────────
 
     /// A peko hosted here joins a group by its invite link, or a public one
-    /// by its ID, for itself (ADR-098 D2). The home's invitation completes
-    /// it. Returns the group's channel and name.
+    /// by its ID, for itself (ADR-098 D2). The invitation of the computer
+    /// that admits it completes it. Returns the group's channel and name.
     ///
     /// # Errors
     ///
     /// The peko is not registered, the input is neither, PekoHub shows no
-    /// such group, or the home refuses at once (a group kept here).
+    /// such group, or this computer, which keeps the group, refuses at once.
     pub async fn join_group_as(
         &self,
         peko: &PrincipalId,
@@ -828,64 +365,71 @@ impl TunnelChannelPort {
         {
             return Ok((channel, group.name));
         }
-        if group.home_runtime.as_deref() == Some(ctx.caller_runtime_id.as_str()) {
-            // The group is kept here: its owner invites at once.
-            let hub = self
-                .local
-                .hub_group(&channel)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("not registered"))?;
-            let me_did = ctx
+        // The group is kept here, and someone here admits: no request
+        // goes out (PekoHub would not hand this computer its own).
+        if self.managed_here(&channel).await == Some(true) {
+            let did = ctx
                 .principal_keys
                 .did_for_principal(peko)
                 .await
-                .unwrap_or_default();
-            self.invite_admits_here(&ctx, &channel, &hub, &me_did, invite.as_deref())
+                .ok_or_else(|| anyhow::anyhow!("peko {peko} has no signing key"))?;
+            Box::pin(self.admit_here(&ctx, &channel, &did, invite.as_deref(), peko))
                 .await
                 .map_err(|e| {
                     anyhow::anyhow!(
                         "The invite link no longer works, and the group is not public ({e})"
                     )
                 })?;
-            let inviter = match self.person_owner_here(&channel).await {
-                Some(owner) => owner,
-                None => ActorRef::from(&self.owning_peko(&ctx, &channel).await?.0),
-            };
-            ChannelPort::invite_as(self, &channel, &inviter, &ActorRef::from(peko))
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
             return Ok((channel, group.name));
         }
+        anyhow::ensure!(
+            group.chain,
+            "{} cannot be joined: it has no roster chain on PekoHub",
+            group.name
+        );
         self.local
             .save_peko_join_request(&peko_channel::PekoJoinRequest {
                 channel: channel.clone(),
                 principal: peko.0.clone(),
-                home_runtime: group.home_runtime.clone().unwrap_or_default(),
                 requested_at: chrono::Utc::now(),
             })
             .await?;
-        // ADR-150 D6: a group with a chain on PekoHub has no home to ask.
-        if group.chain {
-            Box::pin(self.ask_group_join(&ctx, &channel, &group, invite, Some(&peko.0))).await?;
-            return Ok((channel, group.name));
-        }
-        // Deprecated (ADR-150 D9): ask the group's home.
-        let home = group
-            .home_runtime
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("PekoHub named no computer to ask for this group"))?;
-        self.send_queued(
-            &ctx,
-            &home,
-            OutboxItem::GroupJoinRequest {
-                channel: channel.clone(),
-                invite,
-                peko: Some(peko.0.clone()),
-            },
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?;
+        // ADR-150 D6: PekoHub hands the request to a computer that admits.
+        Box::pin(self.ask_group_join(&ctx, &channel, &group, invite, Some(&peko.0))).await?;
         Ok((channel, group.name))
+    }
+
+    /// Admit `peko`, hosted here, to a group this computer keeps, by its
+    /// chain: as `admit_by_chain` does, with no asking computer to check.
+    async fn admit_here(
+        &self,
+        ctx: &Arc<CrossRuntimeChannelCtx>,
+        channel: &ChannelId,
+        did: &str,
+        invite: Option<&str>,
+        peko: &PrincipalId,
+    ) -> anyhow::Result<()> {
+        let nonce = self.invite_admits_here(channel, did, invite).await?;
+        let roster = self
+            .roster(channel)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("this group has no roster chain here"))?;
+        let add = RosterOp::Add {
+            member: RosterMember::of(did),
+            link: nonce.clone(),
+        };
+        let signer = self
+            .local_signer_for(&roster, &add)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("nobody on this computer may admit it"))?;
+        let by = self.roster_subject(&RosterMember::of(signer)).await;
+        self.local
+            .invite_as(channel, &by, &ActorRef::from(peko))
+            .await?;
+        self.roster_settle(channel, Some(&by), nonce.as_deref())
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+        self.sync_group_roster(ctx, channel).await
     }
 
     // ── The person's runtime ────────────────────────────────────────────
@@ -914,13 +458,15 @@ impl TunnelChannelPort {
     }
 
     /// Join a group by its invite link, or a public one by its ID
-    /// (ADR-092 D5): ask its home, and keep a request that the home's
-    /// roster completes. Returns the group's channel and name.
+    /// (ADR-150 D6): ask PekoHub, which hands the request to a computer
+    /// that admits, and keep a request that its invitation completes.
+    /// Returns the group's channel and name.
     ///
     /// # Errors
     ///
     /// The runtime is not registered, the input is neither, PekoHub
-    /// shows no such group to this person, or its home is this runtime.
+    /// shows no such group to this person, or the group is kept on this
+    /// computer.
     pub async fn join_group(&self, input: &str) -> anyhow::Result<(ChannelId, String)> {
         let account = self
             .hub_account()
@@ -940,11 +486,6 @@ impl TunnelChannelPort {
             })?;
         let channel = ChannelId::parse(&group.channel_id)
             .ok_or_else(|| anyhow::anyhow!("PekoHub sent an invalid channel"))?;
-        anyhow::ensure!(
-            group.home_runtime.as_deref() != Some(ctx.caller_runtime_id.as_str()),
-            "{} is kept on this computer; it is already here",
-            group.name
-        );
         if self
             .local
             .remote_dm_account(&channel)
@@ -953,79 +494,52 @@ impl TunnelChannelPort {
             .flatten()
             .as_deref()
             == Some(account.as_str())
+            || self.person_is_member(&channel).await
         {
             return Ok((channel, group.name));
         }
-        // ADR-150 D6: a group with a chain on PekoHub has no home to ask.
-        // The request waits here for the admitting computer's invitation,
-        // which carries the chain.
-        if group.chain {
-            self.local
-                .save_invitation(&GroupInvitation {
-                    channel: channel.clone(),
-                    name: group.name.clone(),
-                    inviter: String::new(),
-                    home_runtime: String::new(),
-                    account: account.clone(),
-                    initial_members: Vec::new(),
-                    received_at: chrono::Utc::now(),
-                    requested: true,
-                    roster: Vec::new(),
-                })
-                .await?;
-            Box::pin(self.ask_group_join(&ctx, &channel, &group, invite, None)).await?;
-            return Ok((channel, group.name));
-        }
-        self.request_group(&ctx, &channel, &group, &account, invite)
-            .await?;
-        Ok((channel, group.name))
-    }
-
-    /// Deprecated (ADR-150 D9; a group without a chain on PekoHub).
-    /// Keep a request for `group` and send it to its home: with `invite`
-    /// as a join request, or (a member's new device, D4) as an accepted
-    /// answer.
-    async fn request_group(
-        &self,
-        ctx: &Arc<CrossRuntimeChannelCtx>,
-        channel: &ChannelId,
-        group: &AccountGroup,
-        account: &str,
-        invite: Option<String>,
-    ) -> anyhow::Result<()> {
-        let home = group
-            .home_runtime
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("PekoHub named no computer to ask for this group"))?;
+        anyhow::ensure!(
+            self.managed_here(&channel).await != Some(true),
+            "{} is kept on this computer; it is already here",
+            group.name
+        );
+        anyhow::ensure!(
+            group.chain,
+            "{} cannot be joined: it has no roster chain on PekoHub",
+            group.name
+        );
+        // ADR-150 D6: the request waits here for the admitting computer's
+        // invitation, which carries the chain.
         self.local
             .save_invitation(&GroupInvitation {
                 channel: channel.clone(),
                 name: group.name.clone(),
                 inviter: String::new(),
-                home_runtime: home.clone(),
-                account: account.to_string(),
+                home_runtime: String::new(),
+                account: account.clone(),
                 initial_members: Vec::new(),
                 received_at: chrono::Utc::now(),
                 requested: true,
                 roster: Vec::new(),
             })
             .await?;
-        self.send_queued(
-            ctx,
-            &home,
-            OutboxItem::GroupJoinRequest {
-                channel: channel.clone(),
-                invite,
-                peko: None,
-            },
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!(e))
+        Box::pin(self.ask_group_join(&ctx, &channel, &group, invite, None)).await?;
+        Ok((channel, group.name))
     }
 
-    /// A person's groups follow them to a new device (ADR-092 D4): ask
-    /// PekoHub for the account's groups and request each one not here.
-    /// Called when the tunnel is ready.
+    /// Whether this computer's person is a member of `channel` here.
+    async fn person_is_member(&self, channel: &ChannelId) -> bool {
+        let me = self.local.key_of(&ActorRef::User("local".into()));
+        self.local
+            .list_members(channel)
+            .await
+            .is_ok_and(|members| members.iter().any(|m| self.local.key_of(m) == me))
+    }
+
+    /// A person's groups follow them to a new device (ADR-092 D4,
+    /// ADR-150 D7): ask PekoHub for the account's groups and join each
+    /// one not here from PekoHub's copy of its chain. Called when the
+    /// tunnel is ready.
     pub async fn sync_account_groups(&self) {
         let (Some(account), Ok(ctx)) = (self.hub_account().await, self.hub_ctx().await) else {
             return;
@@ -1060,27 +574,15 @@ impl TunnelChannelPort {
                 }
                 continue;
             }
-            if group.home_runtime.as_deref() == Some(ctx.caller_runtime_id.as_str())
-                || waiting.iter().any(|i| i.channel == channel)
-            {
+            // Only a group with a chain on PekoHub is found this way: its
+            // chain is checked here, and it is caught up from any member.
+            if !group.chain || waiting.iter().any(|i| i.channel == channel) {
                 continue;
             }
-            // ADR-150 D7: a group with a chain on PekoHub is found by its
-            // chain, checked here, and caught up from any member.
-            if group.chain {
-                if let Err(e) =
-                    Box::pin(self.join_from_hub_chain(&ctx, &group, &channel, &account)).await
-                {
-                    debug!(%channel, "a group of this account was not joined from its chain: {e}");
-                }
-                continue;
-            }
-            // Deprecated (ADR-150 D9): ask the group's home.
-            if let Err(e) = self
-                .request_group(&ctx, &channel, &group, &account, None)
-                .await
+            if let Err(e) =
+                Box::pin(self.join_from_hub_chain(&ctx, &group, &channel, &account)).await
             {
-                warn!(%channel, "could not ask for a group of this account: {e}");
+                debug!(%channel, "a group of this account was not joined from its chain: {e}");
             }
         }
     }
@@ -1117,63 +619,27 @@ impl TunnelChannelPort {
             }
         }
     }
-
-    /// Deprecated (ADR-150 D9; a group without a chain on PekoHub).
-    /// Build and sign the person's request to `channel`'s home.
-    pub(super) async fn group_join_request_envelope(
-        &self,
-        ctx: &Arc<CrossRuntimeChannelCtx>,
-        request_id: &str,
-        channel: &ChannelId,
-        home_runtime: &str,
-        invite: Option<String>,
-        peko: Option<&str>,
-    ) -> Result<TunnelMessage, String> {
-        let (source_principal_did, source_hub_id) = self.join_asker(ctx, peko).await?;
-        let iat = chrono::Utc::now().timestamp();
-        let payload = GroupJoinRequestPayload {
-            v: GROUP_JOIN_REQUEST_VERSION.into(),
-            request_id: request_id.into(),
-            source_runtime_id: ctx.caller_runtime_id.clone(),
-            recipient_runtime_id: home_runtime.into(),
-            source_principal_did,
-            channel_id: channel.as_str().into(),
-            invite,
-            source_hub_id,
-            name: self.local.person_display_name().await,
-            iat,
-            exp: iat + 300,
-        };
-        let signature = sign_history(&ctx.signing_key, &payload);
-        Ok(TunnelMessage::TunnelGroupJoinRequest {
-            request_id: request_id.into(),
-            source_runtime_id: payload.source_runtime_id,
-            recipient_runtime_id: payload.recipient_runtime_id,
-            source_principal_did: payload.source_principal_did,
-            channel_id: payload.channel_id,
-            invite: payload.invite,
-            source_hub_id: payload.source_hub_id,
-            signature,
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tunnel::roster_chain::{sign_invite_link, InviteLinkToken, INVITE_LINK_VERSION};
 
     #[test]
     fn a_group_is_named_by_link_token_or_id() {
         let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let token = sign_history(
+        let token = sign_invite_link(
             &key,
-            &GroupInviteToken {
-                v: GROUP_INVITE_TOKEN_VERSION.into(),
+            &InviteLinkToken {
+                v: INVITE_LINK_VERSION.into(),
                 g: "1234567890".into(),
                 c: "chan_book".into(),
-                h: "did:key:z6Mkhome".into(),
-                exp: 1,
+                by: "user:hub:6f1c2a52-58b6-4b8e-9d1c-6a3f0b6f1a01".into(),
+                device: Some("did:key:z6Mkhome".into()),
                 n: "n".into(),
+                exp: 1,
+                uses: None,
             },
         );
         assert_eq!(

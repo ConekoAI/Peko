@@ -448,16 +448,17 @@ pub struct GroupInvitation {
     pub name: String,
     /// The inviting member's address.
     pub inviter: String,
-    /// The group's home runtime, which sent it.
+    /// The computer that sent it: the group's home, or for a
+    /// chain-backed group any computer that may admit (ADR-150 D6).
     pub home_runtime: String,
     /// The Hub account it is for.
     pub account: String,
-    /// The roster as the home sent it.
+    /// The roster as that computer sent it.
     pub initial_members: Vec<peko_protocol::channel::InitialMember>,
     pub received_at: chrono::DateTime<Utc>,
-    /// The person asked to join (with a link or a group's ID, or from a
-    /// new device, ADR-092 D4/D5); it waits for the home's roster, not
-    /// for an answer.
+    /// The person asked to join (with a link or a group's ID, ADR-150
+    /// D6); it waits for the admitting computer's invitation, not for an
+    /// answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requested: bool,
     /// The group's roster chain as the invitation carried it (ADR-150
@@ -467,15 +468,15 @@ pub struct GroupInvitation {
     pub roster: Vec<peko_protocol::channel::RosterLink>,
 }
 
-/// A peko hosted here asked a group's home to let it in (ADR-098 D2). The
-/// home's invitation to that channel, from that runtime, is the answer:
-/// it is taken without a `Chat` grant, and the request is removed.
+/// A peko hosted here asked to join a group (ADR-098 D2, ADR-150 D6). An
+/// invitation to that channel is the answer: it is taken without a `Chat`
+/// grant, and the request is removed. (Entries older runtimes wrote also
+/// name the group's home; that is ignored.)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PekoJoinRequest {
     pub channel: ChannelId,
     /// The peko's local principal id.
     pub principal: String,
-    pub home_runtime: String,
     pub requested_at: chrono::DateTime<Utc>,
 }
 
@@ -551,8 +552,7 @@ pub struct GroupRosterView {
     pub admins: Vec<ActorRef>,
     pub members: Vec<ActorRef>,
     /// The computer the chain's first link was signed on: recorded as
-    /// the group's home when this copy has none (older runtimes still
-    /// ask for one).
+    /// the group's home when this copy has none.
     pub home: String,
 }
 
@@ -1587,13 +1587,16 @@ impl ChannelStore {
     }
 
     /// Remove and return `principal`'s request to join `channel`, if it
-    /// waits for an invitation from `home_runtime` and is under a week
-    /// old. Any other request is left as it is.
+    /// is under a week old. Any other request is left as it is.
+    ///
+    /// Any computer's invitation to the channel answers it: a group has
+    /// no home (ADR-150 D6), and whichever computer admits the peko sends
+    /// it. The invitation is checked as any other before this is asked;
+    /// the request only spares it the `Chat` grant.
     pub async fn take_peko_join_request(
         &self,
         principal: &str,
         channel: &ChannelId,
-        home_runtime: &str,
     ) -> Result<Option<PekoJoinRequest>> {
         let path = self.peko_join_request_path(principal, channel);
         let Ok(bytes) = fs::read(&path).await else {
@@ -1604,7 +1607,7 @@ impl ChannelStore {
             return Ok(None);
         };
         let fresh = Utc::now() - request.requested_at < chrono::Duration::days(7);
-        if request.home_runtime != home_runtime || request.channel != *channel || !fresh {
+        if request.channel != *channel || !fresh {
             return Ok(None);
         }
         let _ = fs::remove_file(&path).await;
@@ -6403,6 +6406,85 @@ mod tests {
             runtime_id: runtime.to_string(),
             principal_id: principal.to_string(),
         }
+    }
+
+    /// ADR-150 D6: a peko's request to join is answered by an invitation
+    /// to that channel from any computer, once, within a week. One an
+    /// older runtime wrote (naming the group's home) still loads.
+    #[tokio::test]
+    async fn a_pekos_join_request_is_answered_once_by_any_invitation_to_its_group() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = ChannelStore::new(ChannelConfig {
+            runtime_dir: temp.path().into(),
+            shared_dir: None,
+        });
+        let channel = ChannelId("chan_join0001".into());
+        let other = ChannelId("chan_join0002".into());
+        store
+            .save_peko_join_request(&PekoJoinRequest {
+                channel: channel.clone(),
+                principal: "ada".into(),
+                requested_at: Utc::now(),
+            })
+            .await
+            .unwrap();
+        assert!(store
+            .take_peko_join_request("ada", &other)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .take_peko_join_request("bob", &channel)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .take_peko_join_request("ada", &channel)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(
+            store
+                .take_peko_join_request("ada", &channel)
+                .await
+                .unwrap()
+                .is_none(),
+            "taken once"
+        );
+
+        // As an older runtime wrote it.
+        let path = store.peko_join_request_path("ada", &channel);
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "channel": channel.as_str(),
+                "principal": "ada",
+                "home_runtime": "did:key:z6Mkhome",
+                "requested_at": Utc::now().to_rfc3339(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(store
+            .take_peko_join_request("ada", &channel)
+            .await
+            .unwrap()
+            .is_some());
+
+        // A week old: not an answer.
+        store
+            .save_peko_join_request(&PekoJoinRequest {
+                channel: channel.clone(),
+                principal: "ada".into(),
+                requested_at: Utc::now() - chrono::Duration::days(8),
+            })
+            .await
+            .unwrap();
+        assert!(store
+            .take_peko_join_request("ada", &channel)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     /// ADR-142 D7: a peko's display name is kept beside its handle, a new

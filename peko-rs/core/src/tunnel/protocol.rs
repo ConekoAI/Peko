@@ -1295,29 +1295,6 @@ pub enum TunnelMessage {
         signature: String,
     },
 
-    /// ADR-092 D5: a person asks a group's home to let them in, from one
-    /// of their runtimes: with an invite link's token (`invite`), or
-    /// without one for a public group. PekoHub relays it only from a
-    /// runtime registered to `source_principal_did`'s account; the home
-    /// decides. `signature` covers every other field
-    /// (`GroupJoinRequestPayload`).
-    #[serde(rename = "tunnel_group_join_request", rename_all = "camelCase")]
-    TunnelGroupJoinRequest {
-        request_id: String,
-        source_runtime_id: String,
-        recipient_runtime_id: String,
-        source_principal_did: String,
-        channel_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        invite: Option<String>,
-        /// ADR-098 D2: a peko asks for itself. `source_principal_did` is
-        /// then its signing DID, and this its Hub ID; PekoHub relays it
-        /// only from the runtime the peko's online link points at.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        source_hub_id: Option<String>,
-        signature: String,
-    },
-
     /// ADR-092 D5: a group's home registers it with PekoHub (or updates
     /// its name and visibility). `owner_address` is the owner's Hub
     /// address (`principal:hub:<id>` or `user:hub:<id>`).
@@ -1340,13 +1317,6 @@ pub enum TunnelMessage {
     },
     #[serde(rename = "group_register_rejected", rename_all = "camelCase")]
     GroupRegisterRejected { request_id: String, message: String },
-    /// ADR-092 D4/D6: the home reports the Hub accounts in a registered
-    /// group, so each person's devices can find it.
-    #[serde(rename = "group_roster", rename_all = "camelCase")]
-    GroupRoster {
-        group_id: String,
-        accounts: Vec<String>,
-    },
     /// ADR-092 D4: this runtime asks for the groups of the account it is
     /// registered to.
     #[serde(rename = "account_groups_request", rename_all = "camelCase")]
@@ -1652,11 +1622,6 @@ pub struct RuntimeKeyEntry {
 pub struct AccountGroup {
     pub group_id: String,
     pub name: String,
-    /// Deprecated (ADR-150 D7): the computer that registered the group,
-    /// for runtimes that still ask a home. Nothing new reads it once
-    /// `chain` is set; PekoHub stops sending it after one minor release.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home_runtime: Option<String>,
     pub channel_id: String,
     /// ADR-150 D7: PekoHub holds a roster chain for the group, so it has
     /// no home: a join is asked with `group_join_ask`.

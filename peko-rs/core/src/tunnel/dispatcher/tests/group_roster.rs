@@ -1229,7 +1229,7 @@ async fn a_peko_is_a_member_of_a_chain_backed_group() {
         "the owner's copy still lists the peko"
     );
 
-    // Its host takes the roster older runtimes follow, then the chain.
+    // Its host takes the home-signed roster, then the chain.
     route_until(&mut [&mut a, &mut b], || async {
         b_port.roster(&channel).await.is_some()
     })

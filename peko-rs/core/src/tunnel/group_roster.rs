@@ -73,6 +73,10 @@ pub(super) struct GroupRosters {
     /// Chains held back for a signer's device list: by account, the
     /// `(computer, group)` to ask again once it is here.
     pub(super) waiting: Mutex<HashMap<String, HashSet<(String, String)>>>,
+    /// Groups whose chain came to name this computer's person: once
+    /// PekoHub holds that chain, the person's other computers are told
+    /// to look the account's groups up again (ADR-092 D4).
+    pub(super) tell_devices: Mutex<HashSet<String>>,
 }
 
 /// What became of a chain handed to [`TunnelChannelPort::take_roster`].
@@ -385,10 +389,32 @@ impl TunnelChannelPort {
         links: &[RosterLink],
         routes: &[InitialMember],
     ) -> RosterTaken {
+        let me = self
+            .local
+            .actor_info(&ActorRef::User("local".into()))
+            .await
+            .hub_address();
         let lock = self.roster_lock(channel);
         let guard = lock.lock().await;
+        let was_member = match (&me, self.roster(channel).await) {
+            (Some(me), Some(roster)) => roster.is_member(me),
+            _ => false,
+        };
         let (taken, dropped) = self.take_roster_locked(channel, from, links, routes).await;
         drop(guard);
+        if let (RosterTaken::Taken, Some(me), false) = (&taken, &me, was_member) {
+            if self
+                .roster(channel)
+                .await
+                .is_some_and(|roster| roster.is_member(me))
+            {
+                self.group_rosters
+                    .tell_devices
+                    .lock()
+                    .unwrap()
+                    .insert(channel.as_str().to_string());
+            }
+        }
         if !dropped.is_empty() {
             info!(
                 %channel,
@@ -904,6 +930,8 @@ impl TunnelChannelPort {
         }
         if changed {
             self.push_roster(channel, &[]).await;
+            // ADR-150 D7: PekoHub keeps a registered group's chain.
+            self.publish_chain_if_registered(channel).await;
         }
         Ok(())
     }
@@ -1029,6 +1057,17 @@ impl TunnelChannelPort {
     /// ([`Self::mint_rosters`], or when it first reaches another
     /// computer).
     pub(super) async fn start_roster(&self, channel: &ChannelId) -> bool {
+        self.start_roster_with(channel, None).await
+    }
+
+    /// [`Self::start_roster`]. `registering`: the group is about to be
+    /// registered on PekoHub with this visibility (`true` = public), so
+    /// it counts as shared already.
+    pub(super) async fn start_roster_with(
+        &self,
+        channel: &ChannelId,
+        registering: Option<bool>,
+    ) -> bool {
         let Some(ctx) = self.ctx.read().await.clone() else {
             return false;
         };
@@ -1038,10 +1077,13 @@ impl TunnelChannelPort {
         let Ok(name) = self.local.channel_name(channel).await else {
             return false;
         };
-        let public = matches!(
-            self.local.hub_group(channel).await,
-            Ok(Some(hub)) if hub.visibility == peko_channel::GroupVisibility::Public
-        );
+        let public = match registering {
+            Some(public) => public,
+            None => matches!(
+                self.local.hub_group(channel).await,
+                Ok(Some(hub)) if hub.visibility == peko_channel::GroupVisibility::Public
+            ),
+        };
         // Who owns it, and the key that signs for them here.
         let (owner, first, key, strict) = if let Some(owner) = self.person_owner_here(channel).await
         {
@@ -1068,7 +1110,8 @@ impl TunnelChannelPort {
             // group that never left this computer and is not on PekoHub
             // needs no chain: it may hold people no chain can name (a
             // signed-out person, another local user).
-            let shared = matches!(self.local.hub_group(channel).await, Ok(Some(_)))
+            let shared = registering.is_some()
+                || matches!(self.local.hub_group(channel).await, Ok(Some(_)))
                 || self
                     .local
                     .list_remote_members(channel)
@@ -1326,39 +1369,6 @@ impl TunnelChannelPort {
                 }
             }
             RosterTaken::Unchanged | RosterTaken::Waiting | RosterTaken::Refused(_) => {}
-        }
-    }
-
-    /// A runtime that does not know chains says `member` left a
-    /// chain-backed group, as `source` (the envelope's authenticated
-    /// actor). Only a member's own leave counts, and only as a `remove`
-    /// link someone on this computer may sign; anything else changes
-    /// nothing.
-    pub(crate) async fn legacy_member_left(&self, channel: &ChannelId, source: &str, member: &str) {
-        let Some(roster) = self.roster(channel).await else {
-            return;
-        };
-        let (Ok(source), Ok(member)) = (
-            self.local.resolve_actor(source).await,
-            self.local.resolve_actor(member).await,
-        ) else {
-            return;
-        };
-        if source.kind != member.kind || source.identity_key != member.identity_key {
-            return;
-        }
-        let Some(address) = self
-            .roster_address(Some(&roster), &member.subject())
-            .await
-            .filter(|a| roster.is_member(a))
-        else {
-            return;
-        };
-        if let Err(e) = self
-            .roster_append_here(channel, RosterOp::Remove { member: address })
-            .await
-        {
-            debug!(%channel, "a member's leave was not put on the roster chain here: {e}");
         }
     }
 

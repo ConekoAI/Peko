@@ -852,7 +852,6 @@ impl TunnelClient {
             | TunnelMessage::PrincipalUnlinked { .. }
             | TunnelMessage::PeerRuntimeOnline { .. }
             | TunnelMessage::GroupRegister { .. }
-            | TunnelMessage::GroupRoster { .. }
             | TunnelMessage::AccountGroupsRequest { .. }
             | TunnelMessage::GroupLookupRequest { .. }
             | TunnelMessage::GroupChainPublish { .. }
@@ -894,7 +893,6 @@ impl TunnelClient {
             | TunnelMessage::TunnelAttachmentChunk { .. }
             | TunnelMessage::TunnelGroupInvitation { .. }
             | TunnelMessage::TunnelGroupJoin { .. }
-            | TunnelMessage::TunnelGroupJoinRequest { .. }
             | TunnelMessage::TunnelAccountDmsRequest { .. }
             | TunnelMessage::TunnelAccountDms { .. }
             | TunnelMessage::TunnelPersonDmInvite { .. }

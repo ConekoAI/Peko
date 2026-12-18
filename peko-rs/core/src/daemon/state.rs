@@ -2389,7 +2389,7 @@ impl crate::tunnel::TunnelHost for AppState {
             )
             .await
             .unwrap_or(false);
-        // ADR-098 D2: the peko asked this home to let it in. The request is
+        // ADR-098 D2: the peko asked to join this group. The request is
         // answered by this invitation whatever else admits it.
         let requested = invite.kind == peko_channel::ConversationKind::Group
             && self
@@ -2398,7 +2398,6 @@ impl crate::tunnel::TunnelHost for AppState {
                 .take_peko_join_request(
                     &principal.id.0,
                     &peko_channel::ChannelId(invite.channel_id.clone()),
-                    &invite.source_runtime_id,
                 )
                 .await
                 .ok()
@@ -3021,7 +3020,7 @@ impl AppState {
         };
         let requested = port
             .local()
-            .take_peko_join_request(&principal.id.0, &channel, &invite.source_runtime_id)
+            .take_peko_join_request(&principal.id.0, &channel)
             .await
             .ok()
             .flatten()

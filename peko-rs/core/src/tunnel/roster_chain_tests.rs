@@ -1115,7 +1115,7 @@ fn an_invite_link_admits_only_as_the_chain_allows() {
     other.c = "chan_zzzzzzzz".into();
     let other = sign_invite_link(&admin.key, &other);
     assert!(ask(&roster, Some(&other)).is_err());
-    // An older, home-signed token is not one of these.
+    // Anything else (such as a retired home-signed token) is not one.
     assert!(ask(&roster, Some("not.a.link")).is_err());
 
     // A peko that manages the group signs with its own key.

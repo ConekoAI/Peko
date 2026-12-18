@@ -23,10 +23,8 @@
 //!   checks each chain itself and catches up from any member
 //!   ([`TunnelChannelPort::join_from_hub_chain`]).
 //!
-//! The old protocol (a home that signs the roster, `tunnel_group_join_request`
-//! to that home) stays served for one minor release for runtimes that do
-//! not know chains (ADR-150 D9); it is in `group_hub.rs` and
-//! `group_people.rs`, marked deprecated there.
+//! A group held without a chain (one that never left its computer, or
+//! holds someone a chain cannot name) is not joined from PekoHub.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,6 +97,18 @@ impl TunnelChannelPort {
             .await;
         match answer {
             Ok(TunnelMessage::GroupChainPublished { group_id, .. }) => {
+                // PekoHub lists the group for this computer's person now:
+                // their other computers look the account's groups up
+                // again and join it from this chain (ADR-092 D4).
+                let newly_mine = self
+                    .group_rosters
+                    .tell_devices
+                    .lock()
+                    .unwrap()
+                    .remove(channel.as_str());
+                if newly_mine {
+                    self.tell_other_devices().await;
+                }
                 // A member's copy learns the group's ID here.
                 if self.local.hub_group(channel).await.ok().flatten().is_none() {
                     let visibility = if roster.public() {

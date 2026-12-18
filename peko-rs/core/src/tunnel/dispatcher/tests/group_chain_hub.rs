@@ -31,7 +31,6 @@ fn listing(channel: &ChannelId) -> AccountGroup {
     AccountGroup {
         group_id: GROUP_ID.into(),
         name: "book club".into(),
-        home_runtime: None,
         channel_id: channel.as_str().into(),
         chain: true,
         page_url: Some(format!("https://hub.test/g/{GROUP_ID}")),

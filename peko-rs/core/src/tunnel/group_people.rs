@@ -314,7 +314,6 @@ impl TunnelChannelPort {
                 }
             }
             self.local.leave_actor(channel, person).await?;
-            self.report_group_roster(ctx, channel).await;
             Ok(())
         }
     }
@@ -322,14 +321,17 @@ impl TunnelChannelPort {
     /// Send the group's roster to every route: each remote principal's
     /// runtime, and each runtime a person joined from (ADR-092 D2). Signed
     /// by the group's owner when it is a peko hosted here.
+    ///
+    /// ADR-150 D2: a chain-backed group hands every member's computer its
+    /// chain. At the home, the pekos' hosts also get the home-signed
+    /// roster, which is how a peko's host gets its copy of the group;
+    /// people's computers follow the chain alone. A group without a chain
+    /// sends everyone the home-signed roster.
     pub(super) async fn sync_group_roster(
         &self,
         ctx: &Arc<CrossRuntimeChannelCtx>,
         channel: &ChannelId,
     ) -> anyhow::Result<()> {
-        // ADR-150 D2: a chain-backed group hands every member's computer
-        // its chain. Only the computer older runtimes know as its home
-        // also sends them the roster they understand.
         // ADR-150 D9: a group that now reaches another computer, or is
         // on PekoHub, gets its chain when its owner is here.
         if self.roster(channel).await.is_none() {
@@ -344,34 +346,27 @@ impl TunnelChannelPort {
                 .map_err(|e| anyhow::anyhow!(e))?;
             if !self.is_home_here(channel).await {
                 self.push_roster(channel, &[]).await;
-                self.report_group_roster(ctx, channel).await;
                 return Ok(());
             }
         }
         // ADR-150 D1: a person's group sends its roster as its owner,
         // signed by this computer.
         if self.person_owner_here(channel).await.is_some() {
-            self.sync_person_roster(ctx, channel).await?;
-            // The chain after the roster older runtimes follow: a copy
-            // that roster just made takes its chain from this computer.
+            self.sync_person_roster(ctx, channel, chain).await?;
+            // The chain after the roster: a copy that roster just made
+            // takes its chain from this computer.
             if chain {
                 self.push_roster(channel, &[]).await;
             }
-            self.report_group_roster(ctx, channel).await;
             return Ok(());
         }
-        // Deprecated (ADR-150 D9): a peko's group at its home also sends
-        // the home-signed roster below, for runtimes that do not know
-        // chains; a copy that holds the chain confirms it and changes
-        // nothing by it.
         let owner = self.local.group_owner(channel).await?;
         let owner = self.local.resolve_actor(&owner).await?;
         let Some(local_id) = owner.local_id.filter(|_| owner.kind == "principal") else {
-            // A chain-backed group handed to an owner elsewhere: older
-            // runtimes get no more home-signed rosters (ADR-150 §4.2).
+            // A chain-backed group handed to an owner elsewhere: no more
+            // home-signed rosters from here (ADR-150 §4.2).
             if chain {
                 self.push_roster(channel, &[]).await;
-                self.report_group_roster(ctx, channel).await;
                 return Ok(());
             }
             anyhow::bail!("the group's owner is not a peko hosted here");
@@ -383,6 +378,9 @@ impl TunnelChannelPort {
             .await
             .ok_or_else(|| anyhow::anyhow!("the owner's signing key is unavailable"))?;
         for member in self.local.list_remote_members(channel).await? {
+            if chain && !member.principal_id.starts_with("did:key:") {
+                continue;
+            }
             self.send_queued(
                 ctx,
                 &member.runtime_id,
@@ -396,13 +394,11 @@ impl TunnelChannelPort {
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
         }
-        // The chain after the roster older runtimes follow: a copy that
-        // roster just made takes its chain from this computer.
+        // The chain after the roster: a copy that roster just made takes
+        // its chain from this computer.
         if chain {
             self.push_roster(channel, &[]).await;
         }
-        // ADR-092 D6: PekoHub hears who is in a registered group.
-        self.report_group_roster(ctx, channel).await;
         Ok(())
     }
 
@@ -676,8 +672,7 @@ impl TunnelChannelPort {
             anyhow::bail!("This invitation's member list does not start with the group");
         };
         // The copy: members the chain names, at the computers the
-        // invitation gives; the home older runtimes ask for is where
-        // the chain began.
+        // invitation gives; its home is where the chain began.
         let mut copy = invitation.clone();
         copy.name = roster.name().to_string();
         copy.inviter.clone_from(&owner.address);

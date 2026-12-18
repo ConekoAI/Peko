@@ -600,16 +600,6 @@
   },
   {
     "channelId": "chan_0123abcd",
-    "recipientRuntimeId": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
-    "requestId": "gjreq-1",
-    "sealed": "hpke-sealed-body",
-    "sourceHubId": "156f1a95-d977-4c4a-979e-8ed4848ae6eb",
-    "sourcePrincipalDid": "user:hub:0b6c7a4e-1d2f-4a3b-8c9d-0e1f2a3b4c5d",
-    "sourceRuntimeId": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
-    "type": "tunnel_group_join_request"
-  },
-  {
-    "channelId": "chan_0123abcd",
     "name": "book club",
     "ownerAddress": "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
     "requestId": "greg-1",
@@ -628,13 +618,6 @@
     "type": "group_register_rejected"
   },
   {
-    "accounts": [
-      "0b6c7a4e-1d2f-4a3b-8c9d-0e1f2a3b4c5d"
-    ],
-    "groupId": "1234567890123456789",
-    "type": "group_roster"
-  },
-  {
     "requestId": "agroups-1",
     "type": "account_groups_request"
   },
@@ -644,7 +627,6 @@
         "chain": true,
         "channelId": "chan_0123abcd",
         "groupId": "1234567890123456789",
-        "homeRuntime": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
         "name": "book club",
         "pageUrl": "https://pekohub.ai/g/1234567890123456789"
       }
@@ -654,7 +636,7 @@
   },
   {
     "groupId": "1234567890123456789",
-    "invite": "home-signed-invite",
+    "invite": "admin-signed-invite",
     "requestId": "glookup-1",
     "type": "group_lookup_request"
   },
@@ -663,7 +645,6 @@
       "chain": true,
       "channelId": "chan_0123abcd",
       "groupId": "1234567890123456789",
-      "homeRuntime": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
       "name": "book club",
       "pageUrl": "https://pekohub.ai/g/1234567890123456789"
     },

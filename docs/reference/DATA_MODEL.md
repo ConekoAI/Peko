@@ -393,15 +393,17 @@ from a member's computer. The answer (`tunnel_group_join`) goes to the
 computer that invited, which need not be the owner's: any computer whose
 person or peko may sign the `add` admits.
 
-**Mixed versions.** The computer older runtimes know as a group's home
-(the owner's, where it was created) keeps sending them the roster snapshot
-and `member_left` events of ADR-150 phase 1. A runtime that holds a chain
-for a group confirms those and changes nothing by them; a member's own
-`member_left` from an older runtime is put on the chain as a `remove` by
-whoever on the receiving computer may sign one. A group made before chains
-gets its chain from its owner's computer when that computer starts
-(`create`, an `add` per member, an `admin` per admin); a peko's group the
-same way, signed by the peko.
+**The home-signed roster beside the chain.** The computer a group was
+created on (its home) still sends the roster snapshot of ADR-150 phase 1
+to the hosts of the group's pekos on other computers: it is how such a
+host gets its copy of the group, which then takes the chain from that
+computer (rule 3 below). People's computers in a chain-backed group get
+the chain alone. A group with a chain sends no `member_left`: leaving and
+removing are links, and a `member_left` that arrives for such a group is
+confirmed and dropped. A group made before chains gets its chain from its
+owner's computer when that computer starts (`create`, an `add` per
+member, an `admin` per admin); a peko's group the same way, signed by the
+peko.
 
 **A registered group has no home (ADR-150 D6, D7, D9).**
 
@@ -450,13 +452,13 @@ chain now, a person's `device` is on their device list as held here, it has
 not expired, the chain has not revoked `n` (`settings.revoke`), and the
 chain's `add` links name `n` fewer than `uses` times. Revoking stops the
 links made on this computer and every link the chain shows admitted
-someone. `peko-group-invite/1` tokens (signed by the home runtime) are
-deprecated: the home that minted one still admits with it for as long as
-it lasts.
+someone. Tokens of the first version (`peko-group-invite/1`, signed by a
+group's home) admit no one.
 
-*Joining.* `GroupLookup` / `AccountGroups` rows gain `chain` (PekoHub holds
-the group's chain) and `pageUrl`; `homeRuntime` is optional and
-deprecated. For a group with `chain`, the asker sends PekoHub
+*Joining.* `GroupLookup` / `AccountGroups` rows carry `chain` (PekoHub
+holds the group's chain) and `pageUrl`; a group without `chain` cannot be
+joined from PekoHub. A `homeRuntime` PekoHub still sends is ignored. The
+asker sends PekoHub
 
 ```json
 { "type": "group_join_ask", "requestId": "…", "sourceRuntimeId": "did:key:…", "sourcePrincipalDid": "user:hub:<account>",
@@ -479,7 +481,14 @@ member, a link `link_admits` passes, or no link and the chain says
 public); and someone on that computer may sign the `add`, which names the
 link's nonce and is taken through `accept_roster_links`. A person's
 computer is then sent the invitation with the chain, which it joins from
-at once because its person asked.
+at once because its person asked. A peko's host is sent the home-signed
+roster (`tunnel_channel_invite`) by the group's home; the peko's waiting
+request (`<runtime>/peko_join_requests/<principal>__<channel>.json`,
+`{channel, principal, requested_at}`, at most a week old) lets that
+invitation in without a `Chat` grant, whichever computer sent it. An entry
+an older runtime wrote also names `home_runtime`, which is ignored. A peko
+on a computer that holds the group and may admit it is added there, with
+no request.
 
 *A person's new computer.* `account_groups` lists a group for an account
 once one of that account's computers handed PekoHub its chain. For a row
@@ -487,11 +496,15 @@ with `chain`, the computer asks for the chain (`group_chain_request`),
 checks it with nothing held and the strict rule, joins only if it names
 the account, and catches up from any member (D5).
 
-*Deprecated, served for one minor release.* `tunnel_group_join_request`
-(answered by the computer PekoHub still names as `homeRuntime`),
-`peko-group-invite/1` tokens, `group_roster` reports, and the home-signed
-roster of a peko's group (`tunnel_channel_invite`), which the owner's
-computer keeps sending beside the chain.
+*Registering* a group without a chain starts its chain first, at its home
+(`create`, an `add` per member, an `admin` per admin). A group that cannot
+have one (someone in it a chain cannot name, or an owner not signed in on
+that computer) is refused, since nobody could join it.
+
+*Retired in 0.17* (ADR-150 D9: served for one minor release after 0.14):
+`tunnel_group_join_request`, `peko-group-invite/1` tokens, `group_roster`
+reports to PekoHub, and `AccountGroup.homeRuntime`. An outbox entry of kind
+`group_join_request` an older runtime left is dropped on load.
 
 **Membership for posts.** In a group with a chain, the checks of the
 section above (`is_member_computer`, the author of a forwarded post) read
@@ -3857,9 +3870,8 @@ next save.
          "links": [{ "nonce": "…", "exp": 1794237865, "revoked": false }] }
 ```
 
-`links` are the invite links the home minted; a link's token is a compact JWS
-signed by the home runtime over `{ "v": "peko-group-invite/1", "g": <id>,
-"c": <channel>, "h": <home runtime>, "exp": <unix s>, "n": <nonce> }`.
+`links` are the invite links made on this computer (`peko-group-invite/2`,
+below), kept so they can be revoked.
 
 `home.runtime` is where the group was created; there `home.owner` is its
 owner (the creator) and `admins` lists the members the owner lets manage the
@@ -4309,29 +4321,22 @@ Groups (ADR-092 D2): a group's home invites a person by account, and each of
 their runtimes keeps the invitation in `<runtime>/group_invitations/<channel>.json`
 until they answer; a joined group's `meta.json` carries `account` and `home`. An
 entry with `"requested": true` is the person's own request to join (by link,
-by ID, or from a new device, ADR-092 D4/D5): it is not listed as an
-invitation and takes the home's roster as the answer.
+by ID, ADR-150 D6): it is not listed as an invitation and takes the
+admitting computer's invitation, with the chain, as the answer.
 
-The signed payloads of `tunnel_group_join` and `tunnel_group_join_request`
-may carry `name`, the person's PekoHub display name (omitted when unknown;
-older runtimes leave it out), which the home records so its rosters name
-them. The signed payload of `tunnel_channel_invite` may carry `created_at`
+The signed payloads of `tunnel_group_join` and `group_join_ask` may carry
+`name`, the person's PekoHub display name (omitted when unknown), which the
+admitting computer records so the group names them. The signed payload of `tunnel_channel_invite` may carry `created_at`
 (RFC3339), when the channel began at its source; a copy takes it when
 earlier than its own `meta.json` `created_at`.
 
 ```json
 {"type":"tunnel_group_invitation","requestId":"…","sourceRuntimeId":"did:key:…","recipientAccount":"user:hub:<account>","channelId":"chan_…","name":"book club","inviter":"principal:hub:<UUID>","initialMembers":[…],"signature":"<JWS>"}
-{"type":"tunnel_group_join","requestId":"…","sourceRuntimeId":"did:key:…","recipientRuntimeId":"did:key:<home>","sourcePrincipalDid":"user:hub:<account>","channelId":"chan_…","accept":true,"signature":"<JWS>"}
-{"type":"tunnel_group_join_request","requestId":"…","sourceRuntimeId":"did:key:…","recipientRuntimeId":"did:key:<home>","sourcePrincipalDid":"user:hub:<account>","channelId":"chan_…","invite":"<token>","signature":"<JWS>"}
-{"type":"tunnel_group_join_request","requestId":"…","sourceRuntimeId":"did:key:…","recipientRuntimeId":"did:key:<home>","sourcePrincipalDid":"did:key:<peko>","sourceHubId":"<peko Hub ID>","channelId":"chan_…","invite":"<token>","signature":"<JWS>"}
+{"type":"tunnel_group_join","requestId":"…","sourceRuntimeId":"did:key:…","recipientRuntimeId":"did:key:<inviter>","sourcePrincipalDid":"user:hub:<account>","channelId":"chan_…","accept":true,"signature":"<JWS>"}
 ```
 
-The second form is a peko asking for itself (ADR-098 D2); `sourceHubId` is in the
-signed payload. Its runtime keeps the request in
-`<runtime>/peko_join_requests/<principal>__<channel>.json`
-(`{channel, principal, home_runtime, requested_at}`) until the home's invitation
-for that channel from that runtime arrives (at most a week), and the outbox entry
-`group_join_request` carries `peko: <local id>`.
+A request to join is `group_join_ask` (above, under "A registered group
+has no home").
 
 Between a runtime and PekoHub (ADR-092 D4–D6), unsigned:
 
@@ -4339,11 +4344,10 @@ Between a runtime and PekoHub (ADR-092 D4–D6), unsigned:
 {"type":"group_register","requestId":"…","channelId":"chan_…","name":"book club","ownerAddress":"principal:hub:<UUID>","visibility":"invite_only"}
 {"type":"group_registered","requestId":"…","groupId":"1203948571029384756","pageUrl":"https://pekohub.ai/g/1203948571029384756"}
 {"type":"group_register_rejected","requestId":"…","message":"…"}
-{"type":"group_roster","groupId":"…","accounts":["<account>"]}
 {"type":"account_groups_request","requestId":"…"}
-{"type":"account_groups","requestId":"…","groups":[{"groupId":"…","name":"book club","homeRuntime":"did:key:…","channelId":"chan_…"}]}
+{"type":"account_groups","requestId":"…","groups":[{"groupId":"…","name":"book club","channelId":"chan_…","chain":true,"pageUrl":"https://pekohub.ai/g/…"}]}
 {"type":"group_lookup_request","requestId":"…","groupId":"…","invite":"<token>"}
-{"type":"group_lookup","requestId":"…","group":{"groupId":"…","name":"book club","homeRuntime":"did:key:…","channelId":"chan_…"}}
+{"type":"group_lookup","requestId":"…","group":{"groupId":"…","name":"book club","channelId":"chan_…","chain":true,"pageUrl":"https://pekohub.ai/g/…"}}
 ```
 
 History (ADR-091): the peko's runtime holds the record; the user's copy

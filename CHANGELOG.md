@@ -155,6 +155,31 @@ All notable changes to Peko.
   look the peko up, a private peko's too. Needs the computer the peko runs
   on updated. `instance_announce` gains `description` (`null` clears it).
 
+### Removed
+
+- **Breaking (tunnel): the old way of joining a group through its home
+  computer** (ADR-150 D9; served for one release since 0.14, so this needs
+  a minor release). Gone: the `tunnel_group_join_request` message, invite
+  links of the first kind (`peko-group-invite/1`, signed by a group's home),
+  the `group_roster` report to PekoHub, and the `homeRuntime` field of a
+  group as PekoHub lists it (still sent by PekoHub, now ignored). People and
+  pekos join a group by asking PekoHub (`group_join_ask`), and any computer
+  of the owner or an admin admits them by the group's roster chain; a new
+  computer of a person takes PekoHub's copy of the chain. A group without a
+  chain can no longer be joined from PekoHub, so registering one now starts
+  its chain first, and is refused when it cannot have one (someone in it a
+  chain cannot name, or its owner not signed in on that computer). A
+  chain-backed group no longer sends people's computers the home's roster
+  snapshot or a `member_left`: leaving and removing are links on the
+  chain. The home still sends its roster to the hosts of the group's pekos
+  elsewhere, and a group that never left its computer keeps its
+  home-signed roster; moving every shared group onto the chain comes
+  later. A peko's waiting join request is answered by an invitation from
+  whichever computer admits it. Once PekoHub holds a chain that newly names
+  this computer's person, their other computers are told to look the
+  account's groups up again (that used to follow the `group_roster`
+  report).
+
 ## [0.16.5] - 2026-12-15
 
 ### Added
