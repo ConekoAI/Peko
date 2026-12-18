@@ -614,6 +614,12 @@ export async function principalSendStream(
   answers?: Answers,
   /** The DM message this one replies to, by `msg_id` (runtime ADR-126). */
   replyTo?: string | null,
+  /**
+   * The conversation of yours this message is about, and one message
+   * in it when it names one (runtime ADR-155 D3): the peko is told
+   * which. A local peko only.
+   */
+  about?: MessageRef | null,
 ): Promise<PrincipalSendStreamResult> {
   const channel = new Channel<ChatStreamMsg>();
   channel.onmessage = onEvent;
@@ -633,6 +639,7 @@ export async function principalSendStream(
     // readable text.
     answers: answers ?? null,
     replyTo: replyTo ?? null,
+    about: about ?? null,
   });
 }
 
@@ -666,6 +673,117 @@ export async function channelReact(
   remove = false,
 ): Promise<void> {
   return invoke<void>("channel_react", { channelId, to, emoji, remove });
+}
+
+/**
+ * What a message to one of your pekos is about (runtime ADR-155 D3): a
+ * conversation of yours, and one message in it when `msgId` names one.
+ */
+export interface MessageRef {
+  channelId: string;
+  msgId?: string | null;
+}
+
+/**
+ * A note on one message that only you see (runtime ADR-155 D1): written
+ * by one of your pekos or by you, kept on this computer, never sent to
+ * the other people in the conversation.
+ */
+export interface Annotation {
+  id: string;
+  /** The `msg_id` of the message it is on. */
+  on: string;
+  /** A few words saying what it is ("English"), if any. */
+  label?: string | null;
+  text: string;
+  /** Who wrote it: a peko (`principal:local:<id>`) or you (`user:local:local`). */
+  by: string;
+  byName?: string | null;
+  /** When it was written (ISO). */
+  at: string;
+}
+
+/** A conversation's notes, oldest first, and their revision. */
+export interface Annotations {
+  rev: number;
+  annotations: Annotation[];
+}
+
+/** What a write or a removal did, and the revision after it. */
+export interface Annotated {
+  rev: number;
+  annotation?: Annotation | null;
+  removed?: Annotation | null;
+}
+
+/** The notes on a conversation's messages. */
+export async function channelAnnotations(channelId: string): Promise<Annotations> {
+  return invoke<Annotations>("channel_annotations", { channelId });
+}
+
+/**
+ * Write a note of your own on the message `on`. Your note with the same
+ * label on the same message is replaced.
+ */
+export async function channelAnnotate(
+  channelId: string,
+  on: string,
+  text: string,
+  label: string | null = null,
+): Promise<Annotated> {
+  return invoke<Annotated>("channel_annotate", { channelId, on, label, text, remove: false, id: null });
+}
+
+/** Remove a note by its id, whoever wrote it. */
+export async function channelAnnotationRemove(channelId: string, id: string): Promise<Annotated> {
+  return invoke<Annotated>("channel_annotate", {
+    channelId,
+    on: null,
+    label: null,
+    text: null,
+    remove: true,
+    id,
+  });
+}
+
+/** When a peko sitting in reads: what other people write, or your messages too. */
+export type SitInOn = "others" | "all";
+
+/**
+ * A peko of yours sitting in on a conversation (runtime ADR-155 D4): it
+ * reads the messages as they arrive and writes notes only you see. It is
+ * not a member and posts nothing there.
+ */
+export interface SitIn {
+  /** The peko sitting in; absent when no one does. */
+  peko?: { localId: string; name: string } | null;
+  /** `off` when no one sits in. */
+  on: SitInOn | "off";
+  /** Your words for what it does here; empty with none. */
+  brief: string;
+}
+
+/** Who sits in on a conversation, and your words for it. */
+export async function channelSitIn(channelId: string): Promise<SitIn> {
+  return invoke<SitIn>("channel_sit_in", { channelId });
+}
+
+/**
+ * Have a peko sit in (`on`: `others` or `all`), change how it does, or
+ * end it (`off`). Without `principal` it is the peko already sitting in;
+ * without `brief` your stored words are kept. Rejects with the engine's
+ * reason, as a sentence.
+ */
+export async function channelSitInSet(
+  channelId: string,
+  change: { principal?: string | null; on: SitInOn | "off"; brief?: string | null },
+): Promise<SitIn> {
+  return invoke<SitIn>("channel_sit_in_set", {
+    channelId,
+    principal: change.principal ?? null,
+    on: change.on,
+    brief: change.brief ?? null,
+  });
 }
 
 /** A local peko's usage this cycle (tokens, requests, spend) and limits. */
@@ -1431,10 +1549,10 @@ export interface UpdateStatus {
   canInstall: boolean;
 }
 
-/** Where a person gets Peko Desktop by hand. */
+/** Where a person gets Peko Chat by hand. */
 export const DOWNLOAD_PAGE_URL = "https://pekohub.ai/download";
 
-/** Ask whether a newer Peko Desktop exists. Rejects when that can't be read. */
+/** Ask whether a newer Peko Chat exists. Rejects when that can't be read. */
 export function updateCheck(): Promise<UpdateStatus> {
   return invoke<UpdateStatus>("update_check");
 }
@@ -1988,7 +2106,7 @@ export function configuredHubUrl(settings?: { key: string; value: string }[] | n
 }
 
 /** The hub resources the backend reads for the frontend (`hub_http.rs`). */
-export type HubResource = "runtimes" | "accessible_pekos" | "search" | "seeds";
+export type HubResource = "runtimes" | "accessible_pekos" | "search" | "seeds" | "posts";
 
 interface HubAnswer {
   status: number;
@@ -2617,6 +2735,20 @@ export interface ReadState {
   marked: boolean;
   /** When the newest message here was written (ISO); absent with none yet. */
   lastAt?: string | null;
+  /**
+   * Goes up whenever a note on one of this conversation's messages is
+   * written or removed (runtime ADR-155); 0 or absent with none yet.
+   */
+  annotationsRev?: number | null;
+  /** The peko of yours sitting in here, if one does. */
+  sitIn?: SitInMark | null;
+}
+
+/** A peko sitting in on a conversation, as the read state names it. */
+export interface SitInMark {
+  localId: string;
+  name: string;
+  on: SitInOn;
 }
 
 /** A peko answering in one of your conversations (runtime ADR-140 D4). */

@@ -6,7 +6,7 @@ import { updateCheck, updateInstall } from "../lib/api";
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
- * Whether a newer Peko Desktop exists: asked when the app starts, every
+ * Whether a newer Peko Chat exists: asked when the app starts, every
  * hour while the window is in front, and when the person comes back to
  * the window after an hour or more away. The app stays open for days and
  * the Mac sleeps in between, which stops timers, so coming back is when

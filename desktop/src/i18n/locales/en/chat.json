@@ -250,5 +250,48 @@
   "search": {
     "placeholder": "Search {{name}}",
     "empty": "No messages found"
+  },
+  "notes": {
+    "add": "Add a note",
+    "placeholder": "A note only you see",
+    "remove": "Remove note",
+    "whose": "{{name}}'s note, only you see it",
+    "yours": "Your note, only you see it"
+  },
+  "ask": {
+    "any": "Ask a peko",
+    "one": "Ask {{name}}",
+    "asked": "Asked {{name}}.",
+    "openChat": "Open chat"
+  },
+  "sitIn": {
+    "sitting": "{{name}} is sitting in",
+    "brief": "What it does here",
+    "exampleDm": "For example: put an English translation under what {{name}} writes.",
+    "exampleGroup": "For example: note anything that needs my answer."
+  },
+  "panel": {
+    "open": "{{name}}, beside this chat",
+    "onlyYou": "Only you see this",
+    "another": "Use another peko here",
+    "openChat": "Open {{name}}'s chat",
+    "reads": "Reads new messages here",
+    "readsHint": "{{name}} gets each new message as it arrives and can write notes under it. Each message is one call to its model.",
+    "everyMessage": "Every message, mine too",
+    "member": "{{name}} is in this group. Mention it there and everyone sees its answer.",
+    "earlier": "See earlier",
+    "placeholder": "Ask {{name}} about this chat",
+    "about": "about {{chat}}",
+    "aboutOther": "about another chat",
+    "dropReference": "Leave the message out",
+    "empty": "Nothing here yet. What you ask {{name}} stays between the two of you.",
+    "beside": "Open {{name}} beside this chat",
+    "yoursTitle": "Your peko",
+    "yoursHint": "The peko beside every chat. You can put another one beside any chat.",
+    "yoursAuto": "The one you talked with last"
+  },
+  "hubCard": {
+    "seed": "Seed",
+    "theirPage": "Their page"
   }
 }

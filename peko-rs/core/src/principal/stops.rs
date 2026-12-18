@@ -43,7 +43,7 @@ pub enum StoppedBy {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call_id: Option<String>,
     },
-    /// The owner, from the command line or Peko Desktop.
+    /// The owner, from the command line or Peko Chat.
     Owner,
 }
 

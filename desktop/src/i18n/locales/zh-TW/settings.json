@@ -88,7 +88,7 @@
   },
   "language": {
     "title": "語言",
-    "hint": "Peko Desktop 的顯示語言。",
+    "hint": "Peko Chat 的顯示語言。",
     "system": "跟隨系統"
   },
   "devices": {
@@ -278,5 +278,10 @@
     "removing": "正在移除…",
     "unsentMessage": "傳給其他電腦上 peko 的 {{count}} 則訊息還沒送達，因為那些電腦處於離線狀態。現在移除這台電腦會遺失它們。等送達後再操作，或仍然移除。",
     "anyway": "仍然移除"
+  },
+  "listing": {
+    "title": "在 Hub 搜尋中顯示我",
+    "hint": "別人可以在 PekoHub 上依名字找到你。關閉後，只能用 @{{handle}} 找到你。",
+    "hintNoHandle": "別人可以在 PekoHub 上依名字找到你。關閉後，只能用你的確切 ID 找到你。"
   }
 }

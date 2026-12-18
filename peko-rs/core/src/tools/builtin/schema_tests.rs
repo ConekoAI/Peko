@@ -51,6 +51,7 @@ fn parallel_safety_matches_each_tools_side_effects() {
         ("Suggest", false),
         ("Access", false),
         ("Ask", false),
+        ("Annotate", false),
         ("Channel", false),
         ("Contacts", true),
         ("Task", false),
@@ -70,6 +71,7 @@ fn parallel_safety_matches_each_tools_side_effects() {
         ("Browser", false),
         ("Computer", false),
         ("Machines", false),
+        ("Hub", false),
         ("Changes", false),
     ]
     .into_iter()
@@ -94,7 +96,7 @@ fn inventory_matches_implementations_and_schemas_compile() {
         .into_iter()
         .collect();
     assert_eq!(actual, declared);
-    assert_eq!(actual.len(), 33);
+    assert_eq!(actual.len(), 35);
     for retired in [
         "TaskCreate",
         "TaskGet",

@@ -38,7 +38,7 @@ impl Tool for MachinesTool {
 
 On another computer, paths are its own: relative ones start in the first folder it lends you, and only the folders it lends are reached. A tool it does not lend fails there; nothing falls back to this computer. Each result from another computer starts with `[on <name>]`.
 
-Your owner lends tools on a computer from that computer (`peko computer lend`, or Peko Desktop's Settings).
+Your owner lends tools on a computer from that computer (`peko computer lend`, or Peko Chat's Settings).
 
 ## Result
 `list`: `{machines: [{machine, id, system, status, tools, roots, ask, current}]}`. `use`: the machine now in use, or why not (`unknown`, `not_lent`, `offline`)."#

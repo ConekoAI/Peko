@@ -861,6 +861,8 @@ impl TunnelClient {
             | TunnelMessage::PrincipalTransferRejected { .. }
             | TunnelMessage::PrincipalTransferOffered { .. }
             | TunnelMessage::PrincipalOwnerChanged { .. }
+            | TunnelMessage::SavedSearchMatches { .. }
+            | TunnelMessage::SavedSearchMatchesAck { .. }
             | TunnelMessage::InstanceDeregister { .. }
             | TunnelMessage::InstanceList { .. }
             | TunnelMessage::InstanceAnnounce { .. }

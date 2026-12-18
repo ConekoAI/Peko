@@ -248,5 +248,48 @@
   "search": {
     "placeholder": "搜尋 {{name}}",
     "empty": "找不到訊息"
+  },
+  "notes": {
+    "add": "新增備註",
+    "placeholder": "只有你看得到的備註",
+    "remove": "移除備註",
+    "whose": "{{name}} 的備註，只有你看得到",
+    "yours": "你的備註，只有你看得到"
+  },
+  "ask": {
+    "any": "問 peko",
+    "one": "問 {{name}}",
+    "asked": "已問 {{name}}。",
+    "openChat": "開啟聊天"
+  },
+  "sitIn": {
+    "sitting": "{{name}} 正在旁聽",
+    "brief": "它在這裡做什麼",
+    "exampleDm": "例如：在 {{name}} 寫的內容下面附上中文翻譯。",
+    "exampleGroup": "例如：記下需要我回覆的內容。"
+  },
+  "panel": {
+    "open": "{{name}}，在這個聊天旁邊",
+    "onlyYou": "只有你看得到",
+    "another": "在這裡換一個 peko",
+    "openChat": "開啟與 {{name}} 的聊天",
+    "reads": "閱讀這裡的新訊息",
+    "readsHint": "每則新訊息到達時都會交給 {{name}}，它可以在訊息下面寫備註。每則訊息呼叫一次它的模型。",
+    "everyMessage": "每則訊息，包括我的",
+    "member": "{{name}} 在這個群組裡。在那裡提及它，所有人都看得到它的回答。",
+    "earlier": "查看更早的",
+    "placeholder": "就這個聊天問 {{name}}",
+    "about": "關於 {{chat}}",
+    "aboutOther": "關於另一個聊天",
+    "dropReference": "不帶這則訊息",
+    "empty": "這裡還沒有內容。你問 {{name}} 的話只在你們之間。",
+    "beside": "在這個聊天旁邊開啟 {{name}}",
+    "yoursTitle": "你的 peko",
+    "yoursHint": "每個聊天旁邊的 peko。你可以在任何聊天旁邊換一個。",
+    "yoursAuto": "你最近聊過的那個"
+  },
+  "hubCard": {
+    "seed": "種子",
+    "theirPage": "對方的頁面"
   }
 }

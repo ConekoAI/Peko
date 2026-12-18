@@ -252,5 +252,48 @@
   "search": {
     "placeholder": "Rechercher dans {{name}}",
     "empty": "Aucun message trouvé"
+  },
+  "notes": {
+    "add": "Ajouter une note",
+    "placeholder": "Une note que vous seul voyez",
+    "remove": "Retirer la note",
+    "whose": "Note de {{name}}, vous seul la voyez",
+    "yours": "Votre note, vous seul la voyez"
+  },
+  "ask": {
+    "any": "Demander à un peko",
+    "one": "Demander à {{name}}",
+    "asked": "Demandé à {{name}}.",
+    "openChat": "Ouvrir la discussion"
+  },
+  "sitIn": {
+    "sitting": "{{name}} assiste",
+    "brief": "Ce qu'il fait ici",
+    "exampleDm": "Par exemple : mets une traduction en français sous ce qu'écrit {{name}}.",
+    "exampleGroup": "Par exemple : note tout ce qui attend ma réponse."
+  },
+  "panel": {
+    "open": "{{name}}, à côté de cette discussion",
+    "onlyYou": "Vous seul voyez ceci",
+    "another": "Utiliser un autre peko ici",
+    "openChat": "Ouvrir la discussion avec {{name}}",
+    "reads": "Lit les nouveaux messages ici",
+    "readsHint": "{{name}} reçoit chaque nouveau message à son arrivée et peut écrire des notes dessous. Chaque message est un appel à son modèle.",
+    "everyMessage": "Tous les messages, les miens aussi",
+    "member": "{{name}} est dans ce groupe. Mentionnez-le là-bas et tout le monde verra sa réponse.",
+    "earlier": "Voir plus tôt",
+    "placeholder": "Demandez à {{name}} à propos de cette discussion",
+    "about": "à propos de {{chat}}",
+    "aboutOther": "à propos d'une autre discussion",
+    "dropReference": "Retirer le message",
+    "empty": "Rien ici pour l'instant. Ce que vous demandez à {{name}} reste entre vous.",
+    "beside": "Ouvrir {{name}} à côté de cette discussion",
+    "yoursTitle": "Votre peko",
+    "yoursHint": "Le peko à côté de chaque discussion. Vous pouvez en placer un autre à côté de n'importe laquelle.",
+    "yoursAuto": "Celui à qui vous avez parlé en dernier"
+  },
+  "hubCard": {
+    "seed": "Graine",
+    "theirPage": "Sa page"
   }
 }

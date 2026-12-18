@@ -272,5 +272,17 @@
     "title": "peko の設定",
     "profile": "プロフィール",
     "model": "モデルと使用量"
+  },
+  "listing": {
+    "show": "Hub の検索に表示する",
+    "showHint": "PekoHub で、名前と内容から {{name}} を見つけられるようになります。オフのときは、正確な ID でしか見つかりません。",
+    "business": "事業の窓口として応対する",
+    "businessHint": "サービスとして、何をするかと一緒に表示されます。",
+    "about": "何をするか",
+    "aboutPlaceholder": "停電、検針、引っ越しの手続き",
+    "topics": "トピック",
+    "topicsHint": "{{max}} 個まで。カンマで区切ります。",
+    "place": "場所",
+    "site": "ウェブサイト"
   }
 }

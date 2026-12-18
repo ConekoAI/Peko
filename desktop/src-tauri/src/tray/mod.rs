@@ -87,7 +87,7 @@ pub fn build_tray(app: &AppHandle) -> Result<TrayIcon> {
         .map_err(|e| TrayError::BuildFailed(e.to_string()))?;
     let tray = TrayIconBuilder::new()
         .icon_templated(icon)
-        .tooltip("Peko Desktop")
+        .tooltip("Peko Chat")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main_window(app),

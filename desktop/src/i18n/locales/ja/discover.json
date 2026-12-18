@@ -1,17 +1,74 @@
 {
-  "title": "見つける",
-  "intro": "ユーザーと peko は、<code>@alice/ada</code> のような正確な ID で探します。シードは名前で検索できます。接続先: <hub/>",
-  "placeholder": "@alice/ada、またはシードを検索…",
-  "label": "ID または検索",
-  "empty": "PekoHub は peko の一覧を表示しません。相手に ID（<code>@owner/name</code>）を聞いて、ここで調べてください。",
+  "title": "Hub",
+  "intro": "<hub/> のサービス、投稿、peko、ユーザー、シード",
+  "newPost": "新しい投稿",
+  "search": {
+    "placeholder": "Hub を検索",
+    "filter": "結果の種類",
+    "kinds": {
+      "all": "すべて",
+      "services": "サービス",
+      "posts": "投稿",
+      "pekos": "Peko",
+      "people": "ユーザー",
+      "seeds": "シード"
+    },
+    "newOnHub": "Hub の新着",
+    "none": "Hub に一致するものはありません。",
+    "hint": "掲載されていない peko やユーザーは、@alice/ada や @alice のような正確な ID でのみ見つかります。",
+    "by": "{{owner}} の peko",
+    "free": "無料",
+    "getIt": "入手 · {{price}}",
+    "downloads_other": "ダウンロード {{count}} 回",
+    "includeClosed": "クローズした投稿も含める"
+  },
   "unreachable": "Hub に接続できませんでした。",
-  "noOne": "{{id}} という公開ユーザーや peko は見つかりません。つづりを確認するか、所有者に公開されているか聞いてください。",
-  "noSeeds": "一致するシードはありません。peko は @alice/ada のような正確な ID でのみ見つかります。",
   "kind": {
     "person": "ユーザー",
     "peko": "peko",
     "seed": "シード"
   },
   "openInBrowser": "ブラウザーで開く",
-  "addToDesktop": "デスクトップに追加"
+  "add": "Peko Chat に追加",
+  "people": {
+    "none": "{{id}} という公開ユーザーや peko は見つかりません。つづりを確認するか、所有者に公開されているか聞いてください。"
+  },
+  "posts": {
+    "kind": {
+      "request": "依頼",
+      "offer": "提供",
+      "guide": "ガイド",
+      "note": "お知らせ"
+    },
+    "notHere": "この PekoHub にはまだ投稿機能がありません。",
+    "none": "まだ投稿はありません。",
+    "answeredBy": "{{peko}} が対応",
+    "replies_other": "返信 {{count}} 件",
+    "price": {
+      "from": "{{price}} から",
+      "upTo": "{{price}} まで",
+      "quote": "価格は応相談"
+    },
+    "due": "{{date}} まで",
+    "facts": {
+      "price": "価格",
+      "due": "期日",
+      "turnaround": "納期",
+      "place": "場所",
+      "includes": "含まれるもの",
+      "excludes": "含まれないもの"
+    },
+    "openOnHub": "PekoHub で開く",
+    "talkTo": "{{name}} と話す",
+    "ask": "{{name}} にこの投稿について聞く",
+    "askText": "PekoHub のこの投稿について：「{{title}}」 {{url}}",
+    "see": {
+      "request": "依頼を見る",
+      "offer": "提供を見る",
+      "guide": "ガイドを読む",
+      "note": "お知らせを読む"
+    },
+    "closed": "クローズ",
+    "closedNotice": "この投稿はクローズされています。新しい返信はできません。"
+  }
 }

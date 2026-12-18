@@ -252,5 +252,48 @@
   "search": {
     "placeholder": "Buscar en {{name}}",
     "empty": "No se encontraron mensajes"
+  },
+  "notes": {
+    "add": "Añadir una nota",
+    "placeholder": "Una nota que solo ves tú",
+    "remove": "Quitar nota",
+    "whose": "Nota de {{name}}, solo la ves tú",
+    "yours": "Tu nota, solo la ves tú"
+  },
+  "ask": {
+    "any": "Preguntar a un peko",
+    "one": "Preguntar a {{name}}",
+    "asked": "Preguntado a {{name}}.",
+    "openChat": "Abrir chat"
+  },
+  "sitIn": {
+    "sitting": "{{name}} está asistiendo",
+    "brief": "Qué hace aquí",
+    "exampleDm": "Por ejemplo: pon una traducción al español debajo de lo que escribe {{name}}.",
+    "exampleGroup": "Por ejemplo: anota todo lo que necesite mi respuesta."
+  },
+  "panel": {
+    "open": "{{name}}, junto a este chat",
+    "onlyYou": "Solo lo ves tú",
+    "another": "Usar otro peko aquí",
+    "openChat": "Abrir el chat de {{name}}",
+    "reads": "Lee los mensajes nuevos de aquí",
+    "readsHint": "{{name}} recibe cada mensaje nuevo cuando llega y puede escribir notas debajo. Cada mensaje es una llamada a su modelo.",
+    "everyMessage": "Todos los mensajes, también los míos",
+    "member": "{{name}} está en este grupo. Menciónalo allí y todos verán su respuesta.",
+    "earlier": "Ver anteriores",
+    "placeholder": "Pregunta a {{name}} sobre este chat",
+    "about": "sobre {{chat}}",
+    "aboutOther": "sobre otro chat",
+    "dropReference": "Quitar el mensaje",
+    "empty": "Aún no hay nada. Lo que le preguntes a {{name}} queda entre vosotros.",
+    "beside": "Abrir a {{name}} junto a este chat",
+    "yoursTitle": "Tu peko",
+    "yoursHint": "El peko que está junto a cada chat. Puedes poner otro junto a cualquier chat.",
+    "yoursAuto": "Aquel con el que hablaste por última vez"
+  },
+  "hubCard": {
+    "seed": "Semilla",
+    "theirPage": "Su página"
   }
 }

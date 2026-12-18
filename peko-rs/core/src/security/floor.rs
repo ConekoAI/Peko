@@ -19,9 +19,11 @@ use super::access::{Grant, Reach, Unreached};
 /// phish the owner.
 /// `Changes` undoes the owner's files (ADR-117). `Browser` is signed in
 /// as the owner (ADR-119); `Computer` acts in the owner's own signed-in
-/// apps (ADR-123).
+/// apps (ADR-123). `Machines` reaches the owner's other computers
+/// (ADR-145). `Hub` posts and deals on PekoHub in the owner's name
+/// (ADR-156).
 pub const OWNER_ONLY_TOOLS: &[&str] = &[
-    "Plan", "Bash", "Secret", "Changes", "Browser", "Computer", "Machines",
+    "Plan", "Bash", "Secret", "Changes", "Browser", "Computer", "Machines", "Hub",
 ];
 
 /// `Channel` actions only the owner decides: `create` / `invite` change

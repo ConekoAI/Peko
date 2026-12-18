@@ -293,7 +293,7 @@ const PEKO_HOME_ENV: &str = "PEKO_HOME";
 
 /// The file that says where Peko's folder is when `PEKO_HOME` is not set:
 /// `<local config dir>/peko/home.toml` (`~/Library/Application Support` on
-/// macOS, `%LOCALAPPDATA%` on Windows, `~/.config` on Linux). Peko Desktop's
+/// macOS, `%LOCALAPPDATA%` on Windows, `~/.config` on Linux). Peko Chat's
 /// setup writes it when the owner keeps Peko somewhere other than `~/.peko`,
 /// and so does the Windows installer's `/PEKOHOME=` switch. Its one key:
 ///
@@ -350,7 +350,7 @@ fn adopted_home(pointer: Option<PathBuf>, default: Option<PathBuf>) -> Option<Pa
 /// §7). `peko` and `peko-daemon` call it first thing, before any other
 /// thread starts, so every resolver below (config, data, cache, run dir,
 /// the socket) sees one home and the command line reaches the engine
-/// Peko Desktop runs.
+/// Peko Chat runs.
 pub fn adopt_home_pointer() {
     if std::env::var_os(PEKO_HOME_ENV).is_some() {
         return;

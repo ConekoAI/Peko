@@ -1,24 +1,9 @@
 import ConversationFiles from "../components/chat/ConversationFiles";
 import { DayDivider, ThreadSkeleton } from "../components/chat/DayDivider";
-import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo, type ReactNode, type KeyboardEvent } from "react";
+import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Trans, useTranslation } from "react-i18next";
-import {
-  usePrincipals,
-  usePrincipalSend,
-  usePrincipalLog,
-  usePrincipalLogWatch,
-  usePrincipalApprovals,
-  usePekoBrowser,
-  usePrincipalSecretRequests,
-  usePrincipalTurnChanges,
-  useDecideApproval,
-  useCallerSubject,
-  useYou,
-  useYourName,
-  newestLogCursor,
-  fetchOlderPrincipalLog,
-} from "../hooks/usePrincipals";
+import { usePrincipals, usePrincipalSend, usePrincipalLog, usePrincipalLogWatch, usePrincipalApprovals, usePekoBrowser, usePrincipalSecretRequests, usePrincipalTurnChanges, useDecideApproval, useCallerSubject, useYou, newestLogCursor, fetchOlderPrincipalLog } from "../hooks/usePrincipals";
 import { useChannelInfo, useRemoveGroupMember } from "../hooks/useChannels";
 import { findPerson, managedHere } from "../lib/channelPeople";
 import CreatePrincipalModal from "../components/modals/CreatePrincipalModal";
@@ -28,12 +13,7 @@ import Composer from "../components/chat/Composer";
 import ScheduledMessages from "../components/chat/ScheduledMessages";
 import { useScheduled } from "../hooks/useScheduled";
 import { inputsOf } from "../lib/model-spec";
-import {
-  MAX_ATTACHMENTS,
-  MessageAttachments,
-  baseName,
-} from "../components/chat/Attachments";
-import { PageSendContext } from "../components/chat/pageSend";
+import { MAX_ATTACHMENTS, baseName } from "../components/chat/Attachments";
 import { useFileDrop } from "../hooks/useFileDrop";
 import { useStickToBottom } from "../hooks/useStickToBottom";
 import { useDraft } from "../hooks/useDraft";
@@ -42,17 +22,11 @@ import JumpToLatest from "../components/chat/JumpToLatest";
 import { attachmentStage, pickAttachments } from "../lib/api";
 import { usePeople } from "../components/PeopleSection";
 import { useModels } from "../hooks/useModels";
-import {
-  useRemotePeko,
-  useRemotePrincipals,
-  useUndeliveredMessages,
-} from "../hooks/useRemotePrincipals";
+import { useRemotePeko, useRemotePrincipals, useUndeliveredMessages } from "../hooks/useRemotePrincipals";
 import { useNetworkStatus } from "../hooks/useNetwork";
 import { useAnsweringLine } from "../hooks/useAnswering";
 import { workStatusLine, type WorkPhase } from "../lib/answering";
 import PekoAvatar from "../components/peko/PekoAvatar";
-import PekoFaceButton from "../components/peko/PekoFaceButton";
-import { PersonFaceButton } from "../components/PersonFace";
 import SetupPanel from "../components/peko/SetupPanel";
 import PrincipalProfileModal from "../components/modals/PrincipalProfileModal";
 import PekoProfileModal from "../components/modals/PekoProfileModal";
@@ -60,91 +34,37 @@ import ChatSearch from "../components/chat/ChatSearch";
 import { useMessageJump } from "../lib/messageJump";
 import { channelOf, unreadKey } from "../lib/unread";
 import { continuesRun, type RunPost } from "../lib/messageRuns";
-import RunTime from "../components/chat/RunTime";
 import { openSettings } from "../lib/settingsModal";
 import UsageMeter from "../components/peko/UsageMeter";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
-import { messageTime, shownAddress } from "../lib/format";
+import { shownAddress } from "../lib/format";
 import type { PrincipalStatusValue } from "../hooks/usePrincipalStatus";
-import {
-  Loader2,
-  MessageCircle,
-  X,
-  Plus,
-  Paperclip,
-  Clock,
-  AlertTriangle,
-  FileClock,
-  Play,
-} from "lucide-react";
-import Markdown from "../components/chat/Markdown";
+import { Loader2, MessageCircle, Plus, Paperclip, AlertTriangle, FileClock } from "lucide-react";
 import NoticeLine from "../components/chat/NoticeLine";
-import type {
-  Answers,
-  ApprovalRequest,
-  Ask,
-  ChatLogAttachment,
-  ChatLogMessage,
-  PostNotice,
-  RunFailure,
-  StreamEvent,
-} from "../types";
-import QuestionCard from "../components/chat/QuestionCard";
-import {
-  QuotedLine,
-  ReactionChips,
-  ReplyingBar,
-} from "../components/chat/Reactions";
-import { showsQuote, type Reaction } from "../lib/reactions";
+import type { Answers, ApprovalRequest, ChatLogMessage, RunFailure } from "../types";
+import { ReplyingBar } from "../components/chat/Reactions";
+import { showsQuote } from "../lib/reactions";
 import { principalReact } from "../lib/api";
 import PekoBrowser from "../components/chat/PekoBrowser";
 import SelectionBar from "../components/chat/SelectionBar";
-import { useMessageActions } from "../components/chat/MessageActions";
+import { useAnnotations } from "../hooks/useAnnotations";
+import { resolveActor } from "../hooks/usePekoDirectory";
 import ForwardModal from "../components/chat/ForwardModal";
-import {
-  conversationKey,
-  inChatOrder,
-  pekoHandle,
-  takeForward,
-  type PickedMessage,
-} from "../lib/pickedMessages";
+import { conversationKey, inChatOrder, pekoHandle, takeForward, type PickedMessage } from "../lib/pickedMessages";
 import { useMessagePicking } from "../hooks/useMessagePicking";
 import SecretRequestCards from "../components/chat/SecretRequestCard";
 import TurnChangesPanel, { recentTurns } from "../components/chat/TurnChanges";
-import { dmCardStates, type CardState } from "../lib/questions";
+import { dmCardStates } from "../lib/questions";
 import { holdsExchange, newSent, type LiveExchange } from "../lib/liveHandoff";
 import type { ChatStreamMsg } from "../lib/api";
 import { currentLocale, t as translate } from "../i18n";
 
-interface ChatItem {
-  event: StreamEvent;
-  isUser: boolean;
-  /**
-   * The thread's own id for the message, and who sent it as the engine
-   * names them: present once the thread holds it, which is when it can
-   * be picked to export or forward (issue #817).
-   */
-  id?: string;
-  sender?: string;
-  /** A message sent while the peko was working, shown after its reply. */
-  queued?: boolean;
-  /** Files sent with the message. */
-  attachments?: ChatLogAttachment[];
-  /** Replies the peko suggested with this message (runtime ADR-093). */
-  options?: string[];
-  /** The post's own id: answers name it, and undelivered ones match it. */
-  msgId?: string;
-  /** Questions the peko asks with this message (runtime ADR-114). */
-  ask?: Ask;
-  /** Your answers to an earlier message's questions (runtime ADR-114). */
-  answers?: Answers;
-  /** The message this one replies to, by `msg_id` (runtime ADR-126). */
-  replyTo?: string;
-  /** The emoji on the message (runtime ADR-126). */
-  reactions?: Reaction[];
-  /** Set on a line the runtime wrote in the peko's place: drawn as a notice. */
-  notice?: PostNotice;
-}
+import { ChatMessage, chatLogMessagesToChatItems, type ChatItem } from "../components/chat/ChatMessage";
+
+// The row and the log's projection live with the other chat pieces; the
+// page still answers for them where they were first imported from.
+export { chatLogMessagesToChatItems, type ChatItem };
+
 
 /** The peko a `/chat/<name>` path opens; none for `/` and `/chat`. */
 export function pekoNameFromPath(pathname: string): string | undefined {
@@ -174,307 +94,6 @@ function liveExchange(items: ChatItem[], queued: ChatItem[]): LiveExchange {
  */
 const HANDOFF_LOOKS_MS = [0, 1000, 3000];
 
-function ChatMessage({
-  item,
-  peko,
-  pekoProfile,
-  onRetry,
-  onPick,
-  onPageSend,
-  waitingFor,
-  waitsForNetwork,
-  card,
-  onAnswer,
-  quote,
-  onJumpToQuote,
-  onReply,
-  onReact,
-  onForward,
-  onSelect,
-  selecting,
-  selection,
-  continued = false,
-}: {
-  item: ChatItem;
-  /**
-   * The message continues its author's run (`lib/messageRuns`): no face
-   * or name, its time beside it on hover.
-   */
-  continued?: boolean;
-  /** Forward this message by itself. */
-  onForward?: () => void;
-  /** Start picking messages, with this one (issue #817). */
-  onSelect?: () => void;
-  /** Messages are being picked: a message's own actions are away. */
-  selecting?: boolean;
-  /** While picking, on a message that can be picked. */
-  selection?: { picked: boolean; onToggle: () => void };
-  /**
-   * The message this one replies to, when its quote shows (runtime
-   * ADR-126 D6): `null` is one this copy does not hold.
-   */
-  quote?: { author: string; text: string } | null;
-  onJumpToQuote?: () => void;
-  /** Reply to this message; absent where you can't. */
-  onReply?: () => void;
-  /** Put an emoji on this message or take yours off. */
-  onReact?: (emoji: string, remove: boolean) => void;
-  /** The state of this message's question card, if it asks any. */
-  card?: CardState;
-  /** Present while you may answer this message's card. */
-  onAnswer?: (text: string, answers: Answers) => Promise<void> | void;
-  /**
-   * Set on your message that hasn't reached the peko yet: the computer it
-   * waits for (asleep or off), named as it names itself.
-   */
-  waitingFor?: string;
-  /**
-   * Runtime ADR-125 D7: it waits because there is no direct link and
-   * PekoHub is not used (Direct only): it goes when you are on the same
-   * network again.
-   */
-  waitsForNetwork?: boolean;
-  /** The reply's author. */
-  peko: PekoIdentity;
-  /** Where the reply's author runs; its face opens its profile. */
-  pekoProfile?: { name: string; runtimeId: string };
-  /** Present on the latest reply: send the message before it again. */
-  onRetry?: () => void;
-  /**
-   * Present while this reply is the thread's latest: send one of its
-   * suggested replies as your own message.
-   */
-  onPick?: (reply: string) => void;
-  /**
-   * Send what a button in one of this message's pages holds, as your
-   * reply to it (runtime ADR-149); absent where you can't.
-   */
-  onPageSend?: (text: string) => void;
-}) {
-  const { event, isUser } = item;
-  const isError = event.type === "error";
-  const { t } = useTranslation();
-  const yourName = useYourName();
-  const text = event.content ?? "";
-  // The quick bar on hover, and the menu a right-click opens. Neither
-  // while picking, nor on a message still waiting to go.
-  const actions = useMessageActions(
-    {
-      text: text || undefined,
-      onRetry,
-      onReply,
-      onReact: onReact ? (emoji) => onReact(emoji, false) : undefined,
-      onForward,
-      onSelect,
-    },
-    !!item.queued || !!selecting,
-  );
-
-  const author = isUser ? yourName : isError ? t("common.error") : peko.name;
-
-  return (
-    <div
-      // While picking, the whole message is the target; the checkbox is
-      // what a keyboard and a screen reader use.
-      onClick={selection?.onToggle}
-      onContextMenu={actions.onContextMenu}
-      data-picked={selection ? selection.picked : undefined}
-      className={[
-        "group relative flex w-full gap-3 rounded-lg px-3 transition-colors",
-        continued ? "py-0.5" : "mt-2 py-1",
-        selection?.picked
-          ? "bg-brand-soft"
-          : actions.menuOpen
-            ? "bg-surface-raised"
-            : "hover:bg-surface-raised",
-        selection ? "cursor-pointer" : "",
-        selecting && !selection ? "opacity-50" : "",
-      ].join(" ")}
-    >
-      {selection && (
-        <input
-          type="checkbox"
-          checked={selection.picked}
-          onChange={selection.onToggle}
-          onClick={(e) => e.stopPropagation()}
-          aria-label={t("chat.select.pick", { name: author })}
-          className="mt-2.5 h-4 w-4 shrink-0 accent-brand"
-        />
-      )}
-      {continued ? (
-        <RunTime at={event.timestamp} />
-      ) : (
-      <div className="mt-0.5 shrink-0 self-start">
-        {isUser ? (
-          <PersonFaceButton name={yourName} isYou />
-        ) : isError ? (
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-danger-soft">
-            <X className="h-4 w-4 text-danger" />
-          </div>
-        ) : pekoProfile ? (
-          <PekoFaceButton peko={peko} principalName={pekoProfile.name} runtimeId={pekoProfile.runtimeId} />
-        ) : (
-          <PekoAvatar peko={peko} size="md" />
-        )}
-      </div>
-      )}
-      {/* While picking, nothing inside a message acts on its own. */}
-      <div className={`min-w-0 flex-1 overflow-hidden ${selecting ? "pointer-events-none" : ""}`}>
-        {!continued && (
-          <div className="flex items-baseline gap-2">
-            <span className="text-sm font-semibold text-fg">{author}</span>
-            <span className="text-2xs text-fg-subtle">
-              {messageTime(event.timestamp, currentLocale())}
-            </span>
-          </div>
-        )}
-        {quote !== undefined && <QuotedLine quoted={quote} onJump={onJumpToQuote} />}
-        <div className={`${continued ? "" : "mt-0.5 "}text-sm text-fg`}>
-          {isUser ? (
-            text && <p className="whitespace-pre-wrap break-words">{text}</p>
-          ) : isError ? (
-            <p className="whitespace-pre-wrap break-words text-danger">{text}</p>
-          ) : (
-            // A page may be named in the text or attached.
-            <PageSendContext.Provider value={onPageSend ?? null}>
-              <Markdown>{text}</Markdown>
-              {item.attachments && <MessageAttachments attachments={item.attachments} />}
-            </PageSendContext.Provider>
-          )}
-          {(isUser || isError) && item.attachments && <MessageAttachments attachments={item.attachments} />}
-        </div>
-        {waitingFor && (
-          <p
-            className="mt-0.5 flex items-center gap-1 text-2xs text-fg-subtle"
-            data-testid="message-waiting"
-          >
-            <Clock className="h-3 w-3" />
-            {waitsForNetwork
-              ? t("chat.waitsSameNetwork")
-              : t("chat.waitingFor", { name: waitingFor })}
-          </p>
-        )}
-        {item.ask && card && (
-          <QuestionCard
-            ask={item.ask}
-            msgId={item.msgId}
-            open={card.open}
-            answered={card.answered}
-            onSend={onAnswer}
-          />
-        )}
-        {item.reactions && item.reactions.length > 0 && (
-          <ReactionChips
-            reactions={item.reactions}
-            isMine={(a) => a.startsWith("user:")}
-            nameOf={() => peko.name}
-            onToggle={onReact ? (emoji, mine) => onReact(emoji, mine) : undefined}
-          />
-        )}
-        {onPick && item.options && item.options.length > 0 && (
-          <SuggestedReplies replies={item.options} onPick={onPick} />
-        )}
-        {/* Floats over the message on hover: it takes no room, so
-            messages sit close together. */}
-        {actions.bar}
-        {actions.menu}
-      </div>
-    </div>
-  );
-}
-
-/**
- * Replies the peko suggested (runtime ADR-093), under its latest
- * message. A tap sends the reply's text as your message, exactly as if
- * you typed it; the composer stays free for anything else. Plain
- * outlined pills, unlike the approval card: they decide nothing.
- *
- * They stack on the right, the side your own messages read from, one
- * per line, and ↑/↓ move between them. One is lit at a time, marked and
- * filled: the one the pointer or the keyboard moved to last. When focus
- * is among them, the pointer takes it along, so Enter sends what is lit.
- */
-function SuggestedReplies({
-  replies,
-  onPick,
-}: {
-  replies: string[];
-  onPick: (reply: string) => void;
-}) {
-  const { t } = useTranslation();
-  const [lit, setLit] = useState<number | null>(null);
-  const hovered = useRef<number | null>(null);
-
-  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const buttons = Array.from(e.currentTarget.querySelectorAll("button"));
-    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    if (at < 0) return;
-    e.preventDefault();
-    const step = e.key === "ArrowDown" ? 1 : -1;
-    buttons[(at + step + buttons.length) % buttons.length].focus();
-  }
-
-  function onPointerMove(i: number, button: HTMLButtonElement) {
-    hovered.current = i;
-    setLit(i);
-    const focused = document.activeElement;
-    if (focused !== button && button.parentElement?.contains(focused)) button.focus();
-  }
-
-  // The pointer gone, the lit one is where the keyboard left focus, if
-  // anywhere here.
-  function onPointerLeave(group: HTMLDivElement) {
-    hovered.current = null;
-    const focused = document.activeElement;
-    const at = Array.from(group.querySelectorAll("button")).indexOf(focused as HTMLButtonElement);
-    setLit(at >= 0 && focusShown(focused!) ? at : null);
-  }
-
-  return (
-    <div
-      role="group"
-      aria-label={t("chat.suggestedReplies")}
-      data-testid="suggested-replies"
-      onKeyDown={onKeyDown}
-      onPointerLeave={(e) => onPointerLeave(e.currentTarget)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setLit(hovered.current);
-      }}
-      // Room for the focus outline: the message column clips what overflows.
-      className="mt-3 flex flex-wrap justify-end gap-2 pb-1 pr-1"
-    >
-      {replies.map((reply, i) => (
-        <button
-          key={reply}
-          type="button"
-          onClick={() => onPick(reply)}
-          onPointerMove={(e) => onPointerMove(i, e.currentTarget)}
-          onFocus={(e) => {
-            if (focusShown(e.currentTarget)) setLit(i);
-          }}
-          data-lit={lit === i || undefined}
-          className="chip data-lit:chip-on group/reply relative max-w-[85%]"
-        >
-          <Play
-            aria-hidden="true"
-            className="pointer-events-none absolute -left-6 top-1/2 h-3.5 w-3.5 -translate-y-1/2 fill-current text-brand-text opacity-0 transition-opacity duration-150 group-data-lit/reply:opacity-100"
-          />
-          {reply}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Focus the keyboard put there; a click focuses a button too, unseen. */
-function focusShown(el: Element): boolean {
-  try {
-    return el.matches(":focus-visible");
-  } catch {
-    return true;
-  }
-}
 
 /**
  * Fold the streamed text of one agentic iteration into the reply. A
@@ -746,54 +365,6 @@ function RemoveFromGroup({ group, actor }: { group: string; actor: string }) {
   );
 }
 
-/**
- * Map the runtime-owned chat log directly onto chat bubbles. Each
- * `ChatLogMessage` is one immutable line, so the projection is a
- * flat map — no session-internal `kind` filter, no `role` mapping,
- * no merging across `kind` boundaries. The chat log is the only
- * source of truth for what the user and the principal exchanged.
- *
- * Sender identity: a `user:*` sender renders as a user bubble;
- * anything else (typically `principal:<did>`) renders as the
- * principal's bubble. This matches the runtime's `Subject` tagging
- * and keeps the projection safe even for principal-to-principal
- * exchanges the chat page renders as a single timeline.
- *
- * Exported for unit testing so the mapping stays decoupled from
- * React rendering.
- */
-export function chatLogMessagesToChatItems(
-  messages: ChatLogMessage[],
-): ChatItem[] {
-  const out: ChatItem[] = [];
-  for (const m of messages) {
-    const attachments = m.attachments ?? [];
-    if (!m.text && attachments.length === 0) continue;
-    const isUser = m.sender.startsWith("user:");
-    const options = isUser ? [] : (m.options ?? []);
-    const ask = isUser ? undefined : m.ask;
-    const answers = isUser ? m.answers : undefined;
-    out.push({
-      event: {
-        type: "chunk",
-        content: m.text,
-        timestamp: m.timestamp,
-      } as StreamEvent,
-      isUser,
-      id: m.id,
-      sender: m.sender,
-      ...(m.msgId && { msgId: m.msgId }),
-      ...(attachments.length > 0 && { attachments }),
-      ...(options.length > 0 && { options }),
-      ...(ask && ask.questions.length > 0 && { ask }),
-      ...(answers && { answers }),
-      ...(m.replyTo && { replyTo: m.replyTo }),
-      ...(m.reactions && m.reactions.length > 0 && { reactions: m.reactions }),
-      ...(!isUser && m.notice && { notice: m.notice }),
-    });
-  }
-  return out;
-}
 
 function PrincipalToolbar({
   peko,
@@ -961,6 +532,10 @@ export default function Chat() {
   // engine tells it. It covers what this window is not streaming: a peko
   // on another computer, and a turn started somewhere else.
   const answeringLine = useAnsweringLine(logData?.channel);
+  // Runtime ADR-155: the notes on this chat's messages that only you
+  // see, as in any conversation of yours. A peko on this computer only:
+  // notes are kept by this computer's engine.
+  const notes = useAnnotations(runtimeId === "local" ? logData?.channel : undefined);
 
   // New DM rows (replies to queued messages, cron posts, approval
   // requests, stop markers) refresh the thread while it is open.
@@ -1577,6 +1152,8 @@ export default function Chat() {
   }, [displayItems]);
   const you = useYou();
   const yourName = you.name;
+  // Who wrote a note: one of your pekos on this computer, or you.
+  const noteAuthor = (address: string) => resolveActor(address, principals ?? [], null, you.name, you.handle);
   // What is picked, as the thread shows it now and in its order: each
   // message with its sender, time, whole text and files.
   // A peko has no handle of its own: it goes by its owner's and its name.
@@ -1878,10 +1455,14 @@ export default function Chat() {
                         notice={item.notice}
                         text={item.event.content ?? ""}
                         at={item.event.timestamp}
+                        // A peko on another computer: its computer wrote this.
+                        from={remotePeko ? (pekoShownAs ?? selectedPrincipal) : undefined}
                       />
                     ) : (
                     <ChatMessage
                       item={item}
+                      // Which chat of yours it was about; nothing is dimmed here.
+                      about={item.about ? { channelId: item.about.channelId, dimmed: false } : undefined}
                       peko={pekoFace}
                       pekoProfile={selectedPrincipal ? { name: selectedPrincipal, runtimeId } : undefined}
                       quote={quoteOf(idx)}
@@ -1937,6 +1518,14 @@ export default function Chat() {
                           : undefined
                       }
                       waitsForNetwork={!!hostWaits}
+                      notes={notes.on(item.msgId)}
+                      resolveNote={noteAuthor}
+                      onRemoveNote={notes.remove}
+                      onNote={
+                        runtimeId === "local" && logData?.channel && item.msgId && item.event.type !== "error"
+                          ? (text) => notes.add(item.msgId!, text)
+                          : undefined
+                      }
                     />
                     )}
                     </div>

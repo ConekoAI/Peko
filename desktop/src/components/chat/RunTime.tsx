@@ -5,10 +5,11 @@ import { messageDate } from "../../lib/messageRuns";
  * Where the face would be on a message that continues its author's run
  * (`lib/messageRuns`): its time, shown while the pointer is on it.
  */
-export default function RunTime({ at }: { at?: string }) {
+export default function RunTime({ at, compact = false }: { at?: string; compact?: boolean }) {
   const date = messageDate(at);
   return (
-    <div className="flex w-8 shrink-0 justify-center pt-0.5">
+    // As wide as the face it stands in for, so the text column holds.
+    <div className={`flex shrink-0 justify-center pt-0.5 ${compact ? "w-6" : "w-8"}`}>
       {date && (
         <time
           dateTime={date.toISOString()}

@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { ClipboardList, Clock, Minus, Plus } from "lucide-react";
-import type { ChannelEvent } from "../lib/api";
+import type { Annotation, ChannelEvent } from "../lib/api";
 import RuntimeBadge from "./RuntimeBadge";
 import PekoFaceButton from "./peko/PekoFaceButton";
 import { PersonFaceButton } from "./PersonFace";
@@ -19,6 +20,8 @@ import { MessageAttachments } from "./chat/Attachments";
 import { PageSendContext } from "./chat/pageSend";
 import NoticeLine from "./chat/NoticeLine";
 import RunTime from "./chat/RunTime";
+import { AskedLine, MessageNotes, NoteInput } from "./chat/MessageNotes";
+import HubLinkCards, { mayHoldLinks } from "./chat/HubLinkCards";
 
 /**
  * PR-2a: per-event row, extracted from `ChannelView.tsx` so the
@@ -34,6 +37,10 @@ import RunTime from "./chat/RunTime";
  * a centred line from Peko, with no face and nothing to reply or react to.
  * `MemberJoined` / `MemberLeft` events get a muted meta row. The raw
  * actor id stays available as a tooltip.
+ *
+ * Under a post's text come the notes on it (runtime ADR-155): what one
+ * of your pekos, or you, wrote there for you alone. They are not part of
+ * the post and nobody else in the conversation has them.
  *
  * The PR-2b live-stream emit feeds new events into the parent list;
  * this component renders whatever it's handed.
@@ -57,7 +64,28 @@ export default function ChannelEventRow({
   selection,
   waitingFor,
   continued = false,
+  notes,
+  onRemoveNote,
+  onNote,
+  onAsk,
+  askLabel,
+  asked,
 }: {
+  /** The notes on this post that only you see (runtime ADR-155 D1). */
+  notes?: Annotation[];
+  /** Remove one of them. */
+  onRemoveNote?: (id: string) => Promise<void>;
+  /** Write a note of your own on this post. */
+  onNote?: (text: string) => Promise<void>;
+  /**
+   * Ask your peko about this post (runtime ADR-155 D3): its column opens
+   * beside the chat with this post over its input. Absent with no peko.
+   */
+  onAsk?: () => void;
+  /** What asking is called: "Ask aria". */
+  askLabel?: string;
+  /** You just asked a peko about this post: say so for a moment. */
+  asked?: { name: string; onOpenChat: () => void; onDone: () => void } | null;
   /**
    * The post continues its author's run (`lib/messageRuns`): no face or
    * name, its time beside it on hover.
@@ -110,6 +138,8 @@ export default function ChannelEventRow({
 }) {
   const { t } = useTranslation();
   const directory = useChannelDirectory(channelId ?? event.channel, people);
+  // Under the post while you write it: the field for a note of your own.
+  const [noting, setNoting] = useState(false);
   // A post's quick bar on hover and the menu a right-click opens; neither
   // while picking.
   const actions = useMessageActions(
@@ -119,6 +149,9 @@ export default function ChannelEventRow({
       onReact: onReact ? (emoji) => onReact(emoji, false) : undefined,
       onForward,
       onSelect,
+      onAsk,
+      askLabel,
+      onNote: onNote ? () => setNoting(true) : undefined,
     },
     selecting,
   );
@@ -130,9 +163,20 @@ export default function ChannelEventRow({
       // Written by the runtime in the peko's place: a notice from Peko,
       // not the peko's message.
       if (event.notice) {
-        return <NoticeLine notice={event.notice} text={event.text} at={event.at} />;
+        return (
+          <NoticeLine
+            notice={event.notice}
+            text={event.text}
+            at={event.at}
+            from={directory.resolve(event.author).label}
+          />
+        );
       }
       const who = directory.resolve(event.author);
+      // You have one note of your own on a post: writing again replaces it,
+      // so the field starts from it.
+      const editing = noting && !!onNote && !selecting;
+      const ownNote = notes?.find((n) => !n.label && directory.resolve(n.by).isYou);
       // Runtime ADR-101: a board change reads as a compact line, not a
       // message; the board itself is above the conversation.
       if (event.board) {
@@ -216,6 +260,8 @@ export default function ChannelEventRow({
                 <MessageAttachments attachments={event.attachments} />
               )}
             </PageSendContext.Provider>
+            {/* What its links to PekoHub name, as cards (hub ADR-016). */}
+            {mayHoldLinks(event.text) && <HubLinkCards text={event.text} />}
             {waitingFor && (
               <p
                 className="mt-0.5 flex items-center gap-1 text-2xs text-fg-subtle"
@@ -225,6 +271,18 @@ export default function ChannelEventRow({
                 {t("chat.waitingFor", { name: waitingFor })}
               </p>
             )}
+            {notes && notes.length > 0 && (
+              <MessageNotes
+                // The note you are changing is in the field below.
+                notes={editing && ownNote ? notes.filter((n) => n !== ownNote) : notes}
+                resolve={directory.resolve}
+                onRemove={selecting ? undefined : onRemoveNote}
+              />
+            )}
+            {editing && onNote && (
+              <NoteInput initial={ownNote?.text} onSave={onNote} onClose={() => setNoting(false)} />
+            )}
+            {asked && <AskedLine name={asked.name} onOpenChat={asked.onOpenChat} onDone={asked.onDone} />}
             {reactions && reactions.length > 0 && (
               <ReactionChips
                 reactions={reactions}

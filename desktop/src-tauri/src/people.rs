@@ -72,7 +72,7 @@ pub fn write_open(folder: &Path, name: &str, logged_out: bool) -> std::io::Resul
     }
     let quoted = toml::Value::String(name.to_string());
     let text = format!(
-        "# Whose place in this Peko folder is open (Peko Desktop writes it;\n\
+        "# Whose place in this Peko folder is open (Peko Chat writes it;\n\
          # `peko` and the engine use the open place).\n\
          open = {quoted}\n\
          logged_out = {logged_out}\n"

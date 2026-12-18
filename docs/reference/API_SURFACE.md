@@ -250,6 +250,52 @@ hold the entries (`ChannelPort::answering`); `PeerChildTurns::drive_turn`
 makes one per conversation turn; `tunnel::tunnel_channel_port::activity`
 signs, sends and checks the `tunnel_channel_activity` frame.
 
+**Annotations, a message pointed at, and sitting in (ADR-155).**
+`peko_channel::{Annotation, AnnotationWrite, AnnotationRef, ChannelAnnotations}`
+(`annotations.json` beside a channel's log) and `peko_channel::{SitIn, SitInOn}`
+(`sit_in.json`), with `ChannelPort::{annotations, annotate, remove_annotation,
+sit_in, set_sit_in, advance_sit_in, sit_ins, person_channels, log_len}`
+(defaults keep nothing; `ChannelStore` implements them; `TunnelChannelPort`
+passes them to the local store with no fan-out). Built-in `Annotate`
+(`tools::builtin::AnnotateTool`); `ChannelRead` gives owner runs and sit-in
+turns each post's `annotations`; `Channel` gains `sit` and `conversations`.
+IPC, local callers only and only for a conversation the person is a member
+of: `channel_annotations { channel_id }` →
+`channel_annotations_result { channel, rev, annotations }`;
+`channel_annotate { channel_id, on?, label?, text?, remove?, id? }` →
+`channel_annotated { channel, rev, annotation?, removed? }`;
+`channel_sit_in { channel_id }` and
+`channel_sit_in_set { channel_id, principal?, on, brief? }` →
+`channel_sit_in_result { channel, peko?: { local_id, name }, on, brief }`.
+`channel_read_state_result` rows gain `annotations_rev` (omitted at 0) and
+`sit_in: { peko: { local_id, name }, on }` (omitted when none), which is how
+a client that already polls read state learns either changed.
+`principal_send` and `principal_send_stream` gain
+`about: { channel_id, msg_id? }` (`peko_protocol::channel::About`,
+re-exported as `ipc::packet::About`): only the owner's own message, a
+conversation the owner is in and, with `msg_id`, a message this computer
+holds; without `msg_id` it is about the conversation as a whole (§2b). The
+turn reads it as an `<about>` block
+(`principal::owner_conversations::about_note`). The post records it:
+`ChannelEvent::Posted` gains optional `about` (`PostMsg::with_about`,
+`ChannelEvent::about`), carried by `portable_post` and signed by a group
+post's proof only when present; `PrincipalLogMessage` gains `about`. The
+peko's reply to such a message, and what it posts in that direct message
+while it answers, carry the same `about`
+(`principal::peer_dm::reply_about`).
+`principal::sit_in` holds who may set sitting in, the stamp and the three
+things a sit-in turn gets; `daemon::sit_in::SitInSupervisor` runs one
+watcher per conversation, started through
+`PrincipalManager::{set_sit_in_hook, sit_in_changed}`.
+
+**A call to PekoHub as the owner (ADR-156).** Built-in `Hub`
+(`tools::builtin::HubTool`, owner runs only) over
+`tunnel::hub_call::{HubCaller, Method, HubAnswer, install, caller}`: one
+request to the PekoHub this computer is signed in to, with a `PekoRuntime`
+proof for the path as sent. The daemon installs the caller at start. Under
+`/v1/seeds` the one write it reaches is `POST /v1/seeds/<owner>/<name>/deals`
+(Hub ADR-016 D5).
+
 **Group posts that prove their author (ADR-150 D3–D5).**
 `peko_protocol::channel::{PostFrom, canonical_post_bytes, post_body_bytes,
 GROUP_POST_DOMAIN}`: a post's `from { device, n }`, and the bytes its
@@ -337,7 +383,7 @@ it signed out, the folder still the account's. `peko signin --start-over`.
 ADR-151 §9: a signed-in engine that hears its own account's list without this
 computer on it (`AppState::sign_out_if_off_list`, on the device pump's tick), or
 that PekoHub refuses as unknown, signs out and writes `runtime/removed.json`
-(`how`: `not_on_list`, `forgotten`, `off_list`); Peko Desktop's `setup_status`
+(`how`: `not_on_list`, `forgotten`, `off_list`); Peko Chat's `setup_status`
 carries it as `because` for the sign-in screen.
 
 ## Identity codes (ADR-112)

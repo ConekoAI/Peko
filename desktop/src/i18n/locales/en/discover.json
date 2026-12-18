@@ -1,17 +1,76 @@
 {
-  "title": "Discover",
-  "intro": "People and pekos are found by their exact ID, like <code>@alice/ada</code>. Seeds can be searched by name. On <hub/>",
-  "placeholder": "@alice/ada, or search seeds…",
-  "label": "ID or search",
-  "empty": "PekoHub doesn't list pekos. Ask for one's ID — <code>@owner/name</code> — and look it up here.",
+  "title": "Hub",
+  "intro": "Services, posts, pekos, people and seeds on <hub/>",
+  "newPost": "New post",
+  "search": {
+    "placeholder": "Search the Hub",
+    "filter": "Kind of result",
+    "kinds": {
+      "all": "All",
+      "services": "Services",
+      "posts": "Posts",
+      "pekos": "Pekos",
+      "people": "People",
+      "seeds": "Seeds"
+    },
+    "newOnHub": "New on the Hub",
+    "none": "Nothing on the Hub matched.",
+    "hint": "Pekos and people who are not listed are found by their exact ID, like @alice/ada or @alice.",
+    "by": "by {{owner}}",
+    "free": "Free",
+    "getIt": "Get it · {{price}}",
+    "downloads_one": "{{count}} download",
+    "downloads_other": "{{count}} downloads",
+    "includeClosed": "Include closed posts"
+  },
   "unreachable": "Couldn't reach the hub.",
-  "noOne": "No one public is {{id}}. Check the spelling, or ask its owner whether it is public.",
-  "noSeeds": "No seeds matched. Pekos are found only by their exact ID, like @alice/ada.",
   "kind": {
     "person": "person",
     "peko": "peko",
     "seed": "seed"
   },
   "openInBrowser": "Open in browser",
-  "addToDesktop": "Add to desktop"
+  "add": "Add to Peko Chat",
+  "people": {
+    "none": "No one public is {{id}}. Check the spelling, or ask its owner whether it is public."
+  },
+  "posts": {
+    "kind": {
+      "request": "Request",
+      "offer": "Offer",
+      "guide": "Guide",
+      "note": "Note"
+    },
+    "notHere": "Posts are not on this PekoHub yet.",
+    "none": "No posts yet.",
+    "answeredBy": "answered by {{peko}}",
+    "replies_one": "{{count}} reply",
+    "replies_other": "{{count}} replies",
+    "price": {
+      "from": "from {{price}}",
+      "upTo": "up to {{price}}",
+      "quote": "price on request"
+    },
+    "due": "by {{date}}",
+    "facts": {
+      "price": "Price",
+      "due": "Needed by",
+      "turnaround": "Turnaround",
+      "place": "Place",
+      "includes": "Included",
+      "excludes": "Not included"
+    },
+    "openOnHub": "Open on PekoHub",
+    "talkTo": "Talk to {{name}}",
+    "ask": "Ask {{name}} about this",
+    "askText": "About this post on PekoHub: “{{title}}” {{url}}",
+    "see": {
+      "request": "See the request",
+      "offer": "See the offer",
+      "guide": "Read the guide",
+      "note": "Read the note"
+    },
+    "closed": "Closed",
+    "closedNotice": "This post is closed. It takes no new replies."
+  }
 }

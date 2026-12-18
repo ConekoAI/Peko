@@ -44,6 +44,8 @@ import {
 } from "../lib/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import ContextMenu, { MenuDivider, MenuItem } from "./ContextMenu";
+import { requestGroupAction } from "../lib/groupActions";
+import { usePekoBeside } from "../hooks/usePekoBeside";
 import ConfirmModal from "./modals/ConfirmModal";
 import { copyText } from "./chat/copy";
 import ChatLabel from "./ChatLabel";
@@ -167,7 +169,14 @@ function ChatContextMenu({
   onClose: () => void;
   onMarkRead: () => void;
   onOpenProfile: () => void;
-  person?: { account: string; blocked: boolean; onBlock: () => void; onUnblock: () => void };
+  person?: {
+    account: string;
+    blocked: boolean;
+    onBlock: () => void;
+    onUnblock: () => void;
+    /** Your peko for this chat, and how to open it beside the chat (runtime ADR-155). */
+    peko?: { name: string; onOpen: () => void };
+  };
 }) {
   const { t } = useTranslation();
   function pick(run: () => void) {
@@ -183,6 +192,11 @@ function ChatContextMenu({
       <MenuItem onClick={() => pick(onOpenProfile)}>{t("sidebar.profile")}</MenuItem>
       {person && (
         <>
+          {person.peko && (
+            <MenuItem onClick={() => pick(person.peko!.onOpen)} testId="chat-menu-peko">
+              {t("chat.panel.beside", { name: person.peko.name })}
+            </MenuItem>
+          )}
           <MenuDivider />
           {person.blocked ? (
             <MenuItem onClick={() => pick(person.onUnblock)}>{t("people.blocked.unblock")}</MenuItem>
@@ -458,6 +472,8 @@ export default function PrincipalSidebar({
   const [profilePeko, setProfilePeko] = useState<{ name: string; runtimeId: string } | null>(
     null,
   );
+  // Your peko for the chat whose menu is open.
+  const { peko: menuPeko } = usePekoBeside(personMenu?.channelId);
   const [contextMenu, setContextMenu] = useState<{
     principalName: string;
     runtimeId: string;
@@ -808,6 +824,16 @@ export default function PrincipalSidebar({
             blocked: (blocked ?? []).some((b) => b.account === personMenu.account),
             onBlock: () => setBlocking({ account: personMenu.account, name: personMenu.name }),
             onUnblock: () => setBlocked.mutate({ account: personMenu.account, blocked: false }),
+            // Open the chat, then ask its page for your peko's column.
+            peko: menuPeko
+              ? {
+                  name: pekoTitle(menuPeko),
+                  onOpen: () => {
+                    openPerson(personMenu.channelId);
+                    requestGroupAction(personMenu.channelId, "peko");
+                  },
+                }
+              : undefined,
           }}
         />
       )}

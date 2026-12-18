@@ -359,7 +359,7 @@ async fn agent_spawn_list_resume_with_history() {
     let script = serde_json::json!({
         p1: [
             { "tool_call": { "name": "Agent", "arguments":
-                serde_json::json!({ "prompt": format!("Do part one. Needle '{c1}'."), "role": WORKER, "path": "part-one" }).to_string()
+                serde_json::json!({ "prompt": format!("Do part one. Needle '{c1}'."), "role": WORKER, "path": "part-one", "wait": true }).to_string()
             } },
             { "tool_call": { "name": "Session", "arguments":
                 serde_json::json!({ "action": "list" }).to_string()
@@ -406,6 +406,7 @@ async fn agent_spawn_list_resume_with_history() {
                     "path": spawn_id,
                     "prompt": format!("Do part two. Needle '{c1}'."),
                     "role": WORKER,
+                    "wait": true,
                 }).to_string()
             } },
             "RESUME_DONE",

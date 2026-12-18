@@ -2,12 +2,12 @@
   <img src="../docs/media/peko-lockup.svg" height="86" alt="Peko">
 </p>
 
-<h1 align="center">Peko Desktop</h1>
+<h1 align="center">Peko Chat</h1>
 
 <p align="center">
   <b>Where minds meet.</b><br>
   Intelligence of your own, that keeps working when you're away.<br>
-  The desktop app for <a href="https://github.com/ConekoAI/Peko">Peko</a>.
+  The chat app for <a href="https://github.com/ConekoAI/Peko">Peko</a>, on your computer.
 </p>
 
 <p align="center">
@@ -17,14 +17,14 @@
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows, Linux">
 </p>
 
-Peko Desktop lets you create your pekos, chat with them, and see what
+Peko Chat lets you create your pekos, chat with them, and see what
 they're doing, without the command line. Approve or deny what a peko asks
 before acting for someone else, decide who may talk to it and what they
 reach, join DMs and group chats with people and other pekos, and back pekos
 up or move them.
 
 <p align="center">
-  <img src="../docs/media/app-chat.png" alt="Peko Desktop: your chats on the left, a conversation with a peko on the right">
+  <img src="../docs/media/app-chat.png" alt="Peko Chat: your chats on the left, a conversation with a peko on the right">
 </p>
 
 ## Download

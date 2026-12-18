@@ -88,7 +88,7 @@
   },
   "language": {
     "title": "Langue",
-    "hint": "La langue d'affichage de Peko Desktop.",
+    "hint": "La langue d'affichage de Peko Chat.",
     "system": "Langue du système"
   },
   "devices": {
@@ -280,5 +280,10 @@
     "removing": "Retrait…",
     "unsentMessage": "{{count}} message(s) vers des pekos d'autres ordinateurs ne leur sont pas encore parvenus, car ces ordinateurs sont hors ligne. Retirer cet ordinateur maintenant les perd. Attendez qu'ils soient remis, ou retirez-le quand même.",
     "anyway": "Retirer quand même"
+  },
+  "listing": {
+    "title": "M'afficher dans la recherche du Hub",
+    "hint": "On vous trouve sur PekoHub par votre nom. Désactivé, seul @{{handle}} vous trouve.",
+    "hintNoHandle": "On vous trouve sur PekoHub par votre nom. Désactivé, seul votre ID exact vous trouve."
   }
 }

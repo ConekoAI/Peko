@@ -32,6 +32,7 @@ pub const ACCESS_TOOL_NAME: &str = "Access";
 /// Tools whose results carry words someone other than the driver wrote.
 const READERS: &[&str] = &[
     "Fetch",
+    "Hub",
     "Browser",
     "ChannelRead",
     "Session",
@@ -448,7 +449,7 @@ impl AccessTool {
                 "risks": assessment.risks,
                 "rank": rank,
                 "note": format!(
-                    "Not applied yet: {why}. Your owner confirms it on the card (Peko Desktop, \
+                    "Not applied yet: {why}. Your owner confirms it on the card (Peko Chat, \
                      the phone, or `peko approve {} {id}`); `summary` and `risks` say what it changes.",
                     ctx.principal_name.as_deref().unwrap_or("<peko>")
                 ),
@@ -629,6 +630,18 @@ pub(crate) async fn context_mark_for(
         }
     }
     let session = session_id.filter(|s| !s.is_empty())?;
+    // ADR-157: the trunk was handed what saved searches found on PekoHub,
+    // which is other people's words although no tool read them.
+    if session == peko_session::TRUNK_SESSION_LITERAL {
+        let local = sessions_dir.parent().unwrap_or(sessions_dir);
+        if crate::principal::hub_matches::MatchBook::in_dir(local)
+            .handed_since(chrono::Utc::now() - chrono::Duration::days(2))
+        {
+            return Some(
+                "this conversation was handed what saved searches found on PekoHub".into(),
+            );
+        }
+    }
     // The session and the runs it started (sub-agents keep their own
     // sessions): what they read reached this context too.
     let mut sessions = vec![session.to_string()];

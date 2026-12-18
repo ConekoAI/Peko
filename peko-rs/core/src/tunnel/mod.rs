@@ -17,6 +17,7 @@ pub mod devices;
 pub mod did_key;
 pub mod dispatcher;
 pub mod host;
+pub mod hub_call;
 pub mod hub_directory;
 pub mod invite_token;
 pub mod link;

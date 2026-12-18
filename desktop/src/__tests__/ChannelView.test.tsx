@@ -55,6 +55,10 @@ vi.mock("../hooks/useAnswering", () => {
   };
 });
 
+// Your peko's column has tests of its own (PekoPanel.test.tsx).
+vi.mock("../components/chat/PekoPanel", () => ({
+  default: () => <aside data-testid="peko-panel" />,
+}));
 // Scheduled messages have tests of their own (composerExtras.test.tsx).
 vi.mock("../hooks/useScheduled", () => {
   const idle = { mutate: () => {}, mutateAsync: async () => {}, isPending: false, error: null };
@@ -303,6 +307,33 @@ describe("ChannelView", () => {
     fireEvent.click(toggle);
     expect(screen.getByTestId("channel-members")).toBeInTheDocument();
     localStorage.clear();
+  });
+
+  it("shows one column on the right at a time: the members, or your peko", async () => {
+    localStorage.clear();
+    const { resetPekoChoices } = await import("../lib/pekoBeside");
+    resetPekoChoices();
+    channelEventsMock.mockResolvedValue(sampleEvents);
+    renderView();
+    const members = await screen.findByTestId("channel-toggle-members");
+    const peko = await screen.findByTestId("peko-panel-toggle");
+    expect(await screen.findByTestId("channel-members")).toBeInTheDocument();
+    expect(screen.queryByTestId("peko-panel")).toBeNull();
+
+    // Your peko takes the members' place.
+    fireEvent.click(peko);
+    expect(screen.getByTestId("peko-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("channel-members")).toBeNull();
+    expect(members).toHaveAttribute("aria-pressed", "false");
+    expect(peko).toHaveAttribute("aria-pressed", "true");
+
+    // And the members take it back.
+    fireEvent.click(members);
+    expect(screen.getByTestId("channel-members")).toBeInTheDocument();
+    expect(screen.queryByTestId("peko-panel")).toBeNull();
+    expect(peko).toHaveAttribute("aria-pressed", "false");
+    localStorage.clear();
+    resetPekoChoices();
   });
 
   it("hides Invite + Leave when the local user is not a member", async () => {

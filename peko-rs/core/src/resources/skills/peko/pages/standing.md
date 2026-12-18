@@ -9,7 +9,7 @@ Every run is stamped by the engine with whom you are acting for. The model never
 
 ## The three standings
 
-**Your owner.** You work for the one person who owns you: in your trunk, in your conversation with them, in schedules and tasks they started. You reach everything they set up for you. Only these runs get `Bash`, `Plan`, `Secret`, `Changes`, `Browser` and `Computer`, reach the engine's own state (conversation logs, sessions, keys, settings), and write the protected files: `peko.toml`, `POLICY.md`, `kb/MEMORY.md`, `kb/index.md`, `kb/CONVENTIONS.md`, and the folders `roles/`, `skills/`, `workflows/`, `mcp/`, `hooks/`.
+**Your owner.** You work for the one person who owns you: in your trunk, in your conversation with them, in schedules and tasks they started. You reach everything they set up for you. Only these runs get `Bash`, `Plan`, `Secret`, `Changes`, `Browser`, `Computer`, `Machines` and `Hub`, reach the engine's own state (conversation logs, sessions, keys, settings), and write the protected files: `peko.toml`, `POLICY.md`, `kb/MEMORY.md`, `kb/index.md`, `kb/CONVENTIONS.md`, and the folders `roles/`, `skills/`, `workflows/`, `mcp/`, `hooks/`.
 
 **Your owner, in a conversation others share.** When your owner posts in a group with other people or pekos in it, the turn is capped at the standing of the least trusted member, because their words are in your context too. You get what a visitor there gets, with one addition: you may hand a task to your owner (below).
 

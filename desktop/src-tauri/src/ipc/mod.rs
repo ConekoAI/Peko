@@ -178,6 +178,83 @@ pub struct StreamSend {
     /// ADR-126); sent only when set, so an older engine is not handed a
     /// field it does not know.
     pub reply_to: Option<String>,
+    /// A message in another conversation of yours that this one is about
+    /// (runtime ADR-155 D3); sent only when set, as `reply_to` is.
+    pub about: Option<About>,
+}
+
+/// What a message to one of your pekos is about (runtime ADR-155 D3,
+/// §2b): a conversation of yours, and one message in it when it names
+/// one. The turn is told which, and reads it from this computer's copy.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct About {
+    /// The conversation; you are a member of it.
+    pub channel_id: String,
+    /// One message there, by its `msg_id` as this computer holds it;
+    /// none when the message is about the conversation as a whole.
+    #[serde(default)]
+    pub msg_id: Option<String>,
+}
+
+/// A note to write on a message, or one to remove (runtime ADR-155 D1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AnnotationChange {
+    /// The message's `msg_id`.
+    pub on: Option<String>,
+    pub label: Option<String>,
+    pub text: Option<String>,
+    pub remove: bool,
+    /// The note to remove, whoever wrote it.
+    pub id: Option<String>,
+}
+
+/// The `principal_send_stream` request for `send`. `reply_to` and `about`
+/// are on it only when set, so an engine that does not know them is not
+/// handed them.
+fn stream_send_request(request_id: u64, send: StreamSend) -> serde_json::Value {
+    let StreamSend {
+        name,
+        message,
+        override_model,
+        attachments,
+        answers,
+        reply_to,
+        about,
+    } = send;
+
+    let mut request = serde_json::json!({
+        "type": "principal_send_stream",
+        "protocol_version": PROTOCOL_VERSION,
+        "request_id": request_id,
+        "name": name,
+        "message": message,
+        // Per-message model choice (the configured model id), as
+        // `peko send --model`; `null` uses the peko's own model.
+        "override_model": override_model,
+        // Files the engine copies into the peko's workspace
+        // (ADR-088); empty for a text-only message.
+        "attachments": attachments,
+        // Answers to a message's questions (runtime ADR-114);
+        // `null` for an ordinary message.
+        "answers": answers,
+        // ADR-057: caller-declared identity was removed from the
+        // wire — the runtime derives the caller's subject from the
+        // connection (`CallerContext`), so there is no `user`
+        // field anymore. Older desktop builds sent `"user":
+        // "local"`; the runtime now rejects unknown fields on
+        // these packets.
+    });
+    if let Some(reply_to) = reply_to {
+        request["reply_to"] = serde_json::Value::String(reply_to);
+    }
+    if let Some(about) = about {
+        request["about"] = serde_json::json!({ "channel_id": about.channel_id });
+        if let Some(msg_id) = about.msg_id {
+            request["about"]["msg_id"] = serde_json::Value::String(msg_id);
+        }
+    }
+    request
 }
 
 /// The `[queued]` prefix the runtime puts on a streaming send's
@@ -906,40 +983,7 @@ impl IpcClient {
         G: FnOnce(String) + Send + 'static,
     {
         ensure_daemon().await?;
-        let StreamSend {
-            name,
-            message,
-            override_model,
-            attachments,
-            answers,
-            reply_to,
-        } = send;
-
-        let mut request = serde_json::json!({
-            "type": "principal_send_stream",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": request_id,
-            "name": name,
-            "message": message,
-            // Per-message model choice (the configured model id), as
-            // `peko send --model`; `null` uses the peko's own model.
-            "override_model": override_model,
-            // Files the engine copies into the peko's workspace
-            // (ADR-088); empty for a text-only message.
-            "attachments": attachments,
-            // Answers to a message's questions (runtime ADR-114);
-            // `null` for an ordinary message.
-            "answers": answers,
-            // ADR-057: caller-declared identity was removed from the
-            // wire — the runtime derives the caller's subject from the
-            // connection (`CallerContext`), so there is no `user`
-            // field anymore. Older desktop builds sent `"user":
-            // "local"`; the runtime now rejects unknown fields on
-            // these packets.
-        });
-        if let Some(reply_to) = reply_to {
-            request["reply_to"] = serde_json::Value::String(reply_to);
-        }
+        let request = stream_send_request(request_id, send);
 
         let bytes =
             serde_json::to_vec(&request).map_err(|e| IpcError::Serialization(e.to_string()))?;
@@ -3139,6 +3183,83 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    /// The notes on a conversation's messages that only you see (runtime
+    /// ADR-155 D1), oldest first, with their revision. Answered with
+    /// `channel_annotations_result`.
+    pub async fn channel_annotations(&self, channel_id: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_annotations",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel_id": channel_id,
+        });
+        self.request_response(req).await
+    }
+
+    /// Write a note of your own on the message `on` (`text`, with an
+    /// optional `label`; the same label on the same message replaces), or
+    /// remove one: `remove` with `id` (anyone's note), or with `on` and
+    /// `label` (your own). Runtime ADR-155 D1. Answered with
+    /// `channel_annotated`.
+    pub async fn channel_annotate(
+        &self,
+        channel_id: &str,
+        change: &AnnotationChange,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_annotate",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel_id": channel_id,
+            "on": change.on,
+            "label": change.label,
+            "text": change.text,
+            "remove": change.remove,
+            "id": change.id,
+        });
+        self.request_response(req).await
+    }
+
+    /// Which of your pekos sits in on a conversation, when, and your
+    /// words for it (runtime ADR-155 D4). Answered with
+    /// `channel_sit_in_result`.
+    pub async fn channel_sit_in(&self, channel_id: &str) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_sit_in",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel_id": channel_id,
+        });
+        self.request_response(req).await
+    }
+
+    /// Have a peko sit in on a conversation, change how, or end it
+    /// (runtime ADR-155 D4). `on` is `others`, `all` or `off`. Without
+    /// `principal` it is the peko already sitting in; without `brief`
+    /// your stored words are kept. Answered with `channel_sit_in_result`.
+    pub async fn channel_sit_in_set(
+        &self,
+        channel_id: &str,
+        principal: Option<&str>,
+        on: &str,
+        brief: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_sit_in_set",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel_id": channel_id,
+            "principal": principal,
+            "on": on,
+            "brief": brief,
+        });
+        self.request_response(req).await
+    }
+
     /// PR-3: create a new channel owned by `creator_name`. Mirrors
     /// `RequestPacket::ChannelCreate { creator_name, name }`. Returns
     /// the `ChannelCreated { channel }` envelope; the desktop's
@@ -3586,6 +3707,45 @@ mod tests {
             req.get("user").is_none(),
             "ADR-057 removed caller-declared identity; the request must not carry `user`"
         );
+    }
+
+    /// Runtime ADR-155 D3: `about` reaches the engine in its own keys,
+    /// and neither it nor `reply_to` is sent when unset (the fixture's
+    /// request has neither).
+    #[test]
+    fn a_stream_send_carries_about_only_when_set() {
+        let send = |about: Option<About>| StreamSend {
+            name: "ada".into(),
+            message: "Translate this".into(),
+            override_model: None,
+            attachments: Vec::new(),
+            answers: None,
+            reply_to: None,
+            about,
+        };
+        let plain = stream_send_request(7, send(None));
+        assert_eq!(plain["type"], "principal_send_stream");
+        assert_eq!(plain["request_id"], 7);
+        assert!(plain.get("about").is_none());
+        assert!(plain.get("reply_to").is_none());
+
+        // As the window sends it.
+        let about: About =
+            serde_json::from_value(serde_json::json!({"channelId": "dm_x", "msgId": "msg_1"}))
+                .unwrap();
+        let request = stream_send_request(8, send(Some(about)));
+        assert_eq!(
+            request["about"],
+            serde_json::json!({"channel_id": "dm_x", "msg_id": "msg_1"})
+        );
+        assert_eq!(request["message"], "Translate this");
+
+        // About a whole conversation: no message is named.
+        let about: About =
+            serde_json::from_value(serde_json::json!({"channelId": "dm_x", "msgId": null}))
+                .unwrap();
+        let request = stream_send_request(9, send(Some(about)));
+        assert_eq!(request["about"], serde_json::json!({"channel_id": "dm_x"}));
     }
 
     /// Same pin for the non-streaming `principal_send` path — the

@@ -59,7 +59,7 @@ use crate::principal::manager::PrincipalManager;
 /// The tool's wire name.
 pub const COMPUTER_TOOL_NAME: &str = "Computer";
 
-/// The title of Peko Desktop's indicator strip. It is left out of the
+/// The title of Peko Chat's indicator strip. It is left out of the
 /// windows the peko lists and the screens it captures, so the peko never
 /// sees or clicks it.
 pub const INDICATOR_TITLE: &str = "Peko is using this computer";
@@ -75,7 +75,7 @@ pub const KEPT_SCREENSHOTS: usize = 50;
 pub const HAND_IDLE: Duration = Duration::from_secs(30);
 
 /// A run counts as using the computer this long after its last action:
-/// the owner's Escape pauses it, and Peko Desktop shows its indicator.
+/// the owner's Escape pauses it, and Peko Chat shows its indicator.
 pub const IN_USE: Duration = Duration::from_secs(30);
 
 /// The display is kept awake this long after the last action (D2).
@@ -872,7 +872,7 @@ impl ComputerDesk {
     }
 
     /// `[computer] enabled` in the runtime config, read each time: off when
-    /// `runtime.toml` or the `config.toml` Peko Desktop writes its
+    /// `runtime.toml` or the `config.toml` Peko Chat writes its
     /// settings to says `false`.
     #[must_use]
     pub fn enabled(&self) -> bool {
@@ -2376,7 +2376,7 @@ impl ComputerDesk {
         ScreenUse::Foreground
     }
 
-    // ─── What Peko Desktop and the CLI ask ─────────────────────────
+    // ─── What Peko Chat and the CLI ask ─────────────────────────
 
     /// `computer_state`: who uses the screen, doing what, and whether the
     /// owner's input paused it.

@@ -2692,6 +2692,29 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
                 Some(ChannelEvent::Posted { at, .. }) => Some(at),
                 _ => None,
             };
+            let annotations_rev = store
+                .annotations(&channel)
+                .await
+                .map(|a| a.rev)
+                .unwrap_or_default();
+            let sit_in = match store.sit_in(&channel).await.ok().flatten() {
+                Some(state) => {
+                    let peko = self
+                        .channel_port
+                        .actor_info(&ActorRef::from(&peko_subject::PrincipalId(
+                            state.principal.clone(),
+                        )))
+                        .await;
+                    Some(crate::ipc::packet::ChannelSitInInfo {
+                        peko: crate::ipc::packet::SitInPeko {
+                            local_id: state.principal,
+                            name: crate::principal::owner_conversations::shown_name(&peko),
+                        },
+                        on: state.on.as_str().to_string(),
+                    })
+                }
+                None => None,
+            };
             out.push(crate::ipc::packet::ChannelReadInfo {
                 channel,
                 kind,
@@ -2699,6 +2722,8 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
                 unread: read.unread,
                 read: read.mark,
                 last_at,
+                annotations_rev,
+                sit_in,
             });
         }
         Ok(out)

@@ -218,6 +218,7 @@ pub(crate) async fn post_peer_dm_inbound(
         Vec::new(),
         None,
         None,
+        None,
     )
     .await
 }
@@ -336,6 +337,7 @@ pub(crate) async fn post_peer_dm_inbound_attached(
     attachments: Vec<peko_protocol::channel::Attachment>,
     answers: Option<peko_protocol::channel::Answers>,
     reply_to: Option<&str>,
+    about: Option<peko_protocol::channel::About>,
 ) -> Result<()> {
     // ADR-126 D6: a reply names the post it answers by its stable id.
     let msg = match reply_to {
@@ -349,10 +351,39 @@ pub(crate) async fn post_peer_dm_inbound_attached(
         channel,
         &ActorRef::from(principal),
         author,
-        msg.with_attachments(attachments).with_answers(answers),
+        // ADR-155 D3: the post records what the message is about.
+        msg.with_attachments(attachments)
+            .with_answers(answers)
+            .with_about(about),
     )
     .await?;
     Ok(())
+}
+
+/// ADR-155 D3: what a peko's post in its direct message `channel` is
+/// about: what the newest message there that it did not write was about.
+/// So a reply to a message about a conversation carries the same `about`,
+/// and a reply to a message about nothing carries none.
+pub(crate) async fn reply_about(
+    port: &dyn ChannelPort,
+    channel: &ChannelId,
+    principal: &PrincipalId,
+) -> Option<peko_protocol::channel::About> {
+    let me = port.actor_info(&ActorRef::from(principal)).await;
+    let page = port.peek_tail(channel, 20, None).await.ok()?;
+    page.events
+        .into_iter()
+        .rev()
+        .find_map(|(_, event)| match event {
+            peko_channel::ChannelEvent::Posted {
+                author,
+                react: None,
+                about,
+                ..
+            } if author != me.address && author != principal.0 => Some(about),
+            _ => None,
+        })
+        .flatten()
 }
 
 /// Phase 11: post the principal's reply back to the DM channel
@@ -451,10 +482,18 @@ pub(crate) async fn post_peer_dm_reply(
         .map(|b| b.session)
         .filter(|session| session.starts_with('/'))
         .map(|session| format!("{}{}", peko_session::path::SCHEME_PREFIX, session));
+    // ADR-155 D3: a reply to a message about a conversation is about it
+    // too, so a client shows the two together.
+    let about = if group {
+        None
+    } else {
+        reply_about(port.as_ref(), channel, principal).await
+    };
     let mut msg = PostMsg::root(text)
         .with_options(extras.options.clone())
         .with_ask(extras.ask.clone())
-        .with_notice(notice_for(text));
+        .with_notice(notice_for(text))
+        .with_about(about.clone());
     msg.via = via.clone();
     msg.acted_for = REPLY_ACTED_FOR.try_with(Clone::clone).ok().flatten();
     let plain = extras != ReplyExtras::default();
@@ -466,7 +505,7 @@ pub(crate) async fn post_peer_dm_reply(
                 channel = %channel,
                 "reply options or questions refused ({e}); posting the reply without them"
             );
-            let mut msg = PostMsg::root(text);
+            let mut msg = PostMsg::root(text).with_about(about);
             msg.via = via;
             if let Err(e) = port.post(channel, &ActorRef::from(principal), msg).await {
                 warn!(
@@ -1056,5 +1095,93 @@ mod tests {
                 ("Done.".to_string(), vec![]),
             ]
         );
+    }
+
+    /// ADR-155 D3: the owner's post records what the message is about,
+    /// the peko's reply to it carries the same, and a reply to a later
+    /// message about nothing carries none.
+    #[tokio::test]
+    async fn the_post_and_its_reply_record_what_the_message_is_about() {
+        let (_dir, manager, store, port, lock) = fixture().await;
+        let peer = owner();
+        let child_id = ensure_peer_child("root", &peer, &manager).await.unwrap();
+        let channel =
+            ensure_peer_dm_channel(&port, &principal_id(), &peer, &child_id, &manager, &lock)
+                .await
+                .unwrap()
+                .channel;
+        let about = peko_protocol::channel::About {
+            channel_id: "dm_with_jun".into(),
+            msg_id: None,
+        };
+        post_peer_dm_inbound_attached(
+            &port,
+            &principal_id(),
+            &channel,
+            &peer.to_string(),
+            "catch me up",
+            Vec::new(),
+            None,
+            None,
+            Some(about.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            reply_about(port.as_ref(), &channel, &principal_id()).await,
+            Some(about.clone())
+        );
+        post_peer_dm_reply(&port, &principal_id(), &channel, "Jun asked about Friday.").await;
+        // The peko's own post does not hide what it answers.
+        assert_eq!(
+            reply_about(port.as_ref(), &channel, &principal_id()).await,
+            Some(about.clone())
+        );
+        post_peer_dm_inbound(
+            &port,
+            &principal_id(),
+            &channel,
+            &peer.to_string(),
+            "thanks",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            reply_about(port.as_ref(), &channel, &principal_id()).await,
+            None
+        );
+        post_peer_dm_reply(&port, &principal_id(), &channel, "Any time.").await;
+
+        let posts: Vec<(String, Option<peko_protocol::channel::About>)> = store
+            .peek(&channel, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                peko_channel::ChannelEvent::Posted { text, about, .. } => Some((text, about)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            posts,
+            vec![
+                ("catch me up".to_string(), Some(about.clone())),
+                ("Jun asked about Friday.".to_string(), Some(about.clone())),
+                ("thanks".to_string(), None),
+                ("Any time.".to_string(), None),
+            ]
+        );
+        // What leaves this computer in a history page keeps it.
+        let portable = peko_channel::portable_post(
+            store
+                .peek(&channel, &peko_channel::Checkpoint::default())
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|ev| ev.about().is_some())
+                .unwrap(),
+            "user:hub:me".into(),
+        );
+        assert_eq!(portable.about(), Some(&about));
     }
 }

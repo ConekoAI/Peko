@@ -248,5 +248,48 @@
   "search": {
     "placeholder": "{{name}} 검색",
     "empty": "메시지를 찾을 수 없습니다"
+  },
+  "notes": {
+    "add": "메모 추가",
+    "placeholder": "나만 보는 메모",
+    "remove": "메모 삭제",
+    "whose": "{{name}}의 메모, 나만 볼 수 있습니다",
+    "yours": "내 메모, 나만 볼 수 있습니다"
+  },
+  "ask": {
+    "any": "peko에게 묻기",
+    "one": "{{name}}에게 묻기",
+    "asked": "{{name}}에게 물었습니다.",
+    "openChat": "채팅 열기"
+  },
+  "sitIn": {
+    "sitting": "{{name}} 참관 중",
+    "brief": "여기서 할 일",
+    "exampleDm": "예: {{name}}님이 쓴 글 아래에 한국어 번역을 달아 줘.",
+    "exampleGroup": "예: 내 답이 필요한 내용을 메모해 줘."
+  },
+  "panel": {
+    "open": "{{name}}, 이 채팅 옆에",
+    "onlyYou": "나만 볼 수 있습니다",
+    "another": "여기서 다른 peko 사용",
+    "openChat": "{{name}} 채팅 열기",
+    "reads": "여기의 새 메시지 읽기",
+    "readsHint": "새 메시지가 도착할 때마다 {{name}}에게 전달되고, 그 아래에 메모를 남길 수 있습니다. 메시지 하나마다 모델을 한 번 호출합니다.",
+    "everyMessage": "내 메시지를 포함한 모든 메시지",
+    "member": "{{name}}은(는) 이 그룹에 있습니다. 그룹에서 멘션하면 모두가 답을 봅니다.",
+    "earlier": "이전 메시지 보기",
+    "placeholder": "이 채팅에 대해 {{name}}에게 묻기",
+    "about": "{{chat}}에 대해",
+    "aboutOther": "다른 채팅에 대해",
+    "dropReference": "메시지 빼기",
+    "empty": "아직 아무것도 없습니다. {{name}}에게 묻는 내용은 둘만 봅니다.",
+    "beside": "이 채팅 옆에 {{name}} 열기",
+    "yoursTitle": "내 peko",
+    "yoursHint": "모든 채팅 옆에 있는 peko입니다. 채팅마다 다른 peko를 둘 수 있습니다.",
+    "yoursAuto": "가장 최근에 대화한 peko"
+  },
+  "hubCard": {
+    "seed": "시드",
+    "theirPage": "이 사람의 페이지"
   }
 }

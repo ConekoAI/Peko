@@ -9,6 +9,7 @@ pub mod channel;
 pub mod computer;
 pub mod fetch;
 pub mod fs;
+pub mod hub;
 pub mod messaging;
 pub mod paths;
 pub mod plan;
@@ -36,10 +37,13 @@ pub use async_control::{AsyncRuntime, AsyncTool, SharedAsyncRuntime};
 pub use bash::BashTool;
 pub use browser::BrowserTool;
 pub use changes::ChangesTool;
-pub use channel::{AskTool, AttachTool, ChannelReadTool, ChannelSendTool, SuggestTool};
+pub use channel::{
+    AnnotateTool, AskTool, AttachTool, ChannelReadTool, ChannelSendTool, SuggestTool,
+};
 pub use computer::ComputerTool;
 pub use fetch::{FetchTool, FETCH_TOOL_NAME};
 pub use fs::{EditTool, GlobTool, GrepTool, ReadTool, WriteTool};
+pub use hub::{HubTool, HUB_TOOL_NAME};
 pub use machines::{MachinesTool, MACHINES_TOOL_NAME};
 pub use messaging::{
     AgentTool, SharedSubagentRuntime, SpawnAuditEvent, SpawnRequest, SubagentRuntime,

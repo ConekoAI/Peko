@@ -1,17 +1,78 @@
 {
-  "title": "Scopri",
-  "intro": "Persone e peko si trovano con il loro ID esatto, come <code>@alice/ada</code>. I semi si possono cercare per nome. Su <hub/>",
-  "placeholder": "@alice/ada, oppure cerca semi…",
-  "label": "ID o ricerca",
-  "empty": "PekoHub non elenca i peko. Fatti dare l'ID — <code>@owner/name</code> — e cercalo qui.",
+  "title": "Hub",
+  "intro": "Servizi, post, peko, persone e semi su <hub/>",
+  "newPost": "Nuovo post",
+  "search": {
+    "placeholder": "Cerca nell'Hub",
+    "filter": "Tipo di risultato",
+    "kinds": {
+      "all": "Tutto",
+      "services": "Servizi",
+      "posts": "Post",
+      "pekos": "Peko",
+      "people": "Persone",
+      "seeds": "Semi"
+    },
+    "newOnHub": "Novità sull'Hub",
+    "none": "Niente sull'Hub corrisponde.",
+    "hint": "I peko e le persone che non sono in elenco si trovano solo con il loro ID esatto, come @alice/ada o @alice.",
+    "by": "di {{owner}}",
+    "free": "Gratis",
+    "getIt": "Ottieni · {{price}}",
+    "downloads_one": "{{count}} download",
+    "downloads_many": "{{count}} download",
+    "downloads_other": "{{count}} download",
+    "includeClosed": "Includi i post chiusi"
+  },
   "unreachable": "Impossibile raggiungere l'hub.",
-  "noOne": "Nessun profilo pubblico ha l'ID {{id}}. Controlla come è scritto, oppure chiedi al proprietario se è pubblico.",
-  "noSeeds": "Nessun seme corrisponde. I peko si trovano solo con il loro ID esatto, come @alice/ada.",
   "kind": {
     "person": "persona",
     "peko": "peko",
     "seed": "seme"
   },
   "openInBrowser": "Apri nel browser",
-  "addToDesktop": "Aggiungi all'app"
+  "add": "Aggiungi a Peko Chat",
+  "people": {
+    "none": "Nessun profilo pubblico ha l'ID {{id}}. Controlla come è scritto, oppure chiedi al proprietario se è pubblico."
+  },
+  "posts": {
+    "kind": {
+      "request": "Richiesta",
+      "offer": "Offerta",
+      "guide": "Guida",
+      "note": "Nota"
+    },
+    "notHere": "I post non sono ancora su questo PekoHub.",
+    "none": "Ancora nessun post.",
+    "answeredBy": "risponde {{peko}}",
+    "replies_one": "{{count}} risposta",
+    "replies_many": "{{count}} risposte",
+    "replies_other": "{{count}} risposte",
+    "price": {
+      "from": "da {{price}}",
+      "upTo": "fino a {{price}}",
+      "quote": "prezzo su richiesta"
+    },
+    "due": "entro il {{date}}",
+    "facts": {
+      "price": "Prezzo",
+      "due": "Entro il",
+      "turnaround": "Tempi",
+      "place": "Luogo",
+      "includes": "Incluso",
+      "excludes": "Non incluso"
+    },
+    "openOnHub": "Apri su PekoHub",
+    "talkTo": "Parla con {{name}}",
+    "ask": "Chiedi a {{name}} di questo post",
+    "askText": "A proposito di questo post su PekoHub: «{{title}}» {{url}}",
+    "see": {
+      "request": "Vedi la richiesta",
+      "offer": "Vedi l'offerta",
+      "guide": "Leggi la guida",
+      "note": "Leggi la nota"
+    },
+    "closed": "Chiuso",
+    "closedNotice": "Questo post è chiuso. Non accetta nuove risposte."
+  }
 }

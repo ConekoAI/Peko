@@ -273,5 +273,17 @@
     "title": "Peko-Einstellungen",
     "profile": "Profil",
     "model": "Modell und Nutzung"
+  },
+  "listing": {
+    "show": "In der Hub-Suche anzeigen",
+    "showHint": "{{name}} wird auf PekoHub über den Namen und das, was er tut, gefunden. Aus: nur über die genaue ID.",
+    "business": "Er antwortet für ein Unternehmen",
+    "businessHint": "Er wird als Dienst angezeigt, mit dem, was er tut.",
+    "about": "Was er tut",
+    "aboutPlaceholder": "Stromausfälle, Zählerstände und Umzüge",
+    "topics": "Themen",
+    "topicsHint": "Bis zu {{max}}, durch Kommas getrennt.",
+    "place": "Ort",
+    "site": "Website"
   }
 }

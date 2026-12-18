@@ -1,6 +1,6 @@
 # Peko design guide
 
-> **Status:** draft, 2026-12-03. Covers Peko Desktop (`desktop/`), PekoHub's
+> **Status:** draft, 2026-12-03. Covers Peko Chat (`desktop/`), PekoHub's
 > site (`pekohub/frontend`) and the phone app (`peko-mobile`).
 > The picture of this guide is `desktop/docs/design-sheet.html`.
 
@@ -87,7 +87,9 @@ with two dots for eyes. The runtime picks one at random for a new peko. A
 face can also be the owner's uploaded picture.
 
 - A face is always a circle (`rounded-full`), in one of the `PekoAvatar`
-  sizes: 24, 32, 44 or 48px.
+  sizes: 24, 32, 44 or 48px; 16px where it stands beside a line of
+  small text (who wrote a note, who sits in); and 20px as a button among
+  a header's tools (your peko, beside the chat).
 - New presets keep to that palette and style, at 512×512. No other
   illustration style appears anywhere in the product.
 - Don't tint, ring or badge a face with colour to tell pekos apart. The
@@ -241,7 +243,7 @@ read (a message's quick bar). Icons rest at
 
 ## 8. Components
 
-These classes exist under the same names in the desktop and Hub stylesheets.
+These classes exist under the same names in Peko Chat's and the Hub's stylesheets.
 Compose them; don't re-derive their colours inline. On the Hub (Tailwind 3) the tokens are
 colour channels in `pekohub/frontend/src/index.css`, mapped in its
 `tailwind.config.js`; the names and values are the same.
@@ -280,7 +282,7 @@ A new component earns a class here when it appears a third time.
 
 ## 9. Layout
 
-- **Desktop** is three columns: a 72px rail (`surface-rail`), a 256px
+- **Peko Chat** is three columns: a 72px rail (`surface-rail`), a 256px
   sidebar (`surface-raised`), and the conversation (`surface`). Modals are
   `max-w-md` by default, `max-w-lg` for forms with two columns.
 - **The profile bar** (`ProfileBar`) is you: your face, name and handle,
@@ -288,6 +290,19 @@ A new component earns a class here when it appears a third time.
   and `shadow-pop`, floating 8px from the bottom-left corner over the rail
   and the sidebar and spanning both (312px). Where a page has no sidebar
   (a group) it is only your face, and the rail's foot carries the rest.
+- **The Hub page** is a centred column (`max-w-3xl`) under one `h-page`
+  title, with "New post" as a secondary button beside it, then one
+  field, "Search the Hub", and a `segmented` row of kinds: All,
+  Services, Posts, Pekos, People, Seeds. With nothing typed it lists the
+  newest posts under an eyebrow, "New on the Hub". With words it shows
+  what an exact ID found first, as cards, then each kind that matched
+  under an eyebrow with its count, as `rows`. A row is a face or a kind
+  badge, a title, up to two lines in `fg-muted`, and at its end one
+  small secondary button named for what you can do: "Talk to {name}",
+  "See the offer", "Read the guide", "Message", "Open on PekoHub". A
+  post opens in a `max-w-lg` modal with at most three buttons, "Talk
+  to" its peko the only primary; a guide or a note shows no price, date
+  or terms. The app reads the Hub; writing happens on its website.
 - **Quick switch** opens from the title bar or Cmd/Ctrl+K. Search chat names,
   groups and settings. Use arrows to choose, Enter to open and Esc to return.
 - **Chat rows** pair a name and last activity with a second line: what the
@@ -306,6 +321,48 @@ A new component earns a class here when it appears a third time.
   are one run: the first shows the face, name and time, the rest only their
   text, their time in the face's place on hover (`lib/messageRuns`). A day
   change gets a date between two rules.
+- **Notes on a message** are yours alone, and read as an aside: quiet
+  lines under the message's text and files, before its reactions, in the
+  text's column. A line is its author's face at 16px, the label as a
+  `badge-neutral` when it has one, and the text in `fg-muted`, whole. No
+  bubble, no border, no fill. The face's tooltip says whose note it is
+  and that only you see it, and nothing else on screen repeats that. A
+  ghost `X` shows at the line's end on hover or focus. "Add a note" opens
+  a one-line field in the same place: Enter saves, Esc puts it away.
+- **Your peko stands beside every chat.** A person learns three things:
+  chats, their peko, and a search bar. In a chat with a person and in a
+  group, the header's tools hold one button for it: the peko's face at
+  20px, plain, with the tooltip "{name}, beside this chat". It opens a
+  320px column on the right, built like a group's member column
+  (`surface-raised`, hairline on its left); the two are never open
+  together. Top to bottom: the peko's face (32), its name and "Only you
+  see this" in `fg-subtle` (while it answers, what it is doing); one
+  switch, "Reads new messages here", with what that costs under it and,
+  when on, your words for what it does; your own conversation with the
+  peko, the same messages as its chat in a compact form (faces 24),
+  with what is about another chat dimmed under a line naming that chat,
+  never hidden; and a composer, "Ask {name} about this chat". When the
+  conversation would be squeezed (the page under 800px wide) the column
+  lies over it as a sheet from the right, with a backdrop and
+  `shadow-lifted`, and opens only when asked for. Nothing introduces it:
+  no coach mark, no first-run card.
+- **A peko reading a chat** (sitting in) is said in that chat's header,
+  after the line under the name: its face at 16px and "{name} is sitting
+  in", which opens the column. A group peko is different, and looks it:
+  everyone sees a member; only you see your peko beside the chat. A peko
+  reading a chat never shows as answering there.
+- **Ask {name}** on a message opens the column with the message over its
+  composer as a chip (author, first line, an `X`). The app offers no
+  ready-made requests, there or anywhere: what a peko does with a
+  message is its owner's to say. An empty field may show one example,
+  as a placeholder.
+- **PekoHub links in a message** draw as cards under it, after the text
+  and before the notes, three at most: a `card` with a hairline and no
+  fill, a kind badge or a face with the title, one line of facts, and
+  its buttons at the bottom right in `btn-sm`. Cards repeat down a chat,
+  so their buttons are secondary: none is the view's one teal button.
+  While a card loads it is one skeleton line; when the Hub has nothing
+  for the link there is no card.
 - **The composer** is one row: `+` (attach files, schedule) on the left,
   then the text, then emoji, the microphone and Send.
 - **A chat's header** ends with its search field (`ChatSearch`): a small
@@ -353,8 +410,8 @@ A new component earns a class here when it appears a third time.
 
 - Plain words, short sentences, sentence case everywhere. Full stops in
   sentences, none in labels and buttons. No exclamation marks.
-- A **peko** (lower case) is the thing you make; **Peko** is the product;
-  **PekoHub** and **Peko Desktop** are one word and two.
+- A **peko** (lower case) is one bot; **Peko Chat** is the app; **PekoHub**,
+  or the Hub, is everything online.
 - Say what a person sees, not how it is built: "engine", never "daemon";
   no session ids, packet names or ADR numbers in the interface.
 - Decisions are buttons, never typed keywords. Name the button for what it
@@ -368,15 +425,15 @@ A new component earns a class here when it appears a third time.
 ## 11. Where the code differs today
 
 Each line is a known gap, with the side this guide takes. Fix them as the
-files are touched; none needs its own project. The desktop app and PekoHub
+files are touched; none needs its own project. Peko Chat and PekoHub
 have none left in their components: their rows were closed on 2026-12-03,
 which is why the numbers skip.
 
 | # | Today | Guide |
 |---|---|---|
 | 8 | Phone: primary buttons are black/white, dark accent is `#30a097` | Teal `brand` (`#008880` / `#4eb8af` with dark text) |
-| 11 | No `prefers-reduced-motion` handling on the phone | One global rule, as in the desktop and Hub stylesheets |
-| 12 | `chip` is only in the desktop stylesheet | The Hub's gets it when a Hub page needs one |
+| 11 | No `prefers-reduced-motion` handling on the phone | One global rule, as in Peko Chat's and the Hub's stylesheets |
+| 12 | `chip` is only in Peko Chat's stylesheet | The Hub's gets it when a Hub page needs one |
 
 ---
 

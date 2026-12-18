@@ -177,6 +177,49 @@ pub struct InstanceAnnouncePayload {
     // dropped, and announce sites stopped reading them.
 }
 
+/// ADR-157: one thing a saved search found, for the peko that saved it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSearchMatch {
+    /// The match's id on PekoHub: a computer keeps each id once.
+    pub id: String,
+    pub saved_search_id: String,
+    /// What the saved search is called.
+    pub name: String,
+    /// What it asks.
+    #[serde(default)]
+    pub query: SavedSearchQuery,
+    /// The local id of the peko that saved it.
+    pub peko: String,
+    pub found: SavedSearchFound,
+    #[serde(default)]
+    pub found_at: String,
+}
+
+/// ADR-157: the words of a saved search (its filters are PekoHub's to apply).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedSearchQuery {
+    #[serde(default)]
+    pub q: String,
+}
+
+/// ADR-157: what was found.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedSearchFound {
+    /// `service`, `post`, `peko`, `person` or `seed`.
+    pub group: String,
+    /// A post id, a peko's or person's handle, `owner/name` of a seed.
+    pub key: String,
+    pub title: String,
+    /// The search's own score, 0 to 1; none for a saved search without words.
+    pub score: Option<f64>,
+    /// `strong` or `good`; none without a score.
+    pub band: Option<String>,
+    /// A post's facts against the search: `fits` or `to_check`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstanceDeregisterPayload {
     pub id: String,
@@ -414,6 +457,15 @@ pub enum TunnelMessage {
         hub_id: String,
         owner_id: String,
     },
+    /// ADR-157: saved searches this computer's pekos keep on PekoHub found
+    /// new things. PekoHub sends it itself, unsealed: what it carries is
+    /// already public there. Sent again on each connect until answered
+    /// with `saved_search_matches_ack`.
+    #[serde(rename = "saved_search_matches")]
+    SavedSearchMatches { matches: Vec<SavedSearchMatch> },
+    /// ADR-157: the matches this computer has kept. PekoHub stops sending them.
+    #[serde(rename = "saved_search_matches_ack")]
+    SavedSearchMatchesAck { ids: Vec<String> },
     #[serde(rename = "instance_deregister")]
     InstanceDeregister { payload: InstanceDeregisterPayload },
     #[serde(rename = "instance_list")]
@@ -2335,6 +2387,7 @@ mod tests {
     fn test_tunnel_channel_event_roundtrip() {
         let event = peko_protocol::channel::ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

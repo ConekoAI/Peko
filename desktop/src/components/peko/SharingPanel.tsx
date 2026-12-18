@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { pickSharedPath, principalAccess, principalSetAccess } from "../../lib/api";
 import type { AccessPerson, AccessRule, PekoAccess } from "../../types";
+import PekoHubListing from "./HubListing";
 
 /** The built-in tool that reads public web pages. */
 const WEB_TOOL = "Fetch";
@@ -25,13 +26,27 @@ export function personLabel(person: { address: string; display_name?: string | n
 }
 
 /**
+ * A local peko's sharing: for a public one, whether the Hub's search
+ * finds it (`PekoHubListing`), then what other people reach when they
+ * talk to it.
+ */
+export default function SharingPanel({ name }: { name: string }) {
+  return (
+    <>
+      <PekoHubListing name={name} />
+      <AccessRules name={name} />
+    </>
+  );
+}
+
+/**
  * What other people reach when they talk to a local peko (runtime
  * ADR-113, its `ACCESS.toml`): files they read and change, public web
  * pages, connected services, and whether their requests for more come
  * to the owner. Everyone shares one set of rules; a person given their
  * own rules gets those instead.
  */
-export default function SharingPanel({ name }: { name: string }) {
+function AccessRules({ name }: { name: string }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const access = useQuery({

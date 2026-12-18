@@ -14,7 +14,7 @@ use peko_core::common::services::DaemonProcessService;
 /// Engine management subcommands
 ///
 /// The engine is the background process that runs your pekos. `peko create`
-/// starts it when it isn't running; Peko Desktop runs its own.
+/// starts it when it isn't running; Peko Chat runs its own.
 ///
 /// Examples:
 ///   # Start the engine (spawns child process, CLI returns immediately)

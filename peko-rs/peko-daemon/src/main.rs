@@ -21,7 +21,7 @@ use peko_core::common::paths::PathResolver;
 use peko_core::daemon::{Daemon, DaemonConfig, LaunchMode};
 
 fn main() -> Result<()> {
-    // Where Peko lives, when Peko Desktop's setup chose a folder other
+    // Where Peko lives, when Peko Chat's setup chose a folder other
     // than `~/.peko`: adopted into `PEKO_HOME` before the async runtime
     // starts its threads, so every path below agrees on one home.
     peko_core::common::paths::adopt_home_pointer();

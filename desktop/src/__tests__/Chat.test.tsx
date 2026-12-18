@@ -54,6 +54,10 @@ vi.mock("../hooks/useScheduled", () => {
 vi.mock("../hooks/useRuntimes", () => ({
   usePekohubBundle: () => pekohubBundleMock(),
 }));
+// Notes on messages (runtime ADR-155) have tests of their own (Annotations.test.tsx).
+vi.mock("../hooks/useAnnotations", () => ({
+  useAnnotations: () => ({ on: () => [], add: async () => {}, remove: async () => {} }),
+}));
 vi.mock("../hooks/usePrincipals", () => ({
   usePrincipals: () => principalsState,
   usePrincipalSend: () => sendMut,

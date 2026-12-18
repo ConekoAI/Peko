@@ -438,7 +438,7 @@ jobs:
           | macOS    | ARM64        | peko-macos-aarch64.tar.gz |
           | Windows  | x86_64       | peko-windows-x86_64.zip |
 
-          ### Peko Desktop
+          ### Peko Chat
 
           The desktop app, with this release's engine inside, updates itself
           from its Settings.

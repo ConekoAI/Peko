@@ -20,7 +20,7 @@ export function installLabel(state: InstallState, t: TFunction): string {
 
 /**
  * A download icon in the title bar, shown only while a newer Peko
- * Desktop exists. One click downloads it, installs it and restarts the
+ * Chat exists. One click downloads it, installs it and restarts the
  * app; the tooltip says so before the click and shows how far along it
  * is after. Where the app can't replace itself (a Linux package
  * install), or when the update didn't go through, the click opens the

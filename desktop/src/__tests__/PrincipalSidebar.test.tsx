@@ -157,6 +157,8 @@ vi.mock("../components/chat/copy", () => ({ copyText: (text: string) => copyText
 vi.mock("../lib/unread", async (importOriginal) => ({
   byRecency: (await importOriginal<typeof import("../lib/unread")>()).byRecency,
   useLastActivity: () => lastActivity.times,
+  // No peko reads a chat's new messages here.
+  useSitInMark: () => null,
   markSeen: (key: string) => markSeenMock(key),
   // Each chat's conversation is known by its key.
   channelOf: (key: string) => `dm:${key}`,
@@ -427,9 +429,17 @@ describe("PrincipalSidebar", () => {
     expect(within(screen.getByTestId("chat-menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
       "Mark as read",
       "Profile",
+      // Your peko, by its name.
+      "Open omni beside this chat",
       "Block",
       "Copy account ID",
     ]);
+    // It opens the chat; the chat's page then opens your peko beside it.
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open omni beside this chat" }));
+    expect(navigateMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ to: "/people/$channelId", params: { channelId: "dm_bob" } }),
+    );
+    fireEvent.contextMenu(bob);
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy account ID" }));
     expect(copyTextMock).toHaveBeenCalledWith("bob-id");
 

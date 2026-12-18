@@ -6,7 +6,7 @@ and for contributors finding their way around the code.
 ## The pieces
 
 ```
-  Peko Desktop ─┐
+  Peko Chat ─┐
                 ├─ local socket ─▶  engine  ─▶  your model provider
   peko (CLI)  ──┘                     │
                                       ├─ ~/.peko/pekos/<name>/   one folder per peko
@@ -16,8 +16,8 @@ and for contributors finding their way around the code.
 - **The engine** is one background process (`peko-daemon`). It runs every
   peko on this computer: it holds their conversations, calls the model,
   runs tools, and fires schedules. It has no web server. `peko engine
-  start` runs it; Peko Desktop bundles and runs its own.
-- **The CLI** (`peko`) and **Peko Desktop** are clients. They send requests
+  start` runs it; Peko Chat bundles and runs its own.
+- **The CLI** (`peko`) and **Peko Chat** are clients. They send requests
   to the engine over a Unix socket (a named pipe on Windows) that only your
   user can open.
 - **A peko** is a folder of plain files: its definition (`peko.toml`), your

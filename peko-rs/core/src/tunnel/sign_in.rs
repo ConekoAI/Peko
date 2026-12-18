@@ -266,7 +266,7 @@ pub fn admit(
             );
             Admission::Refuse(format!(
                 "[other_account] This place belongs to {owner}. Sign in as {owner} here, \
-                 or log out in Peko Desktop and log in as {}.",
+                 or log out in Peko Chat and log in as {}.",
                 account.shown()
             ))
         }

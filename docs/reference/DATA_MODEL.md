@@ -28,7 +28,7 @@ Peko's folder is `PEKO_HOME` when that is set, else the folder named in a
 pointer file, else `~/.peko`. The pointer file is
 `<local config dir>/peko/home.toml` (`dirs::config_local_dir`:
 `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows,
-`~/.config` on Linux), written by Peko Desktop's first-run setup when the
+`~/.config` on Linux), written by Peko Chat's first-run setup when the
 owner keeps Peko somewhere other than `~/.peko`, and absent otherwise:
 
 ```toml
@@ -39,7 +39,7 @@ home = "/Volumes/Data/Peko"
 `peko` and `peko-daemon` read it first thing and set `PEKO_HOME` from it
 (`paths::adopt_home_pointer`), so the command line, the engine and the app
 agree on one folder; with a pointer the layout is `PEKO_HOME`'s (data under
-`<home>/data`, the socket at `<home>/run/daemon.sock`). Peko Desktop also
+`<home>/data`, the socket at `<home>/run/daemon.sock`). Peko Chat also
 passes the folder to the engine it starts as `PEKO_HOME`. While there is no
 folder yet, or the named one is gone (a drive not connected), the app holds
 its engine and shows setup instead.
@@ -62,7 +62,7 @@ carries no meaning (the app reads whose a place is from the place).
 
 `adopt_home_pointer` makes the open place `PEKO_HOME` for `peko` and the
 engine; a folder with no `people.toml` is one place, as before, and an
-explicit `PEKO_HOME` names a place directly. Peko Desktop opens a person's
+explicit `PEKO_HOME` names a place directly. Peko Chat opens a person's
 place when they log in, stops the engine when they log out, and moves an
 older folder (and the `~/.peko-<name>` folders its pointer listed as
 `folders`) into `people/` before it starts the engine.
@@ -189,7 +189,8 @@ fields, kept with it in every copy:
   `from.n`, then channel, `msg_id`, author, `at`, text, `parent`,
   `reply_to`, each attachment's name, MIME type, size and SHA-256, the
   suggested replies, `model`, the `board` / `ask` / `answers` / `react`
-  payloads (their JSON), `acted_for` and `notice`. A string is an 8-byte
+  payloads (their JSON), `acted_for` and `notice`, and `about` (its JSON,
+  after a `1` byte) only when the post carries one. A string is an 8-byte
   big-endian length and its UTF-8 bytes; a number is 8 bytes big-endian; an
   optional value is a `0` byte, or `1` and the value; a list is its count
   and its items. `via` and each attachment's `path` are each copy's own
@@ -1314,7 +1315,7 @@ last activity, so it fires once per quiet stretch.
 ## Principal avatar (`identity.avatar`)
 
 `peko.toml` `[identity] avatar` names one of the bundled avatar presets as
-`<set>:<id>` (`"garden:aloe"`; the pictures ship with Peko Desktop under
+`<set>:<id>` (`"garden:aloe"`; the pictures ship with Peko Chat under
 `desktop/public/avatars/garden/`, listed in its `index.json` and in
 `principal::config::AVATAR_PRESETS`), or holds a legacy emoji or short
 monogram (`"🦊"`, `"AB"`). Either way it is at most 32 bytes, no whitespace
@@ -1814,7 +1815,7 @@ visitor_messages_per_minute = 40         # Per address, across pekos.
 
 # ── Direct links (ADR-125) ─────────────────────────────────────────────────
 # Same [network] table. Changed at once by IPC `network_settings_set`
-# (`peko network …`, Peko Desktop's Settings → Network, which rewrite only
+# (`peko network …`, Peko Chat's Settings → Network, which rewrite only
 # these keys); a hand edit takes effect at the next start.
 connection       = "pekohub"      # Optional. "pekohub" (default): no listener,
                                   # no dialing, nothing told. "automatic": a
@@ -2020,7 +2021,7 @@ IPC, local callers only, each answered with `computer_result {body}`
   {principal_id, peko, session_id, since}?, watching_owner_input?,
   watch_error?}`. `using` is set while a peko acted in the last 30 seconds
   (or is paused); `action` names what it did, never text it typed
-  (`typing 12 characters in Peko`). Peko Desktop asks about once a second
+  (`typing 12 characters in Peko`). Peko Chat asks about once a second
   for its indicator.
 - `computer_resume {}` → the same, plus `resumed`: lifts the pause and
   pushes a completion (`tool_name: "Computer"`, `task_id: "computer:<id>"`,
@@ -3445,6 +3446,8 @@ channels.
   read_marks.json # per-session digest read positions (HashMap<session-id, TaskId>)
   attention.json  # per-session waiting lists (HashMap<session-id, [AttentionItem]>)
   board_check_ins.json # per-principal fired board check-ins (HashMap<principal-id, ["<item>@<check_at>"]>, ADR-101 D6)
+  annotations.json # notes on messages for the owner ({rev, annotations: [Annotation]}, ADR-155 D1); never sent anywhere
+  sit_in.json     # the peko sitting in ({principal, on, brief, session?, cursor, since}, ADR-155 D4); never sent anywhere
   post_counts.json # groups: this computer's count of its own posts ({"<device>": n}, ADR-150 D4)
   roster.json     # groups with a roster chain: {"links": [RosterLink]} (ADR-150 D2)
 ```
@@ -3505,6 +3508,44 @@ written under a `FileLock` (`<file>.lock`) held across load → save.
 `board_check_ins.json` keeps, per principal, the check-ins that already
 brought one of its board items back (a check-in fires once); the writer
 prunes it to items whose check-in is still due.
+
+`annotations.json` (ADR-155 D1) holds the notes kept on the conversation's
+messages for the owner:
+
+```json
+{ "rev": 3,
+  "annotations": [
+    { "id": "ann_<32 hex>", "on": "msg_<id>", "label": "English", "text": "Hello",
+      "by": "principal:local:prin_x", "by_name": "Ada", "at": "2026-12-16T10:00:00+00:00" } ] }
+```
+
+An annotation is written by one of the owner's pekos (`Annotate`) or by the
+owner (IPC `channel_annotate`); `by` is the author's address on this computer
+(`user:local:local` for the owner), `label` is omitted when empty. One author
+has one annotation per label on a message (a rewrite replaces it and keeps its
+`id`) and at most 8 on one message; text is at most 2,000 characters, a label
+24. `rev` goes up by one with every write, replacement or removal. The file is
+written under a `FileLock` like the read marks. It is **not part of the log**:
+an annotation is not a post, is not signed, mirrored or served as history, and
+no tunnel frame carries it; it stays on the computer it was written on (ADR-155
+§4 leaves carrying it to the owner's other computers open).
+
+`sit_in.json` (ADR-155 D4) exists while one of the owner's pekos sits in on
+the conversation without being a member of it:
+
+```json
+{ "principal": "prin_x", "on": "others", "brief": "Translate what Jun writes.",
+  "session": "<session id>", "cursor": 42, "since": "2026-12-16T10:00:00Z" }
+```
+
+`on` is `others` (every message but the owner's starts a turn) or `all`;
+`brief` is the owner's words for those turns (at most 4,000 characters);
+`session` is the peko's session in this conversation's compartment, recorded at
+its first turn; `cursor` counts the log lines turns have been started for (set
+to the log's length when sitting in starts, so history starts nothing). Removing
+the file ends it. Like `annotations.json` it is this computer's own: it is not
+part of the roster, the roster chain, `members.json` or `meta.json`, and no
+tunnel frame carries it.
 
 Shared-tier channels (PR-3d `pin_to_shared`) use the same layout
 under `<shared_dir>/channels/<channel_id>/`.
@@ -3680,6 +3721,33 @@ the peko has been told that its owner lifted it.
 request `id` and whether it `holds`. `principal_send` from a stopped visitor
 (`send_as`) answers `Done { success: false, error: "[blocked] <notice>" }`
 (one-shot: `principal_sent` with the notice).
+
+**What a peko's saved searches found (ADR-157).** PekoHub sends this computer a
+`saved_search_matches` frame itself, unsealed:
+`{ type, matches: [{ id, savedSearchId, name, query: { q }, peko, found: { group, key, title,
+score, band, state? }, foundAt }] }`, where `peko` is the local id of the peko that saved the
+search. The computer answers `saved_search_matches_ack { ids }` with the ids it has; PekoHub
+sends a match again on each connect until then, for a week. Each peko keeps
+`<principal>/local/hub_matches.json`, written only by the runtime that hosts it:
+
+```json
+{
+  "saved": ["4a0e7c1e-…"],
+  "held": [{ "id": "6f1d…", "savedSearchId": "4a0e7c1e-…", "name": "Plumbers", "q": "plumber in Osaka",
+             "group": "service", "key": "@kansaihome/mizu", "title": "Mizu", "score": 0.91,
+             "band": "strong", "foundAt": "2026-12-17T09:00:00.000Z" }],
+  "seen": ["6f1d…"],
+  "dropped": 0,
+  "handed_at": "2026-12-17T09:02:00Z"
+}
+```
+
+`saved` is the saved searches this peko made with `Hub` (learned from PekoHub's `201`, dropped
+on a `DELETE`): a match for any other is not kept. `held` waits for the peko's next keepalive
+trunk turn, which takes all of it (50 at most; older ones give way and are counted in
+`dropped`). `seen` is the last 500 match ids, so a match sent twice is kept once. `handed_at`
+is when a turn last took matches; for two days after it the trunk counts as having read other
+people's words (ADR-134's context mark).
 
 **Wakes by other pekos (ADR-128).** Each (peko, group) pair that another peko
 has addressed has a file in the peko's own state,
@@ -4018,6 +4086,39 @@ posts out and gives each post its `reactions`; a watching phone gets
 `{kind: "reactions", channel, to, reactions}` instead of a reaction's event.
 Per session, the reactions prompt section keeps a read mark
 `reactions:<session key>` in the channel's `read_marks.json`.
+
+### 5¾.2⅞⁻⁻⁻⁻⁻ `posted` event `about` (2026-12-16, ADR-155 D3, §2b)
+
+A post may carry what it is about:
+
+```json
+{ "kind": "posted", "channel": "dm_…", "author": "user:local:local", "text": "what does this say?",
+  "at": "…", "msg_id": "msg_…",
+  "about": { "channel_id": "dm_…", "msg_id": "msg_…" } }
+```
+
+`about` is `{ channel_id, msg_id? }` (`peko_protocol::channel::About`): a
+conversation of the author's, and optionally one message in it; without
+`msg_id` the message is about the conversation as a whole. It is optional and
+omitted when absent, so every other line is byte-identical to before and a
+reader that predates it ignores it. It names ids only and gives no access.
+
+The engine writes it in three places, all in the owner's direct message with
+one of their pekos: on the owner's post, when the send carried `about`
+(`principal_send`, `principal_send_stream`: the same shape); on the peko's
+reply post; and on what the peko posts there with `ChannelSend` and no `to`
+while it answers. For the peko's posts it is what the newest message there
+that the peko did not write was about (`peer_dm::reply_about`), so a reply to
+a later message about nothing carries none.
+
+It is a field of the post like `reply_to`: it crosses to the owner's other
+computers with the event, history pages and snapshots keep it
+(`portable_post`), `channel_peek_result.events[]`, `channel_history_page.events[]`
+and `channel_event_received.event` show it on the event, and `principal_log`
+rows (`PrincipalLogMessage`, also `principal_log_appended.message`) carry the
+same object as `about`. A group post's author proof (ADR-150 D3) signs it only
+when present (a `1` byte and its JSON after `notice`), so posts without it
+sign the bytes they always did.
 
 ### 5¾.2⅞⁻⁻⁻ `posted` event `board` (2026-11-09, ADR-101)
 
@@ -5413,6 +5514,9 @@ Quick-reference table of all primitive types used across formats.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| Unreleased | 2026-12-16 | ADR-155 §2b: `about` is `{ channel_id, msg_id? }` (a conversation alone when `msg_id` is absent); `posted` events gain optional `about` (§5¾.2⅞⁻⁻⁻⁻⁻); `PrincipalLogMessage` gains `about`; the turn's block is `<about>` (was `<about-message>`). Hub ADR-016: `Hub` also reaches `POST /v1/seeds/<owner>/<name>/deals`. |
+| Unreleased | 2026-12-16 | ADR-155 D4: channels keep `sit_in.json` (§5¾.1); IPC `channel_sit_in { channel_id }` and `channel_sit_in_set { channel_id, principal?, on, brief? }` → `channel_sit_in_result { channel, peko?: {local_id, name}, on, brief }` (local callers, the person a member); `channel_read_state_result` rows gain `sit_in: {peko: {local_id, name}, on}`; `Channel` gains `sit` and `conversations`. ADR-156: built-in `Hub` (35 built-ins). |
+| Unreleased | 2026-12-16 | ADR-155 D1–D3: channels keep `annotations.json` (§5¾.1); IPC `channel_annotations { channel_id }` → `channel_annotations_result { channel, rev, annotations }` and `channel_annotate { channel_id, on?, label?, text?, remove?, id? }` → `channel_annotated { channel, rev, annotation?, removed? }` (local callers, the person a member); `channel_read_state_result` rows gain `annotations_rev`; `principal_send(_stream)` gain `about: { channel_id, msg_id }` (the owner's own message only), shown to the turn as an `<about-message>` block; `ChannelRead` gives owner runs each post's `annotations` and reads conversations the owner is in without the peko. |
 | Unreleased | 2026-11-25 | ADR-126: `posted` events gain optional `react` (§5¾.2⅞⁻⁻⁻⁻); `PrincipalLogMessage` gains `reply_to` and `reactions`; `channel_peek_result` gains `reactions`; `principal_send(_stream)` gain `reply_to`; `channel_post` gains `reply_to` and `react`; device verb `react`; `read_marks.json` keys `reactions:<session key>`. |
 | 0.5.0 | 2026-11-23 | ADR-114: `posted` events gain optional `ask` and `answers` (§5¾.2⅞⁻⁻ `ask`); `PrincipalLogMessage` gains `msg_id`, `ask`, `answers`; `principal_sent_done` gains `ask`; `principal_send(_stream)`, `channel_post`, and the phone `post` verb take `answers`. |
 | 0.1.0 | 2026-11-09 | IPC `channel_undelivered { channel }` → `channel_undelivered_result { channel, msg_ids }`: posts of a conversation still in the outbox for a member on another runtime, by `msg_id`, oldest first (members only). |

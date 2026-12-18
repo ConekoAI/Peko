@@ -33,15 +33,15 @@ your computer.**
 
 ## Install
 
-### Desktop app
+### Peko Chat
 
-**[Download Peko Desktop](https://github.com/ConekoAI/Peko/releases/latest)**
+**[Download Peko Chat](https://github.com/ConekoAI/Peko/releases/latest)**
 for macOS, Windows or Linux. It includes everything: create pekos, chat with
 them, approve what they ask, and decide who may talk to them, without a
 terminal.
 
 <p align="center">
-  <img src="docs/media/app-chat.png" alt="Peko Desktop: your chats on the left, a conversation with a peko on the right">
+  <img src="docs/media/app-chat.png" alt="Peko Chat: your chats on the left, a conversation with a peko on the right">
 </p>
 
 ### Command line
@@ -199,7 +199,7 @@ commands it is about to install before writing anything.
 
 ## Related projects
 
-- [Peko Desktop](desktop/): the desktop app, in this repository
+- [Peko Chat](desktop/): the chat app for your computer, in this repository
 - [PekoHub](https://pekohub.ai): find public pekos and reach people on other computers
 
 ## Contributing

@@ -250,5 +250,48 @@
   "search": {
     "placeholder": "{{name}} durchsuchen",
     "empty": "Keine Nachrichten gefunden"
+  },
+  "notes": {
+    "add": "Notiz hinzufügen",
+    "placeholder": "Eine Notiz, die nur du siehst",
+    "remove": "Notiz entfernen",
+    "whose": "Notiz von {{name}}, nur du siehst sie",
+    "yours": "Deine Notiz, nur du siehst sie"
+  },
+  "ask": {
+    "any": "Einen Peko fragen",
+    "one": "{{name}} fragen",
+    "asked": "{{name}} gefragt.",
+    "openChat": "Chat öffnen"
+  },
+  "sitIn": {
+    "sitting": "{{name}} liest mit",
+    "brief": "Was er hier tut",
+    "exampleDm": "Zum Beispiel: Setze eine deutsche Übersetzung unter das, was {{name}} schreibt.",
+    "exampleGroup": "Zum Beispiel: Notiere alles, was meine Antwort braucht."
+  },
+  "panel": {
+    "open": "{{name}}, neben diesem Chat",
+    "onlyYou": "Nur du siehst das",
+    "another": "Hier einen anderen Peko verwenden",
+    "openChat": "Chat mit {{name}} öffnen",
+    "reads": "Liest neue Nachrichten hier",
+    "readsHint": "{{name}} bekommt jede neue Nachricht, sobald sie eintrifft, und kann Notizen darunter schreiben. Jede Nachricht ist ein Aufruf seines Modells.",
+    "everyMessage": "Jede Nachricht, auch meine",
+    "member": "{{name}} ist in dieser Gruppe. Erwähne ihn dort, dann sehen alle seine Antwort.",
+    "earlier": "Frühere ansehen",
+    "placeholder": "Frag {{name}} zu diesem Chat",
+    "about": "zu {{chat}}",
+    "aboutOther": "zu einem anderen Chat",
+    "dropReference": "Nachricht weglassen",
+    "empty": "Hier ist noch nichts. Was du {{name}} fragst, bleibt zwischen euch.",
+    "beside": "{{name}} neben diesem Chat öffnen",
+    "yoursTitle": "Dein Peko",
+    "yoursHint": "Der Peko neben jedem Chat. Du kannst neben jeden Chat einen anderen setzen.",
+    "yoursAuto": "Der, mit dem du zuletzt gesprochen hast"
+  },
+  "hubCard": {
+    "seed": "Seed",
+    "theirPage": "Zur Seite"
   }
 }

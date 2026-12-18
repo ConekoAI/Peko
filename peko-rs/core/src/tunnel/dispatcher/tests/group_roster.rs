@@ -682,6 +682,7 @@ async fn a_removed_members_computer_gets_nothing_more() {
             device: c.app.runtime_did(),
             n: 2,
         }),
+        about: None,
         proof: None,
         acted_for: None,
         notice: None,

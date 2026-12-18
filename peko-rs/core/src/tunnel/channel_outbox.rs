@@ -573,6 +573,7 @@ mod tests {
             channel: ChannelId("chan_test0001".into()),
             event: ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,

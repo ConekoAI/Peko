@@ -1,4 +1,4 @@
-# Contributing to Peko Desktop
+# Contributing to Peko Chat
 
 Thanks for helping. Bug reports, fixes and translations are welcome. For
 the engine and the `peko` command, see
@@ -16,11 +16,11 @@ covers this app too.
 | **Node.js**  | 22.22+ or 24+  | Vite + React frontend ([`src/`](src/))               |
 | **npm**      | 10+            | Install JS dependencies                              |
 
-> **End users don't need a separate `peko` install.** The desktop app
+> **End users don't need a separate `peko` install.** Peko Chat
 > bundles the `peko` runtime as a Tauri sidecar and spawns it
 > automatically on startup (`scripts/fetch-peko-sidecar.sh`). The `peko engine start | stop |
 > status` CLI commands are still available for headless / server use,
-> but the desktop GUI does not require them.
+> but Peko Chat does not require them.
 >
 > **Local dev from source requires building Peko first.**
 > See "Run it from source" below.
@@ -38,7 +38,7 @@ npm run sidecar:build-and-fetch
 # (or, if you've already built it elsewhere:)
 #   npm run sidecar:fetch /path/to/runtime
 
-# 3. Launch the desktop app in dev mode (Vite + Tauri)
+# 3. Launch Peko Chat in dev mode (Vite + Tauri)
 npm run tauri dev
 ```
 

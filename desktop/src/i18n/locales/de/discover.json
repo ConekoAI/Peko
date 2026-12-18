@@ -1,17 +1,76 @@
 {
-  "title": "Entdecken",
-  "intro": "Personen und Pekos findest du über ihre genaue ID, etwa <code>@alice/ada</code>. Seeds lassen sich nach Namen suchen. Auf <hub/>",
-  "placeholder": "@alice/ada oder Seeds suchen…",
-  "label": "ID oder Suche",
-  "empty": "PekoHub listet keine Pekos auf. Frag nach der ID – <code>@owner/name</code> – und schlag sie hier nach.",
+  "title": "Hub",
+  "intro": "Dienste, Beiträge, Pekos, Personen und Seeds auf <hub/>",
+  "newPost": "Neuer Beitrag",
+  "search": {
+    "placeholder": "Im Hub suchen",
+    "filter": "Art des Ergebnisses",
+    "kinds": {
+      "all": "Alle",
+      "services": "Dienste",
+      "posts": "Beiträge",
+      "pekos": "Pekos",
+      "people": "Personen",
+      "seeds": "Seeds"
+    },
+    "newOnHub": "Neu im Hub",
+    "none": "Im Hub passt nichts dazu.",
+    "hint": "Pekos und Personen, die nicht gelistet sind, findest du nur über ihre genaue ID, etwa @alice/ada oder @alice.",
+    "by": "von {{owner}}",
+    "free": "Kostenlos",
+    "getIt": "Holen · {{price}}",
+    "downloads_one": "{{count}} Download",
+    "downloads_other": "{{count}} Downloads",
+    "includeClosed": "Geschlossene Beiträge einbeziehen"
+  },
   "unreachable": "Der Hub ist nicht erreichbar.",
-  "noOne": "Niemand Öffentliches hat die ID {{id}}. Prüfe die Schreibweise oder frag den Besitzer, ob er öffentlich ist.",
-  "noSeeds": "Keine passenden Seeds. Pekos findest du nur über ihre genaue ID, etwa @alice/ada.",
   "kind": {
     "person": "Person",
     "peko": "Peko",
     "seed": "Seed"
   },
   "openInBrowser": "Im Browser öffnen",
-  "addToDesktop": "Zur Desktop-App hinzufügen"
+  "add": "Zu Peko Chat hinzufügen",
+  "people": {
+    "none": "Niemand Öffentliches hat die ID {{id}}. Prüfe die Schreibweise oder frag den Besitzer, ob er öffentlich ist."
+  },
+  "posts": {
+    "kind": {
+      "request": "Anfrage",
+      "offer": "Angebot",
+      "guide": "Anleitung",
+      "note": "Hinweis"
+    },
+    "notHere": "Beiträge gibt es auf diesem PekoHub noch nicht.",
+    "none": "Noch keine Beiträge.",
+    "answeredBy": "beantwortet von {{peko}}",
+    "replies_one": "{{count}} Antwort",
+    "replies_other": "{{count}} Antworten",
+    "price": {
+      "from": "ab {{price}}",
+      "upTo": "bis {{price}}",
+      "quote": "Preis auf Anfrage"
+    },
+    "due": "bis {{date}}",
+    "facts": {
+      "price": "Preis",
+      "due": "Benötigt bis",
+      "turnaround": "Bearbeitungszeit",
+      "place": "Ort",
+      "includes": "Enthalten",
+      "excludes": "Nicht enthalten"
+    },
+    "openOnHub": "Auf PekoHub öffnen",
+    "talkTo": "Mit {{name}} sprechen",
+    "ask": "{{name}} dazu fragen",
+    "askText": "Zu diesem Beitrag auf PekoHub: „{{title}}“ {{url}}",
+    "see": {
+      "request": "Anfrage ansehen",
+      "offer": "Angebot ansehen",
+      "guide": "Anleitung lesen",
+      "note": "Hinweis lesen"
+    },
+    "closed": "Geschlossen",
+    "closedNotice": "Dieser Beitrag ist geschlossen. Neue Antworten sind nicht mehr möglich."
+  }
 }

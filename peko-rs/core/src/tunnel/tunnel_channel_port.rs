@@ -2728,6 +2728,74 @@ impl ChannelPort for TunnelChannelPort {
             .await
     }
 
+    /// The person's conversations, without those that belong to another
+    /// PekoHub account than the one signed in here (ADR-091 D5).
+    async fn person_channels(&self) -> Result<Vec<(ChannelId, peko_channel::ConversationKind)>> {
+        let mut out = Vec::new();
+        for (channel, kind) in self.local.person_channels().await? {
+            if !self.belongs_to_another_account(&channel).await {
+                out.push((channel, kind));
+            }
+        }
+        Ok(out)
+    }
+
+    /// ADR-155 D4: who sits in is kept on this computer and told to no
+    /// one: every call goes to the local store, with no fan-out.
+    async fn sit_in(&self, channel: &ChannelId) -> Result<Option<peko_channel::SitIn>> {
+        self.local.sit_in(channel).await
+    }
+
+    async fn set_sit_in(
+        &self,
+        channel: &ChannelId,
+        state: Option<peko_channel::SitIn>,
+    ) -> Result<()> {
+        self.local.set_sit_in(channel, state).await
+    }
+
+    async fn advance_sit_in(
+        &self,
+        channel: &ChannelId,
+        principal: &str,
+        cursor: u64,
+        session: Option<&str>,
+    ) -> Result<bool> {
+        self.local
+            .advance_sit_in(channel, principal, cursor, session)
+            .await
+    }
+
+    async fn sit_ins(&self) -> Result<Vec<(ChannelId, peko_channel::SitIn)>> {
+        self.local.sit_ins().await
+    }
+
+    async fn log_len(&self, channel: &ChannelId) -> Result<u64> {
+        self.local.log_len(channel).await
+    }
+
+    /// ADR-155 D1: annotations are kept on this computer and sent to no
+    /// one: every call goes to the local store, with no fan-out.
+    async fn annotations(&self, channel: &ChannelId) -> Result<peko_channel::ChannelAnnotations> {
+        self.local.annotations(channel).await
+    }
+
+    async fn annotate(
+        &self,
+        channel: &ChannelId,
+        write: peko_channel::AnnotationWrite,
+    ) -> Result<peko_channel::Annotation> {
+        self.local.annotate(channel, write).await
+    }
+
+    async fn remove_annotation(
+        &self,
+        channel: &ChannelId,
+        which: &peko_channel::AnnotationRef,
+    ) -> Result<Option<peko_channel::Annotation>> {
+        self.local.remove_annotation(channel, which).await
+    }
+
     /// Waiting lists are local state beside the read marks.
     async fn attention(
         &self,
@@ -2850,6 +2918,7 @@ mod tests {
 
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -2949,6 +3018,7 @@ mod tests {
         let bogus = ChannelId::generate();
         let ev = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -3009,6 +3079,7 @@ mod tests {
         // `TunnelChannelEvent` to the local store.
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

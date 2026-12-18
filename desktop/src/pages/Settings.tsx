@@ -30,11 +30,13 @@ import ChatgptPlanModal from "../components/modals/ChatgptPlanModal";
 import ModelGalleryCard from "../components/models/ModelGalleryCard";
 import BlockedPeople from "../components/BlockedPeople";
 import YourNameSetting from "../components/YourNameSetting";
+import YourPekoSetting from "../components/YourPekoSetting";
 import KeepAwakeSetting from "../components/KeepAwakeSetting";
 import ComputerSetting from "../components/ComputerSetting";
 import LendingSetting from "../components/LendingSetting";
 import PrivacySettings from "../components/PrivacySettings";
 import AccountDevices from "../components/AccountDevices";
+import HubListingSetting from "../components/HubListingSetting";
 import RemoveThisComputer from "../components/RemoveThisComputer";
 import NetworkSetting from "../components/NetworkSetting";
 import UsageSection from "../components/usage/UsageSection";
@@ -144,6 +146,8 @@ function AccountSection() {
   return (
     <div className="space-y-4">
       <YourNameSetting className={CARD} />
+      <YourPekoSetting className={CARD} />
+      <HubListingSetting className={CARD} />
       <BlockedPeople className={CARD} />
     </div>
   );

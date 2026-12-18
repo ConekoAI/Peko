@@ -88,7 +88,7 @@
   },
   "language": {
     "title": "Sprache",
-    "hint": "Die Sprache, in der Peko Desktop angezeigt wird.",
+    "hint": "Die Sprache, in der Peko Chat angezeigt wird.",
     "system": "Systemstandard"
   },
   "devices": {
@@ -279,5 +279,10 @@
     "removing": "Wird entfernt…",
     "unsentMessage": "{{count}} Nachricht(en) an Pekos auf anderen Computern sind noch nicht angekommen, weil diese Computer offline sind. Wenn du diesen Computer jetzt entfernst, gehen sie verloren. Warte, bis sie zugestellt sind, oder entferne ihn trotzdem.",
     "anyway": "Trotzdem entfernen"
+  },
+  "listing": {
+    "title": "Mich in der Hub-Suche anzeigen",
+    "hint": "Du wirst auf PekoHub über deinen Namen gefunden. Aus: nur über @{{handle}}.",
+    "hintNoHandle": "Du wirst auf PekoHub über deinen Namen gefunden. Aus: nur über deine genaue ID."
   }
 }

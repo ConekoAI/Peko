@@ -35,7 +35,7 @@
     "create": "Создать peko",
     "import": "Импортировать файл .peko",
     "add": "Добавить peko",
-    "discover": "Обзор",
+    "discover": "Найти в Hub",
     "messagePerson": "Написать человеку"
   }
 }

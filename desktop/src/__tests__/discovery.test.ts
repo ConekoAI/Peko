@@ -5,7 +5,7 @@ import { parseShareUrl, shareLinkFromInput } from "../hooks/useRemotePrincipals"
 /**
  * The share links the desktop emits and reads. A peko's page on the hub's
  * website is `/owner/name` (pekohub ADR-009, amended 2026-11-28), wrapped
- * in `peko://add-peko` for "Add to desktop". The retired pages
+ * in `peko://add-peko` for "Add to Peko Chat". The retired pages
  * (`/@owner/name`, `/peko/…`, `/p/…`) no longer parse.
  */
 describe("shareUrlFor", () => {

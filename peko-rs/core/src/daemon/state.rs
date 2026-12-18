@@ -1011,6 +1011,20 @@ impl AppState {
             }));
         }
 
+        // ADR-155 D4: the watchers of the conversations a peko sits in on.
+        // Started and stopped through the manager, which the `Channel`
+        // tool and the IPC handler both reach.
+        {
+            let supervisor = Arc::new(crate::daemon::sit_in::SitInSupervisor::new(
+                channel_port.clone(),
+                Arc::clone(&principal_manager),
+                Some(Arc::clone(&streaming_runs)),
+            ));
+            principal_manager.set_sit_in_hook(Arc::new(move |channel| {
+                supervisor.changed(channel);
+            }));
+        }
+
         // ADR-143 D6: a held post the owner lets through is delivered as
         // though it had just arrived: in a group through its responder,
         // otherwise as a direct message.
@@ -2170,6 +2184,22 @@ impl crate::tunnel::TunnelHost for AppState {
 
     fn runtime_did(&self) -> String {
         self.runtime_identity.runtime_did.clone()
+    }
+
+    async fn hub_matches_arrived(&self, principal: &peko_subject::PrincipalId) {
+        let Some(engine) = &self.cron_engine else {
+            return;
+        };
+        // The same budget as a peer's post (ADR-086): a 2-minute gap and
+        // 6 an hour, so a burst of matches is one turn.
+        match engine.nudge_attention(principal, "pekohub").await {
+            Ok(outcome) => {
+                tracing::debug!(%principal, ?outcome, "saved-search matches: keepalive nudged")
+            }
+            Err(e) => {
+                tracing::debug!(%principal, "saved-search matches: keepalive not nudged: {e}")
+            }
+        }
     }
 
     fn runtime_display_name(&self) -> String {

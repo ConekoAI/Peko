@@ -91,6 +91,15 @@ pub(crate) trait ChannelHost: Send + Sync {
     }
 }
 
+/// What `channel_annotate` asks for (ADR-155 D1).
+struct AnnotateAsk {
+    on: Option<String>,
+    label: Option<String>,
+    text: Option<String>,
+    remove: bool,
+    id: Option<String>,
+}
+
 /// `channel` domain request handler. Constructed with an `Arc<dyn
 /// ChannelHost>` (typically `Arc::new(app_state.clone())` from the
 /// dispatcher).
@@ -755,6 +764,267 @@ impl ChannelHandler {
                 request_id,
                 principal_name: principal_name.to_string(),
                 stops,
+            },
+        )
+        .await
+    }
+
+    /// ADR-155 D1: the conversation the person's annotations are asked
+    /// about, once the caller is at this computer and its person is a
+    /// member of it. On failure the error is sent and `None` returned.
+    async fn annotations_channel(
+        &self,
+        request_id: u64,
+        channel_id: &str,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<Option<ChannelId>> {
+        if !caller.is_local() {
+            error_reply(
+                sink,
+                request_id,
+                "[permission_denied] local callers only".to_string(),
+            )
+            .await?;
+            return Ok(None);
+        }
+        let Some(channel) = ChannelId::parse(channel_id) else {
+            error_reply(sink, request_id, format!("invalid ChannelId: {channel_id}")).await?;
+            return Ok(None);
+        };
+        let port = self.host.channel_port();
+        let channel = port.forwarded(&channel).await;
+        match crate::principal::owner_conversations::local_owner_is_member(port.as_ref(), &channel)
+            .await
+        {
+            Ok(true) => Ok(Some(channel)),
+            Ok(false) | Err(peko_channel::ChannelError::NotFound(_)) => {
+                error_reply(
+                    sink,
+                    request_id,
+                    format!("[not_found] you are not in a conversation `{channel_id}`"),
+                )
+                .await?;
+                Ok(None)
+            }
+            Err(e) => {
+                error_reply(sink, request_id, e.to_string()).await?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// `channel_sit_in` and, with `change`, `channel_sit_in_set` (ADR-155
+    /// D4): `(principal, on, brief)` as the request carried them.
+    async fn channel_sit_in(
+        &self,
+        request_id: u64,
+        channel_id: &str,
+        change: Option<(Option<String>, String, Option<String>)>,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        // The same gate as the annotations: at this computer, and its
+        // person a member of the conversation.
+        let Some(channel) = self
+            .annotations_channel(request_id, channel_id, caller, sink)
+            .await?
+        else {
+            return Ok(());
+        };
+        let port = self.host.channel_port();
+        let view = match change {
+            None => crate::principal::sit_in::view(port.as_ref(), &channel).await,
+            Some((principal, on, brief)) => {
+                let Some(manager) = self.host.principal_manager() else {
+                    return error_reply(
+                        sink,
+                        request_id,
+                        "pekos are unavailable on this runtime".to_string(),
+                    )
+                    .await;
+                };
+                let peko = match principal
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                {
+                    None => None,
+                    Some(named) => {
+                        let found = match manager.get(PrincipalId(named.to_string())).await {
+                            Some(found) => Some(found),
+                            None => manager.get_by_name(named).await,
+                        };
+                        let Some(found) = found else {
+                            return error_reply(
+                                sink,
+                                request_id,
+                                format!("[not_found] peko '{named}' is not loaded"),
+                            )
+                            .await;
+                        };
+                        Some(found)
+                    }
+                };
+                match crate::principal::sit_in::set(
+                    port.as_ref(),
+                    &channel,
+                    peko.as_ref().map(|peko| peko.id.0.as_str()),
+                    Some(&on),
+                    brief.as_deref(),
+                )
+                .await
+                {
+                    Ok(view) => {
+                        manager.sit_in_changed(Some(&channel));
+                        view
+                    }
+                    Err(reason) => {
+                        return error_reply(sink, request_id, format!("[bad_request] {reason}"))
+                            .await;
+                    }
+                }
+            }
+        };
+        send_response(
+            sink,
+            ResponsePacket::ChannelSitInResult {
+                request_id,
+                channel,
+                peko: view
+                    .peko
+                    .map(|(local_id, name)| crate::ipc::packet::SitInPeko { local_id, name }),
+                on: view.on.to_string(),
+                brief: view.brief,
+            },
+        )
+        .await
+    }
+
+    /// `channel_annotations` (ADR-155 D1).
+    async fn channel_annotations(
+        &self,
+        request_id: u64,
+        channel_id: &str,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        let Some(channel) = self
+            .annotations_channel(request_id, channel_id, caller, sink)
+            .await?
+        else {
+            return Ok(());
+        };
+        match self.host.channel_port().annotations(&channel).await {
+            Ok(all) => {
+                send_response(
+                    sink,
+                    ResponsePacket::ChannelAnnotationsResult {
+                        request_id,
+                        channel,
+                        rev: all.rev,
+                        annotations: all.annotations,
+                    },
+                )
+                .await
+            }
+            Err(e) => error_reply(sink, request_id, e.to_string()).await,
+        }
+    }
+
+    /// `channel_annotate` (ADR-155 D1): the owner writes one themself,
+    /// or removes anyone's.
+    async fn channel_annotate(
+        &self,
+        request_id: u64,
+        channel_id: &str,
+        ask: AnnotateAsk,
+        caller: &CallerContext,
+        sink: &dyn ResponseSink,
+    ) -> anyhow::Result<()> {
+        let Some(channel) = self
+            .annotations_channel(request_id, channel_id, caller, sink)
+            .await?
+        else {
+            return Ok(());
+        };
+        let port = self.host.channel_port();
+        let me = port
+            .actor_info(&crate::principal::owner_conversations::local_owner())
+            .await;
+        let filled = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        let (on, id) = (filled(&ask.on), filled(&ask.id));
+        let outcome = if ask.remove {
+            let which = match (id, on) {
+                (Some(id), _) => peko_channel::AnnotationRef::Id(id),
+                (None, Some(on)) => peko_channel::AnnotationRef::Own {
+                    on,
+                    by: me.address.clone(),
+                    label: filled(&ask.label),
+                },
+                (None, None) => {
+                    return error_reply(
+                        sink,
+                        request_id,
+                        "[bad_request] removing needs `id`, or `on` (with `label`) for your own"
+                            .to_string(),
+                    )
+                    .await;
+                }
+            };
+            port.remove_annotation(&channel, &which)
+                .await
+                .map(|removed| (None, removed))
+        } else {
+            let (Some(on), Some(text)) = (on, filled(&ask.text)) else {
+                return error_reply(
+                    sink,
+                    request_id,
+                    "[bad_request] an annotation needs `on` (a message's msg_id) and `text`"
+                        .to_string(),
+                )
+                .await;
+            };
+            let by_name = crate::principal::owner_conversations::shown_name(&me);
+            port.annotate(
+                &channel,
+                peko_channel::AnnotationWrite {
+                    on,
+                    label: filled(&ask.label),
+                    text,
+                    by: me.address.clone(),
+                    by_name: (by_name != me.address).then_some(by_name),
+                },
+            )
+            .await
+            .map(|stored| (Some(stored), None))
+        };
+        let (annotation, removed) = match outcome {
+            Ok(done) => done,
+            Err(peko_channel::ChannelError::Adapter(reason)) => {
+                return error_reply(sink, request_id, format!("[bad_request] {reason}")).await;
+            }
+            Err(e) => return error_reply(sink, request_id, e.to_string()).await,
+        };
+        let rev = port
+            .annotations(&channel)
+            .await
+            .map(|all| all.rev)
+            .unwrap_or_default();
+        send_response(
+            sink,
+            ResponsePacket::ChannelAnnotated {
+                request_id,
+                channel,
+                rev,
+                annotation,
+                removed,
             },
         )
         .await
@@ -2035,6 +2305,10 @@ impl RequestHandler for ChannelHandler {
                 | RequestPacket::VisitorBlockSet { .. }
                 | RequestPacket::VisitorBlockList { .. }
                 | RequestPacket::ChannelUndelivered { .. }
+                | RequestPacket::ChannelAnnotations { .. }
+                | RequestPacket::ChannelAnnotate { .. }
+                | RequestPacket::ChannelSitIn { .. }
+                | RequestPacket::ChannelSitInSet { .. }
         )
     }
 
@@ -2971,6 +3245,64 @@ impl RequestHandler for ChannelHandler {
                     per_hour.as_deref(),
                     per_day.as_deref(),
                     reset,
+                    caller,
+                    sink,
+                )
+                .await?
+            }
+
+            RequestPacket::ChannelSitIn {
+                request_id,
+                channel_id,
+            } => {
+                self.channel_sit_in(request_id, &channel_id, None, caller, sink)
+                    .await?
+            }
+
+            RequestPacket::ChannelSitInSet {
+                request_id,
+                channel_id,
+                principal,
+                on,
+                brief,
+            } => {
+                self.channel_sit_in(
+                    request_id,
+                    &channel_id,
+                    Some((principal, on, brief)),
+                    caller,
+                    sink,
+                )
+                .await?
+            }
+
+            RequestPacket::ChannelAnnotations {
+                request_id,
+                channel_id,
+            } => {
+                self.channel_annotations(request_id, &channel_id, caller, sink)
+                    .await?
+            }
+
+            RequestPacket::ChannelAnnotate {
+                request_id,
+                channel_id,
+                on,
+                label,
+                text,
+                remove,
+                id,
+            } => {
+                self.channel_annotate(
+                    request_id,
+                    &channel_id,
+                    AnnotateAsk {
+                        on,
+                        label,
+                        text,
+                        remove,
+                        id,
+                    },
                     caller,
                     sink,
                 )
@@ -5276,6 +5608,7 @@ mod tests {
             channel: ChannelId::parse("chan_abcdefgh").expect("valid ChannelId"),
             event: ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,
@@ -5483,6 +5816,221 @@ mod tests {
             Ok(())
         }
     }
+
+    // -----------------------------------------------------------------
+    // ADR-155 D1 — the owner reads and writes annotations
+    // -----------------------------------------------------------------
+
+    /// The `msg_id` of `channel`'s newest post.
+    async fn newest_msg_id(host: &TestChannelHost, channel: &ChannelId) -> String {
+        match host
+            .port
+            .peek(channel, &Checkpoint::default())
+            .await
+            .unwrap()
+            .pop()
+        {
+            Some(ChannelEvent::Posted { msg_id, .. }) => msg_id.expect("msg_id"),
+            other => panic!("not a post: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_owner_writes_reads_and_removes_annotations() {
+        let (_tmp, host) = test_host();
+        let channel = seed_channel(&host).await;
+        let on = newest_msg_id(&host, &channel).await;
+        let local = test_caller();
+
+        // Nothing yet: revision 0.
+        match ask(
+            &host,
+            &local,
+            serde_json::json!({"type": "channel_annotations", "request_id": 1, "channel_id": channel.as_str()}),
+        )
+        .await
+        {
+            ResponsePacket::ChannelAnnotationsResult {
+                rev, annotations, ..
+            } => {
+                assert_eq!(rev, 0);
+                assert!(annotations.is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // The owner writes one; writing the same label again replaces it.
+        let mut id = String::new();
+        for (text, expected_rev) in [("first", 1), ("second", 2)] {
+            match ask(
+                &host,
+                &local,
+                serde_json::json!({
+                    "type": "channel_annotate", "request_id": 1, "channel_id": channel.as_str(),
+                    "on": on, "label": "Note", "text": text,
+                }),
+            )
+            .await
+            {
+                ResponsePacket::ChannelAnnotated {
+                    rev,
+                    annotation: Some(a),
+                    removed: None,
+                    ..
+                } => {
+                    assert_eq!(rev, expected_rev);
+                    assert_eq!(
+                        (a.on.as_str(), a.label.as_str(), a.text.as_str()),
+                        (on.as_str(), "Note", text)
+                    );
+                    assert_eq!(a.by, "user:local:local");
+                    assert!(id.is_empty() || id == a.id, "replacing keeps the id");
+                    id = a.id;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        // A peko's annotation sits beside it; the owner removes it by id.
+        let pekos = host
+            .port
+            .annotate(
+                &channel,
+                peko_channel::AnnotationWrite {
+                    on: on.clone(),
+                    label: Some("English".into()),
+                    text: "hello".into(),
+                    by: "principal:local:prin_ada".into(),
+                    by_name: Some("Ada".into()),
+                },
+            )
+            .await
+            .unwrap();
+        match ask(
+            &host,
+            &local,
+            serde_json::json!({"type": "channel_annotations", "request_id": 1, "channel_id": channel.as_str()}),
+        )
+        .await
+        {
+            ResponsePacket::ChannelAnnotationsResult {
+                rev, annotations, ..
+            } => {
+                assert_eq!(rev, 3);
+                assert_eq!(annotations.len(), 2);
+                assert_eq!(annotations[1].by_name.as_deref(), Some("Ada"));
+            }
+            other => panic!("{other:?}"),
+        }
+        match ask(
+            &host,
+            &local,
+            serde_json::json!({
+                "type": "channel_annotate", "request_id": 1, "channel_id": channel.as_str(),
+                "remove": true, "id": pekos.id,
+            }),
+        )
+        .await
+        {
+            ResponsePacket::ChannelAnnotated {
+                rev,
+                annotation: None,
+                removed: Some(removed),
+                ..
+            } => {
+                assert_eq!(rev, 4);
+                assert_eq!(removed.id, pekos.id);
+            }
+            other => panic!("{other:?}"),
+        }
+        // Their own, by message and label; a second removal finds none
+        // and changes nothing.
+        for expected in [Some(id.clone()), None] {
+            match ask(
+                &host,
+                &local,
+                serde_json::json!({
+                    "type": "channel_annotate", "request_id": 1, "channel_id": channel.as_str(),
+                    "remove": true, "on": on, "label": "Note",
+                }),
+            )
+            .await
+            {
+                ResponsePacket::ChannelAnnotated { rev, removed, .. } => {
+                    assert_eq!(rev, 5);
+                    assert_eq!(removed.map(|r| r.id), expected);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn annotations_are_the_local_owners_and_only_where_they_are_a_member() {
+        let (_tmp, host) = test_host();
+        let channel = seed_channel(&host).await;
+        let on = newest_msg_id(&host, &channel).await;
+        let error = |packet: ResponsePacket| match packet {
+            ResponsePacket::Error { message, .. } => message,
+            other => panic!("{other:?}"),
+        };
+
+        // Someone not at this computer is refused both requests.
+        let hub_user = CallerContext::from_jwt("someone".into());
+        for request in [
+            serde_json::json!({"type": "channel_annotations", "request_id": 1, "channel_id": channel.as_str()}),
+            serde_json::json!({"type": "channel_annotate", "request_id": 1, "channel_id": channel.as_str(), "on": on, "text": "x"}),
+        ] {
+            assert!(error(ask(&host, &hub_user, request).await).contains("local callers only"));
+        }
+
+        // A conversation the person is not in reads as missing.
+        let store = ChannelStore::new(ChannelConfig {
+            runtime_dir: host.path_resolver.runtime_dir(),
+            shared_dir: None,
+        });
+        let other = store
+            .create(&PrincipalId::generate(), CreateOpts::runtime("theirs"))
+            .await
+            .unwrap();
+        let local = test_caller();
+        for channel_id in [other.as_str(), "chan_zzzzzzzz"] {
+            assert!(error(
+                ask(
+                    &host,
+                    &local,
+                    serde_json::json!({"type": "channel_annotations", "request_id": 1, "channel_id": channel_id}),
+                )
+                .await
+            )
+            .contains("[not_found]"));
+        }
+
+        // Bad asks say what is missing; a message not held is refused.
+        for (request, needle) in [
+            (
+                serde_json::json!({"on": on}),
+                "needs `on` (a message's msg_id) and `text`",
+            ),
+            (serde_json::json!({"text": "x"}), "needs `on`"),
+            (serde_json::json!({"remove": true}), "removing needs `id`"),
+            (
+                serde_json::json!({"on": "msg_nope", "text": "x"}),
+                "holds no message",
+            ),
+            (
+                serde_json::json!({"on": on, "text": "x", "label": "a label that is far too long"}),
+                "at most 24",
+            ),
+        ] {
+            let mut request = request;
+            request["type"] = "channel_annotate".into();
+            request["request_id"] = 1.into();
+            request["channel_id"] = channel.as_str().into();
+            let message = error(ask(&host, &local, request).await);
+            assert!(message.contains(needle), "{message}");
+        }
+        assert_eq!(host.port.annotations(&channel).await.unwrap().rev, 0);
+    }
 }
 
 /// `ChannelInfo` / `ChannelSetWake` against a real `PrincipalManager`
@@ -5653,6 +6201,120 @@ mod wake_tests {
             };
             self.send(request, &CallerContext::local()).await
         }
+    }
+
+    /// ADR-155 D4: the owner has a peko sit in on a conversation it is
+    /// not a member of, reads what is set, and ends it; the engine's
+    /// watchers are told each time.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_owner_sets_reads_and_ends_sitting_in_over_ipc() {
+        let f = Fixture::new().await;
+        for peko in [&f.alice, &f.bob] {
+            crate::security::owners::register(&peko.id.0, &ActorRef::User("local".into()));
+        }
+        // A group of the person's with bob in it and alice not.
+        let theirs = f
+            .port
+            .create(&f.bob.id, CreateOpts::runtime("friends"))
+            .await
+            .unwrap();
+        f.port
+            .invite(&theirs, &f.bob.id, &ActorRef::User("local".into()))
+            .await
+            .unwrap();
+        let told: Arc<Mutex<Vec<Option<ChannelId>>>> = Arc::default();
+        {
+            let told = Arc::clone(&told);
+            f.manager
+                .set_sit_in_hook(Arc::new(move |channel| told.lock().unwrap().push(channel)));
+        }
+        let local = CallerContext::local();
+        let ask = |request: serde_json::Value| {
+            let mut request = request;
+            request["request_id"] = 1.into();
+            request["channel_id"] = theirs.as_str().into();
+            f.send(serde_json::from_value(request).unwrap(), &local)
+        };
+        let shown = |response: ResponsePacket| match response {
+            ResponsePacket::ChannelSitInResult {
+                peko, on, brief, ..
+            } => (peko.map(|p| (p.local_id, p.name)), on, brief),
+            other => panic!("expected ChannelSitInResult, got {other:?}"),
+        };
+        let refused = |response: ResponsePacket| match response {
+            ResponsePacket::Error { message, .. } => message,
+            other => panic!("expected an error, got {other:?}"),
+        };
+
+        assert_eq!(
+            shown(ask(json!({"type": "channel_sit_in"})).await),
+            (None, "off".to_string(), String::new())
+        );
+        let set = shown(
+            ask(json!({
+                "type": "channel_sit_in_set", "principal": "alice", "on": "others",
+                "brief": "Note what needs an answer from me.",
+            }))
+            .await,
+        );
+        assert_eq!(
+            set,
+            (
+                Some((f.alice.id.0.clone(), "alice".to_string())),
+                "others".to_string(),
+                "Note what needs an answer from me.".to_string()
+            )
+        );
+        assert_eq!(*told.lock().unwrap(), [Some(theirs.clone())]);
+        // By local id, and without naming the peko again.
+        let again = shown(
+            ask(json!({"type": "channel_sit_in_set", "principal": f.alice.id.0, "on": "all"}))
+                .await,
+        );
+        assert_eq!(
+            (again.1.as_str(), again.2.as_str()),
+            ("all", "Note what needs an answer from me.")
+        );
+        assert_eq!(shown(ask(json!({"type": "channel_sit_in"})).await), again);
+        // Alice is not on the roster, and nothing was written to the group.
+        assert!(!f
+            .port
+            .list_members(&theirs)
+            .await
+            .unwrap()
+            .contains(&ActorRef::from(&f.alice.id)));
+
+        // A member cannot sit in; an unknown peko is not found; `on` is one
+        // of three words; only someone at this computer asks.
+        assert!(refused(
+            ask(json!({"type": "channel_sit_in_set", "principal": "bob", "on": "others"})).await
+        )
+        .contains("is a member of this conversation"));
+        assert!(refused(
+            ask(json!({"type": "channel_sit_in_set", "principal": "nobody", "on": "others"})).await
+        )
+        .contains("[not_found]"));
+        assert!(
+            refused(ask(json!({"type": "channel_sit_in_set", "on": "sometimes"})).await)
+                .contains("`others`, `all` or `off`")
+        );
+        let elsewhere = CallerContext::from_jwt("someone".into());
+        assert!(refused(
+            f.send(
+                serde_json::from_value(json!({
+                    "type": "channel_sit_in", "request_id": 1, "channel_id": theirs.as_str(),
+                }))
+                .unwrap(),
+                &elsewhere
+            )
+            .await
+        )
+        .contains("local callers only"));
+
+        let ended = shown(ask(json!({"type": "channel_sit_in_set", "on": "off"})).await);
+        assert_eq!(ended, (None, "off".to_string(), String::new()));
+        assert_eq!(told.lock().unwrap().len(), 3);
+        assert_eq!(f.port.sit_in(&theirs).await.unwrap(), None);
     }
 
     /// `(per_hour, per_day, spent_hour, held)` of a `ChannelWakesResult`.

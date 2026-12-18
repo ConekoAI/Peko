@@ -19,7 +19,7 @@ export function YourFace({
   size = "md",
 }: {
   profile: YourProfile;
-  size?: "sm" | "md" | "lg" | "xl";
+  size?: "xs" | "sm" | "md" | "lg" | "xl";
 }) {
   return (
     <PekoAvatar

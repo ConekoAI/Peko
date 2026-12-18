@@ -1,7 +1,7 @@
 //! `plan_sign_in` domain request handler (ADR-115).
 //!
 //! Owns `RequestPacket::{ChatgptSignInStart, ChatgptSignInStatus,
-//! ChatgptSignInCancel}`: Peko Desktop signs in with ChatGPT through the
+//! ChatgptSignInCancel}`: Peko Chat signs in with ChatGPT through the
 //! engine, which listens for the browser's return on its own loopback
 //! port and stores the sign-in in its vault. The desktop opens the
 //! address, asks how it is going, and can hand over the address a

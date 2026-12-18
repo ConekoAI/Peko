@@ -42,7 +42,7 @@
   },
   "versionMismatch": {
     "newerTitle": "Diese App ist älter als dein Peko",
-    "newerBody": "Peko <running/> läuft, und diese App wurde für <needed/> gemacht. Manches funktioniert vielleicht nicht. Aktualisiere Peko Desktop.",
+    "newerBody": "Peko <running/> läuft, und diese App wurde für <needed/> gemacht. Manches funktioniert vielleicht nicht. Aktualisiere Peko Chat.",
     "olderTitle": "Dein Peko ist älter, als diese App es braucht",
     "olderBody": "Peko <running/> läuft, und diese App braucht <needed/> oder neuer. Manches funktioniert vielleicht nicht.",
     "unknownTitle": "Unklar, ob dein Peko zu dieser App passt",
@@ -54,14 +54,14 @@
     "quit": "Beenden"
   },
   "update": {
-    "available": "Peko Desktop {{version}} ist verfügbar. Deine Pekos pausieren kurz, während die App neu startet.",
+    "available": "Peko Chat {{version}} ist verfügbar. Deine Pekos pausieren kurz, während die App neu startet.",
     "install": "Aktualisieren und neu starten",
     "downloading": "Wird heruntergeladen…",
     "downloadingPercent": "Wird heruntergeladen… {{percent}} %",
     "installing": "Wird installiert…",
     "failed": "Die Aktualisierung wurde nicht abgeschlossen. Hol dir die neue Version von der Download-Seite.",
     "downloadPage": "Download-Seite öffnen",
-    "label": "Peko Desktop {{version}} ist verfügbar"
+    "label": "Peko Chat {{version}} ist verfügbar"
   },
   "whatsNew": {
     "button": "Neuigkeiten",

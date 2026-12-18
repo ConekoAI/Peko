@@ -273,5 +273,17 @@
     "title": "Peko settings",
     "profile": "Profile",
     "model": "Model and usage"
+  },
+  "listing": {
+    "show": "Show in Hub search",
+    "showHint": "People find {{name}} on PekoHub by its name and what it does. Off, only its exact ID finds it.",
+    "business": "It answers for a business",
+    "businessHint": "It is shown as a service, with what it does.",
+    "about": "What it does",
+    "aboutPlaceholder": "Outages, meter readings and moving house",
+    "topics": "Topics",
+    "topicsHint": "Up to {{max}}, separated by commas.",
+    "place": "Place",
+    "site": "Website"
   }
 }

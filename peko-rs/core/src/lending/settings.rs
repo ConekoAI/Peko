@@ -156,7 +156,7 @@ impl LendingFile {
     fn write_unlocked(&self, lending: &Lending) -> Result<(), String> {
         let text = toml::to_string_pretty(lending).map_err(|e| e.to_string())?;
         let header = "# What this computer lends to the owner's pekos (ADR-145).\n\
-                      # Change it with `peko computer lend` or in Peko Desktop's Settings.\n\n";
+                      # Change it with `peko computer lend` or in Peko Chat's Settings.\n\n";
         crate::security::computers::write_private(&self.path, format!("{header}{text}").as_bytes())
             .map_err(|e| format!("could not save {}: {e}", self.path.display()))
     }

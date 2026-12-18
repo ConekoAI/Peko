@@ -13,7 +13,7 @@ import { usePekohubBundle } from "../hooks/useRuntimes";
 import { configuredHubUrl, hubPeople, hubPerson, personDmOpen, type HubPersonFace } from "../lib/api";
 import { pekoIdentity } from "../lib/pekoIdentity";
 
-type FaceSize = "sm" | "md" | "lg";
+type FaceSize = "xs" | "sm" | "md" | "lg";
 
 /** A person's PekoHub account ID from their address (`user:hub:<account>`), or the ID itself. */
 export function accountOf(address: string | null | undefined): string | null {
@@ -95,6 +95,15 @@ function OwnFace({ name, size }: { name: string; size: FaceSize }) {
 
 function OtherFace({ address, name, size }: { address?: string | null; name: string; size: FaceSize }) {
   const face = usePersonFace(accountOf(address));
+  return <HubFace name={name} face={face} size={size} />;
+}
+
+/**
+ * A person's face by their PekoHub handle, for where that is all there
+ * is to go on (the author of a post): as PekoHub has it, else initials.
+ */
+export function HandleFace({ handle, name, size = "md" }: { handle: string; name: string; size?: FaceSize }) {
+  const face = usePersonProfile(handle);
   return <HubFace name={name} face={face} size={size} />;
 }
 

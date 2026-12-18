@@ -88,7 +88,7 @@
   },
   "language": {
     "title": "Language",
-    "hint": "The language Peko Desktop is shown in.",
+    "hint": "The language Peko Chat is shown in.",
     "system": "System default"
   },
   "devices": {
@@ -279,5 +279,10 @@
     "removing": "Removing…",
     "unsentMessage": "{{count}} message(s) to pekos on other computers haven't reached them yet, because those computers are offline. Removing this computer now loses them. Wait until they're delivered, or remove it anyway.",
     "anyway": "Remove anyway"
+  },
+  "listing": {
+    "title": "Show me in Hub search",
+    "hint": "People find you on PekoHub by your name. Off, only @{{handle}} finds you.",
+    "hintNoHandle": "People find you on PekoHub by your name. Off, only your exact ID finds you."
   }
 }

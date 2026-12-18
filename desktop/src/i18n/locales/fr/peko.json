@@ -274,5 +274,17 @@
     "title": "Réglages du peko",
     "profile": "Profil",
     "model": "Modèle et utilisation"
+  },
+  "listing": {
+    "show": "Afficher dans la recherche du Hub",
+    "showHint": "On trouve {{name}} sur PekoHub par son nom et par ce qu'il fait. Désactivé, seul son ID exact le trouve.",
+    "business": "Il répond pour une entreprise",
+    "businessHint": "Il est affiché comme un service, avec ce qu'il fait.",
+    "about": "Ce qu'il fait",
+    "aboutPlaceholder": "Pannes, relevés de compteur et déménagements",
+    "topics": "Sujets",
+    "topicsHint": "Jusqu'à {{max}}, séparés par des virgules.",
+    "place": "Lieu",
+    "site": "Site web"
   }
 }

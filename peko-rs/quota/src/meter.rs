@@ -264,7 +264,7 @@ impl QuotaMeter {
     /// The counters of the window `now` falls in: rolls the window
     /// forward first, so a meter with no call since its window ended
     /// reads as the new, empty window rather than the old totals.
-    /// What status readers (`quota_status`, Peko Desktop's usage
+    /// What status readers (`quota_status`, Peko Chat's usage
     /// panel) should call; [`snapshot`](Self::snapshot) is the raw state.
     #[must_use]
     pub fn current(&self, now: DateTime<Utc>) -> QuotaState {

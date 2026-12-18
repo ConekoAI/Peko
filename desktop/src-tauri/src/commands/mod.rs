@@ -1,3 +1,4 @@
+pub mod annotations;
 pub mod attachments;
 pub mod avatar;
 pub mod channel;
@@ -6,6 +7,8 @@ pub mod device;
 pub mod engine;
 pub mod export;
 pub mod hub_http;
+pub mod hub_links;
+pub mod hub_listing;
 pub mod lending;
 pub mod model_admin;
 pub mod network;
@@ -113,6 +116,10 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         channel::channel_board,
         channel::channel_post,
         channel::channel_react,
+        annotations::channel_annotations,
+        annotations::channel_annotate,
+        annotations::channel_sit_in,
+        annotations::channel_sit_in_set,
         channel::channel_create,
         channel::channel_invite,
         channel::channel_leave,
@@ -180,6 +187,10 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         remote_principal::remote_principal_adopt_dms,
         remote_principal::remote_principal_remove,
         remote_principal::remote_principal_profile,
+        hub_listing::hub_listing_get,
+        hub_listing::hub_listing_set,
+        hub_links::hub_look,
+        hub_listing::hub_peko_listing_set,
         hub_http::hub_get,
         hub_http::hub_seed,
         hub_http::hub_oauth_revoke,

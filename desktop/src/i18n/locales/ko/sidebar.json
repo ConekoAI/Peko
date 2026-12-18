@@ -35,7 +35,7 @@
     "create": "peko 만들기",
     "import": ".peko 파일 가져오기",
     "add": "peko 추가",
-    "discover": "둘러보기",
+    "discover": "Hub에서 찾기",
     "messagePerson": "사용자에게 메시지 보내기"
   }
 }

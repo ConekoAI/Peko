@@ -42,7 +42,7 @@
   },
   "versionMismatch": {
     "newerTitle": "This app is older than your Peko",
-    "newerBody": "Peko <running/> is running, and this app was made for <needed/>. Some things may not work. Update Peko Desktop.",
+    "newerBody": "Peko <running/> is running, and this app was made for <needed/>. Some things may not work. Update Peko Chat.",
     "olderTitle": "Your Peko is older than this app needs",
     "olderBody": "Peko <running/> is running, and this app needs <needed/> or later. Some things may not work.",
     "unknownTitle": "Can't tell if your Peko fits this app",
@@ -54,14 +54,14 @@
     "quit": "Quit"
   },
   "update": {
-    "available": "Peko Desktop {{version}} is available. Your pekos pause for a moment while it restarts.",
+    "available": "Peko Chat {{version}} is available. Your pekos pause for a moment while it restarts.",
     "install": "Update and restart",
     "downloading": "Downloading…",
     "downloadingPercent": "Downloading… {{percent}}%",
     "installing": "Installing…",
     "failed": "The update didn't go through. Get the new version from the download page.",
     "downloadPage": "Open the download page",
-    "label": "Peko Desktop {{version}} is available"
+    "label": "Peko Chat {{version}} is available"
   },
   "whatsNew": {
     "button": "What's new",

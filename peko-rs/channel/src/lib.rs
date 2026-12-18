@@ -26,6 +26,10 @@
 //!   "last_read_task_id" map).
 //! - [`read_marks`] — `ChannelReadMarks` (per-SESSION digest read
 //!   positions; sibling of the per-principal subscriber cursors).
+//! - [`annotations`] — `ChannelAnnotations` (ADR-155: notes on messages
+//!   for the owner, kept on this computer, never in the log).
+//! - [`sit_in`] — `SitIn` (ADR-155: which peko sits in on a conversation
+//!   it is not a member of; kept on this computer, never on the roster).
 //! - [`cost`] — metering bridge (PR-3c wires `AuditChannelMeter`).
 //! - [`cli_handlers`] — handler bodies wired into `peko-rs/cli`.
 //!
@@ -70,6 +74,7 @@
 
 #![allow(clippy::module_inception)]
 
+pub mod annotations;
 pub mod answering;
 pub mod attention;
 pub mod board;
@@ -81,12 +86,14 @@ pub mod port;
 pub mod reactions;
 pub mod read_marks;
 pub mod responder;
+pub mod sit_in;
 pub mod store;
 pub mod subscription;
 
 // Flat re-exports — channel callers should not need to know which
 // submodule a type lives in. Mirrors `peko_cron::lib.rs:59-65` and
 // `peko-rs/cron/src/lib.rs:53-67`.
+pub use annotations::{Annotation, AnnotationRef, AnnotationWrite, ChannelAnnotations};
 pub use answering::{Answering, AnsweringEntry, AnsweringPhase, AnsweringTurn};
 pub use attention::{AttentionItem, ChannelAttention};
 pub use board::{Authority, Board, BoardItem, Covered};
@@ -107,6 +114,7 @@ pub use port::{
 pub use reactions::{Reaction, Reactions, StandingReaction};
 pub use read_marks::ChannelReadMarks;
 pub use responder::{mentions, ChannelResponder, NoopChannelResponder, RespondCtx};
+pub use sit_in::{SitIn, SitInOn};
 pub use store::{
     is_post_id, member_row, new_msg_id, post_order, BlockDecision, ChannelConfig, ChannelStore,
     DeviceHead, DmRequest, GroupHome, GroupInfo, GroupInvitation, GroupRosterView, GroupVisibility,

@@ -1571,6 +1571,22 @@ impl CronEngine {
                 .await
                 .is_empty()
             };
+        // ADR-157: what the peko's saved searches found rides this turn's
+        // message, all of it at once, and waits no longer.
+        let message = if trunk_due
+            && acting_for.is_owner()
+            && job.id == crate::principal::genesis::KEEPALIVE_JOB_ID
+        {
+            match crate::principal::hub_matches::MatchBook::of(principal).take() {
+                Some(held) => format!(
+                    "{message}\n\n{}",
+                    crate::principal::hub_matches::turn_section(&held)
+                ),
+                None => message,
+            }
+        } else {
+            message
+        };
         if trunk_due {
             match pm
                 .receive_trunk(principal.id.clone(), message, model, acting_for)
@@ -5548,6 +5564,7 @@ mod tests {
                     &channel,
                     &ChannelEvent::Posted {
                         from: None,
+                        about: None,
                         proof: None,
                         acted_for: None,
                         notice: None,
@@ -5687,6 +5704,102 @@ mod tests {
             scheduler.get_job(KEEPALIVE_JOB_ID).unwrap(),
             scheduler.get_run_history(KEEPALIVE_JOB_ID, 10).unwrap()
         );
+    }
+
+    /// ADR-157: matches from the peko's saved searches bring its keepalive
+    /// forward, and that one trunk turn is handed all of them. They do not
+    /// wait for a second turn.
+    ///
+    /// The trunk turn loads the peko's identity by `PEKO_HOME`, so this
+    /// test points it at its tempdir and runs serially.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn saved_search_matches_run_the_keepalive_and_its_turn_reads_them_once() {
+        use crate::principal::genesis::KEEPALIVE_JOB_ID;
+        use crate::principal::hub_matches::{HubMatch, MatchBook};
+        let tmp = TempDir::new().unwrap();
+        std::env::set_var("PEKO_HOME", tmp.path());
+        let (engine, scheduler, principal) =
+            nudge_fixture(&tmp, Duration::minutes(5), empty_port(&tmp)).await;
+        peko_session::SessionManager::new()
+            .with_sessions_dir_internal(principal.memory.sessions_dir())
+            .create_session(
+                "root",
+                &ActorRef::User("local".into()),
+                peko_session::manager::SessionCreateOptions {
+                    session_id: Some(peko_session::SessionId::from(
+                        peko_session::TRUNK_SESSION_LITERAL,
+                    )),
+                    trigger: "cron".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let found = |id: &str, key: &str| HubMatch {
+            id: id.into(),
+            saved_search_id: "s1".into(),
+            name: "Plumbers".into(),
+            q: "plumber in Osaka".into(),
+            group: "service".into(),
+            key: key.into(),
+            title: "Mizu".into(),
+            score: Some(0.91),
+            band: Some("strong".into()),
+            state: None,
+            found_at: "2026-12-17T09:00:00Z".into(),
+        };
+        let book = MatchBook::of(&principal);
+        book.remember_saved("s1");
+        assert_eq!(
+            book.hold(vec![
+                found("m1", "@kansaihome/mizu"),
+                found("m2", "@rentanaka/kawa")
+            ])
+            .new,
+            2
+        );
+
+        // What the tunnel's host does when matches arrive.
+        engine
+            .nudge_attention(&principal.id, "pekohub")
+            .await
+            .unwrap();
+        assert!(
+            scheduler
+                .get_job(KEEPALIVE_JOB_ID)
+                .unwrap()
+                .unwrap()
+                .next_run
+                <= Utc::now(),
+            "the keepalive is due"
+        );
+        assert!(run_due_jobs(&engine).await >= 1);
+        assert!(
+            scheduler
+                .get_run_history(KEEPALIVE_JOB_ID, 10)
+                .unwrap()
+                .iter()
+                .any(|r| r.status == "success"),
+            "matches run a turn, not a quiet tick: {:?}",
+            scheduler.get_run_history(KEEPALIVE_JOB_ID, 10).unwrap()
+        );
+        assert_eq!(book.waiting(), 0, "the turn took them");
+
+        let mut logged = String::new();
+        for entry in walkdir::WalkDir::new(principal.memory.sessions_dir())
+            .into_iter()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+        {
+            logged.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
+        }
+        assert!(
+            logged.contains("<hub-matches>"),
+            "the turn's message carries them"
+        );
+        assert!(logged.contains("@kansaihome/mizu") && logged.contains("@rentanaka/kawa"));
+        assert_eq!(logged.matches("<hub-matches>").count(), 1, "one turn, once");
     }
 
     /// ADR-096: another peko's DM post never starts a run (ADR-072 D1),

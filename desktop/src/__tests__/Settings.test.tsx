@@ -33,6 +33,10 @@ const updateModelMut = vi.fn();
 const removeModelMut = vi.fn();
 const testModelMut = vi.fn();
 
+// Your peko and being found in the Hub's search have tests of their own
+// (PekoPanel.test.tsx, HubListing.test.tsx).
+vi.mock("../components/YourPekoSetting", () => ({ default: () => null }));
+vi.mock("../components/HubListingSetting", () => ({ default: () => null }));
 vi.mock("../hooks/useSettings", () => ({
   useSettings: () => ({ data: [] }),
   useSetSetting: () => ({ mutate: vi.fn() }),

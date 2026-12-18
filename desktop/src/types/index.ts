@@ -180,6 +180,11 @@ export interface ChatLogMessage {
   reactions?: Reaction[];
   /** Set on a line the runtime wrote in the peko's place (`lib/notice.ts`). */
   notice?: PostNotice | null;
+  /**
+   * What the message is about (runtime ADR-155 D3): the conversation its
+   * owner had open, and one message there. Read with `lib/about.ts`.
+   */
+  about?: unknown;
 }
 
 /**

@@ -272,5 +272,17 @@
     "title": "peko 설정",
     "profile": "프로필",
     "model": "모델 및 사용량"
+  },
+  "listing": {
+    "show": "Hub 검색에 표시",
+    "showHint": "PekoHub에서 이름과 하는 일로 {{name}}을(를) 찾을 수 있습니다. 끄면 정확한 ID로만 찾을 수 있습니다.",
+    "business": "사업체를 대신해 응답합니다",
+    "businessHint": "하는 일과 함께 서비스로 표시됩니다.",
+    "about": "하는 일",
+    "aboutPlaceholder": "정전, 검침, 이사",
+    "topics": "주제",
+    "topicsHint": "최대 {{max}}개, 쉼표로 구분합니다.",
+    "place": "지역",
+    "site": "웹사이트"
   }
 }

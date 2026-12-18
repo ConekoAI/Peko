@@ -780,6 +780,13 @@ fn is_principal_author(author: &str) -> bool {
     )
 }
 
+/// Whether a notice `code` asks the owner for something (ADR-148): the
+/// runtime posts these only in the owner's direct message with the peko.
+fn owner_request_notice(code: &str) -> bool {
+    code == peko_protocol::channel::NOTICE_APPROVAL_NEEDED
+        || code == peko_protocol::channel::NOTICE_SECRET_REQUESTED
+}
+
 /// A `Posted` event's stable id, if it has one.
 fn posted_msg_id(ev: &ChannelEvent) -> Option<&str> {
     match ev {
@@ -3479,6 +3486,149 @@ impl ChannelStore {
         marks.save(&chan_dir).await
     }
 
+    // -----------------------------------------------------------------
+    // Annotations (ADR-155 D1): kept here, never in the log
+    // -----------------------------------------------------------------
+
+    /// `channel`'s annotations and their revision. See
+    /// [`crate::annotations`].
+    pub async fn annotations(
+        &self,
+        channel: &ChannelId,
+    ) -> Result<crate::annotations::ChannelAnnotations> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        crate::annotations::ChannelAnnotations::load(&chan_dir).await
+    }
+
+    /// Write an annotation on a message this copy holds. One author has
+    /// one per label on a message: writing it again replaces it.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Adapter`] when this copy does not hold the message
+    /// `write.on`, when it is not a message (a reaction), or when a limit
+    /// is passed.
+    pub async fn annotate(
+        &self,
+        channel: &ChannelId,
+        write: crate::annotations::AnnotationWrite,
+    ) -> Result<crate::annotations::Annotation> {
+        match self.post_by_id(channel, &write.on).await? {
+            Some(ev) if ev.is_message() => {}
+            Some(_) => {
+                return Err(ChannelError::Adapter(format!(
+                    "`{}` is a reaction, not a message",
+                    write.on
+                )))
+            }
+            None => {
+                return Err(ChannelError::Adapter(format!(
+                    "this computer holds no message `{}` in {}",
+                    write.on,
+                    channel.as_str()
+                )))
+            }
+        }
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        let path = crate::annotations::ChannelAnnotations::path_in(&chan_dir);
+        let _guard = lock_beside(&path).await?;
+        let mut all = crate::annotations::ChannelAnnotations::load(&chan_dir).await?;
+        let stored = all
+            .put(write, &chrono::Utc::now().to_rfc3339())
+            .map_err(ChannelError::Adapter)?;
+        all.save(&chan_dir).await?;
+        Ok(stored)
+    }
+
+    /// Remove one annotation; the one removed, if there was one.
+    pub async fn remove_annotation(
+        &self,
+        channel: &ChannelId,
+        which: &crate::annotations::AnnotationRef,
+    ) -> Result<Option<crate::annotations::Annotation>> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        let path = crate::annotations::ChannelAnnotations::path_in(&chan_dir);
+        let _guard = lock_beside(&path).await?;
+        let mut all = crate::annotations::ChannelAnnotations::load(&chan_dir).await?;
+        let removed = all.remove(which).map_err(ChannelError::Adapter)?;
+        if removed.is_some() {
+            all.save(&chan_dir).await?;
+        }
+        Ok(removed)
+    }
+
+    // -----------------------------------------------------------------
+    // Sitting in (ADR-155 D4): kept here, never on the roster
+    // -----------------------------------------------------------------
+
+    /// The peko sitting in on `channel`, if one does. See
+    /// [`crate::sit_in`].
+    pub async fn sit_in(&self, channel: &ChannelId) -> Result<Option<crate::sit_in::SitIn>> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        crate::sit_in::SitIn::load(&chan_dir).await
+    }
+
+    /// Set who sits in on `channel` (`None`: no one).
+    pub async fn set_sit_in(
+        &self,
+        channel: &ChannelId,
+        state: Option<crate::sit_in::SitIn>,
+    ) -> Result<()> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        let _guard = lock_beside(&crate::sit_in::SitIn::path_in(&chan_dir)).await?;
+        match state {
+            Some(state) => state.save(&chan_dir).await,
+            None => crate::sit_in::SitIn::clear(&chan_dir).await,
+        }
+    }
+
+    /// Move the sit-in cursor of `channel` forward to `cursor`, and record
+    /// `session`, when `principal` still sits in there. `false` when it no
+    /// longer does.
+    pub async fn advance_sit_in(
+        &self,
+        channel: &ChannelId,
+        principal: &str,
+        cursor: u64,
+        session: Option<&str>,
+    ) -> Result<bool> {
+        let chan_dir = self.channel_dir_for_marks(channel).await?;
+        let _guard = lock_beside(&crate::sit_in::SitIn::path_in(&chan_dir)).await?;
+        let Some(mut state) = crate::sit_in::SitIn::load(&chan_dir).await? else {
+            return Ok(false);
+        };
+        if state.principal != principal {
+            return Ok(false);
+        }
+        state.cursor = state.cursor.max(cursor);
+        if let Some(session) = session {
+            state.session = Some(session.to_string());
+        }
+        state.save(&chan_dir).await?;
+        Ok(true)
+    }
+
+    /// Every conversation of this computer's person a peko sits in on.
+    pub async fn sit_ins(&self) -> Result<Vec<(ChannelId, crate::sit_in::SitIn)>> {
+        let mut out = Vec::new();
+        for (channel, _) in self.person_channels().await? {
+            if let Ok(Some(state)) = self.sit_in(&channel).await {
+                out.push((channel, state));
+            }
+        }
+        Ok(out)
+    }
+
+    /// How many lines `channel`'s log holds: where a peko that starts
+    /// sitting in now begins.
+    pub async fn log_len(&self, channel: &ChannelId) -> Result<u64> {
+        let tier = self.resolve_tier(channel).await?;
+        Ok(self
+            .read_events(tier, channel, &Checkpoint::zero())
+            .await?
+            .len() as u64)
+    }
+
     /// ADR-108 D4: every event appended to any channel of this store, and
     /// every move of the person's read mark, from now on.
     pub fn subscribe_all(&self) -> broadcast::Receiver<StoreSignal> {
@@ -4257,12 +4407,28 @@ impl ChannelStore {
             board,
             ask,
             answers,
+            notice,
             ..
         } = ev
         else {
             return Ok(None);
         };
         let principal = is_principal_author(author);
+        // ADR-148 notices are the runtime writing in its own peko's place.
+        // From another computer one is believed only on a peko's post, and
+        // a request to the owner (an approval, a secret) only in a direct
+        // message, where the runtime sends them: a modified engine cannot
+        // put a line in its own words into a group as if this runtime
+        // wrote it (ADR-158 D3).
+        let bad_notice = match notice {
+            None => false,
+            Some(_) if !principal => true,
+            Some(notice) if owner_request_notice(&notice.code) => {
+                let tier = self.resolve_tier(channel).await?;
+                self.is_group(tier, channel).await
+            }
+            Some(_) => false,
+        };
         let bad_options = crate::port::validate_options(options).is_err();
         let bad_board = board
             .as_ref()
@@ -4278,7 +4444,7 @@ impl ChannelStore {
                 None => true,
             },
         };
-        if !(bad_options || bad_board || bad_ask || bad_answers) {
+        if !(bad_options || bad_board || bad_ask || bad_answers || bad_notice) {
             return Ok(None);
         }
         let mut copy = ev.clone();
@@ -4287,9 +4453,13 @@ impl ChannelStore {
             board,
             ask,
             answers,
+            notice,
             ..
         } = &mut copy
         {
+            if bad_notice {
+                *notice = None;
+            }
             if bad_options {
                 options.clear();
             }
@@ -4896,6 +5066,7 @@ impl ChannelStore {
             answers,
             react,
             from: None,
+            about: msg.about.clone(),
             proof: None,
         };
         let mut ev = ev;
@@ -5999,6 +6170,63 @@ impl ChannelPort for ChannelStore {
         ChannelStore::advance_read_mark(self, channel, session_key, mark).await
     }
 
+    async fn person_channels(&self) -> Result<Vec<(ChannelId, ConversationKind)>> {
+        ChannelStore::person_channels(self).await
+    }
+
+    async fn sit_in(&self, channel: &ChannelId) -> Result<Option<crate::sit_in::SitIn>> {
+        ChannelStore::sit_in(self, channel).await
+    }
+
+    async fn set_sit_in(
+        &self,
+        channel: &ChannelId,
+        state: Option<crate::sit_in::SitIn>,
+    ) -> Result<()> {
+        ChannelStore::set_sit_in(self, channel, state).await
+    }
+
+    async fn advance_sit_in(
+        &self,
+        channel: &ChannelId,
+        principal: &str,
+        cursor: u64,
+        session: Option<&str>,
+    ) -> Result<bool> {
+        ChannelStore::advance_sit_in(self, channel, principal, cursor, session).await
+    }
+
+    async fn sit_ins(&self) -> Result<Vec<(ChannelId, crate::sit_in::SitIn)>> {
+        ChannelStore::sit_ins(self).await
+    }
+
+    async fn log_len(&self, channel: &ChannelId) -> Result<u64> {
+        ChannelStore::log_len(self, channel).await
+    }
+
+    async fn annotations(
+        &self,
+        channel: &ChannelId,
+    ) -> Result<crate::annotations::ChannelAnnotations> {
+        ChannelStore::annotations(self, channel).await
+    }
+
+    async fn annotate(
+        &self,
+        channel: &ChannelId,
+        write: crate::annotations::AnnotationWrite,
+    ) -> Result<crate::annotations::Annotation> {
+        ChannelStore::annotate(self, channel, write).await
+    }
+
+    async fn remove_annotation(
+        &self,
+        channel: &ChannelId,
+        which: &crate::annotations::AnnotationRef,
+    ) -> Result<Option<crate::annotations::Annotation>> {
+        ChannelStore::remove_annotation(self, channel, which).await
+    }
+
     async fn attention(
         &self,
         channel: &ChannelId,
@@ -6712,6 +6940,7 @@ mod tests {
         let events_path = cfg.channel_dir(&channel).join("events.jsonl");
         let foreign = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -7517,6 +7746,7 @@ mod tests {
     fn synced_post(channel: &ChannelId, id: &str, at: &str) -> ChannelEvent {
         ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -8692,6 +8922,7 @@ mod tests {
         // Simulate an event relayed from runtime B for a remote principal.
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -8744,6 +8975,7 @@ mod tests {
             .unwrap();
         let echo = |msg_id: Option<&str>| ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -8827,6 +9059,7 @@ mod tests {
 
         let remote = |options: Vec<String>| ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -8877,6 +9110,66 @@ mod tests {
         );
         let plain = serde_json::to_string(&remote(Vec::new())).unwrap();
         assert!(!plain.contains("options"), "{plain}");
+    }
+
+    /// ADR-158 D3: a notice from another computer is kept on a peko's
+    /// post; a person's post never carries one, and a request to the owner
+    /// is kept only in a direct message, where the runtime sends them.
+    #[tokio::test]
+    async fn remote_notices_are_kept_only_where_a_runtime_writes_them() {
+        use peko_protocol::channel::{
+            Notice, NOTICE_APPROVAL_NEEDED, NOTICE_BUDGET_SPENT, NOTICE_REPLY_WITHHELD,
+        };
+        let store = ChannelStore::new(tmp_cfg("remote-notices"));
+        let group = store
+            .create(&pid("prin_alice"), CreateOpts::runtime("team"))
+            .await
+            .unwrap();
+        let dm = remote_dm(&store, "acct-1").await;
+        let post = |channel: &ChannelId, id: &str, author: &str, code: &str| {
+            let mut post = synced_post(channel, id, "2026-12-18T10:00:00Z");
+            if let ChannelEvent::Posted {
+                author: by, notice, ..
+            } = &mut post
+            {
+                *by = author.into();
+                *notice = Some(Notice::new(code));
+            }
+            post
+        };
+        let peko = "principal:hub:peko-acct-1";
+        for ev in [
+            post(&group, "g1", peko, NOTICE_BUDGET_SPENT),
+            post(&group, "g2", peko, NOTICE_APPROVAL_NEEDED),
+            post(&group, "g3", "user:hub:acct-1", NOTICE_REPLY_WITHHELD),
+        ] {
+            store.append_remote_event(&group, &ev).await.unwrap();
+        }
+        store
+            .append_remote_event(&dm, &post(&dm, "d1", peko, NOTICE_APPROVAL_NEEDED))
+            .await
+            .unwrap();
+
+        let notices = |events: Vec<ChannelEvent>| -> Vec<Option<String>> {
+            events
+                .into_iter()
+                .filter_map(|ev| match ev {
+                    ChannelEvent::Posted { text, notice, .. } if text.starts_with("message") => {
+                        Some(notice.map(|n| n.code))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let all = Checkpoint::default();
+        assert_eq!(
+            notices(store.peek(&group, &all).await.unwrap()),
+            vec![Some(NOTICE_BUDGET_SPENT.to_string()), None, None]
+        );
+        assert_eq!(
+            notices(store.peek(&dm, &all).await.unwrap()),
+            vec![Some(NOTICE_APPROVAL_NEEDED.to_string())]
+        );
     }
 
     /// ADR-126 D1, D2: a reaction is checked, threaded onto the post it
@@ -9172,6 +9465,7 @@ mod tests {
         let remote =
             |author: &str, ask: Option<Ask>, answers: Option<Answers>| ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,
@@ -9258,6 +9552,7 @@ mod tests {
         // A dispatcher-verified remote mirror append (line 2).
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9286,6 +9581,7 @@ mod tests {
         let events_path = cfg.channel_dir(&channel).join("events.jsonl");
         let legacy = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9384,6 +9680,7 @@ mod tests {
         // `append_remote_event` for the same principal succeeds.
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9422,6 +9719,7 @@ mod tests {
         let bogus = ChannelId::generate();
         let ev = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,
@@ -9647,6 +9945,7 @@ mod tests {
         let mut rx = store.subscribe_events(&channel).await;
         let remote_event = ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

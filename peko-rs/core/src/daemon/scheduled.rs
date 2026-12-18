@@ -391,6 +391,7 @@ fn request_for(message: &ScheduledMessage) -> RequestPacket {
             send_as: None,
             answers: None,
             reply_to: message.reply_to.clone(),
+            about: None,
         },
         ScheduledTarget::Channel { channel } => RequestPacket::ChannelPost {
             request_id: 0,
@@ -739,6 +740,7 @@ mod tests {
                 send_as,
                 answers,
                 reply_to,
+                about: None,
                 ..
             } => {
                 assert_eq!(name, "mochi");

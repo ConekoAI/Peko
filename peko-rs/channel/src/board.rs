@@ -787,6 +787,7 @@ mod tests {
     fn posted(author: &str, at: &str, id: &str, op: BoardOp) -> ChannelEvent {
         ChannelEvent::Posted {
             from: None,
+            about: None,
             proof: None,
             acted_for: None,
             notice: None,

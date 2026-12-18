@@ -639,7 +639,7 @@ impl RequestHandler for PrincipalHandler {
                     },
                     Ok(_) if refused_key => ResponsePacket::Error {
                         request_id,
-                        message: "[forbidden] access changes are decided in Peko Desktop, on \
+                        message: "[forbidden] access changes are decided in Peko Chat, on \
                                   your phone, or with `peko approve` on this computer, not \
                                   with an API key"
                             .into(),
@@ -733,6 +733,7 @@ impl RequestHandler for PrincipalHandler {
                 send_as,
                 answers,
                 reply_to,
+                about,
             } => {
                 // ADR-134 D10: words that came with an `owner` API key are
                 // marked, so they cannot widen access without a card.
@@ -748,6 +749,7 @@ impl RequestHandler for PrincipalHandler {
                             attachments,
                             answers,
                             reply_to,
+                            about,
                             override_model,
                             send_as,
                             host,
@@ -767,6 +769,7 @@ impl RequestHandler for PrincipalHandler {
                 send_as,
                 answers,
                 reply_to,
+                about,
             } => {
                 // ADR-134 D10: words that came with an `owner` API key are
                 // marked, so they cannot widen access without a card.
@@ -782,6 +785,7 @@ impl RequestHandler for PrincipalHandler {
                             attachments,
                             answers,
                             reply_to,
+                            about,
                             override_model,
                             send_as,
                             host,
@@ -2396,7 +2400,7 @@ async fn rename_principal(
     validate_agent_name(new_name)
         .map_err(|e| format!("[bad_request] `{new_name}` can't be a name: {e}"))?;
     let before = owner_principal(host, name, caller).await?;
-    // A turn started through this engine (`peko send`, Peko Desktop, a
+    // A turn started through this engine (`peko send`, Peko Chat, a
     // conversation's responder) is in the streaming-run registry.
     let running = host
         .streaming_runs()
@@ -3121,7 +3125,7 @@ async fn read_seed_file(caller: &CallerContext, path: &str) -> Result<String, St
 
 /// Why `trusted` is refused (ADR-113 D1).
 const TRUSTED_RETIRED: &str = "`trusted` is retired: give them their own section in the peko's \
-     ACCESS.toml instead (Sharing, in the peko's profile in Peko Desktop), listing what they may reach";
+     ACCESS.toml instead (Sharing, in the peko's profile in Peko Chat), listing what they may reach";
 
 /// Admit `send_as` (ADR-113 D7): only a caller with the owner's settings
 /// authority, on this host, may say a message is from a visitor. The
@@ -3258,6 +3262,7 @@ async fn run_principal_send(
     attachment_paths: Vec<String>,
     answers: Option<peko_protocol::channel::Answers>,
     reply_to: Option<String>,
+    about: Option<crate::ipc::packet::About>,
     override_model: Option<String>,
     send_as: Option<crate::ipc::packet::SendAs>,
     host: &dyn PrincipalHost,
@@ -3401,6 +3406,49 @@ async fn run_principal_send(
     // `drive_principal_ingress`. The IPC ingress differs from
     // `receive_streaming` only in how it formats the outcome — same
     // wire-format prefixes preserved below.
+    // ADR-155 D3: the owner points their own peko at a message in another
+    // conversation they are in. The turn is shown that message as this
+    // computer holds it; anything else is refused before a word is posted.
+    let about_note = match &about {
+        None => None,
+        Some(_) if send_as.is_some() || !caller.is_local() || !owner_view => {
+            return refuse_send(
+                sink,
+                request_id,
+                "only a peko's owner, on this computer, can point it at a message in another \
+                 conversation"
+                    .to_string(),
+            )
+            .await;
+        }
+        Some(about) => {
+            let Some(port) = host.principal_manager().channel_port() else {
+                return refuse_send(
+                    sink,
+                    request_id,
+                    "conversations are unavailable on this computer".to_string(),
+                )
+                .await;
+            };
+            match crate::principal::owner_conversations::about_note(
+                port.as_ref(),
+                &principal.id.0,
+                &about.channel_id,
+                about.msg_id.as_deref().filter(|id| !id.trim().is_empty()),
+            )
+            .await
+            {
+                Ok(note) => Some(crate::principal::manager::AboutIngress {
+                    about: crate::ipc::packet::About {
+                        channel_id: about.channel_id.clone(),
+                        msg_id: about.msg_id.clone().filter(|id| !id.trim().is_empty()),
+                    },
+                    note,
+                }),
+                Err(reason) => return refuse_send(sink, request_id, reason).await,
+            }
+        }
+    };
     // ADR-114 D1: answers travel with their readable text, which is
     // what the peko's turn reads.
     if answers.is_some() && message.trim().is_empty() {
@@ -3443,6 +3491,7 @@ async fn run_principal_send(
             &attachments,
             answers.as_ref(),
             reply_to.as_deref(),
+            about_note.as_ref(),
             IngressMode::Interactive,
         )
         .await;
@@ -3716,6 +3765,11 @@ async fn run_principal_send(
     };
     // ADR-143 D6: the owner's `Incoming` hooks' note rides beside it.
     let message = hook_note.noted(&message);
+    // ADR-155 D3: so does the message the owner pointed at.
+    let message = match &about_note {
+        Some(about) => format!("{message}\n\n{}", about.note),
+        None => message,
+    };
     let message_for_task =
         crate::principal::attachments::turn_text(&message, &principal.workspace_path, &attachments);
     let media_for_task =
@@ -5434,6 +5488,7 @@ pub(super) fn map_posted_to_log_message(
         reply_to: card.reply_to,
         reactions: card.reactions,
         notice: card.notice,
+        about: card.about,
     }
 }
 
@@ -5451,6 +5506,8 @@ pub(super) struct PostCard {
     pub reactions: Vec<peko_channel::Reaction>,
     /// ADR-148: the runtime's notice this post shows.
     pub notice: Option<peko_protocol::channel::Notice>,
+    /// ADR-155 D3: what the message is about.
+    pub about: Option<peko_protocol::channel::About>,
 }
 
 async fn read_principal_log(
@@ -5567,6 +5624,7 @@ async fn read_principal_log(
                 answers,
                 reply_to,
                 notice,
+                about,
                 react: None,
                 ..
             } = event
@@ -5605,6 +5663,7 @@ async fn read_principal_log(
                     answers,
                     reply_to,
                     notice,
+                    about,
                 },
                 &me,
             );
@@ -5828,6 +5887,7 @@ async fn run_principal_log_watch(
             answers,
             reply_to,
             notice,
+            about,
             react: None,
             ..
         } = event
@@ -5854,6 +5914,7 @@ async fn run_principal_log_watch(
                 answers,
                 reply_to,
                 notice,
+                about,
                 ..PostCard::default()
             },
             &me,
@@ -5879,7 +5940,7 @@ async fn run_principal_log_watch(
             ev = rx.recv() => match ev {
                 Ok(ChannelEvent::Posted {
                     author, text, at, attachments, options, msg_id, ask, answers, reply_to,
-                    notice, react: None, ..
+                    notice, about, react: None, ..
                 }) => {
                     // Skip events already covered by the replay
                     // (subscribe→peek overlap window).
@@ -5906,6 +5967,7 @@ async fn run_principal_log_watch(
                             answers,
                             reply_to,
                             notice,
+                            about,
                             ..PostCard::default()
                         },
                         &me,
@@ -6213,11 +6275,20 @@ mod tests {
             }],
             PostCard {
                 options: vec!["Yes".into(), "Not yet".into()],
+                about: Some(peko_protocol::channel::About {
+                    channel_id: "dm_jun".into(),
+                    msg_id: Some("msg_7".into()),
+                }),
                 ..PostCard::default()
             },
             &me,
         );
         assert_eq!(row.options, ["Yes", "Not yet"]);
+        // ADR-155 D3: the row says what the message was about.
+        assert_eq!(
+            serde_json::to_value(&row).unwrap()["about"],
+            serde_json::json!({"channel_id": "dm_jun", "msg_id": "msg_7"})
+        );
         assert_eq!(row.attachments.len(), 1);
         assert_eq!(
             std::path::Path::new(&row.attachments[0].path),
@@ -7127,6 +7198,7 @@ mod tests {
             // hatch (posts always stamp `now`).
             let old = ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,
@@ -7173,6 +7245,7 @@ mod tests {
             // doesn't parse as a ActorRef wire form.
             let mirrored = ChannelEvent::Posted {
                 from: None,
+                about: None,
                 proof: None,
                 acted_for: None,
                 notice: None,

@@ -557,7 +557,7 @@ fn write_pointer(home: &Path) -> std::io::Result<()> {
     }
     let quoted = toml::Value::String(home.display().to_string());
     let text = format!(
-        "# Where Peko keeps its pekos, models and keys. Written by Peko Desktop's\n\
+        "# Where Peko keeps its pekos, models and keys. Written by Peko Chat's\n\
          # setup; `peko` and the engine read it when PEKO_HOME is not set.\n\
          home = {quoted}\n"
     );

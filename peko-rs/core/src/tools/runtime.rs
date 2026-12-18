@@ -447,7 +447,33 @@ impl ToolFunnel for ToolingRuntime {
             .cloned()
             .unwrap_or_else(peko_tools_core::ActingFor::unattributed);
         let reach = self.dispatcher.visitor_reach_for(principal_id, &stamp);
-        self.catalog.narrow_for(snapshot, &stamp, reach.as_ref())
+        // ADR-155 D4: a sit-in turn is offered what the dispatcher lets it
+        // call. Three tools on its own conversation whatever the access
+        // rules for the author say, and none of the tools that post.
+        let sits_in = !stamp.is_owner()
+            && stamp.compartment.channel().is_some_and(|channel| {
+                crate::principal::sit_in::sits_in_on(&principal_id.0, channel)
+            });
+        if !sits_in {
+            return self.catalog.narrow_for(snapshot, &stamp, reach.as_ref());
+        }
+        let every = snapshot.definitions.clone();
+        let mut narrowed = self.catalog.narrow_for(snapshot, &stamp, reach.as_ref());
+        let kept: std::collections::HashSet<String> = narrowed
+            .definitions
+            .iter()
+            .map(|definition| definition.name.clone())
+            .collect();
+        // In the catalog's own order, so the list is the same every turn.
+        narrowed.definitions = every
+            .into_iter()
+            .filter(|definition| {
+                let name = definition.name.as_str();
+                !crate::principal::sit_in::NEVER_OFFERED.contains(&name)
+                    && (kept.contains(name) || crate::principal::sit_in::OFFERED.contains(&name))
+            })
+            .collect();
+        narrowed
     }
 
     async fn render_prompt_sections(&self, request: &PromptSectionRequest) -> PromptSections {

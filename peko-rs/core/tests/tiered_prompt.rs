@@ -448,7 +448,7 @@ async fn d3_role_prompt_reaches_spawned_child() {
     let script = serde_json::json!({
         parent_needle: [
             { "tool_call": { "name": "Agent", "arguments":
-                serde_json::json!({ "prompt": task_for_child, "role": "researcher", "path": "d3-research" }).to_string()
+                serde_json::json!({ "prompt": task_for_child, "role": "researcher", "path": "d3-research", "wait": true }).to_string()
             } },
             "D3_PARENT_DONE",
         ],

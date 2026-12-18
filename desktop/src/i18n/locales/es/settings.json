@@ -88,7 +88,7 @@
   },
   "language": {
     "title": "Idioma",
-    "hint": "El idioma en el que se muestra Peko Desktop.",
+    "hint": "El idioma en el que se muestra Peko Chat.",
     "system": "Predeterminado del sistema"
   },
   "devices": {
@@ -280,5 +280,10 @@
     "removing": "Eliminando…",
     "unsentMessage": "{{count}} mensaje(s) a pekos de otros ordenadores aún no han llegado porque esos ordenadores están desconectados. Si eliminas este ordenador ahora, se perderán. Espera a que se entreguen o elimínalo de todos modos.",
     "anyway": "Eliminar de todos modos"
+  },
+  "listing": {
+    "title": "Mostrarme en la búsqueda del Hub",
+    "hint": "La gente te encuentra en PekoHub por tu nombre. Desactivado, solo te encuentra @{{handle}}.",
+    "hintNoHandle": "La gente te encuentra en PekoHub por tu nombre. Desactivado, solo te encuentra tu ID exacto."
   }
 }
