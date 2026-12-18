@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-19
+
 ### Added
 
 - A peko on a website can take only visitors the website names (ADR-146
