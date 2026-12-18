@@ -10,6 +10,7 @@ name: Integration Tests
 # unit-windows same trigger as unit-linux           lib tests           blocking (Windows in MVP)
 # native-windows same trigger as native-linux       native tests        test-native suites (parallel with unit-windows); blocking
 # integration  PR that touches integration paths    mock/Hub tests      docker compose + PekoHub (parallel with unit tiers)
+# tunnel-contract  PR that changes tunnel_messages.json  < 2 min        PekoHub master's contract script (Hub ships first)
 #
 # Doc-only PRs (only *.md, PLAN.md, CHANGES.md, docs/**) DO NOT trigger
 # this workflow at all — see the workflow-level `paths` filter below.
@@ -110,6 +111,7 @@ jobs:
       docker: ${{ steps.filter.outputs.docker }}
       dockerfile: ${{ steps.filter.outputs.dockerfile }}
       workflow: ${{ steps.filter.outputs.workflow }}
+      tunnel: ${{ steps.filter.outputs.tunnel }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
@@ -174,6 +176,10 @@ jobs:
             workflow:
               - '.github/workflows/integration.yml'
               - 'Makefile'
+            tunnel:
+              # The runtime's tunnel messages, one sample each; its tests
+              # keep the file current when a message changes.
+              - 'peko-rs/core/src/tunnel/fixtures/tunnel_messages.json'
 
   # ── Tier 0b: Lint — Issue-015 boundary rules, every PR ───────────────
   # HARD GATE. `scripts/check_module_boundaries.sh` enforces the three
@@ -218,6 +224,56 @@ jobs:
       # manifest has to say the same one.
       - name: Check every manifest has the same version
         run: python3 scripts/bump_version.py --check
+
+  # ── Tier 0b.2: Tunnel contract against PekoHub master ───────────────
+  # HARD GATE. PekoHub ships first: a runtime may speak only tunnel messages
+  # the Hub on `master` already accepts. Runs PekoHub's own
+  # `scripts/check-tunnel-contract.mjs` against this tree's samples
+  # (peko-rs/core/src/tunnel/fixtures/tunnel_messages.json): a sample that
+  # does not type-check as the Hub's `TunnelMessage`, or a type the Hub does
+  # not declare, fails; types only the Hub knows are listed. A runtime PR
+  # with a new message goes green once its PekoHub side is merged (re-run
+  # this job). PekoHub's CI runs the same script against peko-runtime
+  # master. Skipped where PEKOHUB_READ_TOKEN is withheld (fork and
+  # Dependabot PRs), as the integration tier is.
+  tunnel-contract:
+    name: Tunnel contract (PekoHub master)
+    runs-on: ubuntu-latest
+    needs: changes
+    if: >-
+      (needs.changes.outputs.tunnel == 'true'
+       || needs.changes.outputs.workflow == 'true'
+       || github.event_name == 'schedule'
+       || github.event_name == 'workflow_dispatch')
+      && (github.event_name != 'pull_request'
+          || github.event.pull_request.head.repo.full_name == github.repository)
+      && github.actor != 'dependabot[bot]'
+    steps:
+      - name: Checkout peko-runtime
+        uses: actions/checkout@v7
+        with:
+          path: peko-runtime
+      - name: Checkout pekohub master
+        uses: actions/checkout@v7
+        with:
+          repository: ConekoAI/pekohub
+          ref: master
+          path: pekohub
+          token: ${{ secrets.PEKOHUB_READ_TOKEN }}
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: pekohub/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pekohub/pnpm-lock.yaml
+      - name: Install PekoHub's dependencies
+        working-directory: pekohub
+        run: pnpm install --frozen-lockfile && pnpm --filter @pekohub/shared build
+      - name: Check this runtime's tunnel messages against PekoHub master
+        working-directory: pekohub
+        run: node scripts/check-tunnel-contract.mjs "$GITHUB_WORKSPACE/peko-runtime"
 
   # ── Tier 0c: Linux unit tests, every PR ───────────────────────────────
   # `Swatinem/rust-cache@v2` is used because `actions/cache@v4` doesn't
