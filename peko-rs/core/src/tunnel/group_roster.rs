@@ -77,7 +77,15 @@ pub(super) struct GroupRosters {
     /// PekoHub holds that chain, the person's other computers are told
     /// to look the account's groups up again (ADR-092 D4).
     pub(super) tell_devices: Mutex<HashSet<String>>,
+    /// Chains handed over for a group not held here that a peko hosted
+    /// here asked to join, checked as any chain is, by channel: what the
+    /// invitation that answers the request is checked against
+    /// ([`TunnelChannelPort::chain_answers_join_request`]).
+    offered: Mutex<HashMap<String, Vec<Arc<Roster>>>>,
 }
+
+/// How many chains are kept for one group a peko asked to join.
+const OFFERED_PER_GROUP: usize = 4;
 
 /// What became of a chain handed to [`TunnelChannelPort::take_roster`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1346,6 +1354,17 @@ impl TunnelChannelPort {
         else {
             return;
         };
+        // ADR-150 D6: a group a peko here asked to join, not here yet.
+        if self.local.conversation_kind(&channel).await.is_err() {
+            self.keep_offered_chain(&channel, source, &statement.links)
+                .await;
+            return;
+        }
+        self.group_rosters
+            .offered
+            .lock()
+            .unwrap()
+            .remove(channel.as_str());
         match self
             .take_roster(&channel, source, &statement.links, &statement.routes)
             .await
@@ -1370,6 +1389,91 @@ impl TunnelChannelPort {
             }
             RosterTaken::Unchanged | RosterTaken::Waiting | RosterTaken::Refused(_) => {}
         }
+    }
+
+    /// A chain `source` handed over for `channel`, which is not held
+    /// here: kept, once it checks out (`accept_roster_links`, nothing
+    /// held), only while a peko here waits to join that group. The
+    /// invitation that answers the peko is checked against it.
+    pub(crate) async fn keep_offered_chain(
+        &self,
+        channel: &ChannelId,
+        source: &str,
+        links: &[RosterLink],
+    ) {
+        if self.local.peko_join_requests_for(channel).await.is_empty() {
+            return;
+        }
+        let roster = match self.check_offered_roster(channel, source, links) {
+            ChainVerdict::Taken { roster, .. } => Arc::new(*roster),
+            ChainVerdict::Wait { account } => {
+                self.ask_device_list(&account).await;
+                return;
+            }
+            other => {
+                debug!(%channel, %source, "a chain for a group a peko asked to join was refused: {other:?}");
+                return;
+            }
+        };
+        let mut offered = self.group_rosters.offered.lock().unwrap();
+        let kept = offered.entry(channel.as_str().to_string()).or_default();
+        // One chain per first link: the longest.
+        if let Some(same) = kept
+            .iter_mut()
+            .find(|held| held.links().first() == roster.links().first())
+        {
+            if roster.links().len() > same.links().len() {
+                *same = roster;
+            }
+            return;
+        }
+        if kept.len() >= OFFERED_PER_GROUP {
+            kept.remove(0);
+        }
+        kept.push(roster);
+    }
+
+    /// ADR-150 D6: whether an invitation to `request`'s group from its
+    /// owner `owner` (the invitation's creator, as the invitation was
+    /// verified) answers the peko `peko`'s request. Only a chain handed
+    /// over for that group can say so, and only when all of these hold:
+    ///
+    /// - the chain's owner is `owner`, so it is that group's chain (its
+    ///   first link is signed by the owner, which no one else can sign);
+    /// - the link's maker is the owner or an admin at its head, and the
+    ///   peko is a member there, added by an `add` that names the link's
+    ///   nonce;
+    /// - when the maker is an admin, that `add` is signed by the maker:
+    ///   anyone can start a chain of their own and make someone an admin
+    ///   in it, but no one else can sign as that admin.
+    ///
+    /// A request with no link (an older runtime's, or a join by ID)
+    /// answers nothing.
+    pub(crate) fn chain_answers_join_request(
+        &self,
+        request: &peko_channel::PekoJoinRequest,
+        owner: &str,
+        peko: &str,
+    ) -> bool {
+        let (Some(by), Some(nonce)) = (request.link_by.as_deref(), request.link_nonce.as_deref())
+        else {
+            return false;
+        };
+        let offered = self.group_rosters.offered.lock().unwrap();
+        let Some(chains) = offered.get(request.channel.as_str()) else {
+            return false;
+        };
+        chains.iter().any(|roster| {
+            let by_owner = roster.owner() == Some(by);
+            roster.owner() == Some(owner)
+                && (by_owner || roster.admins().any(|a| a == by))
+                && roster.is_member(peko)
+                && roster.payloads().iter().any(|link| {
+                    matches!(&link.op, RosterOp::Add { member, link: Some(n) }
+                        if member.address == peko && n == nonce)
+                        && (by_owner || link.by == by)
+                })
+        })
     }
 
     /// A signer's device list arrived: ask again for the chains held

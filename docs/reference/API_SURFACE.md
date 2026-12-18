@@ -364,8 +364,11 @@ admin's computer. CLI: `peko channel rename <channel> <name>`. Removed in
 `GroupJoinRequestPayload`, `verify_group_join_request`,
 `GROUP_JOIN_REQUEST_VERSION`, `GroupInviteToken`,
 `GROUP_INVITE_TOKEN_VERSION`, `AccountGroup.home_runtime`,
-`PekoJoinRequest.home_runtime` (`ChannelStore::take_peko_join_request`
-takes the peko and the channel only), `TunnelChannelPort::on_group_join_request`.
+`PekoJoinRequest.home_runtime` (it gains `link_by` and `link_nonce`;
+`ChannelStore::take_peko_join_request` takes a predicate, and
+`peko_join_requests_for` lists a channel's; the runtime's predicate is
+`TunnelChannelPort::chain_answers_join_request`),
+`TunnelChannelPort::on_group_join_request`.
 CLI: `peko device add | join <code> | list | requests | allow [<request>]
 [--number N] | decline [<request>] | stop-reset | remove <id> | approve <id> |
 deny <id>`.

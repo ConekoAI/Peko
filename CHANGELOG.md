@@ -174,8 +174,9 @@ All notable changes to Peko.
   chain. The home still sends its roster to the hosts of the group's pekos
   elsewhere, and a group that never left its computer keeps its
   home-signed roster; moving every shared group onto the chain comes
-  later. A peko's waiting join request is answered by an invitation from
-  whichever computer admits it. Once PekoHub holds a chain that newly names
+  later. A peko's join request by link is answered, without a Chat grant,
+  only when the group's chain (from its owner) shows the link's maker
+  admitted it with that link; a join by ID no longer skips the grant. Once PekoHub holds a chain that newly names
   this computer's person, their other computers are told to look the
   account's groups up again (that used to follow the `group_roster`
   report).

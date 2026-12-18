@@ -481,14 +481,23 @@ member, a link `link_admits` passes, or no link and the chain says
 public); and someone on that computer may sign the `add`, which names the
 link's nonce and is taken through `accept_roster_links`. A person's
 computer is then sent the invitation with the chain, which it joins from
-at once because its person asked. A peko's host is sent the home-signed
-roster (`tunnel_channel_invite`) by the group's home; the peko's waiting
-request (`<runtime>/peko_join_requests/<principal>__<channel>.json`,
-`{channel, principal, requested_at}`, at most a week old) lets that
-invitation in without a `Chat` grant, whichever computer sent it. An entry
-an older runtime wrote also names `home_runtime`, which is ignored. A peko
-on a computer that holds the group and may admit it is added there, with
-no request.
+at once because its person asked. A peko that asks with a link waits in
+`<runtime>/peko_join_requests/<principal>__<channel>.json`
+(`{channel, principal, link_by, link_nonce, requested_at}`, at most a week
+old): the link's maker and nonce. The admitting computer signs the `add`
+as the link's maker when the maker signs there. A chain handed to the
+peko's computer for that group before it holds it is checked
+(`accept_roster_links`, nothing held) and kept in memory. The home-signed
+roster (`tunnel_channel_invite`) is let in without a `Chat` grant only when
+a kept chain is owned by the invitation's (verified) creator, names the
+link's maker as owner or admin at its head, and adds the peko with an
+`add` naming the nonce, signed by the maker unless the maker is the owner
+(`chain_answers_join_request`). Anyone can start a chain for the same
+channel id and make the real admin an admin of theirs, but cannot sign as
+that admin. A join by ID (no link), and an entry an older runtime wrote
+(naming `home_runtime`), answer nothing: such an invitation is admitted as
+any other. A peko on a computer that holds the group and may admit it is
+added there, with no request.
 
 *A person's new computer.* `account_groups` lists a group for an account
 once one of that account's computers handed PekoHub its chain. For a row

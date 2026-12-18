@@ -9971,10 +9971,9 @@ mod tests {
         assert!(
             p_port
                 .local()
-                .take_peko_join_request(&ada.id.0, &channel)
+                .peko_join_requests_for(&channel)
                 .await
-                .unwrap()
-                .is_none(),
+                .is_empty(),
             "the invitation answered the request"
         );
         let ada_key = h_port.key_of(&ada_ref);

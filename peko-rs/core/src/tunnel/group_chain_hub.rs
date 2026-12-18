@@ -875,10 +875,20 @@ impl TunnelChannelPort {
                 member: member.clone(),
                 link: nonce.clone(),
             };
-            let signer = self
-                .local_signer_for(&roster, &add)
-                .await
-                .ok_or_else(|| anyhow::anyhow!("nobody on this computer may admit them"))?;
+            // The link's maker signs the `add` when they sign here: a
+            // peko's computer takes its own request as answered only by
+            // the maker's signature, or the owner's (ADR-150 D6).
+            let maker = invite.and_then(peek_invite_link).map(|token| token.by);
+            let signer = match maker {
+                Some(maker)
+                    if roster.may(&maker, &add).is_ok()
+                        && self.roster_signer(&maker).await.is_some() =>
+                {
+                    Some(maker)
+                }
+                _ => self.local_signer_for(&roster, &add).await,
+            }
+            .ok_or_else(|| anyhow::anyhow!("nobody on this computer may admit them"))?;
             let by = self.roster_subject(&RosterMember::of(signer)).await;
             match &peko {
                 None => {

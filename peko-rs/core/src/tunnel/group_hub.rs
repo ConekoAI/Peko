@@ -387,13 +387,23 @@ impl TunnelChannelPort {
             "{} cannot be joined: it has no roster chain on PekoHub",
             group.name
         );
-        self.local
-            .save_peko_join_request(&peko_channel::PekoJoinRequest {
-                channel: channel.clone(),
-                principal: peko.0.clone(),
-                requested_at: chrono::Utc::now(),
-            })
-            .await?;
+        // The request binds the answer to the link's maker and nonce
+        // (`chain_answers_join_request`). A join by ID has no link to bind
+        // it to: its invitation is admitted as any other.
+        if let Some(token) = invite
+            .as_deref()
+            .and_then(crate::tunnel::roster_chain::peek_invite_link)
+        {
+            self.local
+                .save_peko_join_request(&peko_channel::PekoJoinRequest {
+                    channel: channel.clone(),
+                    principal: peko.0.clone(),
+                    link_by: Some(token.by),
+                    link_nonce: Some(token.n),
+                    requested_at: chrono::Utc::now(),
+                })
+                .await?;
+        }
         // ADR-150 D6: PekoHub hands the request to a computer that admits.
         Box::pin(self.ask_group_join(&ctx, &channel, &group, invite, Some(&peko.0))).await?;
         Ok((channel, group.name))
