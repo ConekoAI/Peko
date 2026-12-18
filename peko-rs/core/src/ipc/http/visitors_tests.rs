@@ -81,6 +81,18 @@ impl VisitorHost for FakeHost {
     async fn origin_known(&self, origin: &str) -> bool {
         origin == ORIGIN_OK
     }
+    async fn hub_person(&self, token: &str, _peko: &OpenPeko) -> Result<Identity, &'static str> {
+        // The engine checks PekoHub's signature; here a token is the
+        // account id it names, or `bad`.
+        if token == "bad" {
+            return Err("the PekoHub token is not one this peko accepts");
+        }
+        Ok(Identity {
+            id: token.to_string(),
+            name: Some("Maya".into()),
+            until: Utc::now().timestamp() + 600,
+        })
+    }
     fn admit_new_visitor(&self, _peko: &OpenPeko) -> Result<(), Limit> {
         self.new_visitor_limit.lock().unwrap().map_or(Ok(()), Err)
     }
@@ -261,6 +273,7 @@ fn a_token_names_its_visitor_and_cannot_be_changed() {
         name: Some("Maya".into()),
         issued: 1_000_000,
         until: None,
+        hub: false,
     };
     let token = key.sign(&claims);
     assert_eq!(key.verify(&token, 1_000_100), Some(claims.clone()));
@@ -384,6 +397,108 @@ async fn a_business_names_its_customer_with_a_signed_token() {
     .unwrap();
     assert_eq!(refused.status(), 401);
     assert_eq!(run.host.calls.lock().unwrap().len(), 1);
+}
+
+/// ADR-146 D10: PekoHub names the person at the widget as one of its
+/// accounts. The conversation is then the one that account has with the
+/// peko (`user:hub:<id>`), which is the one Peko Chat shows them.
+#[tokio::test]
+async fn pekohub_names_the_person_as_their_account() {
+    let run = door().await;
+    let session = |body: serde_json::Value| {
+        client()
+            .post(format!("{}/v1/visitor/session", run.base))
+            .header("Origin", ORIGIN_OK)
+            .json(&body)
+            .send()
+    };
+    let response = session(serde_json::json!({"peko": "desk", "hub_identity": "acct-1"}))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["visitor"], "acct-1");
+    assert_eq!(body["identified"], true);
+    assert_eq!(body["account"], true);
+    let token = body["token"].as_str().unwrap().to_string();
+
+    let sent = client()
+        .post(format!("{}/v1/visitor/messages", run.base))
+        .header("Origin", ORIGIN_OK)
+        .bearer_auth(&token)
+        .json(&serde_json::json!({ "text": "How many posts do I have?" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), 202);
+    // Their history is read as that account's conversation too.
+    let history = client()
+        .get(format!("{}/v1/visitor/history", run.base))
+        .header("Origin", ORIGIN_OK)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(history.status(), 200);
+    let calls = run.host.calls.lock().unwrap().clone();
+    let [RequestPacket::PrincipalSendStream { send_as, .. }, RequestPacket::PrincipalLog { peer, .. }] =
+        &calls[..]
+    else {
+        panic!("a send and a read, got {calls:?}");
+    };
+    let send_as = send_as.as_ref().unwrap();
+    assert_eq!(send_as.actor, "user:hub:acct-1");
+    assert_eq!(send_as.name.as_deref(), Some("Maya"));
+    assert_eq!(
+        peer.as_ref().unwrap().canonical_address(),
+        "user:hub:acct-1"
+    );
+
+    // A token PekoHub did not sign names no one, and a page sends one
+    // kind of identity, not both.
+    let refused = session(serde_json::json!({"peko": "desk", "hub_identity": "bad"}))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 401);
+    let both = session(
+        serde_json::json!({"peko": "desk", "hub_identity": "acct-1", "identity": identity("c1")}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(both.status(), 400);
+}
+
+/// A door token is PekoHub's word for one account and one peko, never
+/// for this computer's own account.
+#[test]
+fn a_door_token_names_one_account_for_one_peko() {
+    let token = |purpose: Option<&str>, peko: &str, sub: &str| peko_auth::jwt::ValidatedJwt {
+        sub: sub.into(),
+        kind: Some("user".into()),
+        name: Some("Maya".into()),
+        email: None,
+        permissions: Vec::new(),
+        purpose: purpose.map(str::to_string),
+        peko: Some(peko.into()),
+        handle: Some("maya".into()),
+        exp: 2_000,
+    };
+    let read = |t: &peko_auth::jwt::ValidatedJwt| {
+        web_visitors::hub_person(t, "desk", Some("owner-1"), 1_000)
+    };
+    let person = read(&token(Some("door"), "desk", "acct-1")).unwrap();
+    assert_eq!((person.id.as_str(), person.until), ("acct-1", 2_000));
+    assert_eq!(person.name.as_deref(), Some("Maya"));
+    // A bridge token, another peko's token, the computer's own account,
+    // an id that is no account's, a spent token.
+    assert!(read(&token(None, "desk", "acct-1")).is_err());
+    assert!(read(&token(Some("door"), "other", "acct-1")).is_err());
+    assert!(read(&token(Some("door"), "desk", "owner-1")).is_err());
+    assert!(read(&token(Some("door"), "desk", "user:hub:x")).is_err());
+    assert!(
+        web_visitors::hub_person(&token(Some("door"), "desk", "acct-1"), "desk", None, 2_000)
+            .is_err()
+    );
 }
 
 #[test]
@@ -741,6 +856,25 @@ async fn a_refused_send_is_told_without_the_engines_reason() {
         .unwrap();
     assert_eq!(response.status(), 409);
     assert!(!response.text().await.unwrap().contains("secret detail"));
+}
+
+/// A message written while the peko is answering waits in the
+/// conversation: the page is told it was taken, not that it failed.
+#[tokio::test]
+async fn a_message_queued_behind_a_turn_is_accepted() {
+    let run = door().await;
+    let (token, _) = open_session(&run).await;
+    *run.host.refuse_send.lock().unwrap() =
+        Some("[queued] peko 'desk' is busy — message queued for session s1".into());
+    let response = client()
+        .post(format!("{}/v1/visitor/messages", run.base))
+        .header("Origin", ORIGIN_OK)
+        .bearer_auth(&token)
+        .json(&serde_json::json!({ "text": "and one more thing" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 202);
 }
 
 /// D5: a reached limit answers 429, says which, and reaches no model.

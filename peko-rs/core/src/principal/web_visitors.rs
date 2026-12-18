@@ -221,6 +221,65 @@ pub fn verify_identity(
     Ok(Identity { id, name, until })
 }
 
+tokio::task_local! {
+    /// ADR-146 D10: the PekoHub account the door checked a token for,
+    /// while it sends that person's message. Only inside this scope does
+    /// the send handler take `user:hub:<id>` in `send_as`.
+    pub(crate) static HUB_PERSON: Option<String>;
+}
+
+/// The address of the PekoHub account with this id.
+#[must_use]
+pub fn hub_person_address(id: &str) -> String {
+    format!("user:hub:{id}")
+}
+
+/// Whether `id` may be a PekoHub account's id: what a bridge token's
+/// `sub` may be (no `:`), at most 128 characters.
+#[must_use]
+pub fn is_account_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= IDENTITY_ID_MAX
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// Read a door token PekoHub signed (ADR-146 D10), already checked for
+/// its signature, issuer, audience (this computer) and expiry: the
+/// account it names for `peko`. `own_account` is this computer's own
+/// account, which PekoHub's word never speaks for (ADR-109).
+///
+/// # Errors
+/// What is wrong with it, in words safe to show the page.
+pub fn hub_person(
+    token: &peko_auth::jwt::ValidatedJwt,
+    peko: &str,
+    own_account: Option<&str>,
+    now: i64,
+) -> Result<Identity, &'static str> {
+    if token.purpose.as_deref() != Some("door") || token.kind.as_deref() != Some("user") {
+        return Err("the PekoHub token is not a door token");
+    }
+    if token.peko.as_deref() != Some(peko) {
+        return Err("the PekoHub token is for another peko");
+    }
+    if !is_account_id(&token.sub) {
+        return Err("the PekoHub token names no account");
+    }
+    if own_account == Some(token.sub.as_str()) {
+        return Err("this is your own peko: open Peko Chat on one of your computers");
+    }
+    if token.exp <= now {
+        return Err("the PekoHub token has expired");
+    }
+    Ok(Identity {
+        id: token.sub.clone(),
+        name: token.name.clone(),
+        until: token.exp.min(now + IDENTITY_MAX_SECS),
+    })
+}
+
 /// Whether `id` may name a business's customer: what `send_as` takes
 /// (letters, digits, `. _ + @ -`, at most 128), and not one of the
 /// door's own anonymous ids.

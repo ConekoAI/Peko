@@ -358,7 +358,7 @@ to paste into your site (most site builders have a "custom code" or
 
 | Route | Does |
 |---|---|
-| `POST /v1/visitor/session` | Body `{"peko": "desk", "name": "Maya"}` (`name` optional), plus `"identity": "<token>"` when your server names a signed-in customer. Answers a `token`, whether the visitor is `identified`, the peko's shown name and its greeting. Sent with an earlier token, it renews that visitor. |
+| `POST /v1/visitor/session` | Body `{"peko": "desk", "name": "Maya"}` (`name` optional), plus `"identity": "<token>"` when your server names a signed-in customer, or `"hub_identity": "<token>"` when PekoHub names the person as one of its accounts. Answers a `token`, whether the visitor is `identified` (and whether as a PekoHub `account`), the peko's shown name and its greeting. Sent with an earlier token, it renews that visitor. |
 | `POST /v1/visitor/messages` | Body `{"text": "…"}`, with `Authorization: Bearer <token>`. `202` once the message is in the conversation. |
 | `GET /v1/visitor/events?after=<message id>` | `text/event-stream`: `post` for each message in the conversation (first what was posted after `after`), `activity` for who is answering. |
 | `GET /v1/visitor/history?limit=<n>&before=<cursor>` | Earlier messages; `before` is the `before` of the previous answer. |
@@ -377,6 +377,18 @@ to paste into your site (most site builders have a "custom code" or
   the same conversation a `relay` key reaches for them, for as long as
   pages keep naming them. See
   [A peko for your customers](../user-guide/CUSTOMER_FACING_PEKO.md#on-your-website-an-identity-token).
+- A page whose visitor is signed in to PekoHub can let them talk as
+  themselves. The page asks PekoHub for a door token
+  (`POST https://api.pekohub.ai/v1/public/pekos/<owner>/<peko>/door-token`,
+  as the signed-in person; the peko must be public) and puts it on the
+  widget (`data-hub-identity="<token>"`). The conversation is then the one
+  their account has with the peko, `user:hub:<id>`: what they write on
+  your page shows in Peko Chat, and what they write in Peko Chat shows on
+  your page. The engine checks PekoHub's signature itself; it needs no
+  setting, only a server that is signed in to PekoHub. A token naming the
+  server's own account is refused: you reach your peko from Peko Chat.
+- A site that lets no outside script run can serve its own copy of
+  `widget.js` and name the door: `data-door="https://desk.example.com"`.
 - No route of step 5 exists on this door, and no key opens it.
 
 To use your own chat instead of the widget, call these routes from your
@@ -407,6 +419,25 @@ to a model, and you get a request to allow as much again (`peko approvals
 The door also counts each address across all pekos: 10 new conversations
 an hour and 40 messages a minute by default (`[network]
 visitor_new_per_hour`, `visitor_messages_per_minute`).
+
+### On a small server
+
+The engine idles at about 50 MB and needs little CPU, so the smallest
+plan of most hosts is enough for one peko (512 MB of memory; measured
+with eight visitors writing at once). Give such a server a swapfile, so a
+short peak slows it down instead of stopping the engine.
+
+`docker/vps-setup.sh` prepares a fresh Ubuntu or Debian server: a 1 GB
+swapfile, Docker, and the compose files in `/opt/peko`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ConekoAI/Peko/master/docker/vps-setup.sh | sudo sh
+```
+
+Then point your name at the server, open ports 80 and 443 in the host's
+firewall (on AWS Lightsail: the instance's **Networking** tab, and attach
+a static IP first so the address survives a restart), fill in
+`/opt/peko/.env`, and `docker compose up -d`.
 
 ### Without Compose
 

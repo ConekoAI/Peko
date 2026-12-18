@@ -34,6 +34,16 @@ pub struct ValidatedJwt {
     pub email: Option<String>,
     /// Permissions granted on this runtime
     pub permissions: Vec<String>,
+    /// What the token is for (`use`), when it says: `"door"` on a door
+    /// token (ADR-146 D10). A bridge token has none, and each path
+    /// refuses the other's tokens.
+    pub purpose: Option<String>,
+    /// The peko a door token is for, by its handle on this runtime.
+    pub peko: Option<String>,
+    /// The person's PekoHub handle, when the token gives it.
+    pub handle: Option<String>,
+    /// Unix seconds after which the token is no good.
+    pub exp: i64,
 }
 
 /// JWT header
@@ -72,6 +82,12 @@ struct JwtClaims {
     email: Option<String>,
     #[serde(default)]
     permissions: Option<Vec<String>>,
+    #[serde(default, rename = "use")]
+    purpose: Option<String>,
+    #[serde(default)]
+    peko: Option<String>,
+    #[serde(default)]
+    handle: Option<String>,
     exp: i64,
     #[serde(default)]
     iat: Option<i64>,
@@ -498,6 +514,10 @@ impl JwtValidator {
             name: claims.name,
             email: claims.email,
             permissions: claims.permissions.unwrap_or_default(),
+            purpose: claims.purpose,
+            peko: claims.peko,
+            handle: claims.handle,
+            exp: claims.exp,
         })
     }
 

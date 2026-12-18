@@ -33,8 +33,55 @@ pub const DEFAULT_PARALLELISM: u32 = 4;
 pub const SALT_LENGTH: usize = 32;
 pub const NONCE_LENGTH: usize = 12;
 
-/// Derive encryption key from passphrase using Argon2id
+/// What one derivation was asked for, and the key it gave.
+type Derived = ((String, Vec<u8>, u32, u32, u32), Vec<u8>);
+
+/// Derive encryption key from passphrase using Argon2id.
+///
+/// A derivation takes `memory_cost` (64 MB by default) for a moment, by
+/// design, and an engine unlocks an identity key every time it signs
+/// with it. So a process derives each key once and keeps it, and two
+/// derivations never run at the same time: otherwise a few conversations
+/// starting together cost several times 64 MB, and a small server ran
+/// out of memory. The process already holds the passphrase, so keeping
+/// the key gives away nothing more.
 pub fn derive_key(
+    passphrase: &str,
+    salt: &[u8],
+    memory_cost: u32,
+    time_cost: u32,
+    parallelism: u32,
+) -> anyhow::Result<Vec<u8>> {
+    static DERIVED: std::sync::Mutex<Vec<Derived>> = std::sync::Mutex::new(Vec::new());
+    // Held while deriving: the next caller finds the key, or waits its
+    // turn for the memory.
+    let mut derived = DERIVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, key)) = derived.iter().find(|((p, s, m, t, par), _)| {
+        p == passphrase && s == salt && *m == memory_cost && *t == time_cost && *par == parallelism
+    }) {
+        return Ok(key.clone());
+    }
+    let key = derive_key_uncached(passphrase, salt, memory_cost, time_cost, parallelism)?;
+    // A process meets a handful of keys (tests meet more).
+    if derived.len() >= 64 {
+        derived.remove(0);
+    }
+    derived.push((
+        (
+            passphrase.to_string(),
+            salt.to_vec(),
+            memory_cost,
+            time_cost,
+            parallelism,
+        ),
+        key.clone(),
+    ));
+    Ok(key)
+}
+
+fn derive_key_uncached(
     passphrase: &str,
     salt: &[u8],
     memory_cost: u32,

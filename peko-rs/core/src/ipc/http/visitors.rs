@@ -48,7 +48,7 @@ use tracing::{debug, error, info, warn};
 use super::{json_response, media_type, DoorBody, HttpSink};
 use crate::common::types::config::NetworkConfig;
 use crate::ipc::packet::{PrincipalLogMessage, RequestPacket, ResponsePacket, SendAs};
-use crate::principal::web_visitors::{self, Limit, Site};
+use crate::principal::web_visitors::{self, Identity, Limit, Site};
 use peko_auth::ActorRef;
 
 /// The widget, as shipped.
@@ -217,6 +217,9 @@ pub(crate) trait VisitorHost: Send + Sync + 'static {
     /// Whether any peko on the door lists `origin` (for a preflight,
     /// which names no peko).
     async fn origin_known(&self, origin: &str) -> bool;
+    /// D10: the person a PekoHub door token names for `peko`, when
+    /// PekoHub signed it for this peko on this computer.
+    async fn hub_person(&self, token: &str, peko: &OpenPeko) -> Result<Identity, &'static str>;
     /// D5: one more new visitor today.
     fn admit_new_visitor(&self, peko: &OpenPeko) -> Result<(), Limit>;
     /// D5: the visitors together may still spend.
@@ -243,6 +246,29 @@ pub(crate) struct Claims {
     /// seconds after which this token is no good. `None` for an anonymous
     /// visitor the door made.
     pub until: Option<i64>,
+    /// D10: PekoHub named them: `visitor` is their account's id, and the
+    /// conversation is the one their account has with the peko.
+    pub hub: bool,
+}
+
+impl Claims {
+    /// Who the conversation is with.
+    pub fn actor(&self) -> ActorRef {
+        if self.hub {
+            ActorRef::User(peko_subject::Route::hub(self.visitor.clone()))
+        } else {
+            visitor_actor(&self.visitor)
+        }
+    }
+
+    /// Their address, as a send names them.
+    pub fn address(&self) -> String {
+        if self.hub {
+            web_visitors::hub_person_address(&self.visitor)
+        } else {
+            web_visitors::visitor_address(&self.visitor)
+        }
+    }
 }
 
 /// The key the door signs tokens with, one per engine.
@@ -289,6 +315,7 @@ impl TokenKey {
             "n": claims.name,
             "t": claims.issued,
             "x": claims.until,
+            "h": claims.hub,
         })
         .to_string();
         let tag = self.mac(payload.as_bytes()).finalize().into_bytes();
@@ -316,9 +343,15 @@ impl TokenKey {
         let visitor = value.get("u")?.as_str()?.to_string();
         // A visitor the door made, or one a business named, until then.
         let until = value.get("x").and_then(serde_json::Value::as_i64);
+        let hub = value
+            .get("h")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         match until {
-            None if !visitor.starts_with(web_visitors::WEB_ID_PREFIX) => return None,
-            Some(until) if until <= now || !web_visitors::is_customer_id(&visitor) => return None,
+            None if hub || !visitor.starts_with(web_visitors::WEB_ID_PREFIX) => return None,
+            Some(until) if until <= now => return None,
+            Some(_) if hub && !web_visitors::is_account_id(&visitor) => return None,
+            Some(_) if !hub && !web_visitors::is_customer_id(&visitor) => return None,
             _ => {}
         }
         Some(Claims {
@@ -327,6 +360,7 @@ impl TokenKey {
             name: value.get("n").and_then(|n| n.as_str()).map(str::to_string),
             issued,
             until,
+            hub,
         })
     }
 }
@@ -638,7 +672,7 @@ impl VisitorDoor {
         let peko = self.host.peko_by_id(&claims.peko).await?;
         // A named visitor's token holds only while the peko still takes
         // the business's word for who its visitors are.
-        if claims.until.is_some() && peko.site.identity_keys.is_empty() {
+        if claims.until.is_some() && !claims.hub && peko.site.identity_keys.is_empty() {
             return None;
         }
         peko.site.allows(origin).then_some((claims, peko))
@@ -700,6 +734,22 @@ impl VisitorDoor {
                 }
             }
         };
+        // D10: PekoHub may name them instead, as one of its accounts.
+        let hub_person = match body.get("hub_identity").and_then(|i| i.as_str()) {
+            None => None,
+            Some(_) if identity.is_some() => {
+                return refuse(
+                    StatusCode::BAD_REQUEST,
+                    "send one of `identity` and `hub_identity`",
+                )
+            }
+            Some(token) => match self.host.hub_person(token, &peko).await {
+                Ok(person) => Some(person),
+                Err(reason) => return refuse(StatusCode::UNAUTHORIZED, reason),
+            },
+        };
+        let hub = hub_person.is_some();
+        let identity = identity.or(hub_person);
         let returning = returning.filter(|c| c.peko == peko.id);
         let claims = match (identity, returning) {
             // Not counted as a new visitor: the business vouches for its
@@ -712,6 +762,7 @@ impl VisitorDoor {
                 name: clean_name(identity.name.as_deref()).or(given),
                 issued: now,
                 until: Some(identity.until),
+                hub,
             },
             // The same anonymous visitor, back: a fresh token, nothing
             // counted. A named visitor's token is not renewed without the
@@ -739,6 +790,7 @@ impl VisitorDoor {
                     name: given,
                     issued: now,
                     until: None,
+                    hub: false,
                 }
             }
         };
@@ -748,6 +800,7 @@ impl VisitorDoor {
                 "token": self.key.sign(&claims),
                 "visitor": claims.visitor,
                 "identified": claims.until.is_some(),
+                "account": claims.hub,
                 "peko": { "name": peko.shown },
                 "greeting": peko.site.greeting,
             })
@@ -812,7 +865,7 @@ impl VisitorDoor {
             override_model: None,
             attachments: Vec::new(),
             send_as: Some(SendAs {
-                actor: web_visitors::visitor_address(&claims.visitor),
+                actor: claims.address(),
                 name: claims.name.clone(),
             }),
             answers,
@@ -822,11 +875,14 @@ impl VisitorDoor {
         let (tx, mut rx) = mpsc::channel(super::SINK_DEPTH);
         let host = Arc::clone(&self.host);
         let visitor = claims.visitor.clone();
-        tokio::spawn(async move {
+        // D10: the send handler takes a PekoHub account in `send_as` only
+        // from the door, and only the one the door checked.
+        let vouched = claims.hub.then(|| claims.address());
+        tokio::spawn(web_visitors::HUB_PERSON.scope(vouched, async move {
             if let Err(e) = host.call(request, HttpSink { tx }).await {
                 warn!("visitor door: the send of {visitor} failed: {e:#}");
             }
-        });
+        }));
         // A refusal comes before anything is posted. Anything else, or
         // silence, means the message is in the conversation; the reply
         // reaches the visitor on their event stream.
@@ -834,6 +890,18 @@ impl VisitorDoor {
             while let Some(packet) = rx.recv().await {
                 match serde_json::from_slice::<ResponsePacket>(&packet) {
                     Ok(ResponsePacket::Heartbeat { .. }) => {}
+                    // A message that came while the peko was answering is in
+                    // the conversation and waits its turn: that is not a refusal.
+                    Ok(ResponsePacket::Error { message, .. })
+                        if message.starts_with("[queued]") =>
+                    {
+                        return None
+                    }
+                    Ok(ResponsePacket::Done {
+                        success: false,
+                        error: Some(error),
+                        ..
+                    }) if error.starts_with("[queued]") => return None,
                     Ok(ResponsePacket::Error { message, .. }) => return Some(message),
                     Ok(ResponsePacket::Done {
                         success: false,
@@ -888,7 +956,7 @@ impl VisitorDoor {
             .and_then(|l| l.parse::<usize>().ok())
             .unwrap_or(50)
             .clamp(1, 100);
-        let me = visitor_actor(&claims.visitor);
+        let me = claims.actor();
         let answer = self
             .ask(RequestPacket::PrincipalLog {
                 request_id: 1,
@@ -934,7 +1002,7 @@ impl VisitorDoor {
         let host = Arc::clone(&self.host);
         // A visitor has a few tabs, not hundreds of streams: each one is
         // a task and a replay of the conversation.
-        let Some(open) = OpenStream::take(&self.streams, &claims.visitor) else {
+        let Some(open) = OpenStream::take(&self.streams, &claims.address()) else {
             return json_response(
                 StatusCode::TOO_MANY_REQUESTS,
                 serde_json::json!({ "error": "too many open connections", "limit": "streams" })
@@ -1120,7 +1188,7 @@ async fn run_events(
     after: Option<String>,
     out: mpsc::Sender<Bytes>,
 ) {
-    let me = visitor_actor(&claims.visitor);
+    let me = claims.actor();
     let mut tick = tokio::time::interval(EVENTS_TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut ticks = 0u32;
@@ -1293,6 +1361,23 @@ impl VisitorHost for crate::daemon::state::AppState {
             }
         }
         false
+    }
+
+    async fn hub_person(&self, token: &str, peko: &OpenPeko) -> Result<Identity, &'static str> {
+        const BAD: &str = "the PekoHub token is not one this peko accepts";
+        let Some(validator) = self.jwt_validator() else {
+            return Err("this peko's computer is not signed in to PekoHub");
+        };
+        // Signed by the PekoHub this computer is signed in to, for this
+        // computer, and not expired.
+        let token = validator.validate(token.trim()).await.map_err(|_| BAD)?;
+        let account = self.principal_manager().local_account().await;
+        web_visitors::hub_person(
+            &token,
+            &peko.name,
+            account.as_deref(),
+            Utc::now().timestamp(),
+        )
     }
 
     fn admit_new_visitor(&self, peko: &OpenPeko) -> Result<(), Limit> {
