@@ -194,7 +194,7 @@ sha2 = "0.11"
 # ADR-108: pairing proof MAC, and push notifications sealed to a paired
 # phone's key (HPKE, RFC 9180: X25519, HKDF-SHA256, ChaCha20-Poly1305).
 hmac = "0.13"
-hpke = { version = "0.13", default-features = false, features = ["alloc", "x25519"] }
+hpke = { version = "0.15", default-features = false, features = ["alloc", "x25519"] }
 # hpke 0.13 draws its randomness through rand_core 0.9; `rand` here is 0.8.
 rand_core_hpke = { package = "rand_core", version = "0.9", features = ["os_rng"] }
 # ADR-111 D3: CPace over ristretto255 for joining a device by a short code.
