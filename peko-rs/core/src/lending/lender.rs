@@ -1034,8 +1034,27 @@ mod tests {
         assert!(check_call(&l, "Bash", &mut p).is_err());
     }
 
+    /// `PEKO_HOME` set for one test and put back after it, panic or not.
+    struct PekoHome(Option<std::ffi::OsString>);
+
+    impl Drop for PekoHome {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(v) => std::env::set_var("PEKO_HOME", v),
+                None => std::env::remove_var("PEKO_HOME"),
+            }
+        }
+    }
+
+    /// The check reads the Peko folder from `PEKO_HOME`, which other
+    /// tests set: this one sets its own and runs serially with them, so
+    /// the folder it asks about is the one the check refuses.
     #[test]
+    #[serial_test::serial]
     fn the_peko_folder_is_never_lent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let _restore = PekoHome(std::env::var_os("PEKO_HOME"));
+        std::env::set_var("PEKO_HOME", tmp.path());
         let home = crate::common::paths::default_data_dir();
         std::fs::create_dir_all(&home).unwrap();
         let parent = home.parent().unwrap();
