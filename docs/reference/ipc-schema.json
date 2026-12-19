@@ -5104,6 +5104,44 @@
           "type": "object"
         },
         {
+          "description": "Read this computer's invitations or change one local permission.",
+          "properties": {
+            "change": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HostingChange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "community_id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "hub": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "community_hosting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "hub",
+            "community_id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-125 D9: how this computer connects to its other computers and\npeople's, and the path to each (`direct`, `relay`, `waiting`,\n`offline`). Local callers only. Answered with `NetworkStatusResult`.",
           "properties": {
             "request_id": {
@@ -6852,6 +6890,47 @@
         "os",
         "arch",
         "hostname"
+      ],
+      "type": "object"
+    },
+    "HostedPeko": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "invited": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "peko_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "peko_id",
+        "name",
+        "enabled",
+        "invited"
+      ],
+      "type": "object"
+    },
+    "HostingChange": {
+      "description": "An explicit decision on this computer about a public peko (ADR-159).",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "peko_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "peko_id",
+        "enabled"
       ],
       "type": "object"
     },
@@ -13374,6 +13453,45 @@
           "x-stability": "internal"
         },
         {
+          "description": "Read this computer's invitations or change one local permission.",
+          "properties": {
+            "change": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HostingChange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "community_id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "hub": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "community_hosting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "hub",
+            "community_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
           "description": "ADR-125 D9: how this computer connects to its other computers and\npeople's, and the path to each (`direct`, `relay`, `waiting`,\n`offline`). Local callers only. Answered with `NetworkStatusResult`.",
           "properties": {
             "request_id": {
@@ -15377,6 +15495,36 @@
             "type",
             "request_id",
             "body"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "properties": {
+            "pekos": {
+              "items": {
+                "$ref": "#/$defs/HostedPeko"
+              },
+              "type": "array"
+            },
+            "reachable": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "community_hosting_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "reachable",
+            "pekos"
           ],
           "type": "object",
           "x-stability": "internal"
