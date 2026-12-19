@@ -39,6 +39,9 @@
 //! The `MetadataController` is the SOLE authority for session metadata.
 //! All session listings are verified for consistency.
 
+mod community;
+pub use community::CommunityBinding;
+
 use crate::id::SessionId;
 use crate::index::{SessionEntry, SessionIndex};
 use crate::jsonl::{RotationReason, RotationSink, SessionStorage};
@@ -1155,7 +1158,11 @@ impl SessionManager {
         // 4. Cache and return handle
         let arc = Arc::new(RwLock::new(session));
         let key = (metadata.agent_name.clone(), peer);
-        self.base_sessions.insert(key, arc.clone());
+        // Hosted sessions are addressed only by their binding, never as
+        // the active session of a peer.
+        if metadata.community.is_none() {
+            self.base_sessions.insert(key, arc.clone());
+        }
 
         // Create handle with shared metadata controller (no circular reference)
         let metadata_arc = self.metadata_controller.clone();
@@ -1346,6 +1353,10 @@ impl SessionManager {
             .get_metadata(session_id, false)
             .await?
             .ok_or_else(|| anyhow::anyhow!("Session {session_id} not found"))?;
+        anyhow::ensure!(
+            metadata.community.is_none() || metadata.compartment.as_ref() == Some(&compartment),
+            "community session compartments are managed by the engine"
+        );
         metadata.compartment = Some(compartment);
         controller.update_metadata(metadata).await
     }

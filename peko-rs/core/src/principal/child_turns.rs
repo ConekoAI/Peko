@@ -967,6 +967,11 @@ impl PeerChildTurns {
             ),
         )
         .await;
+        // A queued continuation would outlive the Hub authorization
+        // for this one post. Community work always needs a fresh claim.
+        if stamp.compartment.is_community() {
+            return outcome;
+        }
         self.settle(session_id, &lane, &outcome, stopped.as_ref())
             .await;
         self.note_budget_park(session_id, &stamp).await;
@@ -3608,6 +3613,7 @@ mod tests {
         slug: Option<&str>,
     ) -> peko_session::metadata::SessionMetadata {
         peko_session::metadata::SessionMetadata {
+            community: None,
             session_id: id,
             agent_name: "root".to_string(),
             created_at: 0,

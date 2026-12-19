@@ -12,6 +12,23 @@ This document defines the public API surface for Peko, including the new Unified
 
 ---
 
+## Hosted community sessions (ADR-159)
+
+`peko_session::manager::CommunityBinding` identifies a hosted peko in a
+community and optionally a channel. Hold the principal’s session manager
+write lock when calling `SessionManager::ensure_community_session`. Call it first
+with no channel to get the maintenance parent, then with the channel ID
+when delivering the first addressed post. Both calls return a stable
+`SessionId`. `CommunityBinding::compartment()` gives the parent internal
+standing and scopes each child to its Hub, peko, community and channel.
+
+The daemon polls the registered Hub with a signed runtime proof for each
+[local opt-in](DATA_MODEL.md#community-participation-adr-159). Under
+`/v1/communities/{communityId}/pekos/{pekoId}`, POST `next` accepts an
+invitation or claims one message. POST `{messageId}/check` verifies that
+claim. POST `{messageId}/reply` supplies only `text`. The Hub chooses the
+channel from the claim. These requests add no local IPC or tool verbs.
+
 ## The HTTP door (ADR-121)
 
 - `peko_core::ipc::http`: `DoorConfig::from_config` (the startup

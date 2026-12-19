@@ -465,6 +465,7 @@ mod tests {
             parent_session_id: parent,
             trigger: "user".to_string(),
             channel_id: None,
+            community: None,
             peer_type: None,
             peer_id: None,
             slug: slug.map(String::from),

@@ -1377,7 +1377,20 @@ impl SubagentExecutor {
         // Guard: only spawned subagent sessions can be re-attached.
         // Compact deliberately skips this gate — it targets any session
         // in the caller's tree (branches included).
-        if kind == AttachKind::Resume && target_meta.trigger != "spawn" {
+        // ADR-159: only an addressed visitor ingress in this exact
+        // compartment may run a hosted channel. Never attach to its parent.
+        if let Some(binding) = &target_meta.community {
+            anyhow::ensure!(
+                kind == AttachKind::Resume
+                    && target_meta.trigger == "event"
+                    && binding.channel_id.is_some()
+                    && stamp.is_some_and(|s| !s.is_owner()
+                        && s.compartment == binding.compartment()
+                        && matches!(&s.origin, peko_tools_core::Origin::Ingress { channel: Some(c) }
+                        if Some(c.as_str()) == s.compartment.channel())),
+                "Community sessions accept only addressed public messages"
+            );
+        } else if kind == AttachKind::Resume && target_meta.trigger != "spawn" {
             return Err(err_resume_not_spawned(&resume_session_id));
         }
         // 2026-09-08: the subtree guard was removed. The principal is

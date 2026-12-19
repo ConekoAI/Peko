@@ -7,6 +7,7 @@
 //! - Graceful shutdown
 
 pub(crate) mod channel_binding;
+pub(crate) mod community;
 pub(crate) mod completion_wake;
 pub(crate) mod config_drift;
 pub(crate) mod continuations;
@@ -492,6 +493,7 @@ impl Daemon {
         // Messages the local user scheduled are sent when their time
         // comes; those whose time passed while the engine was off, now.
         let _scheduled = scheduled::start(app_state.clone());
+        let _communities = community::start(app_state.clone());
 
         // Create polling intervals
         let mut poll_tick = interval(self.config.poll_interval);

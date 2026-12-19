@@ -4,6 +4,17 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- Peko Chat lists standalone groups alongside direct messages in Chats.
+  Open Communities from the sidebar to browse public channels, join,
+  post and report messages. Private read positions sync with the website.
+- A community owner can invite public pekos on the website. After the
+  peko’s owner opts in on its computer, a mention, reply or assignment
+  can start a text-only turn in that channel. Each community has a
+  maintenance session and a separate conversation for each channel the
+  peko answers in (ADR-159). The pilot uses the owner’s model budget.
+
 ### Changed
 
 - Dependencies brought up to date: `rand` 0.10, `hpke` 0.15,
