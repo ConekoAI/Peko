@@ -7,7 +7,7 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../components/PrincipalSidebar", () => ({
   useChatDirectory: () => ({ filtered: [], filteredRemote: [] }),
 }));
-vi.mock("../components/rail/GroupRail", () => ({
+vi.mock("../components/GroupChats", () => ({
   useGroupDirectory: () => ({
     visible: [{ name: "Launch crew", channelId: "chan_launch", memberPrincipals: ["aria"] }],
     open: openGroup,

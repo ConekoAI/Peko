@@ -4,7 +4,7 @@ import { Compass, CornerDownLeft, Hash, Plus, Search, Users, X } from "lucide-re
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { useChatDirectory } from "./PrincipalSidebar";
-import { useGroupDirectory } from "./rail/GroupRail";
+import { useGroupDirectory } from "./GroupChats";
 import { usePeople, usePersonDmNavigate } from "./PeopleSection";
 import { useSettingsGroups } from "../pages/Settings";
 import { openSettings } from "../lib/settingsModal";
@@ -98,9 +98,6 @@ function Picker({ close, onCreate, onGroup }: Actions & { close: () => void }) {
       icon: <PersonFace size="sm" address={p.peer} name={personLabel(p)} />,
       run: () => person(p.channelId),
     })),
-  ];
-  const choices: Choice[] = [
-    ...byRecency(chats, (c) => c.key, last),
     ...groups.visible.flatMap((g) =>
       g.name && matches(g.name)
         ? [
@@ -114,6 +111,9 @@ function Picker({ close, onCreate, onGroup }: Actions & { close: () => void }) {
           ]
         : [],
     ),
+  ];
+  const choices: Choice[] = [
+    ...byRecency(chats, (c) => c.key, last),
     ...[
       { key: "create", label: t("sidebar.menu.create"), icon: <Plus />, run: onCreate },
       { key: "group", label: t("layout.rail.newGroup"), icon: <Users />, run: onGroup },

@@ -1511,6 +1511,7 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
           kind: "group",
           unread: 0,
           marked: true,
+          lastAt: ago(30),
           annotationsRev: notesOf(c.channelId).rev,
           sitIn: mockSitIns[c.channelId]
             ? { ...mockSitIns[c.channelId].peko, on: mockSitIns[c.channelId].on }

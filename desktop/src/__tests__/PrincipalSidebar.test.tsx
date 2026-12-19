@@ -163,6 +163,7 @@ vi.mock("../lib/unread", async (importOriginal) => ({
   // Each chat's conversation is known by its key.
   channelOf: (key: string) => `dm:${key}`,
   // A reply from the remote peko landed while you were elsewhere.
+  useGroupUnread: () => ({}),
   useUnreadCounts: () => ({ "hub:http://localhost:3000#remy": 2 }),
   unreadKey: (name: string, runtimeId?: string | null) =>
     runtimeId && runtimeId !== "local" ? `${runtimeId}#${name}` : name,
