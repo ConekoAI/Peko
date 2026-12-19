@@ -4,6 +4,14 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Fixed
+
+- The website widget draws the formatting a peko writes (bold, italic,
+  code, code blocks, links, headings, lists, quotes) instead of showing
+  the Markdown marks. It builds elements and never sets HTML; a link
+  opens only an `http(s)` address, in a new tab. The visitor's own
+  message stays as typed.
+
 ## [0.18.0] - 2026-12-19
 
 ### Added

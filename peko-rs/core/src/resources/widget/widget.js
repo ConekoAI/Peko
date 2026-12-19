@@ -66,6 +66,10 @@
     ".g.you{align-self:flex-end;background:" + accent + ";color:#fff;border-bottom-right-radius:4px}" +
     ".g.peko{align-self:flex-start;background:#fff;border:1px solid #e5e7eb;border-bottom-left-radius:4px}" +
     ".g.note{align-self:center;background:none;color:#64748b;font-size:12px}" +
+    ".g a{color:" + accent + ";text-decoration:underline;word-break:break-all}" +
+    ".g code,.g pre{font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f1f5f4;border-radius:5px}" +
+    ".g code{padding:1px 4px}.g pre{margin:4px 0;padding:8px;overflow-x:auto;white-space:pre}" +
+    ".g .k{color:#475569;border-left:3px solid #d1d5db;padding-left:8px}" +
     ".q{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.q button{border:1px solid " + accent + ";color:" + accent + ";background:#fff;border-radius:999px;padding:4px 10px;font:inherit;cursor:pointer}" +
     ".f{display:flex;gap:8px;padding:10px;border-top:1px solid #e5e7eb;background:#fff}" +
     ".f textarea{flex:1;resize:none;border:1px solid #d1d5db;border-radius:10px;padding:8px;font:inherit;height:40px;outline:none;background:#fff;color:#111;color-scheme:light}" +
@@ -113,6 +117,84 @@
   box.appendChild(opener);
   shadow.appendChild(box);
 
+  // ---- the peko's formatting ---------------------------------------------
+  // Pekos write Markdown. The widget draws the common part of it (bold,
+  // italic, code, links, headings, lists, code blocks) by building
+  // elements, never by setting HTML, so nothing a message says can become
+  // markup or script. A link opens only an http(s) address, in a new tab.
+  var INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|__([^\n]+?)__|\*([^\s*][^*\n]*?)\*|\b_([^\s_][^_\n]*?)_\b|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"']+)/g;
+
+  function link(text, url) {
+    var a = el("a", null, text);
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer nofollow";
+    return a;
+  }
+
+  function inline(parent, text, depth) {
+    var at = 0, m;
+    var re = new RegExp(INLINE.source, "g");
+    while ((m = re.exec(text))) {
+      // `2*3*4` is arithmetic, not emphasis: a star between letters or digits stays.
+      if (m[4] != null && (/[A-Za-z0-9]/.test(text.charAt(m.index - 1)) || /[A-Za-z0-9]/.test(text.charAt(m.index + m[0].length)))) {
+        re.lastIndex = m.index + 1;
+        continue;
+      }
+      if (m.index > at) parent.appendChild(document.createTextNode(text.slice(at, m.index)));
+      at = m.index + m[0].length;
+      if (m[1] != null) parent.appendChild(el("code", null, m[1]));
+      else if (m[2] != null || m[3] != null) {
+        var strong = el("b");
+        if (depth < 3) inline(strong, m[2] != null ? m[2] : m[3], depth + 1); else strong.textContent = m[2] != null ? m[2] : m[3];
+        parent.appendChild(strong);
+      } else if (m[4] != null || m[5] != null) {
+        var em = el("i");
+        if (depth < 3) inline(em, m[4] != null ? m[4] : m[5], depth + 1); else em.textContent = m[4] != null ? m[4] : m[5];
+        parent.appendChild(em);
+      } else if (m[6] != null) parent.appendChild(link(m[6], m[7]));
+      else {
+        // A bare address: closing punctuation after it is the sentence's.
+        var url = m[8], tail = "";
+        var cut = url.match(/[.,;:!?)\]]+$/);
+        if (cut) { tail = cut[0]; url = url.slice(0, url.length - tail.length); }
+        parent.appendChild(link(url, url));
+        if (tail) parent.appendChild(document.createTextNode(tail));
+      }
+    }
+    if (at < text.length) parent.appendChild(document.createTextNode(text.slice(at)));
+  }
+
+  function rich(parent, text) {
+    var lines = String(text).replace(/\r\n?/g, "\n").split("\n");
+    var code = null, first = true;
+    lines.forEach(function (line) {
+      if (/^\s*```/.test(line)) {
+        if (code) { parent.appendChild(el("pre", null, code.join("\n"))); code = null; first = false; }
+        else code = [];
+        return;
+      }
+      if (code) { code.push(line); return; }
+      if (!first && !(parent.lastChild && parent.lastChild.nodeName === "PRE")) parent.appendChild(document.createTextNode("\n"));
+      first = false;
+      var m;
+      if ((m = line.match(/^\s{0,3}#{1,6}\s+(.*)$/))) {
+        var h = el("b");
+        inline(h, m[1].replace(/\s+#+\s*$/, ""), 1);
+        parent.appendChild(h);
+      } else if ((m = line.match(/^(\s*)[-*+]\s+(.*)$/))) {
+        parent.appendChild(document.createTextNode(m[1] + "\u2022 "));
+        inline(parent, m[2], 0);
+      } else if ((m = line.match(/^\s{0,3}>\s?(.*)$/))) {
+        var quote = el("span", "k");
+        inline(quote, m[1], 0);
+        parent.appendChild(quote);
+      } else inline(parent, line, 0);
+    });
+    // A fence the peko never closed is still shown, as code.
+    if (code) parent.appendChild(el("pre", null, code.join("\n")));
+  }
+
   function note(text) {
     var n = el("div", "g note", text);
     list.appendChild(n);
@@ -129,7 +211,10 @@
       note(t[msg.notice.code] || msg.text || "");
       return;
     }
-    var bubble = el("div", "g " + (msg.from === "you" ? "you" : "peko"), msg.text || "");
+    var mine = msg.from === "you";
+    var bubble = el("div", "g " + (mine ? "you" : "peko"), mine ? msg.text || "" : null);
+    // The visitor's own words stay as typed; the peko's formatting is drawn.
+    if (!mine) rich(bubble, msg.text || "");
     var choices = [];
     if (msg.from !== "you") {
       if (msg.options) choices = choices.concat(msg.options);
