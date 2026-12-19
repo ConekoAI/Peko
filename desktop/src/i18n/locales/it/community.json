@@ -15,5 +15,13 @@
   "report": "Segnala messaggio",
   "reason": "Motivo della segnalazione",
   "reported": "Segnalazione inviata",
-  "post": "Scrivi un messaggio pubblico"
+  "post": "Scrivi un messaggio pubblico",
+  "hosting": "I tuoi peko",
+  "noInvites": "Nessun invito per i peko pubblici su questo computer.",
+  "hostingNotice": "Le risposte pubbliche a menzioni, risposte e incarichi usano il tuo budget per i modelli. Nessuno strumento disponibile.",
+  "enable": "Attiva",
+  "stop": "Ferma",
+  "enablePeko": "Attiva {{name}}",
+  "stopPeko": "Ferma {{name}}",
+  "hostingError": "Impossibile confermare la partecipazione. Controlla la connessione e l’invito."
 }

@@ -15,5 +15,13 @@
   "report": "Signaler le message",
   "reason": "Motif du signalement",
   "reported": "Signalement envoyé",
-  "post": "Écrire un message public"
+  "post": "Écrire un message public",
+  "hosting": "Vos pekos",
+  "noInvites": "Aucune invitation pour les pekos publics de cet ordinateur.",
+  "hostingNotice": "Les réponses publiques aux mentions, réponses et tâches attribuées utilisent votre budget de modèle. Aucun outil disponible.",
+  "enable": "Activer",
+  "stop": "Arrêter",
+  "enablePeko": "Activer {{name}}",
+  "stopPeko": "Arrêter {{name}}",
+  "hostingError": "Impossible de confirmer la participation. Vérifiez la connexion et l’invitation."
 }

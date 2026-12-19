@@ -2302,6 +2302,7 @@ impl RequestHandler for ChannelHandler {
                 | RequestPacket::ChannelAnnotate { .. }
                 | RequestPacket::ChannelSitIn { .. }
                 | RequestPacket::ChannelSitInSet { .. }
+                | RequestPacket::CommunityHosting { .. }
         )
     }
 
@@ -2312,6 +2313,41 @@ impl RequestHandler for ChannelHandler {
         sink: &dyn ResponseSink,
         _peer: &PeerAddr,
     ) -> anyhow::Result<()> {
+        if let RequestPacket::CommunityHosting {
+            request_id,
+            hub,
+            community_id,
+            change,
+        } = request
+        {
+            if !caller.is_terminal() {
+                return error_reply(
+                    sink,
+                    request_id,
+                    "[permission_denied] only this computer can change community hosting".into(),
+                )
+                .await;
+            }
+            let Some(manager) = self.host.principal_manager() else {
+                return error_reply(sink, request_id, "Pekos are unavailable".into()).await;
+            };
+            return match crate::daemon::community::hosting(manager, &hub, community_id, change)
+                .await
+            {
+                Ok((reachable, pekos)) => {
+                    send_response(
+                        sink,
+                        ResponsePacket::CommunityHostingResult {
+                            request_id,
+                            reachable,
+                            pekos,
+                        },
+                    )
+                    .await
+                }
+                Err(error) => error_reply(sink, request_id, error.to_string()).await,
+            };
+        }
         // Register a caller the registry does not know yet. A known one is
         // left alone: re-registering `user:local` without its Hub route
         // would drop the account the runtime is registered under
@@ -5953,6 +5989,29 @@ mod tests {
                     assert_eq!(removed.map(|r| r.id), expected);
                 }
                 other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn community_hosting_requires_the_local_terminal_even_for_owner_keys() {
+        let (_tmp, host) = test_host();
+        for caller in [
+            CallerContext::from_jwt("visitor".into()),
+            CallerContext::from_api_key("owner".into(), vec![peko_auth::ApiKeyScope::Owner]),
+        ] {
+            for change in [
+                serde_json::Value::Null,
+                serde_json::json!({
+                    "peko_id": uuid::Uuid::new_v4(), "enabled": true
+                }),
+            ] {
+                let response = ask(&host, &caller, serde_json::json!({
+                    "type": "community_hosting", "request_id": 1,
+                    "community_id": uuid::Uuid::new_v4(), "hub": "https://example.test", "change": change,
+                })).await;
+                assert!(matches!(response, ResponsePacket::Error {message, ..}
+                    if message.contains("[permission_denied]")));
             }
         }
     }

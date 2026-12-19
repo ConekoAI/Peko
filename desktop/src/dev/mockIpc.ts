@@ -1311,6 +1311,8 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         ? { id: `${person.handle}-account`, handle: person.handle, displayName: person.name, preset: "garden:fern", picture: null, bio: person.bio }
         : null;
     }
+    case "community_hosting":
+      return { reachable: true, pekos: [] };
     case "hub_community":
       return mockCommunity(args.operation as CommunityOperation);
     case "hub_account":

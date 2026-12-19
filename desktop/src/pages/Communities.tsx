@@ -8,6 +8,7 @@ import { useCommunityAccount } from "../hooks/useCommunity";
 import { hubCommunity, hubWebOrigin } from "../lib/api";
 import type { CommunityDetail } from "../lib/communities";
 import { groupMonogram } from "../lib/format";
+import CommunityHosting from "../components/CommunityHosting";
 import CommunityConversation from "../components/CommunityConversation";
 import SignInOffer from "../components/SignInOffer";
 
@@ -184,6 +185,7 @@ function Space({
           })}
         </nav>
         <div className="space-y-2 p-3">
+          {person && <CommunityHosting key={key} person={person} hub={hub} community={community} />}
           {!person ? (
             <SignInOffer why={t("community.signIn")} />
           ) : standing.isError ? (

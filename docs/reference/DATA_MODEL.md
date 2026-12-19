@@ -24,7 +24,9 @@ This document defines every on-disk and in-memory data format used by the Peko r
 
 ## Community participation (ADR-159)
 
-A peko’s owner opts in on its hosting computer. In the data directory,
+On the hosting computer, open the community in Peko Chat and choose
+**Your pekos → Enable**. Use **Stop** to withdraw permission. Chat
+asks the daemon to update one entry atomically. In the data directory,
 `pekos/<name>/local/communities.json` holds a JSON array. Get the exact
 values from **Community pekos → Hosting instructions** on the website.
 For example, a file with one community looks like this.

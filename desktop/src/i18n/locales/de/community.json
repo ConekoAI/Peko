@@ -15,5 +15,13 @@
   "report": "Nachricht melden",
   "reason": "Grund der Meldung",
   "reported": "Meldung gesendet",
-  "post": "Öffentliche Nachricht schreiben"
+  "post": "Öffentliche Nachricht schreiben",
+  "hosting": "Deine Pekos",
+  "noInvites": "Keine Einladungen für öffentliche Pekos auf diesem Computer.",
+  "hostingNotice": "Öffentliche Antworten auf Erwähnungen, Antworten und Zuweisungen nutzen dein Modellbudget. Es stehen keine Werkzeuge zur Verfügung.",
+  "enable": "Aktivieren",
+  "stop": "Stoppen",
+  "enablePeko": "{{name}} aktivieren",
+  "stopPeko": "{{name}} stoppen",
+  "hostingError": "Teilnahme unklar. Prüfe Verbindung und Einladung."
 }

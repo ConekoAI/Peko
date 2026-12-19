@@ -163,6 +163,40 @@ pub async fn hub_community(
     send(request, &host).await
 }
 
+/// This approval belongs to the hosting computer. Only the engine can
+/// match an invitation to a local public peko and edit its permissions.
+#[tauri::command]
+pub async fn community_hosting(
+    hub: String,
+    community: String,
+    change: Option<HostingChange>,
+) -> Result<serde_json::Value, String> {
+    let result = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| e.to_string())?
+        .community_hosting(
+            &crate::clients::hub_origin::hub_api_base(&hub),
+            &community,
+            change.as_ref().map(|c| (c.peko_id.as_str(), c.enabled)),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    if result["type"] != "community_hosting_result" {
+        return Err(result["message"]
+            .as_str()
+            .unwrap_or("Community hosting unavailable")
+            .to_owned());
+    }
+    Ok(result)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostingChange {
+    peko_id: String,
+    enabled: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

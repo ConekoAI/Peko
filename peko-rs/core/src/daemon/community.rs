@@ -2,6 +2,7 @@
 //! A claim authorizes one text-only visitor turn in one channel.
 use super::channel_binding::{register_run, StreamingRuns};
 use super::state::AppState;
+use crate::ipc::packet::{HostedPeko, HostingChange};
 use crate::principal::child_turns::PeerChildTurns;
 use crate::principal::manager::PrincipalManager;
 use crate::principal::{config::Status, paused, quiet_reply, Principal};
@@ -62,6 +63,109 @@ async fn permissions(peko: &Principal) -> Result<Vec<CommunityBinding>> {
         "Expected community IDs only"
     );
     Ok(bindings)
+}
+
+// Serialize the read-modify-rename even when two windows change different
+// communities for the same peko. Pollers always see a complete file.
+async fn set_permission(peko: &Principal, root: &CommunityBinding, enabled: bool) -> Result<()> {
+    static WRITER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _writer = WRITER.lock().await;
+    let mut entries = permissions(peko).await?;
+    if entries.contains(root) == enabled {
+        return Ok(());
+    }
+    if enabled {
+        entries.push(root.clone());
+    } else {
+        entries.retain(|item| item != root);
+    }
+    let dir = local(peko)?;
+    let temp = dir.join(format!(".communities-{}.tmp", Uuid::new_v4()));
+    tokio::fs::write(&temp, serde_json::to_vec_pretty(&entries)?).await?;
+    tokio::fs::rename(temp, dir.join("communities.json")).await?;
+    Ok(())
+}
+
+async fn invitations(origin: &str, space: Uuid) -> Result<Vec<Uuid>> {
+    #[derive(Deserialize)]
+    struct Invitations {
+        invited: Vec<Uuid>,
+    }
+    let path = format!("/v1/communities/{space}/hosting");
+    let hub = caller().ok_or_else(|| anyhow::anyhow!("PekoHub unavailable"))?;
+    let answer = hub
+        .call_at(Some(origin), Method::Get, &path, &[], None)
+        .await?;
+    ensure!(
+        answer.status == 200,
+        "Could not check invitations ({})",
+        answer.status
+    );
+    Ok(serde_json::from_str::<Invitations>(&answer.text)?.invited)
+}
+
+/// The local person can always withdraw an opt-in, even if the Hub is
+/// offline or the hosting record has been removed since the last read.
+pub(crate) async fn hosting(
+    manager: &PrincipalManager,
+    hub: &str,
+    community_id: Uuid,
+    change: Option<HostingChange>,
+) -> Result<(bool, Vec<HostedPeko>)> {
+    let disabling = change.as_ref().is_some_and(|c| !c.enabled);
+    let invited = if disabling {
+        None
+    } else {
+        tokio::time::timeout(Duration::from_secs(5), invitations(hub, community_id))
+            .await
+            .ok()
+            .and_then(Result::ok)
+    };
+    let mut rows = Vec::new();
+    let mut handled = change.is_none();
+    for peko in manager.list_all().await {
+        let entries = permissions(&peko).await?;
+        let current = manager
+            .hub_id_of(&peko)
+            .await
+            .and_then(|s| Uuid::parse_str(&s).ok());
+        let existing = entries
+            .iter()
+            .find(|b| b.hub == hub && b.community_id == community_id);
+        let Some(id) = existing.map(|b| b.peko_id).or(current) else {
+            continue;
+        };
+        let root = CommunityBinding {
+            hub: hub.to_owned(),
+            community_id,
+            peko_id: id,
+            channel_id: None,
+        };
+        let mut enabled = existing.is_some();
+        let eligible = current == Some(id)
+            && invited.as_ref().is_some_and(|ids| ids.contains(&id))
+            && peko.exposure().await == peko_auth::Exposure::Public;
+        if let Some(c) = change.as_ref().filter(|c| c.peko_id == id) {
+            ensure!(
+                !c.enabled || eligible,
+                "A current invitation for this public peko is required"
+            );
+            set_permission(&peko, &root, c.enabled).await?;
+            enabled = c.enabled;
+            handled = true;
+        }
+        if enabled || eligible {
+            rows.push(HostedPeko {
+                peko_id: id,
+                name: peko.name().await,
+                enabled,
+                invited: eligible,
+            });
+        }
+    }
+    ensure!(handled, "Peko unavailable on this computer");
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok((invited.is_some(), rows))
 }
 
 async fn permitted(
@@ -188,6 +292,10 @@ async fn drive(
         () = cancel.cancelled() => return Ok(None),
         result = turns.drive_turn_streaming(&session, &text, Arc::new(|_| {}), Some(stop.clone()), None, stamp) => result?,
     };
+    #[cfg(test)]
+    if let Some((input, output, _)) = result.token_usage {
+        println!("PILOT_USAGE {input} {output}");
+    }
     Ok(quiet_reply::postable(&result.final_text, true)
         .filter(|s| !stop.is_cancelled() && s.encode_utf16().count() <= 4000)
         .map(str::to_string))
@@ -214,8 +322,12 @@ async fn call(
     Ok(answer.text)
 }
 
-async fn poll(state: &AppState, peko: &Arc<Principal>, root: &CommunityBinding) -> Result<()> {
-    let manager = state.principal_manager();
+async fn poll(
+    manager: &PrincipalManager,
+    runs: &StreamingRuns,
+    peko: &Arc<Principal>,
+    root: &CommunityBinding,
+) -> Result<()> {
     permitted(manager, peko, root).await?;
     let inbox: Inbox = serde_json::from_str(&call(root, "next", None).await?)?;
     permitted(manager, peko, root).await?;
@@ -253,7 +365,6 @@ async fn poll(state: &AppState, peko: &Arc<Principal>, root: &CommunityBinding) 
         permitted(manager, peko, root).await
     };
     validate().await?;
-    let runs = state.streaming_runs();
     let cancel = CancellationToken::new();
     let _guard = cancel.clone().drop_guard();
     let watch = async {
@@ -263,7 +374,7 @@ async fn poll(state: &AppState, peko: &Arc<Principal>, root: &CommunityBinding) 
         }
     };
     let answer = tokio::select! {
-        result = drive(&turns, &runs, root, &event, cancel.clone()) => result?,
+        result = drive(&turns, runs, root, &event, cancel.clone()) => result?,
         result = watch => return result,
         () = tokio::time::sleep(Duration::from_mins(10)) => return Ok(()),
     };
@@ -296,7 +407,7 @@ pub(crate) fn start(state: AppState) -> tokio::task::JoinHandle<()> {
                     let state = state.clone();
                     let peko = peko.clone();
                     jobs.push((root.clone(), tokio::spawn(async move {
-                        if let Err(error) = poll(&state, &peko, &root).await {
+                        if let Err(error) = poll(state.principal_manager(), &state.streaming_runs(), &peko, &root).await {
                             tracing::debug!(community = %root.community_id, %error, "Community poll skipped");
                         }
                     })));
@@ -400,6 +511,60 @@ mod tests {
         assert!(reserve(dir, &space, &event("later"), 3601).await.unwrap());
     }
 
+    async fn fixture(
+        dir: &std::path::Path,
+        llm: Arc<peko_providers::LlmResolver>,
+        model: &str,
+    ) -> (
+        Arc<PrincipalManager>,
+        Arc<Principal>,
+        Arc<dyn ChannelPort>,
+        crate::common::paths::PathResolver,
+    ) {
+        let store = Arc::new(ChannelStore::new(ChannelConfig {
+            runtime_dir: dir.join("runtime"),
+            shared_dir: None,
+        }));
+        // Use the daemon’s channel registry for the local-to-Hub identity check.
+        let tunnel_port = Arc::new(crate::tunnel::TunnelChannelPort::new(Arc::clone(&store)));
+
+        let port: Arc<dyn ChannelPort> = tunnel_port;
+        let tooling = crate::tools::runtime::ToolingRuntime::standalone();
+        tooling.services().set_channel_port(Arc::clone(&port));
+        let resolver = crate::common::paths::PathResolver::with_dirs(
+            dir.join("config"),
+            dir.join("data"),
+            dir.join("cache"),
+        );
+        crate::tools::installation::install_runtime(
+            tooling.catalog(),
+            &resolver,
+            Arc::clone(&port),
+        )
+        .await
+        .unwrap();
+        let manager = Arc::new(
+            PrincipalManager::with_path_resolver(
+                resolver.clone(),
+                Arc::new(crate::principal::DefaultPrincipalMemoryFactory),
+                Arc::new(crate::principal::DefaultPrincipalRouterFactory),
+                crate::async_exec::executor::standalone_inbox_registry(),
+            )
+            .with_resolver(llm)
+            .with_tooling(Arc::clone(&tooling))
+            .with_channel_port(Arc::clone(&port)),
+        );
+        let mut config = config("ada");
+        config.identity.description = Some("private_identity_marker".into());
+        config.preferred_model_id = Some(model.into());
+        config.exposure = peko_auth::Exposure::Public;
+        let peko = manager.create(config).await.unwrap();
+
+        (manager, peko, port, resolver)
+    }
+
+    mod benchmark;
+
     #[tokio::test(flavor = "multi_thread")]
     #[serial_test::serial]
     async fn public_community_turns_use_only_their_addressed_history() {
@@ -412,44 +577,7 @@ mod tests {
             tmp.path().join("models.toml"),
         )
         .await;
-        let store = Arc::new(ChannelStore::new(ChannelConfig {
-            runtime_dir: tmp.path().join("runtime"),
-            shared_dir: None,
-        }));
-        // Use the daemon’s channel registry for the local-to-Hub identity check.
-        let tunnel_port = Arc::new(crate::tunnel::TunnelChannelPort::new(Arc::clone(&store)));
-
-        let port: Arc<dyn ChannelPort> = tunnel_port;
-        let tooling = crate::tools::runtime::ToolingRuntime::standalone();
-        tooling.services().set_channel_port(Arc::clone(&port));
-        let resolver = crate::common::paths::PathResolver::with_dirs(
-            tmp.path().join("config"),
-            tmp.path().join("data"),
-            tmp.path().join("cache"),
-        );
-        crate::tools::installation::install_runtime(
-            tooling.catalog(),
-            &resolver,
-            Arc::clone(&port),
-        )
-        .await
-        .unwrap();
-        let manager = Arc::new(
-            PrincipalManager::with_path_resolver(
-                resolver,
-                Arc::new(crate::principal::DefaultPrincipalMemoryFactory),
-                Arc::new(crate::principal::DefaultPrincipalRouterFactory),
-                crate::async_exec::executor::standalone_inbox_registry(),
-            )
-            .with_resolver(llm.clone())
-            .with_tooling(Arc::clone(&tooling))
-            .with_channel_port(Arc::clone(&port)),
-        );
-        let mut config = config("ada");
-        config.identity.description = Some("private_identity_marker".into());
-        config.exposure = peko_auth::Exposure::Public;
-        let peko = manager.create(config).await.unwrap();
-
+        let (manager, peko, port, _) = fixture(tmp.path(), llm, "mock").await;
         assert!(permissions(&peko).await.unwrap().is_empty());
         let turns = manager.peer_child_turns_for(&peko).await.unwrap();
         let runs = StreamingRuns::default();
@@ -470,7 +598,25 @@ mod tests {
         .await
         .unwrap();
         permitted(&manager, &peko, &a).await.unwrap();
-        tokio::fs::remove_file(&path).await.unwrap();
+        // With no Hub available, disabling must still work. Enabling must fail.
+        let other = CommunityBinding {
+            community_id: Uuid::new_v4(),
+            ..a.clone()
+        };
+        set_permission(&peko, &other, true).await.unwrap();
+        let change = |enabled| {
+            Some(HostingChange {
+                peko_id: a.peko_id,
+                enabled,
+            })
+        };
+        hosting(&manager, &a.hub, a.community_id, change(false))
+            .await
+            .unwrap();
+        assert_eq!(permissions(&peko).await.unwrap(), vec![other]);
+        assert!(hosting(&manager, &a.hub, a.community_id, change(true))
+            .await
+            .is_err());
         assert!(permitted(&manager, &peko, &a).await.is_err());
         let b = CommunityBinding {
             community_id: Uuid::new_v4(),

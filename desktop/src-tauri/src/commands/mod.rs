@@ -200,6 +200,7 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         hub_links::hub_look,
         hub_listing::hub_peko_listing_set,
         hub_community::hub_community,
+        hub_community::community_hosting,
         hub_http::hub_get,
         hub_http::hub_seed,
         hub_http::hub_oauth_revoke,

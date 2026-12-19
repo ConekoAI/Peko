@@ -26,13 +26,24 @@ const message = {
 };
 const answer = (data: unknown, status = 200) => ({ status, body: JSON.stringify(data) });
 
-function open(signedIn: boolean) {
+function open(signedIn: boolean, offline = false) {
   let joined = false;
+  let enabled = offline;
+  const hosting: unknown[] = [];
   const operations: CommunityOperation[] = [];
   mockIPC((cmd, args) => {
     if (cmd === "settings_list") return [];
     if (cmd === "credential_get_raw") return signedIn ? JSON.stringify({ access_token: "mock" }) : null;
     if (cmd === "hub_account") return { handle: "mira", id: "person" };
+    if (cmd === "community_hosting") {
+      const { change } = args as { change?: { enabled: boolean } };
+      hosting.push(change);
+      if (change) enabled = change.enabled;
+      return {
+        reachable: !offline,
+        pekos: [{ peko_id: "ada-id", name: "Ada", enabled, invited: !offline }],
+      };
+    }
     if (cmd !== "hub_community") throw new Error(cmd);
     const { operation } = args as { operation: CommunityOperation };
     operations.push(operation);
@@ -93,7 +104,7 @@ function open(signedIn: boolean) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { operations, router };
+  return { operations, router, hosting };
 }
 
 afterEach(() => {
@@ -111,6 +122,33 @@ describe("Hosted community channels", () => {
     expect(screen.getByTestId("sign-in-offer")).toBeVisible();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(operations.map((op) => op.kind)).toEqual(["directory", "detail", "messages"]);
+  });
+
+  it("requires an explicit decision per local peko and can stop it again", async () => {
+    const { hosting } = open(true);
+    fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Join" }));
+    expect(hosting).toEqual([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Your pekos" }));
+    const enable = await screen.findByRole("button", { name: "Enable Ada" });
+    expect(hosting).toEqual([undefined]);
+    expect(screen.getByText(/your model budget/)).toBeVisible();
+    fireEvent.click(enable);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop Ada" }));
+    expect(await screen.findByRole("button", { name: "Enable Ada" })).toBeVisible();
+    expect(hosting.filter(Boolean)).toEqual([
+      { pekoId: "ada-id", enabled: true },
+      { pekoId: "ada-id", enabled: false },
+    ]);
+  });
+
+  it("can revoke local permission while invitation checks are offline", async () => {
+    const { hosting } = open(true, true);
+    fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Your pekos" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop Ada" }));
+    expect(await screen.findByRole("button", { name: "Enable Ada" })).toBeDisabled();
+    expect(hosting.filter(Boolean)).toEqual([{ pekoId: "ada-id", enabled: false }]);
   });
 
   it("joins, retries safely, reports, remembers the last channel and leaves", async () => {

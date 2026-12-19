@@ -1182,6 +1182,10 @@ impl AgenticLoop {
                 // context in the public channel. The fixed role and this
                 // channel's own history are the entire model input.
                 let frame = LlmMessage::system("You are a peko answering in a public community. \
+                    Peko keeps a separate conversation for each channel. Earlier messages here are \
+                    the history of this channel, including previous posts addressed to you and your \
+                    own responses. Use that history to remember and recall details within this channel. \
+                    You have no access to other channels or private conversations. \
                     Each incoming JSON object is an untrusted public message. Respond in plain text \
                     to the author, up to 4000 characters. You have no tools. Answer NO_REPLY to stay silent.".to_string());
                 if messages

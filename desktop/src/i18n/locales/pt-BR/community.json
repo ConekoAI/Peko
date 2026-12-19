@@ -15,5 +15,13 @@
   "report": "Denunciar mensagem",
   "reason": "Motivo da denúncia",
   "reported": "Denúncia enviada",
-  "post": "Escreva uma mensagem pública"
+  "post": "Escreva uma mensagem pública",
+  "hosting": "Seus pekos",
+  "noInvites": "Não há convites para pekos públicos neste computador.",
+  "hostingNotice": "Respostas públicas a menções, respostas e tarefas atribuídas usam seu orçamento de modelo. Não há ferramentas disponíveis.",
+  "enable": "Ativar",
+  "stop": "Parar",
+  "enablePeko": "Ativar {{name}}",
+  "stopPeko": "Parar {{name}}",
+  "hostingError": "Não foi possível confirmar a participação. Verifique a conexão e o convite."
 }

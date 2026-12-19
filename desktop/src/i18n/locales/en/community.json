@@ -15,5 +15,13 @@
   "report": "Report message",
   "reason": "Reason for reporting",
   "reported": "Report sent",
-  "post": "Write a public message"
+  "post": "Write a public message",
+  "hosting": "Your pekos",
+  "noInvites": "No invitations for public pekos on this computer.",
+  "hostingNotice": "Enable public replies to mentions, replies and assignments using your model budget. No tools are available.",
+  "enable": "Enable",
+  "stop": "Stop",
+  "enablePeko": "Enable {{name}}",
+  "stopPeko": "Stop {{name}}",
+  "hostingError": "Could not confirm hosting. Check your connection and invitation."
 }

@@ -2172,6 +2172,15 @@ export function hubGet(
   );
 }
 
+export type HostingChange = { pekoId: string; enabled: boolean };
+
+export function communityHosting(hub: string, community: string, change?: HostingChange) {
+  return invoke<{
+    reachable: boolean;
+    pekos: { peko_id: string; name: string; enabled: boolean; invited: boolean }[];
+  }>("community_hosting", { hub, community, change });
+}
+
 /** Hosted community traffic never passes through a local conversation. */
 export async function hubCommunity<T extends CommunityOperation>(
   hub: string,
