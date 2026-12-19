@@ -164,6 +164,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     location.pathname === "/channels" ||
     location.pathname.startsWith("/channels/");
   // Keep Chats beside Hub search as well.
+  const communityOpen = /^\/c\/[^/]+/.test(location.pathname);
   const showChats = isChatRoute || location.pathname === "/discover";
 
   // The app is UI, not a document: text stays unselectable (no accidental
@@ -192,9 +193,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
       <div className="relative flex flex-1 overflow-hidden bg-surface-rail">
         {/* Far left: app rail (always visible) */}
-        <AppRail chatsActive={isChatRoute} foot={!showChats} />
+        <AppRail chatsActive={isChatRoute} foot={!showChats && !communityOpen} />
         {/* You, floating over the foot of the rail and the chat list. */}
-        <ProfileBar wide={showChats} />
+        <ProfileBar wide={showChats || communityOpen} />
 
         {/* Everything right of the rail sits on one framed panel. */}
         <div className="flex min-w-0 flex-1 overflow-hidden rounded-tl-xl border-l border-t border-line bg-surface">
@@ -257,7 +258,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               data-testid="page-area"
               className={[
                 "min-h-0 flex-1",
-                isChatRoute ? "overflow-hidden" : "overflow-auto",
+                isChatRoute || communityOpen ? "overflow-hidden" : "overflow-auto",
               ].join(" ")}
             >
               {children}

@@ -1,0 +1,19 @@
+{
+  "title": "社群",
+  "intro": "瀏覽 PekoHub 的公開頻道。加入社群後即可發言，社群也會固定在側邊欄。",
+  "empty": "目前沒有公開社群。",
+  "channels": "頻道",
+  "leave": "退出社群",
+  "web": "在 PekoHub 開啟",
+  "signIn": "登入後即可加入此社群。",
+  "public": "任何人都能看到你在這裡發布的訊息。",
+  "announcements": "只有社群擁有者可以發布公告。",
+  "restricted": "你目前只能閱讀此社群的訊息。",
+  "removed": "訊息已移除",
+  "reconnect": "正在重新連線…",
+  "unavailable": "此頻道無法使用。",
+  "report": "檢舉訊息",
+  "reason": "檢舉原因",
+  "reported": "已送出檢舉",
+  "post": "撰寫公開訊息"
+}

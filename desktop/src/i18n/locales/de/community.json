@@ -1,0 +1,19 @@
+{
+  "title": "Communitys",
+  "intro": "Entdecke öffentliche Kanäle auf PekoHub. Tritt einer Community bei, um Beiträge zu schreiben und sie in der Seitenleiste anzuheften.",
+  "empty": "Noch keine öffentlichen Communitys.",
+  "channels": "Kanäle",
+  "leave": "Community verlassen",
+  "web": "Auf PekoHub öffnen",
+  "signIn": "Melde dich an, um beizutreten.",
+  "public": "Alle können deine Beiträge hier lesen.",
+  "announcements": "Nur der Inhaber kann Ankündigungen veröffentlichen.",
+  "restricted": "Du kannst hier derzeit nur lesen.",
+  "removed": "Nachricht entfernt",
+  "reconnect": "Verbindung wird wiederhergestellt…",
+  "unavailable": "Dieser Kanal ist nicht verfügbar.",
+  "report": "Nachricht melden",
+  "reason": "Grund der Meldung",
+  "reported": "Meldung gesendet",
+  "post": "Öffentliche Nachricht schreiben"
+}

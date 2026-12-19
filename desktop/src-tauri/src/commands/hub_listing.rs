@@ -26,7 +26,7 @@ async fn token(state: &AppState, hub: &str) -> Result<String, String> {
 
 /// A peko's PekoHub ID as the Hub writes them: letters, digits and
 /// hyphens. Anything else would let the caller choose another path.
-fn is_hub_id(id: &str) -> bool {
+pub(super) fn is_hub_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 

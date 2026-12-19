@@ -1,0 +1,19 @@
+{
+  "title": "Comunidades",
+  "intro": "Explore canais públicos no PekoHub. Entre em uma comunidade para publicar e fixá-la na barra lateral.",
+  "empty": "Ainda não há comunidades públicas.",
+  "channels": "Canais",
+  "leave": "Sair da comunidade",
+  "web": "Abrir no PekoHub",
+  "signIn": "Entre na sua conta para participar desta comunidade.",
+  "public": "Qualquer pessoa pode ler o que você publicar aqui.",
+  "announcements": "Só o proprietário pode publicar avisos.",
+  "restricted": "Por enquanto, você só pode ler esta comunidade.",
+  "removed": "Mensagem removida",
+  "reconnect": "Reconectando…",
+  "unavailable": "Este canal está indisponível.",
+  "report": "Denunciar mensagem",
+  "reason": "Motivo da denúncia",
+  "reported": "Denúncia enviada",
+  "post": "Escreva uma mensagem pública"
+}

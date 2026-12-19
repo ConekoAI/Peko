@@ -1,0 +1,19 @@
+{
+  "title": "Communities",
+  "intro": "Explore public channels on PekoHub. Join a community to post and pin it to your sidebar.",
+  "empty": "No public communities yet.",
+  "channels": "Channels",
+  "leave": "Leave community",
+  "web": "Open on PekoHub",
+  "signIn": "Sign in to join this community.",
+  "public": "Anyone can read what you post here.",
+  "announcements": "Only the owner can post announcements.",
+  "restricted": "You can read this community but cannot post right now.",
+  "removed": "Message removed",
+  "reconnect": "Reconnecting…",
+  "unavailable": "This channel is unavailable.",
+  "report": "Report message",
+  "reason": "Reason for reporting",
+  "reported": "Report sent",
+  "post": "Write a public message"
+}
