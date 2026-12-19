@@ -1,34 +1,26 @@
 import { useNavigate, useLocation } from "@tanstack/react-router";
 import { openSettings } from "../lib/settingsModal";
 import { useTranslation } from "react-i18next";
-import { MessagesSquare, Settings, Compass } from "lucide-react";
+import { MessagesSquare, Settings, Compass, UsersRound } from "lucide-react";
+import { useJoinedCommunities } from "../hooks/useCommunity";
+import { groupMonogram } from "../lib/format";
 import HubNotificationBell from "./HubNotificationBell";
-import GroupRail from "./rail/GroupRail";
-import { RailDivider, RailItem } from "./rail/RailItem";
-import { useUnreadCounts } from "../lib/unread";
+import { RailItem } from "./rail/RailItem";
+import { useGroupUnread, useUnreadCounts } from "../lib/unread";
 import { useAccountDevices } from "../hooks/useAccountDevices";
 
-/**
- * The far-left rail: Chats on top, then every group you are in as its own
- * tile. The profile bar floats over its foot (`ProfileBar`); where no chat
- * list stands beside the rail the bar is only your face, so notifications
- * and Settings sit here instead (`foot`).
- */
-export default function AppRail({
-  onCreateGroup,
-  foot = false,
-}: { onCreateGroup?: () => void; foot?: boolean } = {}) {
+/** Standalone groups share Chats. Joined communities each have their own tile. */
+export default function AppRail({ chatsActive, foot }: { chatsActive: boolean; foot: boolean }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const unread = Object.values(useUnreadCounts()).reduce((sum, n) => sum + n, 0);
-
-  const isHome =
-    location.pathname === "/" ||
-    location.pathname === "/chat" ||
-    location.pathname.startsWith("/chat/") ||
-    // Runtime ADR-095 D6: DMs with people sit with the chats.
-    location.pathname.startsWith("/people/");
+  const joined = useJoinedCommunities();
+  const [, section, slug] = location.pathname.split("/");
+  const browsing = section === "c" && !slug;
+  const unread = [...Object.values(useUnreadCounts()), ...Object.values(useGroupUnread())].reduce(
+    (sum, n) => sum + n,
+    0,
+  );
 
   // Runtime ADR-111 D6: what waits about your account shows on Settings.
   const waiting = useAccountDevices().data?.security.length ?? 0;
@@ -37,8 +29,8 @@ export default function AppRail({
     <aside className="flex h-full w-[72px] shrink-0 flex-col items-center bg-surface-rail pb-[68px] pt-3">
       <RailItem
         label={t("layout.rail.chats")}
-        active={isHome}
-        ariaCurrent={isHome}
+        active={chatsActive}
+        ariaCurrent={chatsActive}
         unread={unread > 0}
         badge={unread}
         onClick={() => navigate({ to: "/chat" })}
@@ -57,15 +49,41 @@ export default function AppRail({
           <Compass className="size-5" />
         </RailItem>
       </div>
-      <RailDivider />
-
-      <nav
-        aria-label={t("layout.rail.groups")}
-        className="flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        data-testid="app-rail-groups"
-      >
-        <GroupRail onCreateClick={onCreateGroup} />
-      </nav>
+      <div className="mt-3 flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto pb-2">
+        <div className="mb-1 h-px w-8 shrink-0 bg-line-strong" />
+        {joined.data?.map((space) => {
+          const active = section === "c" && slug === space.slug;
+          return (
+            <RailItem
+              key={space.id}
+              label={space.name}
+              active={active}
+              ariaCurrent={active}
+              onClick={() =>
+                navigate({
+                  to: "/c/{-$community}/{-$channel}",
+                  params: { community: space.slug, channel: undefined },
+                })
+              }
+            >
+              {groupMonogram(space.name)}
+            </RailItem>
+          );
+        })}
+        <RailItem
+          label={t("community.title")}
+          active={browsing}
+          ariaCurrent={browsing}
+          onClick={() =>
+            navigate({
+              to: "/c/{-$community}/{-$channel}",
+              params: { community: undefined, channel: undefined },
+            })
+          }
+        >
+          <UsersRound className="size-5" />
+        </RailItem>
+      </div>
 
       {foot && (
         <div className="mt-2 flex w-full flex-col items-center gap-2 pt-2">

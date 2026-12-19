@@ -398,6 +398,9 @@ pub fn tool_refusal(
 /// Why no rule and no approval gives `stamp` the tool, if none does.
 #[must_use]
 pub fn floor_tool_refusal(stamp: &ActingFor, tool_name: &str) -> Option<String> {
+    if stamp.compartment.is_community() {
+        return Some("Public community turns can only write a text reply.".into());
+    }
     if tool_name == "Bash" && super::memory_gate::is_memory_run(stamp) {
         return Some(
             "`Bash` is not available in the memory-maintenance run (ADR-080): it reads \

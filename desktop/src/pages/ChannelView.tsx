@@ -422,15 +422,20 @@ export default function ChannelView() {
   // A quoted message or a search result: go to it, loading back to it if needed.
   const jump = useMessageJump(canLoadOlder, loadOlder);
   // A group's members stand beside its conversation, as you left them.
-  const [membersOpen, setMembersOpen] = useState(() => {
+  // With Chats alongside, a narrow group starts with room for its messages.
+  // Opening its roster here leaves the wide layout preference alone.
+  const [narrowMembers, setNarrowMembers] = useState(false);
+  const [wideMembers, setWideMembers] = useState(() => {
     try {
       return localStorage.getItem(MEMBERS_KEY) !== "closed";
     } catch {
       return true;
     }
   });
+  const membersOpen = narrow ? narrowMembers : wideMembers;
   function keepMembers(open: boolean) {
-    setMembersOpen(open);
+    if (narrow) return setNarrowMembers(open);
+    setWideMembers(open);
     try {
       localStorage.setItem(MEMBERS_KEY, open ? "open" : "closed");
     } catch {
@@ -467,10 +472,10 @@ export default function ChannelView() {
     // `togglePanel` reads what is open now.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canPanel, panelOpen, membersOpen, narrow]);
-  // The group's card and its settings; its menu in the rail opens them too.
+  // The group's card and its settings; its menu in Chats opens them too.
   const [profileOpen, setProfileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // What the rail's menu asked for waits until the page knows whether you
+  // What the group menu asked for waits until the page knows whether you
   // are a member: someone only reading along gets the card.
   const [asked, setAsked] = useState<GroupAction | null>(null);
   useGroupActions(channelId, setAsked);

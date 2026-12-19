@@ -89,6 +89,23 @@ pub struct ScheduledMessage {
     pub error: Option<String>,
 }
 
+/// An explicit decision on this computer about a public peko (ADR-159).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct HostingChange {
+    pub peko_id: uuid::Uuid,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct HostedPeko {
+    pub peko_id: uuid::Uuid,
+    pub name: String,
+    pub enabled: bool,
+    pub invited: bool,
+}
+
 /// Request sent from CLI → Daemon
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1953,6 +1970,16 @@ pub enum RequestPacket {
         allow: bool,
     },
 
+    /// Read this computer's invitations or change one local permission.
+    #[serde(rename = "community_hosting")]
+    CommunityHosting {
+        request_id: u64,
+        hub: String,
+        community_id: uuid::Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change: Option<HostingChange>,
+    },
+
     /// ADR-125 D9: how this computer connects to its other computers and
     /// people's, and the path to each (`direct`, `relay`, `waiting`,
     /// `offline`). Local callers only. Answered with `NetworkStatusResult`.
@@ -2314,6 +2341,7 @@ impl RequestPacket {
             | Self::RecoveryKeyMake { request_id }
             | Self::DeviceJoin { request_id, .. }
             | Self::DeviceList { request_id }
+            | Self::CommunityHosting { request_id, .. }
             | Self::NetworkStatus { request_id }
             | Self::LendingList { request_id, .. }
             | Self::LendingSet { request_id, .. }
@@ -3384,6 +3412,13 @@ pub enum ResponsePacket {
     LendingResult {
         request_id: u64,
         body: serde_json::Value,
+    },
+
+    #[serde(rename = "community_hosting_result")]
+    CommunityHostingResult {
+        request_id: u64,
+        reachable: bool,
+        pekos: Vec<HostedPeko>,
     },
 
     /// Response to `NetworkStatus` and `NetworkSettingsSet` (ADR-125 D9).
@@ -5454,6 +5489,7 @@ impl ResponsePacket {
             | Self::DeviceJoinAnswered { request_id, .. }
             | Self::RecoveryKeyMade { request_id, .. }
             | Self::DeviceListResult { request_id, .. }
+            | Self::CommunityHostingResult { request_id, .. }
             | Self::NetworkStatusResult { request_id, .. }
             | Self::LendingResult { request_id, .. }
             | Self::IdentityCodeResult { request_id, .. }
@@ -5596,6 +5632,7 @@ impl ResponsePacket {
             Self::DeviceJoinAnswered { .. } => "DeviceJoinAnswered",
             Self::RecoveryKeyMade { .. } => "RecoveryKeyMade",
             Self::DeviceListResult { .. } => "DeviceListResult",
+            Self::CommunityHostingResult { .. } => "CommunityHostingResult",
             Self::NetworkStatusResult { .. } => "NetworkStatusResult",
             Self::LendingResult { .. } => "LendingResult",
             Self::IdentityCodeResult { .. } => "IdentityCodeResult",

@@ -12,6 +12,35 @@ This document defines the public API surface for Peko, including the new Unified
 
 ---
 
+## Hosted community sessions (ADR-159)
+
+`peko_session::manager::CommunityBinding` identifies a hosted peko in a
+community and optionally a channel. Hold the principal’s session manager
+write lock when calling `SessionManager::ensure_community_session`. Call it first
+with no channel to get the maintenance parent, then with the channel ID
+when delivering the first addressed post. Both calls return a stable
+`SessionId`. `CommunityBinding::compartment()` gives the parent internal
+standing and scopes each child to its Hub, peko, community and channel.
+
+The daemon polls the registered Hub with a signed runtime proof for each
+[local opt-in](DATA_MODEL.md#community-participation-adr-159). Under
+`/v1/communities/{communityId}/pekos/{pekoId}`, POST `next` accepts an
+invitation or claims one message. POST `{messageId}/check` verifies that
+claim. POST `{messageId}/reply` supplies only `text`. The Hub chooses the
+channel from the claim.
+
+Peko Chat sends internal IPC `community_hosting` with the configured Hub
+API origin in `hub` and a `community_id`. Omit `change` to read invitations.
+Supply `change` with a `peko_id` and boolean `enabled` to edit one permission.
+Only terminal callers can do either. The daemon signs a GET to
+`/v1/communities/{communityId}/hosting` on the registered origin for reads
+and enables. A disable uses local data alone.
+
+The `community_hosting_result` includes `reachable` and `pekos`. Each row
+has `name`, `peko_id`, `invited` and `enabled`. Only treat `invited` as
+current when `reachable` is true. After a disable, refresh to rediscover
+the outstanding invitations. The model has no enrollment tool.
+
 ## The HTTP door (ADR-121)
 
 - `peko_core::ipc::http`: `DoorConfig::from_config` (the startup

@@ -50,6 +50,13 @@ pub enum Compartment {
 }
 
 impl Compartment {
+    /// Hosted public channel, distinct from local or sealed conversations.
+    #[must_use]
+    pub fn is_community(&self) -> bool {
+        self.channel()
+            .is_some_and(|id| id.starts_with("community:"))
+    }
+
     /// The bound conversation channel, if any.
     #[must_use]
     pub fn channel(&self) -> Option<&str> {

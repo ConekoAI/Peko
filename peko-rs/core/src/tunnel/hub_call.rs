@@ -111,6 +111,19 @@ impl HubCaller {
         query: &[(String, String)],
         body: Option<&Value>,
     ) -> Result<HubAnswer> {
+        self.call_at(None, method, path, query, body).await
+    }
+
+    /// Bind a community opt-in to the origin that was approved, even
+    /// when the local registration changes while a turn is running.
+    pub(crate) async fn call_at(
+        &self,
+        expected: Option<&str>,
+        method: Method,
+        path: &str,
+        query: &[(String, String)],
+        body: Option<&Value>,
+    ) -> Result<HubAnswer> {
         anyhow::ensure!(
             linked_account(&self.resolver).await.is_some(),
             "this computer is not signed in to PekoHub, so there is no one to act as there. \
@@ -121,6 +134,10 @@ impl HubCaller {
                 .context("this computer is not signed in to PekoHub")?;
         let origin =
             crate::tunnel::hub_origin(&credential.url).context("the sign-in names no PekoHub")?;
+        anyhow::ensure!(
+            expected.is_none_or(|hub| hub == origin),
+            "PekoHub registration changed"
+        );
         send(
             &origin,
             &self.runtime_did,

@@ -205,6 +205,9 @@ impl Stamps {
     /// The highest trust any run in `compartment` may have: the trust of
     /// the least-trusted participant whose words reach its context.
     pub async fn ceiling(&self, compartment: &Compartment) -> Trust {
+        if compartment.is_community() {
+            return Trust::Untrusted;
+        }
         let channel = match compartment {
             Compartment::Internal => return Trust::Owner,
             Compartment::Detached => return Trust::Untrusted,

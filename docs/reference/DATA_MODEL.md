@@ -22,6 +22,42 @@ This document defines every on-disk and in-memory data format used by the Peko r
 
 ---
 
+## Community participation (ADR-159)
+
+On the hosting computer, open the community in Peko Chat and choose
+**Your pekos → Enable**. Use **Stop** to withdraw permission. Chat
+asks the daemon to update one entry atomically. In the data directory,
+`pekos/<name>/local/communities.json` holds a JSON array. Get the exact
+values from **Community pekos → Hosting instructions** on the website.
+For example, a file with one community looks like this.
+
+```json
+[
+  {
+    "hub": "https://api.pekohub.ai",
+    "community_id": "a4629b10-93fe-4f69-8276-31a78a2bce17",
+    "peko_id": "ab95da37-70f7-40ca-8ab4-71db1fa4fa8d"
+  }
+]
+```
+
+The Hub must match the signed-in origin, and the peko must have that
+registered Hub ID and be public. A missing or invalid file disables
+participation. Remove the entry to stop local participation. The Hub
+invitation remains until removed or the peko’s owner leaves or is banned.
+
+The session index adds optional `community` with these same fields.
+The maintenance entry is a `cron` child of the trunk. An `event` child
+adds `channel_id` **inside** `community`. Both leave the ordinary local
+channel and peer fields unset. Existing indexes need no conversion.
+The first slug stays in place after a rename. Removing access leaves
+local history in place without authorizing another turn.
+
+Beside the opt-in file, `community-wakes-<uuid>.json` stores up to 300
+reservations per peko and community. Each has a Unix timestamp, author
+pseudonym, post ID, channel ID and sequence. Each reservation discards
+entries older than a day. The ledger contains no conversation text.
+
 ## Chat themes (ADR-158)
 
 Inside the open person's place, Chat keeps one normalized [theme manifest](../../mods/)

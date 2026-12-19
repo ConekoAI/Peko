@@ -160,20 +160,18 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     location.pathname === "/chat" ||
     location.pathname.startsWith("/chat/") ||
     // Runtime ADR-095 D6: DMs with people sit with the chats.
-    location.pathname.startsWith("/people/");
-  // The Hub page (`/discover`) finds pekos to add: it keeps the peko list beside it.
-  const isPekoRoute = isChatRoute || location.pathname === "/discover";
-
-  const isChannelsRoute =
+    location.pathname.startsWith("/people/") ||
     location.pathname === "/channels" ||
     location.pathname.startsWith("/channels/");
+  // Keep Chats beside Hub search as well.
+  const communityOpen = /^\/c\/[^/]+/.test(location.pathname);
+  const showChats = isChatRoute || location.pathname === "/discover";
 
   // The app is UI, not a document: text stays unselectable (no accidental
   // highlights on labels, lists, or buttons). Conversations are the
   // exception, so their text can be copied (Settings does the same for
   // its own pages). Inputs and textareas are re-enabled globally in
   // styles/index.css.
-  const isTextRoute = isChatRoute || isChannelsRoute;
 
   return (
     <div className="flex h-screen w-screen select-none flex-col overflow-hidden bg-surface">
@@ -195,16 +193,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
       <div className="relative flex flex-1 overflow-hidden bg-surface-rail">
         {/* Far left: app rail (always visible) */}
-        <AppRail onCreateGroup={() => setChannelCreateOpen(true)} foot={!isPekoRoute} />
+        <AppRail chatsActive={isChatRoute} foot={!showChats && !communityOpen} />
         {/* You, floating over the foot of the rail and the chat list. */}
-        <ProfileBar wide={isPekoRoute} />
+        <ProfileBar wide={showChats || communityOpen} />
 
-        {/* Context sidebar: the peko list beside chats. Groups live in
-            the rail itself, so a group opens straight to its conversation. */}
         {/* Everything right of the rail sits on one framed panel. */}
         <div className="flex min-w-0 flex-1 overflow-hidden rounded-tl-xl border-l border-t border-line bg-surface">
-        {isPekoRoute && (
+        {showChats && (
           <PrincipalSidebar
+            onCreateGroup={() => setChannelCreateOpen(true)}
             onCreateClick={() => setCreateOpen(true)}
             onConnectClick={() => setConnectOpen(true)}
             onImportClick={() => setImportOpen(true)}
@@ -221,7 +218,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <main
             className={[
               "flex min-h-0 flex-1 flex-col overflow-hidden",
-              isTextRoute ? "select-text" : "",
+              isChatRoute ? "select-text" : "",
             ].join(" ")}
           >
             {/* Engine failure card. Only renders on Failed. On every
@@ -261,7 +258,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               data-testid="page-area"
               className={[
                 "min-h-0 flex-1",
-                isChatRoute || isChannelsRoute ? "overflow-hidden" : "overflow-auto",
+                isChatRoute || communityOpen ? "overflow-hidden" : "overflow-auto",
               ].join(" ")}
             >
               {children}

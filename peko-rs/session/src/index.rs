@@ -127,6 +127,9 @@ pub struct SessionEntry {
     /// Sole conversation binding; actor identities live in channel membership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,
+    /// Hosted session binding (ADR-159). Never a local DM or group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community: Option<crate::manager::CommunityBinding>,
     /// Per-parent-unique path segment for `/slug/...` addressing
     /// (see `crate::path`). The trunk session (sprint 6:
     /// `parent_session_id == None`) carries no slug.
@@ -205,6 +208,7 @@ impl SessionEntry {
             peer_type: None,
             peer_id: None,
             channel_id: None,
+            community: None,
             slug: None,
             page_limit: None,
             pruned_pages: 0,
@@ -1009,7 +1013,10 @@ fn backfill_peer_attribution(entries: &mut HashMap<String, SessionEntry>) -> boo
         let Some(entry) = entries.get(&id) else {
             continue;
         };
-        if entry.channel_id.is_some() || (entry.peer_type.is_some() && entry.peer_id.is_some()) {
+        if entry.community.is_some()
+            || entry.channel_id.is_some()
+            || (entry.peer_type.is_some() && entry.peer_id.is_some())
+        {
             continue;
         }
         // Walk up the parent chain (cycle-safe). Cap at the entry

@@ -288,8 +288,11 @@ A new component earns a class here when it appears a third time.
 - **The profile bar** (`ProfileBar`) is you: your face, name and handle,
   then notifications and Settings. It is a `surface-card` with a hairline
   and `shadow-pop`, floating 8px from the bottom-left corner over the rail
-  and the sidebar and spanning both (312px). Where a page has no sidebar
-  (a group) it is only your face, and the rail's foot carries the rest.
+  and the sidebar and spanning both (312px). On pages without a sidebar
+  the rail shows your face, notifications and Settings.
+- **Chats** lists people, pekos and standalone groups by recent activity.
+  Group rows show a rounded-square monogram, name and member count.
+  Create or join a group from New chat. The list stays beside open groups.
 - **The Hub page** is a centred column (`max-w-3xl`) under one `h-page`
   title, with "New post" as a secondary button beside it, then one
   field, "Search the Hub", and a `segmented` row of kinds: All,

@@ -2347,6 +2347,24 @@ impl IpcClient {
         self.lending_request(req).await
     }
 
+    pub async fn community_hosting(
+        &self,
+        hub: &str,
+        community: &str,
+        change: Option<(&str, bool)>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type":"community_hosting",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "hub":hub,
+            "community_id":community,
+            "change": change.map(|(id, enabled)| serde_json::json!({"peko_id":id, "enabled":enabled})),
+        });
+        self.request_response(req).await
+    }
+
     pub async fn network_status(&self) -> Result<serde_json::Value> {
         ensure_daemon().await?;
         let req = serde_json::json!({

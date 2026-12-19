@@ -253,6 +253,10 @@ impl MetadataController {
         })?;
 
         if entry.parent_session_id != new_parent {
+            anyhow::ensure!(
+                entry.community.is_none(),
+                "community session paths are managed by the engine"
+            );
             entry.parent_session_id = new_parent;
             entry.touch();
             self.update_entry(entry).await?;
@@ -296,6 +300,10 @@ impl MetadataController {
         }
 
         if entry.slug != slug {
+            anyhow::ensure!(
+                entry.community.is_none(),
+                "community session paths are managed by the engine"
+            );
             let mut entry = entry;
             entry.slug = slug;
             entry.touch();
@@ -405,6 +413,13 @@ impl MetadataController {
         // Canonicalize so test fixtures can pass either a literal or
         // a UUID — both go through the same key derivation.
         let key = SessionId::from(session_id).to_string();
+        anyhow::ensure!(
+            self.index
+                .get(&key)
+                .await?
+                .is_none_or(|row| row.community.is_none()),
+            "community sessions are managed by the engine"
+        );
         // Remove from index
         let removed = self.index.remove(&key).await?.is_some();
         if removed {
@@ -475,6 +490,10 @@ impl MetadataController {
         // Check if session exists and capture metadata before deletion
         // Use get_entry (not get_entry_fast) to ensure we load from index if not cached
         let entry = self.get_entry(session_id, false).await?;
+        anyhow::ensure!(
+            entry.as_ref().is_none_or(|row| row.community.is_none()),
+            "community sessions are managed by the engine"
+        );
         let exists = entry.is_some();
 
         if !exists {
