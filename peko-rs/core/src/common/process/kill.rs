@@ -28,7 +28,7 @@ pub fn is_process_running(pid: u32) -> bool {
                 0,
                 pid,
             );
-            if handle == 0 {
+            if handle.is_null() {
                 // A process we may not open still exists; any other error
                 // (ERROR_INVALID_PARAMETER) means no such PID.
                 return GetLastError() == ERROR_ACCESS_DENIED;
@@ -60,7 +60,7 @@ pub async fn kill_by_pid(pid: u32, force: bool) -> Result<()> {
         // SAFETY: plain Win32 calls on a handle this block owns and closes.
         unsafe {
             let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
-            if handle == 0 {
+            if handle.is_null() {
                 anyhow::bail!("cannot open PID {pid}: Win32 error {}", GetLastError());
             }
             let ok = TerminateProcess(handle, 1) != 0;

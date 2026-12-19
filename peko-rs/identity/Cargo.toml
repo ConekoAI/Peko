@@ -11,7 +11,7 @@ repository = "https://github.com/ConekoAI/Peko"
 
 # Crypto / key material
 ed25519-dalek = "3"
-rand = "0.8"
+rand = "0.10"
 base64 = "0.23"
 blake3 = "1.5"
 bs58 = "0.5"

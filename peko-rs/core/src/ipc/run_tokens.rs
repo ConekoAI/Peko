@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use chrono::{DateTime, Utc};
-use rand::RngCore;
+use rand::Rng;
 
 /// What a minted run token stands for. Compared field-by-field against
 /// the `ExecuteTool` packet before the call is attributed.
@@ -101,7 +101,7 @@ impl RunTokenRegistry {
         ttl: Duration,
     ) -> String {
         let mut bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut bytes);
+        rand::rng().fill_bytes(&mut bytes);
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         let entry = RunTokenEntry {
             principal_name: principal_name.to_string(),

@@ -285,7 +285,7 @@ pub fn seal_notification(
     let recipient = <X25519HkdfSha256 as KemTrait>::PublicKey::from_bytes(&key_bytes)
         .map_err(|_| "agreement key is not an X25519 key".to_string())?;
     let (encapped, ciphertext) =
-        hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256, _>(
+        hpke::single_shot_seal_with_rng::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
             &OpModeS::Base,
             &recipient,
             DEVICE_NOTIFY_VERSION.as_bytes(),
@@ -584,9 +584,9 @@ impl DeviceGate {
 #[cfg(any(test, feature = "test-utils"))]
 #[must_use]
 pub fn fresh_signing_key() -> SigningKey {
-    use rand::RngCore as _;
+    use rand::Rng as _;
     let mut seed = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut seed);
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut seed);
     SigningKey::from_bytes(&seed)
 }
 
@@ -615,8 +615,9 @@ pub mod test_device {
         #[must_use]
         pub fn new() -> Self {
             let signing = fresh_signing_key();
-            let (agreement_secret, public) =
-                hpke::kem::X25519HkdfSha256::gen_keypair(&mut crate::tunnel::seal::os_rng());
+            let (agreement_secret, public) = hpke::kem::X25519HkdfSha256::gen_keypair_with_rng(
+                &mut crate::tunnel::seal::os_rng(),
+            );
             Self {
                 device_id: format!("dev_{}", uuid::Uuid::new_v4().simple()),
                 signing,

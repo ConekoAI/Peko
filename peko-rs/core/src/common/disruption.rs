@@ -181,8 +181,8 @@ pub fn backoff(base: Duration, attempts: u32, cap: Duration) -> Duration {
 
 /// ±10 %, so sessions and pekos don't retry in lockstep.
 fn jitter(wait: Duration) -> Duration {
-    use rand::Rng;
-    let factor = rand::thread_rng().gen_range(0.9..=1.1);
+    use rand::RngExt;
+    let factor = rand::rng().random_range(0.9..=1.1);
     wait.mul_f64(factor)
 }
 

@@ -659,7 +659,7 @@ impl IpcServer {
         tokio::net::windows::named_pipe::ServerOptions,
     )> {
         use tokio::net::windows::named_pipe::{PipeMode, ServerOptions};
-        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
         use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
 
         // PIPE_ACCESS_DUPLEX (0x03)              — read & write
@@ -697,7 +697,7 @@ impl IpcServer {
                 &sa,
             )
         };
-        if handle == 0 || handle == -1isize as HANDLE {
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
             let err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
             return Err(
                 anyhow::Error::new(std::io::Error::from_raw_os_error(err as i32))

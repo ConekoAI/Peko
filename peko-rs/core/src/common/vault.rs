@@ -45,13 +45,13 @@
 //! `LlmResolver`. Mutating methods automatically persist the vault.
 
 use aes_gcm::{
-    aead::{Aead, KeyInit, OsRng},
+    aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
 };
 use anyhow::{Context, Result};
 use argon2::Argon2;
 use chrono::{DateTime, Utc};
-use rand::RngCore;
+use rand::Rng;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -1825,7 +1825,7 @@ impl Vault {
             UnlockMethod::Passphrase => {
                 let pw = passphrase.ok_or(VaultError::NoPassphrase)?;
                 let mut salt = vec![0u8; 32];
-                OsRng.fill_bytes(&mut salt);
+                rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut salt);
                 let dek = Self::derive_key_from_passphrase(pw.expose_secret(), &salt)?;
                 (dek, Some(salt))
             }
@@ -2123,7 +2123,7 @@ impl Vault {
         passphrase: &SecretString,
     ) -> Result<(VaultFile, Vec<u8>, Vec<u8>)> {
         let mut salt = vec![0u8; 32];
-        OsRng.fill_bytes(&mut salt);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut salt);
         let dek = Self::derive_key_from_passphrase(passphrase.expose_secret(), &salt)?;
         Ok((VaultFile::default(), dek, salt))
     }
@@ -2145,7 +2145,7 @@ impl Vault {
         let plaintext =
             serde_json::to_vec(file).with_context(|| "failed to serialize vault contents")?;
         let mut nonce = vec![0u8; NONCE_LENGTH];
-        OsRng.fill_bytes(&mut nonce);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut nonce);
 
         let key = Key::<Aes256Gcm>::from_slice(dek);
         let cipher = Aes256Gcm::new(key);
@@ -2193,7 +2193,7 @@ impl Vault {
 
     fn generate_dek() -> Vec<u8> {
         let mut dek = vec![0u8; KEY_LENGTH];
-        OsRng.fill_bytes(&mut dek);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut dek);
         dek
     }
 

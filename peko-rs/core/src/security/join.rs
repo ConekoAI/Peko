@@ -100,7 +100,7 @@ impl JoinCode {
         let nameplate = (0..ASK_NAMEPLATE_CHARS)
             .map(|_| ALPHABET[usize::from(rand::random::<u8>() & 31)] as char)
             .collect();
-        let number = rand::Rng::gen_range(&mut rand::thread_rng(), 0..100u32);
+        let number = rand::RngExt::random_range(&mut rand::rng(), 0..100u32);
         Self {
             nameplate,
             password: format!("{number:0width$}", width = ASK_DIGITS),
@@ -275,7 +275,10 @@ impl Cpace {
     #[must_use]
     pub fn start(role: Role, code: &JoinCode, account: &str) -> (Self, String) {
         let mut wide = [0u8; 64];
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut wide);
+        rand::Rng::fill_bytes(
+            &mut rand::rand_core::UnwrapErr(rand::rngs::SysRng),
+            &mut wide,
+        );
         Self::start_with(
             role,
             code,

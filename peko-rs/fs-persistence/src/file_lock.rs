@@ -215,7 +215,7 @@ impl FileLock {
 
         unsafe {
             let handle: HANDLE = OpenProcess(PROCESS_QUERY_INFORMATION, 0, pid);
-            if handle == 0 {
+            if handle.is_null() {
                 return false;
             }
             CloseHandle(handle);

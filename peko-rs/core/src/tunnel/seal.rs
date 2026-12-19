@@ -204,10 +204,9 @@ impl AgreementKey {
 }
 
 /// The operating system's random numbers, in the form `hpke` takes them.
-/// A failure to read them panics, as `rand::rngs::OsRng` does.
+/// A failure to read them panics.
 pub(crate) fn os_rng() -> impl hpke::rand_core::CryptoRng {
-    use rand_core_hpke::TryRngCore as _;
-    rand_core_hpke::OsRng.unwrap_err()
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng)
 }
 
 /// Seal `plaintext` to the X25519 key `public` (base64url) with `info`
@@ -223,15 +222,16 @@ pub fn seal_to(public: &str, info: &str, plaintext: &[u8], aad: &[u8]) -> Result
         .map_err(|_| "agreement key is not base64url".to_string())?;
     let recipient = <Kem as KemTrait>::PublicKey::from_bytes(&key_bytes)
         .map_err(|_| "agreement key is not an X25519 key".to_string())?;
-    let (encapped, ciphertext) = hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, Kem, _>(
-        &OpModeS::Base,
-        &recipient,
-        info.as_bytes(),
-        plaintext,
-        aad,
-        &mut os_rng(),
-    )
-    .map_err(|e| format!("seal failed: {e}"))?;
+    let (encapped, ciphertext) =
+        hpke::single_shot_seal_with_rng::<ChaCha20Poly1305, HkdfSha256, Kem>(
+            &OpModeS::Base,
+            &recipient,
+            info.as_bytes(),
+            plaintext,
+            aad,
+            &mut os_rng(),
+        )
+        .map_err(|e| format!("seal failed: {e}"))?;
     let mut out = encapped.to_bytes().to_vec();
     out.extend_from_slice(&ciphertext);
     Ok(URL_SAFE_NO_PAD.encode(out))

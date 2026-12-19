@@ -1148,7 +1148,7 @@ mod tests {
     }
 
     // ─── Revocation tests ────────────────────────────────────────────────────
-    use rand::Rng;
+    use rand::RngExt;
 
     /// Unit tests on `RevocationSet` itself — no validator / JWKS
     /// needed. Mirrors the public surface of the type.
@@ -1221,7 +1221,7 @@ mod tests {
         use ed25519_dalek::{Signer, SigningKey};
 
         let mut bytes = [0u8; 32];
-        rand::thread_rng().fill(&mut bytes);
+        rand::rng().fill(&mut bytes);
         let signing_key = SigningKey::from_bytes(&bytes);
         let verifying_key = signing_key.verifying_key();
 
@@ -1278,7 +1278,7 @@ mod tests {
         use ed25519_dalek::{Signer, SigningKey};
 
         let mut bytes = [0u8; 32];
-        rand::thread_rng().fill(&mut bytes);
+        rand::rng().fill(&mut bytes);
         let signing_key = SigningKey::from_bytes(&bytes);
         let verifying_key = signing_key.verifying_key();
 

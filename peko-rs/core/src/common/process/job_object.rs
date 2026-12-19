@@ -27,7 +27,7 @@ pub struct JobObject {
     _private: (),
 }
 
-// JobObject wraps a raw Windows HANDLE (isize in windows-sys 0.52).  Handles
+// JobObject wraps a raw Windows HANDLE (a raw pointer since windows-sys 0.53).  Handles
 // are safe to send and share across threads — they are just opaque tokens
 // managed by the kernel.  We explicitly mark the type as Send + Sync so it
 // can live inside ManagedRuntime, which is stored in tokio::sync::RwLock and
@@ -52,7 +52,7 @@ impl JobObject {
 
         unsafe {
             let handle = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
-            if handle == 0 || handle == INVALID_HANDLE_VALUE {
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
                 anyhow::bail!("CreateJobObjectW failed: {}", GetLastError());
             }
 

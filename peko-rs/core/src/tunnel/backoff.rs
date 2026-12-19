@@ -14,7 +14,7 @@
 
 use std::time::Duration;
 
-use rand::Rng;
+use rand::{Rng, RngExt};
 
 /// Default upper bound of the random wait before the first reconnect
 /// after a drop.
@@ -61,7 +61,7 @@ impl ExponentialBackoff {
     /// exponential step (never above the cap).
     #[must_use]
     pub fn next(&mut self) -> Duration {
-        self.next_with(&mut rand::thread_rng())
+        self.next_with(&mut rand::rng())
     }
 
     fn next_with<R: Rng + ?Sized>(&mut self, rng: &mut R) -> Duration {
@@ -71,7 +71,7 @@ impl ExponentialBackoff {
             .saturating_mul(self.base)
             .min(self.max_secs);
         let half = step_ms / 2;
-        Duration::from_millis(half + rng.gen_range(0..=step_ms - half))
+        Duration::from_millis(half + rng.random_range(0..=step_ms - half))
     }
 
     /// Random wait in `[0, first_spread]` before reconnecting after an
@@ -79,12 +79,12 @@ impl ExponentialBackoff {
     /// restart do not all knock at once.
     #[must_use]
     pub fn first_reconnect_delay(&self) -> Duration {
-        self.first_reconnect_delay_with(&mut rand::thread_rng())
+        self.first_reconnect_delay_with(&mut rand::rng())
     }
 
     fn first_reconnect_delay_with<R: Rng + ?Sized>(&self, rng: &mut R) -> Duration {
         let spread_ms = u64::try_from(self.first_spread.as_millis()).unwrap_or(u64::MAX);
-        Duration::from_millis(rng.gen_range(0..=spread_ms))
+        Duration::from_millis(rng.random_range(0..=spread_ms))
     }
 
     /// Reset the backoff to the initial step.

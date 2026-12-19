@@ -322,21 +322,21 @@ mod tests {
 
     #[test]
     fn a_report_carries_no_home_folder_host_user_or_breadcrumbs() {
-        let home = Path::new("/Users/ada");
+        let home = Path::new("/Users/quinn");
         let mut event = Event {
-            server_name: Some("adas-macbook".into()),
+            server_name: Some("quinns-macbook".into()),
             user: Some(sentry::User {
-                username: Some("ada".into()),
+                username: Some("quinn".into()),
                 ..Default::default()
             }),
-            message: Some("could not open /Users/ada/.peko/config.toml".into()),
+            message: Some("could not open /Users/quinn/.peko/config.toml".into()),
             exception: vec![Exception {
                 ty: "Panic".into(),
-                value: Some("no such file: /Users/ada/notes/plan.md".into()),
+                value: Some("no such file: /Users/quinn/notes/plan.md".into()),
                 stacktrace: Some(Stacktrace {
                     frames: vec![Frame {
-                        abs_path: Some("/Users/ada/src/app/main.rs".into()),
-                        filename: Some("/Users/ada/src/app/main.rs".into()),
+                        abs_path: Some("/Users/quinn/src/app/main.rs".into()),
+                        filename: Some("/Users/quinn/src/app/main.rs".into()),
                         ..Default::default()
                     }],
                     ..Default::default()
@@ -351,7 +351,9 @@ mod tests {
 
         let sent = scrub(event, Some(home));
         let text = serde_json::to_string(&sent).unwrap();
-        assert!(!text.contains("ada"), "{text}");
+        // "quinn" has letters a hex event id never holds; "ada" could
+        // turn up in one by chance.
+        assert!(!text.contains("quinn"), "{text}");
         assert!(text.contains("~/.peko/config.toml"));
         assert!(sent.breadcrumbs.values.is_empty() && sent.extra.is_empty());
     }

@@ -270,9 +270,9 @@ pub const AVATAR_PRESETS: &[&str] = &[
 
 /// One of [`AVATAR_PRESETS`], picked at random.
 pub fn random_avatar_preset() -> String {
-    use rand::seq::SliceRandom;
+    use rand::seq::IndexedRandom;
     AVATAR_PRESETS
-        .choose(&mut rand::thread_rng())
+        .choose(&mut rand::rng())
         .copied()
         .unwrap_or(AVATAR_PRESETS[0])
         .to_string()
