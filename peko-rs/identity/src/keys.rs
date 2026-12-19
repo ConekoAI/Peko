@@ -3,8 +3,7 @@
 use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::Rng;
 
 /// Key pair for signing
 #[derive(Debug, Clone)]
@@ -19,7 +18,7 @@ impl KeyPair {
     pub fn generate() -> Self {
         // Generate random bytes for secret key
         let mut secret_key_bytes = [0u8; 32];
-        OsRng.fill_bytes(&mut secret_key_bytes);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut secret_key_bytes);
 
         let signing_key = SigningKey::from_bytes(&secret_key_bytes);
         let verifying_key = signing_key.verifying_key();

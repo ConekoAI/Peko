@@ -8,7 +8,7 @@ use crate::common::vault::OAuthTokenEntry;
 use crate::extensions::mcp::protocol::config::McpAuthConfig;
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
-use rand::RngCore;
+use rand::Rng;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,7 +27,7 @@ impl OAuthFlow {
     #[must_use]
     pub fn generate_pkce() -> (String, String) {
         let mut verifier_bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut verifier_bytes);
+        rand::rng().fill_bytes(&mut verifier_bytes);
         let verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(verifier_bytes);
 
         let mut hasher = Sha256::new();
@@ -278,7 +278,7 @@ impl OAuthFlow {
 
     fn random_state() -> String {
         let mut bytes = [0u8; 16];
-        rand::thread_rng().fill_bytes(&mut bytes);
+        rand::rng().fill_bytes(&mut bytes);
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
     }
 }

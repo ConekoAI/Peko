@@ -174,7 +174,7 @@ toml_edit = "0.25.12"
 
 # HTTP client (used by registry, MCP transport, providers, message tool)
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
-rmcp = { version = "=3.12.1", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "elicitation"] }
+rmcp = { version = "=3.15.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "elicitation"] }
 http = "1"
 # The HTTP door (ADR-121): hyper's own server, no web framework.
 hyper = { version = "1", features = ["server", "http1"] }
@@ -186,7 +186,7 @@ reqwest-mcp = { package = "reqwest", version = "0.13.2", default-features = fals
 
 # Crypto (ed25519)
 ed25519-dalek = "3"
-rand = "0.8"
+rand = "0.10"
 base64 = "0.23"
 blake3 = "1.5"
 bs58 = "0.5"
@@ -194,11 +194,9 @@ sha2 = "0.11"
 # ADR-108: pairing proof MAC, and push notifications sealed to a paired
 # phone's key (HPKE, RFC 9180: X25519, HKDF-SHA256, ChaCha20-Poly1305).
 hmac = "0.13"
-hpke = { version = "0.13", default-features = false, features = ["alloc", "x25519"] }
-# hpke 0.13 draws its randomness through rand_core 0.9; `rand` here is 0.8.
-rand_core_hpke = { package = "rand_core", version = "0.9", features = ["os_rng"] }
+hpke = { version = "0.15", default-features = false, features = ["alloc", "x25519", "chacha"] }
 # ADR-111 D3: CPace over ristretto255 for joining a device by a short code.
-curve25519-dalek = "4.1"
+curve25519-dalek = "5.1"
 
 # Filesystem walking for the principal-config drift detector
 # (ADR-046): walks `{config_dir}/pekos/*/peko.toml` at
@@ -286,7 +284,7 @@ if-watch = { version = "3.2", features = ["tokio"] }
 # `Win32_System_Power`           : SetThreadExecutionState (src/common/keep_awake.rs)
 #   ...which also requires `Win32_Storage_FileSystem` (FILE_FLAGS_AND_ATTRIBUTES
 #   is its `dwopenmode` parameter, see windows-sys 0.52 src/Windows/Win32/System/Pipes/mod.rs).
-windows-sys = { version = "0.52", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_Threading",
     "Win32_System_JobObjects",

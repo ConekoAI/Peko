@@ -10,7 +10,7 @@ use std::time::Duration;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ed25519_dalek::{Signer, SigningKey};
 use futures::{SinkExt, StreamExt};
-use rand::RngCore;
+use rand::Rng;
 use tokio::sync::{mpsc, RwLock};
 use tokio::time::{interval, timeout};
 use tokio_tungstenite::{
@@ -978,7 +978,7 @@ impl TunnelClient {
     /// Build the RuntimeHello message with signed nonce
     fn build_runtime_hello(&self) -> Result<TunnelMessage, TunnelError> {
         let mut nonce_bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut nonce_bytes);
+        rand::rng().fill_bytes(&mut nonce_bytes);
         let nonce = BASE64.encode(nonce_bytes);
 
         let signature = self.signing_key.sign(nonce.as_bytes());

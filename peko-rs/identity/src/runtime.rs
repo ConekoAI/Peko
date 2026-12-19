@@ -12,8 +12,7 @@ use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::SigningKey;
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::Rng;
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -57,7 +56,7 @@ impl RuntimeIdentity {
     /// Generate a new runtime identity with a fresh ed25519 keypair
     pub fn generate() -> Result<(Self, [u8; 32])> {
         let mut secret_key_bytes = [0u8; 32];
-        OsRng.fill_bytes(&mut secret_key_bytes);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut secret_key_bytes);
 
         let signing_key = SigningKey::from_bytes(&secret_key_bytes);
         let verifying_key = signing_key.verifying_key();

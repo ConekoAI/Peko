@@ -4948,9 +4948,9 @@ mod tests {
     /// tokens signed by `signing_key` against the runtime DID
     /// `did:key:z6MkTestRuntime` and the issuer `pekohub`.
     fn ed25519_validator() -> (peko_auth::jwt::JwtValidator, SigningKey) {
-        use rand::Rng;
+        use rand::RngExt;
         let mut bytes = [0u8; 32];
-        rand::thread_rng().fill(&mut bytes);
+        rand::rng().fill(&mut bytes);
         let signing_key = SigningKey::from_bytes(&bytes);
         let verifying_key = signing_key.verifying_key();
 

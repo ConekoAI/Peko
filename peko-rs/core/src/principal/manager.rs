@@ -1468,12 +1468,12 @@ impl PrincipalManager {
 
     async fn generate_identity(&self, _name: &str) -> Result<String, PrincipalManagerError> {
         use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-        use rand::RngCore as _;
+        use rand::Rng as _;
         let vault = self
             .signing_vault()
             .map_err(|e| PrincipalManagerError::Identity(e.to_string()))?;
         let mut seed = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut seed);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut seed);
         let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
         let did =
             peko_identity::runtime::public_key_to_did_key(&signing_key.verifying_key().to_bytes());

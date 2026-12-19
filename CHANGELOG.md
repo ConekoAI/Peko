@@ -4,6 +4,14 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- Dependencies brought up to date: `rand` 0.10, `hpke` 0.15,
+  `curve25519-dalek` 5.1 and `windows-sys` 0.101, with the Rust, Peko
+  Chat Rust and Peko Chat frontend groups. The engine now carries one
+  copy of `curve25519-dalek` and `x25519-dalek` instead of two. Nothing
+  on the wire or on disk changes.
+
 ### Fixed
 
 - The website widget draws the formatting a peko writes (bold, italic,

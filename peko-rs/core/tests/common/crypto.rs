@@ -4,14 +4,14 @@
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ed25519_dalek::{Signer, SigningKey};
-use rand::RngCore;
+use rand::Rng;
 
 /// Generate a fresh runtime identity: returns `(did:key:…, signing_key)`.
 ///
 /// The DID encodes the Ed25519 public key with the multicodec prefix
 /// `0xed 0x01` and base58btc, matching what `peko_core::identity` produces.
 pub fn generate_runtime_identity() -> (String, SigningKey) {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut secret = [0u8; 32];
     rng.fill_bytes(&mut secret);
     let signing_key = SigningKey::from_bytes(&secret);

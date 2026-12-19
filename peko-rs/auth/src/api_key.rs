@@ -8,7 +8,7 @@ use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use rand::RngCore;
+use rand::Rng;
 use tokio::sync::RwLock;
 
 use super::types::{ApiKeyEntry, ApiKeyScope, ApiKeysFile};
@@ -125,7 +125,7 @@ impl ApiKeyStore {
     ) -> anyhow::Result<(String, String)> {
         // Generate random bytes without holding a ThreadRng across await points
         let random_bytes = {
-            let mut rng = rand::thread_rng();
+            let mut rng = rand::rng();
             let mut bytes = [0u8; 32];
             rng.fill_bytes(&mut bytes);
             bytes

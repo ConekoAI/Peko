@@ -151,7 +151,7 @@ pub(crate) fn current_user_sid() -> anyhow::Result<String> {
     // NUL-terminated, read before it is freed, and freed with LocalFree
     // as documented.
     unsafe {
-        let mut token: HANDLE = 0;
+        let mut token: HANDLE = std::ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
             anyhow::bail!("OpenProcessToken failed: {}", GetLastError());
         }

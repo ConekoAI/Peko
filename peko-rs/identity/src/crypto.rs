@@ -3,11 +3,11 @@
 //! Uses AES-256-GCM for symmetric encryption with Argon2id for key derivation.
 
 use aes_gcm::{
-    aead::{Aead, KeyInit, OsRng},
+    aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
 };
 use argon2::Argon2;
-use rand::RngCore;
+use rand::Rng;
 
 /// Encryption result containing ciphertext and metadata
 #[derive(Debug, Clone)]
@@ -129,7 +129,7 @@ pub fn encrypt_with_params(
 ) -> anyhow::Result<EncryptedData> {
     // Generate random salt
     let mut salt = vec![0u8; SALT_LENGTH];
-    OsRng.fill_bytes(&mut salt);
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut salt);
 
     // Derive key
     let key_bytes = derive_key(passphrase, &salt, memory_cost, time_cost, parallelism)?;
@@ -137,7 +137,7 @@ pub fn encrypt_with_params(
 
     // Generate random nonce
     let mut nonce_bytes = vec![0u8; NONCE_LENGTH];
-    OsRng.fill_bytes(&mut nonce_bytes);
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut nonce_bytes);
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     // Encrypt

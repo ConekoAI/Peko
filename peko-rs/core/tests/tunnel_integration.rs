@@ -18,7 +18,7 @@ use std::time::Duration;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ed25519_dalek::SigningKey;
 use futures::{SinkExt, StreamExt};
-use rand::RngCore;
+use rand::Rng;
 use tokio::time::timeout;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -126,7 +126,7 @@ async fn authenticate_tunnel(
 
     // 1. RuntimeHello
     let mut nonce_bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    rand::rng().fill_bytes(&mut nonce_bytes);
     let nonce = BASE64.encode(nonce_bytes);
     let signature = sign_nonce(signing_key, &nonce);
 

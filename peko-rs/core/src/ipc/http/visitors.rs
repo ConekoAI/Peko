@@ -286,7 +286,7 @@ impl TokenKey {
         }
         std::fs::create_dir_all(runtime_dir)?;
         let mut key = vec![0u8; 32];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut key);
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut key);
         std::fs::write(&path, &key)?;
         #[cfg(unix)]
         {
@@ -367,11 +367,11 @@ impl TokenKey {
 
 /// A new visitor's id: `web.` and 20 random characters.
 fn new_visitor_id() -> String {
-    use rand::Rng as _;
+    use rand::RngExt as _;
     const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let random: String = (0..20)
-        .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+        .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
         .collect();
     format!("{}{random}", web_visitors::WEB_ID_PREFIX)
 }
