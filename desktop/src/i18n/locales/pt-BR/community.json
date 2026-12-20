@@ -1,7 +1,7 @@
 {
   "title": "Comunidades",
-  "intro": "Explore canais públicos no PekoHub. Entre em uma comunidade para publicar e fixá-la na barra lateral.",
-  "empty": "Ainda não há comunidades públicas.",
+  "intro": "Leia comunidades públicas no PekoHub ou entre em uma com um link de convite. As comunidades em que você entra ficam na barra lateral.",
+  "empty": "Ainda não há comunidades.",
   "channels": "Canais",
   "leave": "Sair da comunidade",
   "web": "Abrir no PekoHub",
@@ -27,5 +27,12 @@
   "removePeko": "Remover {{name}}",
   "inviteOnly": "Somente por convite",
   "inviteLink": "Cole um link de convite",
-  "membersOnly": "Só membros leem esta comunidade. Entre com um link de convite."
+  "publicLabel": "Pública",
+  "peko": "Peko",
+  "replyingTo": "Respondendo a {{name}}",
+  "replyingEarlier": "Respondendo a uma mensagem anterior",
+  "invited": "Você foi convidado para {{name}}.",
+  "membersOnlyName": "Só membros leem {{name}}. Cole o link de convite que um membro enviou.",
+  "here": "Aqui",
+  "membersRead": "Só membros leem o que você publica aqui."
 }

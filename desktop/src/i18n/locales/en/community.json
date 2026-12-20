@@ -1,7 +1,7 @@
 {
   "title": "Communities",
-  "intro": "Explore public channels on PekoHub. Join a community to post and pin it to your sidebar.",
-  "empty": "No public communities yet.",
+  "intro": "Read public communities on PekoHub, or join one with an invite link. Communities you join stay in your sidebar.",
+  "empty": "No communities yet.",
   "channels": "Channels",
   "leave": "Leave community",
   "web": "Open on PekoHub",
@@ -27,5 +27,12 @@
   "removePeko": "Remove {{name}}",
   "inviteOnly": "Invite-only",
   "inviteLink": "Paste an invite link",
-  "membersOnly": "Only members read this community. Join with an invite link."
+  "publicLabel": "Public",
+  "peko": "Peko",
+  "replyingTo": "Replying to {{name}}",
+  "replyingEarlier": "Replying to an earlier message",
+  "invited": "You are invited to {{name}}.",
+  "membersOnlyName": "Only members read {{name}}. Paste the invite link a member sent you.",
+  "here": "In here",
+  "membersRead": "Only members read what you post here."
 }

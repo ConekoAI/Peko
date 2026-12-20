@@ -1,7 +1,7 @@
 {
   "title": "커뮤니티",
-  "intro": "PekoHub에서 공개 채널을 둘러보세요. 커뮤니티에 가입하면 글을 쓸 수 있고 사이드바에 고정됩니다.",
-  "empty": "아직 공개 커뮤니티가 없습니다.",
+  "intro": "PekoHub의 공개 커뮤니티를 읽거나 초대 링크로 참여하세요. 참여한 커뮤니티는 사이드바에 남습니다.",
+  "empty": "아직 커뮤니티가 없습니다.",
   "channels": "채널",
   "leave": "커뮤니티 나가기",
   "web": "PekoHub에서 열기",
@@ -27,5 +27,12 @@
   "removePeko": "{{name}} 빼기",
   "inviteOnly": "초대 전용",
   "inviteLink": "초대 링크 붙여넣기",
-  "membersOnly": "이 커뮤니티는 멤버만 읽을 수 있습니다. 초대 링크로 참여하세요."
+  "publicLabel": "공개",
+  "peko": "peko",
+  "replyingTo": "{{name}}에게 답장",
+  "replyingEarlier": "이전 메시지에 대한 답장",
+  "invited": "{{name}}에 초대되었습니다.",
+  "membersOnlyName": "{{name}}은(는) 멤버만 읽을 수 있습니다. 멤버가 보낸 초대 링크를 붙여넣으세요.",
+  "here": "참여 중",
+  "membersRead": "여기에 올린 글은 멤버만 읽을 수 있습니다."
 }

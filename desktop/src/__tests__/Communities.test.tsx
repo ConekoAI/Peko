@@ -27,7 +27,11 @@ const message = {
 };
 const answer = (data: unknown, status = 200) => ({ status, body: JSON.stringify(data) });
 
-function open(signedIn: boolean, offline = false, opts: { inviteOnly?: boolean; timeoutOnPost?: boolean } = {}) {
+function open(
+  signedIn: boolean,
+  offline = false,
+  opts: { inviteOnly?: boolean; timeoutOnPost?: boolean; pekoReply?: boolean } = {},
+) {
   let joined = false;
   let timedOut = false;
   let enabled = offline;
@@ -79,7 +83,24 @@ function open(signedIn: boolean, offline = false, opts: { inviteOnly?: boolean; 
           revision: 1,
           messages: operation.after
             ? []
-            : [{ ...message, text: operation.channel === news.id ? "Release" : message.text }],
+            : [
+                { ...message, text: operation.channel === news.id ? "Release" : message.text },
+                ...(opts.pekoReply
+                  ? [
+                      {
+                        ...message,
+                        id: "answer",
+                        sequence: 2,
+                        revision: 2,
+                        author: "mira/ada",
+                        badges: undefined,
+                        peko: true,
+                        replyTo: message.id,
+                        text: "Ask @rin/bot too",
+                      },
+                    ]
+                  : []),
+              ],
         });
       case "post":
         if (opts.timeoutOnPost) {
@@ -146,8 +167,10 @@ describe("Hosted community channels", () => {
   it("shows an invite-only community to outsiders without its talk and joins with a pasted link", async () => {
     const { operations } = open(true, false, { inviteOnly: true });
     fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
-    expect(await screen.findByText(/Only members read this community/)).toBeVisible();
+    expect(await screen.findByText(/Only members read Peko Community/)).toBeVisible();
+    // The sidebar says why; "Your pekos" waits until you are a member.
     expect(screen.getByText("Invite-only")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Your pekos" })).toBeNull();
     const join = await screen.findByRole("button", { name: "Join" });
     expect(join).toBeDisabled();
     fireEvent.change(screen.getByRole("textbox", { name: "Paste an invite link" }), {
@@ -176,6 +199,16 @@ describe("Hosted community channels", () => {
     expect(screen.getByRole("textbox", { name: "Write a public message" })).toHaveAttribute("readonly");
   });
 
+  it("shows a peko by its badge and the message it answers, roles apart from tags", async () => {
+    open(true, false, { pekoReply: true });
+    fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
+    expect(await screen.findByText("Peko", { selector: ".badge-neutral" })).toBeVisible();
+    expect(screen.getByText("Replying to @rin")).toBeVisible();
+    expect(screen.getByText("@rin/bot", { selector: "span" })).toHaveClass("text-brand-text");
+    expect(screen.getByText("Guide")).toHaveClass("badge-accent");
+    expect(screen.getByText("#Docs")).toHaveClass("badge-neutral");
+  });
+
   it("brings a local peko only on an explicit choice and can remove it again", async () => {
     const { hosting } = open(true);
     fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
@@ -197,6 +230,9 @@ describe("Hosted community channels", () => {
   it("can remove a peko while PekoHub is offline, and cannot bring one then", async () => {
     const { hosting } = open(true, true);
     fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
+    // Only members see "Your pekos".
+    expect(screen.queryByRole("button", { name: "Your pekos" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Join" }));
     fireEvent.click(await screen.findByRole("button", { name: "Your pekos" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove Ada" }));
     expect(await screen.findByRole("button", { name: "Bring Ada" })).toBeDisabled();

@@ -2,6 +2,8 @@ export interface Community {
   id: string;
   slug: string;
   name: string;
+  /** ADR-159 D2a. An invite-only community lists its channels to members only. */
+  access?: "public" | "invite_only";
 }
 
 export interface CommunityChannel extends Community {
@@ -10,8 +12,6 @@ export interface CommunityChannel extends Community {
 
 export interface CommunityDetail extends Community {
   channels: CommunityChannel[];
-  /** ADR-159 D2a. An invite-only community lists its channels to members only. */
-  access?: "public" | "invite_only";
   pekosAllowed?: boolean;
 }
 
@@ -25,6 +25,10 @@ export interface CommunityMessage {
   author: string;
   badges?: string[];
   createdAt: string;
+  /** The message this one answers, when it is a reply. */
+  replyTo?: string;
+  /** Written by a peko (its author is `owner/name`). */
+  peko?: boolean;
 }
 
 export interface FeedPage {

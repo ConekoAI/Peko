@@ -1,43 +1,113 @@
 // Browser preview only. All changes disappear on reload.
 import type { CommunityMessage, CommunityOperation } from "../lib/communities";
 
-const space = { id: "pilot", slug: "peko", name: "Peko Community" };
-const channels = ["General", "Development", "Announcements", "Help"].map((name) => ({
-  id: name.toLowerCase(),
-  slug: name.toLowerCase(),
-  name,
-  announcementOnly: name === "Announcements",
-}));
+type Space = { id: string; slug: string; name: string; access: "public" | "invite_only"; pekosAllowed: boolean };
+const spaces: Space[] = [
+  { id: "pilot", slug: "peko", name: "Peko Community", access: "public", pekosAllowed: true },
+  { id: "studio", slug: "studio", name: "Studio", access: "invite_only", pekosAllowed: true },
+];
+const channelsOf: Record<string, { id: string; slug: string; name: string; announcementOnly: boolean }[]> = {
+  pilot: ["General", "Announcements", "Development", "Help"].map((name) => ({
+    id: name.toLowerCase(),
+    slug: name.toLowerCase(),
+    name,
+    announcementOnly: name === "Announcements",
+  })),
+  studio: [{ id: "studio-general", slug: "general", name: "General", announcementOnly: false }],
+};
 const history = new Map<string, CommunityMessage[]>();
 const reads = new Map<string, number>();
-let joined = false;
+const joined = new Set<string>();
 
-function append(channel: string, author: string, text: string, id: string = crypto.randomUUID()) {
+function append(
+  channel: string,
+  author: string,
+  text: string,
+  extra: Partial<CommunityMessage> = {},
+  id: string = crypto.randomUUID(),
+) {
   const rows = history.get(channel) ?? [];
   const sequence = rows.length + 1;
-  rows.push({ id, sequence, revision: sequence, text, author, createdAt: new Date().toISOString() });
+  const minutes = 60 - rows.length * 3;
+  rows.push({
+    id,
+    sequence,
+    revision: sequence,
+    text,
+    author,
+    createdAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+    ...extra,
+  });
   history.set(channel, rows);
   return { id, sequence, duplicate: false };
 }
 
-append("general", "rin", "Welcome! What are you building with Peko?");
-append("development", "kai", "What should we test in the next release?");
-append("announcements", "rin", "The community pilot is open.");
+append("announcements", "mira", "Welcome to the Peko community. Bug reports go in Help; ideas in Development.", {
+  badges: ["Owner"],
+});
+append("general", "mira", "Hi all, this is the place to talk about Peko. Be kind, keep it on topic.", {
+  badges: ["Owner"],
+});
+append("general", "ivy", "Hello! I write the docs. Ask me anything about setting up your first peko.", {
+  badges: ["Guide", "#Docs"],
+});
+append("general", "kai", "Just installed Peko Chat on Windows. The setup took about two minutes.");
+append("general", "kai", "Buy cheap followers", { text: null });
+const asked = append("help", "kai", "@mira/ada how do I keep my peko running while the laptop sleeps?");
+append(
+  "help",
+  "mira/ada",
+  "Peko pauses with the computer. Turn on Keep awake in Settings, or run it on a computer that stays on.",
+  { replyTo: asked.id, peko: true },
+);
+append("development", "mira", "Working on invite-only communities this week. Feedback welcome.", {
+  badges: ["Owner"],
+});
+append("studio-general", "mira", "Studio is for the people building Peko's sites. Invite only.", {
+  badges: ["Owner"],
+});
+
+const hosting = new Map<string, boolean>([["ada-id", false]]);
+/** `community_hosting` in the preview: one public peko of this computer. */
+export function mockHosting(change?: { pekoId: string; enabled: boolean }) {
+  if (change) hosting.set(change.pekoId, change.enabled);
+  return {
+    reachable: true,
+    access: "public",
+    pekos_allowed: true,
+    pekos: [
+      { peko_id: "ada-id", name: "Ada", enabled: !!hosting.get("ada-id"), member: !!hosting.get("ada-id") },
+      { peko_id: "pip-id", name: "Pip", enabled: false, member: false },
+    ],
+  };
+}
 
 export function mockCommunity(op: CommunityOperation) {
   const ok = (data: unknown) => ({ status: 200, body: JSON.stringify(data) });
+  const refused = (error: string) => ({ status: 403, body: JSON.stringify({ error }) });
   const empty = { status: 204, body: "" };
+  const space = (id: string) => spaces.find((s) => s.id === id)!;
   switch (op.kind) {
     case "directory":
+      return ok({ communities: spaces });
     case "joined":
-      return ok({ communities: op.kind === "directory" || joined ? [space] : [] });
-    case "detail":
-      return ok({ ...space, channels });
+      return ok({ communities: spaces.filter((s) => joined.has(s.id)) });
+    case "detail": {
+      const found = spaces.find((s) => s.slug === op.slug);
+      if (!found) return { status: 404, body: JSON.stringify({ error: "Community not found" }) };
+      const open = found.access === "public" || (op.signed && joined.has(found.id));
+      return ok({ ...found, channels: open ? channelsOf[found.id] : [] });
+    }
     case "membership":
-      return ok({ role: joined ? "member" : "visitor" });
+      return ok({ role: joined.has(op.community) ? "member" : "visitor" });
     case "join":
+      if (space(op.community).access === "invite_only" && !op.invite) {
+        return refused("This community is invite-only. Join with an invite link.");
+      }
+      joined.add(op.community);
+      return empty;
     case "leave":
-      joined = op.kind === "join";
+      joined.delete(op.community);
       return empty;
     case "messages": {
       const rows = history.get(op.channel) ?? [];
@@ -45,7 +115,7 @@ export function mockCommunity(op: CommunityOperation) {
     }
     case "reads":
       return ok({
-        channels: channels.map(({ id }) => ({
+        channels: (channelsOf[op.community] ?? []).map(({ id }) => ({
           channelId: id,
           latest: history.get(id)?.length ?? 0,
           sequence: reads.get(id) ?? 0,
@@ -55,7 +125,7 @@ export function mockCommunity(op: CommunityOperation) {
       reads.set(op.channel, op.sequence);
       return empty;
     case "post":
-      return ok(append(op.channel, "mira", op.text, op.clientId));
+      return ok(append(op.channel, "mira", op.text, {}, op.clientId));
     case "report":
       return empty;
   }

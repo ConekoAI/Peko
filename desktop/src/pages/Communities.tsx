@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChevronRight, ExternalLink, Hash, Lock, Megaphone } from "lucide-react";
+import { ChevronRight, ExternalLink, Globe, Hash, Lock, Megaphone, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useCommunityAccount } from "../hooks/useCommunity";
 import { hubCommunity, hubWebOrigin } from "../lib/api";
@@ -71,21 +71,43 @@ export default function Communities({
     <div className="mx-auto max-w-3xl px-8 py-8">
       <h1 className="h-page">{t("community.title")}</h1>
       <p className="mb-6 mt-1 text-sm text-fg-muted">{t("community.intro")}</p>
-      {!directory.data?.length && <p>{t("community.empty")}</p>}
-      {directory.data?.map((space) => (
-        <Link
-          key={space.id}
-          to={route}
-          params={{ community: space.slug, channel: undefined }}
-          className="mb-2 flex items-center gap-4 rounded-xl border border-line p-4 hover:bg-surface-raised"
-        >
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-soft font-semibold text-brand-text">
-            {groupMonogram(space.name)}
-          </span>
-          <span className="min-w-0 flex-1 truncate font-semibold">{space.name}</span>
-          <ChevronRight className="size-4 text-fg-muted" />
-        </Link>
-      ))}
+      {!directory.data?.length && (
+        <div className="card flex flex-col items-center gap-3 px-6 py-12 text-center">
+          <Users className="h-6 w-6 text-fg-muted" aria-hidden />
+          <p className="text-sm text-fg-soft">{t("community.empty")}</p>
+        </div>
+      )}
+      {!!directory.data?.length && (
+        <div className="rows">
+          {directory.data.map((space) => (
+            <Link
+              key={space.id}
+              to={route}
+              params={{ community: space.slug, channel: undefined }}
+              className="flex items-center gap-4 px-4 py-3 transition-colors hover:bg-surface-sunken"
+            >
+              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-soft text-sm font-semibold text-brand-text">
+                {groupMonogram(space.name)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium text-fg">{space.name}</span>
+                <span className="mt-0.5 flex items-center gap-1 text-xs text-fg-muted">
+                  {space.access === "invite_only" ? (
+                    <>
+                      <Lock className="h-3 w-3" aria-hidden /> {t("community.inviteOnly")}
+                    </>
+                  ) : (
+                    <>
+                      <Globe className="h-3 w-3" aria-hidden /> {t("community.publicLabel")}
+                    </>
+                  )}
+                </span>
+              </span>
+              <ChevronRight className="size-4 text-fg-muted" />
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -131,6 +153,10 @@ function Space({
     onSettled: refresh,
   });
   const role = standing.data;
+  const member =
+    role === "owner" || role === "member" || role === "admin" || role === "moderator" || role === "timedOut";
+  // An invite-only community shows outsiders that it exists, and nothing said in it.
+  const locked = inviteOnly && !member && !space.channels.length;
   const readKey = ["community-reads", hub, person, community];
   const reads = useQuery({
     queryKey: readKey,
@@ -189,7 +215,7 @@ function Space({
           </button>
         </div>
         <nav className="min-h-0 flex-1 space-y-1 overflow-auto p-3" aria-label={t("community.channels")}>
-          <h2 className="px-2 pb-1 text-xs font-medium text-fg-muted">{t("community.channels")}</h2>
+          {!locked && <h2 className="eyebrow px-2 pb-1">{t("community.channels")}</h2>}
           {space.channels.map((c) => {
             const Icon = c.announcementOnly ? Megaphone : Hash;
             const active = channel?.id === c.id;
@@ -202,21 +228,17 @@ function Space({
                 to={route}
                 params={{ community: space.slug, channel: c.slug }}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm ${
-                  active
-                    ? "bg-brand-soft font-semibold text-brand-text"
-                    : "text-fg-soft hover:bg-surface-card"
-                }`}
+                className={`nav-item ${active ? "nav-item-active" : ""}`}
               >
                 <Icon className="size-4 shrink-0" />
                 <span className="truncate">{c.name}</span>
-                {unread && <span className="ml-auto size-2 shrink-0 rounded-full bg-brand" data-unread />}
+                {unread && <span className="ml-auto size-2 shrink-0 rounded-full bg-lime" data-unread />}
               </Link>
             );
           })}
         </nav>
         <div className="space-y-2 p-3">
-          {person && (
+          {person && member && (
             <CommunityHosting key={key} person={person} hub={hub} community={community} invite={code} />
           )}
           {!person ? (
@@ -225,26 +247,7 @@ function Space({
             <button className="btn-secondary" onClick={() => void refresh()}>
               {t("common.retry")}
             </button>
-          ) : role === "visitor" && inviteOnly && !invite ? (
-            <form
-              className="space-y-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (code) membership.mutate("join");
-              }}
-            >
-              <input
-                className="input input-sm w-full"
-                aria-label={t("community.inviteLink")}
-                placeholder={t("community.inviteLink")}
-                value={pasted}
-                onChange={(e) => setPasted(e.target.value)}
-              />
-              <button className="btn-primary w-full" disabled={membership.isPending || !code}>
-                {t("common.join")}
-              </button>
-            </form>
-          ) : role === "visitor" ? (
+          ) : locked ? null : role === "visitor" ? (
             <button
               className="btn-primary w-full"
               disabled={membership.isPending}
@@ -261,7 +264,7 @@ function Space({
               {t("community.leave")}
             </button>
           ) : null}
-          {membership.error && (
+          {membership.error && !locked && (
             <p role="alert" className="note-danger">
               {membership.error.message}
             </p>
@@ -284,10 +287,50 @@ function Space({
           }
           mark={mark.mutate}
         />
+      ) : locked ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="flex w-full max-w-sm flex-col items-center gap-3 text-center">
+            <Lock className="h-6 w-6 text-fg-muted" aria-hidden />
+            <p className="text-sm text-fg-soft">
+              {invite ? t("community.invited", { name: space.name }) : t("community.membersOnlyName", { name: space.name })}
+            </p>
+            {!person ? null : invite ? (
+              <button
+                className="btn-primary"
+                disabled={membership.isPending}
+                onClick={() => membership.mutate("join")}
+              >
+                {t("common.join")}
+              </button>
+            ) : (
+              <form
+                className="flex w-full gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (code) membership.mutate("join");
+                }}
+              >
+                <input
+                  className="input min-w-0 flex-1"
+                  aria-label={t("community.inviteLink")}
+                  placeholder={t("community.inviteLink")}
+                  value={pasted}
+                  onChange={(e) => setPasted(e.target.value)}
+                />
+                <button className="btn-primary" disabled={membership.isPending || !code}>
+                  {t("common.join")}
+                </button>
+              </form>
+            )}
+            {membership.error && (
+              <p role="alert" className="note-danger w-full">
+                {membership.error.message}
+              </p>
+            )}
+          </div>
+        </div>
       ) : (
-        <p className="p-6">
-          {inviteOnly && !space.channels.length ? t("community.membersOnly") : t("community.unavailable")}
-        </p>
+        <p className="p-6">{t("community.unavailable")}</p>
       )}
     </div>
   );
