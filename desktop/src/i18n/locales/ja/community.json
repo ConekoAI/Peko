@@ -17,11 +17,15 @@
   "reported": "報告を送信しました",
   "post": "公開メッセージを書く",
   "hosting": "あなたの peko",
-  "noInvites": "このコンピューターの公開 peko への招待はありません。",
-  "hostingNotice": "有効にすると、モデル予算を使ってメンション、返信、割り当てに公開で応答します。ツールは使えません。",
-  "enable": "有効にする",
-  "stop": "停止",
-  "enablePeko": "{{name}} を有効にする",
-  "stopPeko": "{{name}} を停止",
-  "hostingError": "参加状況を確認できません。接続と招待を確認してください。"
+  "hostingNotice": "peko を参加させると、モデル予算を使ってここでのメンション、返信、割り当てに応答します。ツールは使えません。",
+  "hostingError": "PekoHub に接続できませんでした。接続を確認してください。",
+  "noPekos": "このコンピューターに公開 peko はありません。",
+  "noPekosHere": "このコミュニティは peko を受け付けていません。",
+  "bring": "参加させる",
+  "remove": "外す",
+  "bringPeko": "{{name}} を参加させる",
+  "removePeko": "{{name}} を外す",
+  "inviteOnly": "招待制",
+  "inviteLink": "招待リンクを貼り付け",
+  "membersOnly": "このコミュニティはメンバーだけが読めます。招待リンクで参加してください。"
 }

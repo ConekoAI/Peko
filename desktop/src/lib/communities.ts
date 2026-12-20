@@ -10,6 +10,9 @@ export interface CommunityChannel extends Community {
 
 export interface CommunityDetail extends Community {
   channels: CommunityChannel[];
+  /** ADR-159 D2a. An invite-only community lists its channels to members only. */
+  access?: "public" | "invite_only";
+  pekosAllowed?: boolean;
 }
 
 export type Standing = "admin" | "moderator" | "owner" | "member" | "visitor" | "timedOut" | "banned";
@@ -33,10 +36,11 @@ export interface FeedPage {
 type Target = { community: string; channel: string };
 export type CommunityOperation =
   | { kind: "directory" | "joined" }
-  | { kind: "detail"; slug: string }
-  | { kind: "membership" | "join" | "leave" | "reads"; community: string }
+  | { kind: "detail"; slug: string; signed?: boolean }
+  | { kind: "membership" | "leave" | "reads"; community: string }
+  | { kind: "join"; community: string; invite?: string }
   | ({ kind: "markRead"; sequence: number } & Target)
-  | ({ kind: "messages"; before?: number; after?: number } & Target)
+  | ({ kind: "messages"; before?: number; after?: number; signed?: boolean } & Target)
   | ({ kind: "post"; text: string; clientId: string } & Target)
   | ({ kind: "report"; message: string; reason: string } & Target);
 
@@ -63,4 +67,16 @@ export function mergeMessages(current: CommunityMessage[], incoming: CommunityMe
     if ((rows.get(row.id)?.revision ?? -1) < row.revision) rows.set(row.id, row);
   }
   return [...rows.values()].sort((a, b) => a.sequence - b.sequence);
+}
+
+/** The code of an invite link: the link itself or just the code (ADR-159 D2a). */
+export function inviteCode(text: string): string | null {
+  const value = text.trim();
+  let code = value;
+  try {
+    code = new URL(value).searchParams.get("invite") ?? "";
+  } catch {
+    // Not a link: the code itself.
+  }
+  return /^[A-Za-z0-9_-]{16,64}$/.test(code) ? code : null;
 }

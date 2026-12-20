@@ -46,7 +46,8 @@ import { parseShareUrl } from "../hooks/useRemotePrincipals";
 export type DeepLinkIntent =
   | { kind: "install-mod"; manifest: string }
   | { kind: "add-principal"; shareUrl: string }
-  | { kind: "pekohub-share"; shareUrl: string };
+  | { kind: "pekohub-share"; shareUrl: string }
+  | { kind: "community"; slug: string; channel?: string; invite?: string };
 
 /**
  * Parse a raw URL into a `DeepLinkIntent`. Pure function — no
@@ -70,6 +71,17 @@ export function parseDeepLink(raw: string): DeepLinkIntent | null {
       if (!manifest || manifest.length > 1024 || url.username || url.password || url.port ||
           url.hash || (url.pathname && url.pathname !== "/") || url.searchParams.size !== 1) return null;
       return { kind: "install-mod", manifest };
+    }
+    // `peko://c/<community>[/<channel>][?invite=<code>]` opens a community
+    // (ADR-159 D2a); the website offers it beside channels and invite links.
+    if (url.hostname === "c") {
+      const slug = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+      const [community, channel, ...rest] = url.pathname.split("/").filter(Boolean);
+      const invite = url.searchParams.get("invite") ?? undefined;
+      if (!community || !slug.test(community) || (channel && !slug.test(channel)) || rest.length) return null;
+      if (url.username || url.password || url.port || url.hash) return null;
+      if (invite !== undefined && !/^[A-Za-z0-9_-]{16,64}$/.test(invite)) return null;
+      return { kind: "community", slug: community, ...(channel && { channel }), ...(invite && { invite }) };
     }
     if (url.hostname !== "add-peko" && url.hostname !== "add-principal") {
       return null;
@@ -118,6 +130,10 @@ async function handleRawUrl(raw: string): Promise<void> {
     return;
   }
   if (intent.kind === "install-mod") return offerMod(intent.manifest);
+  if (intent.kind === "community") {
+    await emit("deep-link-community", intent);
+    return;
+  }
   try {
     await remotePrincipalAdd(intent.shareUrl);
     await emit("deep-link-handled", intent);

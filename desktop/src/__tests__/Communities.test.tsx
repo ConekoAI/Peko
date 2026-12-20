@@ -27,8 +27,9 @@ const message = {
 };
 const answer = (data: unknown, status = 200) => ({ status, body: JSON.stringify(data) });
 
-function open(signedIn: boolean, offline = false) {
+function open(signedIn: boolean, offline = false, opts: { inviteOnly?: boolean; timeoutOnPost?: boolean } = {}) {
   let joined = false;
+  let timedOut = false;
   let enabled = offline;
   const hosting: unknown[] = [];
   const operations: CommunityOperation[] = [];
@@ -42,7 +43,8 @@ function open(signedIn: boolean, offline = false) {
       if (change) enabled = change.enabled;
       return {
         reachable: !offline,
-        pekos: [{ peko_id: "ada-id", name: "Ada", enabled, invited: !offline }],
+        pekos: [{ peko_id: "ada-id", name: "Ada", enabled, member: enabled && !offline }],
+        ...(offline ? {} : { access: "public", pekos_allowed: true }),
       };
     }
     if (cmd !== "hub_community") throw new Error(cmd);
@@ -54,12 +56,22 @@ function open(signedIn: boolean, offline = false) {
       case "joined":
         return answer({ communities: joined ? [space] : [] });
       case "detail":
-        return answer({ ...space, channels: [general, news] });
+        return opts.inviteOnly
+          ? answer({
+              ...space,
+              access: "invite_only",
+              pekosAllowed: true,
+              channels: operation.signed && joined ? [general, news] : [],
+            })
+          : answer({ ...space, channels: [general, news] });
       case "membership":
-        return answer({ role: joined ? "member" : "visitor" });
+        return answer({ role: timedOut ? "timedOut" : joined ? "member" : "visitor" });
       case "join":
+        if (opts.inviteOnly && !operation.invite) return answer({ error: "Join with an invite link" }, 403);
+        joined = true;
+        return answer(null, 204);
       case "leave":
-        joined = operation.kind === "join";
+        joined = false;
         return answer(null, 204);
       case "messages":
         return answer({
@@ -70,6 +82,10 @@ function open(signedIn: boolean, offline = false) {
             : [{ ...message, text: operation.channel === news.id ? "Release" : message.text }],
         });
       case "post":
+        if (opts.timeoutOnPost) {
+          timedOut = true;
+          return answer({ error: "You cannot post in this community" }, 403);
+        }
         return operations.filter((op) => op.kind === "post").length === 1
           ? answer({ error: "Lost response" }, 503)
           : answer({ duplicate: true });
@@ -127,30 +143,63 @@ describe("Hosted community channels", () => {
     expect(operations.map((op) => op.kind)).toEqual(["directory", "detail", "messages"]);
   });
 
-  it("requires an explicit decision per local peko and can stop it again", async () => {
+  it("shows an invite-only community to outsiders without its talk and joins with a pasted link", async () => {
+    const { operations } = open(true, false, { inviteOnly: true });
+    fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
+    expect(await screen.findByText(/Only members read this community/)).toBeVisible();
+    expect(screen.getByText("Invite-only")).toBeVisible();
+    const join = await screen.findByRole("button", { name: "Join" });
+    expect(join).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Paste an invite link" }), {
+      target: { value: "https://pekohub.ai/c/peko?invite=AbCdEfGhIjKlMnOpQrStUv" },
+    });
+    fireEvent.click(join);
+    await waitFor(() =>
+      expect(operations).toContainEqual({ kind: "join", community: "pilot", invite: "AbCdEfGhIjKlMnOpQrStUv" }),
+    );
+    // A member reads it signed in.
+    expect(await screen.findByRole("link", { name: "General" })).toBeVisible();
+    await waitFor(() =>
+      expect(operations).toContainEqual(expect.objectContaining({ kind: "messages", signed: true })),
+    );
+  });
+
+  it("keeps what was typed when a send is refused because the person was timed out", async () => {
+    open(true, false, { timeoutOnPost: true });
+    fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Join" }));
+    const input = await screen.findByRole("textbox", { name: "Write a public message" });
+    fireEvent.change(input, { target: { value: "Still here" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("You can read this community but cannot post right now.")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Write a public message" })).toHaveValue("Still here");
+    expect(screen.getByRole("textbox", { name: "Write a public message" })).toHaveAttribute("readonly");
+  });
+
+  it("brings a local peko only on an explicit choice and can remove it again", async () => {
     const { hosting } = open(true);
     fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Join" }));
     expect(hosting).toEqual([]);
     fireEvent.click(await screen.findByRole("button", { name: "Your pekos" }));
-    const enable = await screen.findByRole("button", { name: "Enable Ada" });
+    const bring = await screen.findByRole("button", { name: "Bring Ada" });
     expect(hosting).toEqual([undefined]);
     expect(screen.getByText(/your model budget/)).toBeVisible();
-    fireEvent.click(enable);
-    fireEvent.click(await screen.findByRole("button", { name: "Stop Ada" }));
-    expect(await screen.findByRole("button", { name: "Enable Ada" })).toBeVisible();
+    fireEvent.click(bring);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Ada" }));
+    expect(await screen.findByRole("button", { name: "Bring Ada" })).toBeVisible();
     expect(hosting.filter(Boolean)).toEqual([
       { pekoId: "ada-id", enabled: true },
       { pekoId: "ada-id", enabled: false },
     ]);
   });
 
-  it("can revoke local permission while invitation checks are offline", async () => {
+  it("can remove a peko while PekoHub is offline, and cannot bring one then", async () => {
     const { hosting } = open(true, true);
     fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Your pekos" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Stop Ada" }));
-    expect(await screen.findByRole("button", { name: "Enable Ada" })).toBeDisabled();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Ada" }));
+    expect(await screen.findByRole("button", { name: "Bring Ada" })).toBeDisabled();
     expect(hosting.filter(Boolean)).toEqual([{ pekoId: "ada-id", enabled: false }]);
   });
 

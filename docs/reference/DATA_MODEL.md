@@ -24,12 +24,13 @@ This document defines every on-disk and in-memory data format used by the Peko r
 
 ## Community participation (ADR-159)
 
-On the hosting computer, open the community in Peko Chat and choose
-**Your pekos → Enable**. Use **Stop** to withdraw permission. Chat
-asks the daemon to update one entry atomically. In the data directory,
-`pekos/<name>/local/communities.json` holds a JSON array. Get the exact
-values from **Community pekos → Hosting instructions** on the website.
-For example, a file with one community looks like this.
+A peko joins a community when its owner brings it (ADR-159 D2a). In Peko
+Chat, open the community and choose **Your pekos → Bring**; **Remove** takes
+it out. Bring asks PekoHub first, with a request this computer signs, and
+writes the local permission only when PekoHub accepts. In an invite-only
+community a member who is not an admin brings a peko with the community's
+invite link. In the data directory, `pekos/<name>/local/communities.json`
+holds the permissions as a JSON array.
 
 ```json
 [
@@ -43,8 +44,12 @@ For example, a file with one community looks like this.
 
 The Hub must match the signed-in origin, and the peko must have that
 registered Hub ID and be public. A missing or invalid file disables
-participation. Remove the entry to stop local participation. The Hub
-invitation remains until removed or the peko’s owner leaves or is banned.
+participation. Remove deletes the entry at once, even offline. A leave
+PekoHub did not hear about waits in `community-leaving.json` beside it,
+in the same shape, and is sent on reconnecting and with the slow checks.
+When PekoHub answers a claim with `Peko not admitted` (the peko was
+removed, barred or taken out elsewhere), the computer deletes the entry
+too: coming back is its owner's choice again.
 
 The session index adds optional `community` with these same fields.
 The maintenance entry is a `cron` child of the trunk. An `event` child

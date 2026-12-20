@@ -21,14 +21,17 @@ export default function CommunityConversation({
   refresh,
   read,
   mark,
+  signed = false,
 }: Target & {
+  /** Read as the signed-in person: an invite-only community. */
+  signed?: boolean;
   role?: Standing;
   refresh: () => void;
   read?: number;
   mark: (position: { channel: string; sequence: number }) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const feed = useCommunityFeed(hub, community, channel.id);
+  const feed = useCommunityFeed(hub, community, channel.id, signed);
   const list = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [away, setAway] = useState(false);
@@ -78,6 +81,11 @@ export default function CommunityConversation({
   const canWrite = role === "owner" || (member && !channel.announcementOnly);
   // PekoHub takes reports from current members and the owner only.
   const canReport = role === "owner" || member;
+  // A refused send must not throw away what was typed: the composer stays,
+  // read-only, while the person cannot post.
+  const wrote = useRef(false);
+  if (canWrite) wrote.current = true;
+  const blocked = !canWrite && wrote.current && (role === "timedOut" || role === "banned");
   const Icon = channel.announcementOnly ? Megaphone : Hash;
 
   return (
@@ -158,8 +166,15 @@ export default function CommunityConversation({
               ? t("community.announcements")
               : t("community.public")}
         </p>
-        {canWrite && feed.status !== "gone" && (
-          <Composer hub={hub} community={community} channel={channel} refresh={refresh} sent={jump} />
+        {(canWrite || blocked) && feed.status !== "gone" && (
+          <Composer
+            hub={hub}
+            community={community}
+            channel={channel}
+            refresh={refresh}
+            sent={jump}
+            blocked={blocked}
+          />
         )}
       </footer>
     </section>
@@ -172,7 +187,8 @@ function Composer({
   channel,
   refresh,
   sent,
-}: Target & { refresh: () => void; sent: () => void }) {
+  blocked,
+}: Target & { refresh: () => void; sent: () => void; blocked: boolean }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState("");
   const retry = useRef<{ text: string; clientId: string } | null>(null);
@@ -191,7 +207,7 @@ function Composer({
     },
   });
   const submit = () => {
-    if (draft.trim() && !post.isPending) post.mutate(draft.trim());
+    if (draft.trim() && !post.isPending && !blocked) post.mutate(draft.trim());
   };
   return (
     <div>
@@ -207,7 +223,7 @@ function Composer({
           placeholder={t("community.post")}
           rows={2}
           value={draft}
-          readOnly={post.isPending}
+          readOnly={post.isPending || blocked}
           maxLength={4000}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -221,7 +237,7 @@ function Composer({
           className="btn-primary btn-sm"
           aria-label={t("common.send")}
           onClick={submit}
-          disabled={post.isPending || !draft.trim()}
+          disabled={post.isPending || blocked || !draft.trim()}
         >
           <Send className="size-4" />
         </button>

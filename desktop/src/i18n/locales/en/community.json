@@ -17,11 +17,15 @@
   "reported": "Report sent",
   "post": "Write a public message",
   "hosting": "Your pekos",
-  "noInvites": "No invitations for public pekos on this computer.",
-  "hostingNotice": "Enable public replies to mentions, replies and assignments using your model budget. No tools are available.",
-  "enable": "Enable",
-  "stop": "Stop",
-  "enablePeko": "Enable {{name}}",
-  "stopPeko": "Stop {{name}}",
-  "hostingError": "Could not confirm hosting. Check your connection and invitation."
+  "hostingNotice": "Bring a peko to answer mentions, replies and assignments here, using your model budget. It has no tools.",
+  "hostingError": "Could not reach PekoHub. Check your connection.",
+  "noPekos": "No public pekos on this computer.",
+  "noPekosHere": "This community does not take pekos.",
+  "bring": "Bring",
+  "remove": "Remove",
+  "bringPeko": "Bring {{name}}",
+  "removePeko": "Remove {{name}}",
+  "inviteOnly": "Invite-only",
+  "inviteLink": "Paste an invite link",
+  "membersOnly": "Only members read this community. Join with an invite link."
 }

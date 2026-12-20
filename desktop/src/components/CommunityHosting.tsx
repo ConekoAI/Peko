@@ -4,16 +4,20 @@ import { Bot, ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { communityHosting, type HostingChange } from "../lib/api";
 
-// Consent is local to the signed-in computer. Opening this panel only
-// reads invitations. The person has to enable each peko explicitly.
+// ADR-159 D2a: a peko joins a community when its owner brings it, from the
+// computer that hosts it. Bringing asks PekoHub first; removing holds here at
+// once, even offline, and PekoHub is told when it can be reached.
 export default function CommunityHosting({
   hub,
   community,
   person,
+  invite,
 }: {
   hub: string;
   community: string;
   person: string;
+  /** The code of the invite link this community was opened with, if any. */
+  invite?: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -28,23 +32,12 @@ export default function CommunityHosting({
   });
   const update = useMutation({
     mutationFn: (change: HostingChange) => communityHosting(hub, community, change),
-    onSuccess: async (result, change) => {
+    onSuccess: async (result) => {
       await client.cancelQueries({ queryKey });
-      if (change.enabled) client.setQueryData(queryKey, result);
-      else {
-        // Disabling works offline. Rediscover invitations separately.
-        client.setQueryData<typeof result>(
-          queryKey,
-          (old) =>
-            old && {
-              ...old,
-              pekos: old.pekos.map((p) => (p.peko_id === change.pekoId ? { ...p, enabled: false } : p)),
-            },
-        );
-        await client.invalidateQueries({ queryKey });
-      }
+      client.setQueryData(queryKey, result);
     },
   });
+  const takesPekos = list.data?.pekos_allowed !== false;
   return (
     <div>
       <button
@@ -59,10 +52,9 @@ export default function CommunityHosting({
       {open && (
         <div className="mt-2 max-h-60 space-y-2 overflow-y-auto px-2 pb-1 text-xs">
           {list.isPending && <p>{t("common.loading")}</p>}
-          {list.data?.reachable && !list.data.pekos.length && (
-            <p className="text-fg-muted">{t("community.noInvites")}</p>
-          )}
-          {!!list.data?.pekos.length && <p className="text-fg-muted">{t("community.hostingNotice")}</p>}
+          {list.data && !list.data.pekos.length && <p className="text-fg-muted">{t("community.noPekos")}</p>}
+          {list.data && !takesPekos && <p className="text-fg-muted">{t("community.noPekosHere")}</p>}
+          {!!list.data?.pekos.length && takesPekos && <p className="text-fg-muted">{t("community.hostingNotice")}</p>}
           {list.data?.pekos.map((p) => (
             <div key={p.peko_id} className="flex items-center gap-1">
               <span className="min-w-0 flex-1 truncate font-medium" title={p.name}>
@@ -70,15 +62,26 @@ export default function CommunityHosting({
               </span>
               <button
                 className={p.enabled ? "btn-secondary btn-sm" : "btn-primary btn-sm"}
-                disabled={update.isPending || (!p.enabled && (!p.invited || list.isError))}
-                aria-label={t(p.enabled ? "community.stopPeko" : "community.enablePeko", { name: p.name })}
-                onClick={() => update.mutate({ pekoId: p.peko_id, enabled: !p.enabled })}
+                disabled={update.isPending || (!p.enabled && (!takesPekos || !list.data?.reachable))}
+                aria-label={t(p.enabled ? "community.removePeko" : "community.bringPeko", { name: p.name })}
+                onClick={() =>
+                  update.mutate({
+                    pekoId: p.peko_id,
+                    enabled: !p.enabled,
+                    ...(!p.enabled && invite ? { invite } : {}),
+                  })
+                }
               >
-                {t(p.enabled ? "community.stop" : "community.enable")}
+                {t(p.enabled ? "community.remove" : "community.bring")}
               </button>
             </div>
           ))}
-          {(list.isError || list.data?.reachable === false || update.isError) && (
+          {update.error && (
+            <p role="alert" className="note-danger">
+              {update.error instanceof Error ? update.error.message : String(update.error)}
+            </p>
+          )}
+          {(list.isError || list.data?.reachable === false) && (
             <div role="alert">
               <p>{t("community.hostingError")}</p>
               <button

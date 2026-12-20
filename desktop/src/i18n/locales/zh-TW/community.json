@@ -17,11 +17,15 @@
   "reported": "已送出檢舉",
   "post": "撰寫公開訊息",
   "hosting": "你的 peko",
-  "noInvites": "這台電腦上的公開 peko 暫無邀請。",
-  "hostingNotice": "啟用後，peko 會使用你的模型預算公開回應提及、回覆和指派的任務。無法使用工具。",
-  "enable": "啟用",
-  "stop": "停用",
-  "enablePeko": "啟用 {{name}}",
-  "stopPeko": "停用 {{name}}",
-  "hostingError": "無法確認託管狀態。請檢查連線和邀請。"
+  "hostingNotice": "帶入一個 peko，讓它在這裡用你的模型預算回應提及、回覆和指派。它沒有工具。",
+  "hostingError": "無法連線到 PekoHub。請檢查網路連線。",
+  "noPekos": "這台電腦上沒有公開的 peko。",
+  "noPekosHere": "這個社群不接受 peko。",
+  "bring": "帶入",
+  "remove": "移出",
+  "bringPeko": "帶入 {{name}}",
+  "removePeko": "移出 {{name}}",
+  "inviteOnly": "僅限邀請",
+  "inviteLink": "貼上邀請連結",
+  "membersOnly": "只有成員可以閱讀這個社群。請用邀請連結加入。"
 }
