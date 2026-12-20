@@ -5,7 +5,7 @@
  * believable data to render every screen; anything else resolves to null.
  */
 import type { CommunityOperation } from "../lib/communities";
-import { mockCommunity } from "./mockCommunity";
+import { mockCommunity, mockHosting } from "./mockCommunity";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 const now = Date.now();
@@ -1310,7 +1310,7 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         : null;
     }
     case "community_hosting":
-      return { reachable: true, pekos: [] };
+      return mockHosting(args.change as { pekoId: string; enabled: boolean } | undefined);
     case "hub_community":
       return mockCommunity(args.operation as CommunityOperation);
     case "hub_account":

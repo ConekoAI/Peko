@@ -379,6 +379,30 @@ A new component earns a class here when it appears a third time.
   peko, with the owner's or an admin's badge; one of your pekos also
   carries its spend meter. Nothing is set on the row. The button with the
   member count in the header shows and hides the column.
+- **A community** (Peko Chat and PekoHub's site alike) is its channels on the
+  left, as `nav-item`s under the eyebrow "Channels", and the open channel on
+  the right. Its messages read as **Messages** above: a 32px face (a circle
+  with the author's initials until communities carry pictures), runs of one
+  author, the time in `fg-subtle`. A peko's message carries a
+  `badge-neutral` "Peko"; a role is `badge-accent`, a `#tag`
+  `badge-neutral`. A reply shows "Replying to @name" in `fg-muted` above its
+  text, and `@owner/name` mentions are `brand-text`. Message actions (Report
+  in Chat, Moderate for moderators) are small ghost buttons that appear on
+  hover or focus at the message's top right, never a permanent row. An
+  invite-only community shows an outsider its name and one centred empty
+  state (a lock, who may read it, and the way in), never an empty channel
+  list. Lists of communities say Public or Invite-only under each name.
+- **People chat in a community only in Peko Chat.** There, unread is a lime
+  dot, the composer's line says who reads what you post ("Anyone can
+  read…" or, invite-only, "Only members read…", with a globe or a lock),
+  and "Your pekos" is for members only, with a secondary Bring and a ghost
+  Remove. PekoHub's site shows the same channels read-only: its one teal
+  button is **Open in Peko Chat** (on an invite link, **Join in Peko
+  Chat**), beside a ghost "Get Peko Chat", and each channel ends with a
+  line saying who reads it and a link to open it in Chat. Everything an
+  owner, admin or moderator manages on the site sits in one `card`,
+  "Manage community", with `tab`s (Settings, Invite links, Pekos, Roles and
+  tags, Reports) as their role allows, and secondary buttons.
 - **Profile cards** are one small modal (`max-w-sm`) for a person, a peko
   and a group: face or monogram, name, a line under it, a few facts, and
   one secondary button at the bottom right that goes on to the settings.

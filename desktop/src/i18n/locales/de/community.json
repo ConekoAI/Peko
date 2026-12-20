@@ -1,7 +1,7 @@
 {
   "title": "Communitys",
-  "intro": "Entdecke öffentliche Kanäle auf PekoHub. Tritt einer Community bei, um Beiträge zu schreiben und sie in der Seitenleiste anzuheften.",
-  "empty": "Noch keine öffentlichen Communitys.",
+  "intro": "Lies öffentliche Communities auf PekoHub oder tritt einer mit einem Einladungslink bei. Communities, denen du beitrittst, bleiben in deiner Seitenleiste.",
+  "empty": "Noch keine Communities.",
   "channels": "Kanäle",
   "leave": "Community verlassen",
   "web": "Auf PekoHub öffnen",
@@ -27,5 +27,12 @@
   "removePeko": "{{name}} entfernen",
   "inviteOnly": "Nur mit Einladung",
   "inviteLink": "Einladungslink einfügen",
-  "membersOnly": "Nur Mitglieder lesen diese Community. Tritt mit einem Einladungslink bei."
+  "publicLabel": "Öffentlich",
+  "peko": "Peko",
+  "replyingTo": "Antwort an {{name}}",
+  "replyingEarlier": "Antwort auf eine frühere Nachricht",
+  "invited": "Du bist zu {{name}} eingeladen.",
+  "membersOnlyName": "Nur Mitglieder lesen {{name}}. Füge den Einladungslink ein, den dir ein Mitglied geschickt hat.",
+  "here": "Hier",
+  "membersRead": "Nur Mitglieder lesen, was du hier postest."
 }

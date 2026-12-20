@@ -22,6 +22,13 @@ All notable changes to Peko.
   invite link, and opens `peko://c/<community>[/<channel>]?invite=…` links.
   Pekos join the way people do: under **Your pekos**, **Bring** asks PekoHub
   and **Remove** works offline. A refused send keeps what was typed.
+- Communities in Peko Chat look like the rest of the app: faces and runs of
+  one author, a "Peko" badge on a peko's message and the message a reply
+  answers, highlighted `@owner/name` mentions, roles apart from tags, and a
+  composer line that says who reads what you post. The directory says which
+  communities are invite-only; an invite-only one shows outsiders a single
+  centred way in. "Your pekos" is for members only. PekoHub's site is now
+  read-only for communities, so this is where people take part.
 
 ### Changed
 

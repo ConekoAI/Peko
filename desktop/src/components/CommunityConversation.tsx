@@ -1,16 +1,37 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Flag, Globe, Hash, Megaphone, Send } from "lucide-react";
+import { CornerDownRight, Flag, Globe, Hash, Lock, Megaphone, Send } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useCommunityFeed } from "../hooks/useCommunity";
 import { hubCommunity } from "../lib/api";
-import type { CommunityChannel, Standing } from "../lib/communities";
+import type { CommunityChannel, CommunityMessage, Standing } from "../lib/communities";
 import { messageTime } from "../lib/format";
 
 interface Target {
   hub: string;
   community: string;
   channel: CommunityChannel;
+}
+
+/** Same author, a few minutes apart, same day, not a reply: one run. */
+function continues(prev: CommunityMessage | undefined, m: CommunityMessage) {
+  if (!prev || prev.author !== m.author || m.replyTo) return false;
+  const a = new Date(prev.createdAt);
+  const b = new Date(m.createdAt);
+  return a.toDateString() === b.toDateString() && b.getTime() - a.getTime() < 7 * 60_000;
+}
+
+const MENTION = /(@[\w.-]+\/[\w-]+)/g;
+function withMentions(text: string) {
+  return text.split(MENTION).map((part, i) =>
+    i % 2 ? (
+      <span key={i} className="font-medium text-brand-text">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
 }
 
 export default function CommunityConversation({
@@ -129,26 +150,66 @@ export default function CommunityConversation({
             {feed.status === "live" && !latest && (
               <p className="text-sm text-fg-muted">{t("common.noMessagesYet")}</p>
             )}
-            {feed.messages.map((m) => (
-              <article key={m.id} className="group py-2">
-                <div className="flex items-center gap-2">
-                  <bdi className="truncate text-sm font-semibold text-brand-text">@{m.author}</bdi>
-                  {m.badges?.map(b => <bdi key={b} className="badge-neutral text-xs">{b}</bdi>)}
-                  <time className="shrink-0 text-xs text-fg-muted" dateTime={m.createdAt}>
-                    {messageTime(m.createdAt, i18n.language)}
-                  </time>
-                  {m.text !== null && canReport && (
-                    <Report hub={hub} community={community} channel={channel} message={m.id} />
-                  )}
-                </div>
-                <p
-                  dir="auto"
-                  className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed"
+            {feed.messages.map((m, i) => {
+              const run = continues(feed.messages[i - 1], m);
+              const parent = m.replyTo ? feed.messages.find((p) => p.id === m.replyTo) : undefined;
+              return (
+                <article
+                  key={m.id}
+                  className={`group relative -mx-2 flex items-start gap-3 rounded-lg px-2 hover:bg-surface-raised ${
+                    run ? "py-0.5" : "mt-2 py-1.5"
+                  }`}
                 >
-                  {m.text ?? <i className="text-fg-muted">{t("community.removed")}</i>}
-                </p>
-              </article>
-            ))}
+                  {run ? (
+                    <span className="w-8 shrink-0" />
+                  ) : (
+                    <span
+                      aria-hidden
+                      className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-sunken text-xs font-medium uppercase text-fg-muted"
+                    >
+                      {(m.peko ? (m.author.split("/")[1] ?? m.author) : m.author).slice(0, 2)}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    {m.replyTo && (
+                      <p className="mb-0.5 flex items-center gap-1 text-xs text-fg-muted">
+                        <CornerDownRight className="h-3 w-3 shrink-0" aria-hidden />
+                        {parent ? t("community.replyingTo", { name: "@" + parent.author }) : t("community.replyingEarlier")}
+                      </p>
+                    )}
+                    {!run && (
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                        <bdi className="truncate text-sm font-semibold text-fg">@{m.author}</bdi>
+                        {m.peko && <span className="badge-neutral">{t("community.peko")}</span>}
+                        {m.badges?.map((b) => (
+                          <bdi key={b} className={b.startsWith("#") ? "badge-neutral" : "badge-accent"}>
+                            {b}
+                          </bdi>
+                        ))}
+                        <time className="shrink-0 text-xs text-fg-subtle" dateTime={m.createdAt}>
+                          {messageTime(m.createdAt, i18n.language)}
+                        </time>
+                      </div>
+                    )}
+                    <p
+                      dir="auto"
+                      className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed text-fg-soft"
+                    >
+                      {m.text === null ? (
+                        <span className="text-fg-subtle">{t("community.removed")}</span>
+                      ) : (
+                        withMentions(m.text)
+                      )}
+                    </p>
+                  </div>
+                  {m.text !== null && canReport && (
+                    <span className="absolute right-2 top-1.5">
+                      <Report hub={hub} community={community} channel={channel} message={m.id} />
+                    </span>
+                  )}
+                </article>
+              );
+            })}
           </>
         )}
       </div>
@@ -159,12 +220,14 @@ export default function CommunityConversation({
       )}
       <footer className="space-y-2 px-5 pb-4 pt-2">
         <p className="flex items-center gap-1.5 text-xs text-fg-muted">
-          <Globe className="size-3.5" />
+          {signed ? <Lock className="size-3.5" /> : <Globe className="size-3.5" />}
           {role === "timedOut" || role === "banned"
             ? t("community.restricted")
             : channel.announcementOnly && role !== "owner"
               ? t("community.announcements")
-              : t("community.public")}
+              : signed
+                ? t("community.membersRead")
+                : t("community.public")}
         </p>
         {(canWrite || blocked) && feed.status !== "gone" && (
           <Composer
@@ -255,13 +318,13 @@ function Report({ hub, community, channel, message }: Target & { message: string
   });
   if (report.isSuccess)
     return (
-      <span role="status" className="text-xs">
+      <span role="status" className="rounded-md bg-surface-card px-1.5 py-0.5 text-xs text-fg-muted">
         {t("community.reported")}
       </span>
     );
   return open ? (
     <form
-      className="flex min-w-0 flex-wrap items-center gap-1"
+      className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg border border-line bg-surface-card p-1 shadow-pop"
       onSubmit={(e) => {
         e.preventDefault();
         const reason = String(new FormData(e.currentTarget).get("reason")).trim();

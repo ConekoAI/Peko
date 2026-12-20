@@ -59,9 +59,10 @@ export default function CommunityHosting({
             <div key={p.peko_id} className="flex items-center gap-1">
               <span className="min-w-0 flex-1 truncate font-medium" title={p.name}>
                 {p.name}
+                {p.enabled && <span className="ml-1.5 font-normal text-fg-subtle">{t("community.here")}</span>}
               </span>
               <button
-                className={p.enabled ? "btn-secondary btn-sm" : "btn-primary btn-sm"}
+                className={p.enabled ? "btn-ghost btn-xs" : "btn-secondary btn-xs"}
                 disabled={update.isPending || (!p.enabled && (!takesPekos || !list.data?.reachable))}
                 aria-label={t(p.enabled ? "community.removePeko" : "community.bringPeko", { name: p.name })}
                 onClick={() =>
