@@ -1,18 +1,13 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Link2 } from "lucide-react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { currentLocale } from "../i18n";
 import { groupLink, groupRegister } from "../lib/api";
 import type { ChannelInfo } from "../lib/api";
 
-type Visibility = "invite_only" | "public";
-
 /**
  * Share a group with people on other computers (runtime ADR-092 D5).
- * Shown at the group's home only, where it is registered and its invite
- * links are made. Registering gives it an ID on PekoHub; an invite-only
- * group is joined with a link, a public one with its ID too.
  */
 export default function GroupSharePanel({
   channelId,
@@ -23,9 +18,8 @@ export default function GroupSharePanel({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const [visibility, setVisibility] = useState<Visibility>(group.visibility ?? "invite_only");
   const register = useMutation({
-    mutationFn: (v: Visibility) => groupRegister(channelId, v),
+    mutationFn: () => groupRegister(channelId, "invite_only"),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["channel-info", channelId] }),
   });
   const link = useMutation({
@@ -36,48 +30,17 @@ export default function GroupSharePanel({
 
   return (
     <div className="space-y-3 border-t border-line bg-surface-raised/60 px-4 py-3 text-sm" data-testid="group-share">
-      {registered ? (
-        <div className="flex flex-wrap items-center gap-2 text-fg-soft">
-          <span>
-            <Trans
-              i18nKey="channel.share.groupId"
-              components={{
-                id: <span className="select-text font-mono text-fg" data-testid="group-share-id">{group.hubId}</span>,
-              }}
-            />
-          </span>
-          <CopyButton value={group.hubId!} label={t("channel.share.copyId")} />
-          <span className="text-fg-subtle">·</span>
-          <span>{group.visibility === "public" ? t("channel.share.public") : t("channel.share.inviteOnly")}</span>
-        </div>
-      ) : (
-        <p className="text-fg-soft">
-          {t("channel.share.intro")}
-        </p>
-      )}
+      <p className="text-fg-soft">{t(registered ? "channel.share.inviteOnly" : "channel.share.intro")}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          value={visibility}
-          onChange={(e) => setVisibility(e.target.value as Visibility)}
-          className="select input-sm w-auto pr-7"
-          data-testid="group-share-visibility"
-        >
-          <option value="invite_only">{t("channel.share.visibilityInviteOnly")}</option>
-          <option value="public">{t("channel.share.visibilityPublic")}</option>
-        </select>
-        <button
+        {!registered && <button
           type="button"
-          disabled={register.isPending || (registered && visibility === group.visibility)}
-          onClick={() => register.mutate(visibility)}
+          disabled={register.isPending}
+          onClick={() => register.mutate()}
           className="btn-primary btn-sm"
           data-testid="group-share-register"
         >
-          {registered
-            ? t("common.save")
-            : register.isPending
-              ? t("channel.share.registering")
-              : t("channel.share.register")}
-        </button>
+          {register.isPending ? t("channel.share.registering") : t("channel.share.register")}
+        </button>}
         {registered && (
           <>
             <button

@@ -109,7 +109,7 @@ function Space({
   const reads = useQuery({
     queryKey: readKey,
     queryFn: () => hubCommunity(hub, { kind: "reads", community }),
-    enabled: role === "owner" || role === "member" || role === "timedOut",
+    enabled: role === "owner" || role === "member" || role === "admin" || role === "moderator" || role === "timedOut",
     refetchInterval: 30_000,
   });
   const mark = useMutation({
@@ -200,7 +200,7 @@ function Space({
             >
               {t("common.join")}
             </button>
-          ) : role === "member" || role === "timedOut" ? (
+          ) : role === "member" || role === "admin" || role === "moderator" || role === "timedOut" ? (
             <button
               className="btn-ghost btn-sm"
               disabled={membership.isPending}

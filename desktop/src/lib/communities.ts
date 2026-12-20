@@ -12,7 +12,7 @@ export interface CommunityDetail extends Community {
   channels: CommunityChannel[];
 }
 
-export type Standing = "owner" | "member" | "visitor" | "timedOut" | "banned";
+export type Standing = "admin" | "moderator" | "owner" | "member" | "visitor" | "timedOut" | "banned";
 
 export interface CommunityMessage {
   id: string;
@@ -20,6 +20,7 @@ export interface CommunityMessage {
   revision: number;
   text: string | null;
   author: string;
+  badges?: string[];
   createdAt: string;
 }
 

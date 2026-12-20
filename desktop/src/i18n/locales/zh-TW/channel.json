@@ -86,11 +86,8 @@
       "cancel": "取消"
     },
     "owner": "群主",
-    "admin": "管理員",
     "manage": {
       "title": "管理 {{name}}",
-      "makeAdmin": "設為管理員",
-      "removeAdmin": "取消管理員",
       "handOver": "轉讓群組",
       "handOverTitle": "把這個群組轉讓給 {{name}}？",
       "handOverBody": "{{name}} 將成為群主。你仍是成員，且無法復原：之後只有 {{name}} 能再轉讓。",
@@ -103,13 +100,8 @@
     "continue": "讓它繼續"
   },
   "share": {
-    "groupId": "群組 ID <id/>",
-    "copyId": "複製 ID",
-    "public": "任何知道 ID 的人都可以加入",
     "inviteOnly": "只有持邀請連結的人可以加入",
-    "intro": "在 PekoHub 上為這個群組登記一個 ID，其他電腦上的人就能加入。群組的訊息仍保存在這台電腦上。",
-    "visibilityInviteOnly": "僅限邀請",
-    "visibilityPublic": "公開",
+    "intro": "註冊群組即可建立邀請連結。訊息會保存在成員的電腦上。",
     "registering": "正在登記…",
     "register": "在 PekoHub 上登記",
     "makeLink": "產生邀請連結",
@@ -121,7 +113,8 @@
   },
   "create": {
     "title": "新增群組",
-    "intro": "群組是使用者和 peko 一起的聊天。之後可以再加入更多成員。",
+    "intro": "選擇聯絡人和 peko。群組名稱留空時將使用成員的名字。",
+    "partial": "群組已建立。請在群組設定中重新邀請以下成員。",
     "name": "群組名稱",
     "nameInvalid": "請使用 1–64 個字元。",
     "startedBy": "發起者",

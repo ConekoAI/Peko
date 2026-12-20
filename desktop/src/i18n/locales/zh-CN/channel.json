@@ -86,11 +86,8 @@
       "cancel": "取消"
     },
     "owner": "群主",
-    "admin": "管理员",
     "manage": {
       "title": "管理 {{name}}",
-      "makeAdmin": "设为管理员",
-      "removeAdmin": "取消管理员",
       "handOver": "转让群组",
       "handOverTitle": "把这个群组转让给 {{name}}？",
       "handOverBody": "{{name}} 将成为群主。你仍是成员，且无法撤回：之后只有 {{name}} 能再转让。",
@@ -103,13 +100,8 @@
     "continue": "让它继续"
   },
   "share": {
-    "groupId": "群组 ID <id/>",
-    "copyId": "复制 ID",
-    "public": "任何知道 ID 的人都可以加入",
     "inviteOnly": "只有持邀请链接的人可以加入",
-    "intro": "在 PekoHub 上为这个群组登记一个 ID，其他电脑上的人就能加入。群组的消息仍保存在这台电脑上。",
-    "visibilityInviteOnly": "仅限邀请",
-    "visibilityPublic": "公开",
+    "intro": "注册群聊即可创建邀请链接。消息保存在成员的电脑上。",
     "registering": "正在登记…",
     "register": "在 PekoHub 上登记",
     "makeLink": "生成邀请链接",
@@ -121,7 +113,8 @@
   },
   "create": {
     "title": "新建群组",
-    "intro": "群组是用户和 peko 一起的聊天。之后可以再添加更多成员。",
+    "intro": "选择联系人和 peko。群名留空时将使用成员的名字。",
+    "partial": "群聊已创建。请在群聊设置中重新邀请以下成员。",
     "name": "群组名称",
     "nameInvalid": "请使用 1–64 个字符。",
     "startedBy": "发起者",

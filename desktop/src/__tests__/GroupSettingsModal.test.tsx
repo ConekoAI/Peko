@@ -43,7 +43,7 @@ const info = (group: Record<string, unknown>, name = "design") => ({
   name,
   pekos: [],
   people: [you, gina],
-  group: { homeHere: true, owner: you.address, hubId: null, page: null, visibility: null, admins: [], signed: true, ...group },
+  group: { homeHere: true, owner: you.address, hubId: null, page: null, visibility: null, signed: true, ...group },
 });
 
 function wrap(node: React.ReactNode) {
@@ -80,7 +80,7 @@ describe("GroupProfileModal", () => {
   });
 });
 
-// Runtime ADR-150 D2: the owner or an admin renames a group that has a
+// Runtime ADR-150 D2: the owner renames a group that has a
 // signed member list.
 describe("GroupSettingsModal", () => {
   beforeEach(() => {
@@ -100,12 +100,6 @@ describe("GroupSettingsModal", () => {
     expect(renameState.mutate).toHaveBeenCalledWith({ name: "design team" });
   });
 
-  it("lets an admin rename it", () => {
-    infoState.data = info({ owner: gina.address, admins: [you.address] });
-    renderSettings();
-    expect(screen.getByTestId("group-rename-name")).toBeEnabled();
-  });
-
   it("shows the name without a way to change it to a plain member, or in an older group", () => {
     infoState.data = info({ homeHere: false, owner: gina.address });
     const { unmount } = renderSettings();
@@ -119,9 +113,9 @@ describe("GroupSettingsModal", () => {
   });
 
   it("shows why a rename was refused", () => {
-    renameState.error = new Error("only the group's owner or an admin renames the group");
+    renameState.error = new Error("only the group's owner renames the group");
     renderSettings();
-    expect(screen.getByRole("alert")).toHaveTextContent("only the group's owner or an admin renames the group");
+    expect(screen.getByRole("alert")).toHaveTextContent("only the group's owner renames the group");
   });
 
   it("has inviting and sharing on one page, and leaving in the danger zone", () => {

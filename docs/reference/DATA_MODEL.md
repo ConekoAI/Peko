@@ -329,8 +329,8 @@ is not. No computer is believed for what a post says (ADR-150 §4.4).
 
 ## A group's roster chain (ADR-150 D2, D6, D10)
 
-Who is in a group, who owns it, who its admins are, its name and whether
-it is public are one chain of signed links per group. A group a person
+A signed chain records membership, ownership, name and invite revocations
+for each group (ADR-159 D1a). A group a person
 owns has one from its first moment when this computer can sign for them.
 Every group has one before anything of it reaches another computer, signed
 by its owner (a peko's with its own key): ADR-150 §4.4, below. A group
@@ -342,7 +342,7 @@ that never left its computer needs none.
 { "links": [ { "by": "user:hub:<account>", "device": "did:key:z6Mk…", "signed": "<compact JWS>" } ] }
 ```
 
-`members.json` and `meta.json` (`name`, `owner`, `admins`) of a group
+`members.json` and `meta.json` (`name`, `owner`) of a group
 with a chain are made to say what the chain folds to every time links are
 taken (`ChannelStore::apply_group_roster`): a row of someone the chain does
 not name is taken off, with a `member_left` line. Rows are never added from
@@ -366,20 +366,18 @@ signed }`. `signed` is a compact JWS (EdDSA) over the payload:
 - `op` and its fields: `create { owner, name, public }` (the first link;
   `owner.address == by`), `add { member, link? }` (`link`: the invite
   link's nonce that admitted them), `remove { member }`, `leave {
-  successor? }`, `admin { member }`, `unadmin { member }`, `rename { name
+  successor? }`, `rename { name
   }`, `settings { public?, revoke? }` (`revoke`: invite-link nonces that
   admit nobody any more), `transfer { to }`. A `member` object is `{
   address, hub_id?, identity_key?, name?, runtime? }`; `runtime` is a
   peko's host computer when it was added.
 
-**Who may sign what** (`roster_chain::Roster::may`). The owner: anything.
-An admin: `add`, `remove` (never the owner; an admin only by the owner),
-`admin`, `unadmin`, `rename`, `settings`. Any member: their own `leave`,
-and in a public group the `add` of a person. `transfer`: the owner only,
-to another member; the old owner stays a member. An owner's `leave` must
-name the successor the chain gives (its longest-standing admin, else its
-longest-standing member; nobody when the owner is alone, after which the
-chain takes no more links).
+**Who may sign what** (`roster_chain::Roster::may`). The owner can add
+or remove another member, rename the group, revoke links and transfer
+ownership to another member. The former owner stays a member. Anyone
+can sign their own departure. A departing owner names the longest-standing
+remaining member as successor. If nobody remains the chain ends.
+The wire field `public` must be false when present.
 
 **Taking a chain** is one function,
 `tunnel::roster_chain::accept_roster_links`, for a chain in an invitation,
@@ -397,7 +395,7 @@ forks what is held. When the signer's device list is not held, nothing is
 stored, the list is asked for, and the chain is asked for again when it
 arrives. **Fork**: two chains that part at one `seq` are settled by the
 two links there: the signer who ranks higher at that point wins (owner,
-admin, member), then the lower link hash; the losing links are dropped,
+member), then the lower link hash; the losing links are dropped,
 and the computer that signed them signs each again on the new head when it
 still applies there. Refusals other than a lagging device list are written
 to the audit log at Security severity (`group.roster_refused`).
@@ -440,8 +438,8 @@ group's home.
 - *Before anything leaves.* The first invitation of someone on another
   computer, adding a peko hosted elsewhere, registering on PekoHub and
   minting a link start the chain on the owner's computer first
-  (`TunnelChannelPort::share_chain`): `create`, an `add` per member, an
-  `admin` per admin. A group with someone a chain cannot name (a person
+  (`TunnelChannelPort::share_chain`) with `create` and one `add` per
+  other member. A group with someone a chain cannot name (a person
   not signed in, another person on this computer, a visitor) is not
   shared: the error starts `[group_not_shareable]` and names them. A
   group without a chain sends nothing to other computers and takes
@@ -498,14 +496,14 @@ forged link or a rival first link is refused and logged
 without a chain takes one only by the upgrade rule.
 
 *Invite links.* A link to a chain-backed group is a compact JWS by its
-owner or an admin, on a person's computer (`device`) or with a peko's key:
+owner, on a person's computer (`device`) or with a peko's key:
 
 ```json
 { "v": "peko-group-invite/2", "g": "<PekoHub group id>", "c": "chan_…", "by": "user:hub:<account>", "device": "did:key:z6Mk…", "n": "<nonce>", "exp": 1797500000, "uses": 5 }
 ```
 
 `uses` is optional. `roster_chain::link_admits` passes it only when the
-signature is by the key it names, `by` is the owner or an admin on the
+signature is by the key it names, `by` is the owner on the
 chain now, a person's `device` is on their device list as held here, it has
 not expired, the chain has not revoked `n` (`settings.revoke`), and the
 chain's `add` links name `n` fewer than `uses` times. Revoking stops the
@@ -528,15 +526,13 @@ asker sends PekoHub
 request_id, source_runtime_id, source_principal_did, group_id, channel_id,
 invite?, source_hub_id?, name?, iat, exp }`; it names no recipient and
 lives 7 days, since it may wait on PekoHub. PekoHub hands it, unchanged,
-to one connected computer of the owner or an admin (any member's for a
-person asking to join a public group), or keeps it until one connects. The
+to one connected computer of the owner or keeps it until one connects. The
 computer that gets it (`admit_by_chain`) admits only when: it holds the
 group with a chain; the request is signed by the computer it names; a
 person asks from a computer on their device list as held here (strict;
 the list is asked for and waited for five seconds), a peko from the
 computer the directory says hosts it; `join_admission` passes (already a
-member, a link `link_admits` passes, or no link and the chain says
-public); and someone on that computer may sign the `add`, which names the
+member or a valid invite link). Only the owner can sign the `add`, which names the
 link's nonce and is taken through `accept_roster_links`. A person's
 computer is then sent the invitation with the chain, which it joins from
 at once because its person asked. A peko that asks with a link waits in
@@ -545,14 +541,9 @@ at once because its person asked. A peko that asks with a link waits in
 old): the link's maker and nonce. The admitting computer signs the `add`
 as the link's maker when the maker signs there, and queues the chain for
 the peko's computer. That chain makes the peko's copy without a `Chat`
-grant only when it names the link's maker as owner or admin at its head
-and adds the peko with an `add` naming the nonce, signed by the maker
-unless the maker is the owner (`chain_answers_join_request`). Anyone can
-start a chain for the same channel id and make the real admin an admin of
-theirs, but cannot sign as that admin. A join by ID (no link), and an
-entry an older runtime wrote, answer nothing: such a chain is admitted as
-any other. A peko on a computer that holds the group and may admit it is
-added there, with no request.
+grant only when the chain names the link's maker as owner and adds that
+peko with the matching nonce. A bare ID cannot authorize a join.
+A peko on the owner's computer can be added directly.
 
 *A person's new computer.* `account_groups` lists a group for an account
 once one of that account's computers handed PekoHub its chain. For a row
@@ -561,7 +552,7 @@ checks it with nothing held and the strict rule, joins only if it names
 the account, and catches up from any member (D5).
 
 *Registering* a group without a chain starts its chain first, on its
-owner's computer (`create`, an `add` per member, an `admin` per admin). A
+owner's computer (`create`, an `add` per member). A
 group that cannot have one (someone in it a chain cannot name, or an owner
 not signed in on that computer) is refused, since nobody could join it.
 
@@ -3903,15 +3894,9 @@ Setting a wake writes the binding first if the principal has none, the
 same as the `Channel` tool's `wake` action.
 
 
-**Group owner and admins (ADR-092 D1, ADR-150 D1).** A group's
-`meta.json` may carry `owner` (when absent, the creator is the owner) and
-`admins`; for a group with a roster chain both are what the chain folds
-to:
-
-```json
-"owner": "principal:local:prin_ab12",
-"admins": ["principal:hub:6f1c…"]
-```
+**Group owner (ADR-159 D1a).** The `owner` in `meta.json` comes from the
+signed roster when present. Otherwise the creator is the default owner.
+Everyone else is a member. There is no separate administrator list.
 
 A `home` (`{ "runtime", "owner"? }`) an older runtime wrote still loads:
 its `owner` is the owner when `owner` is absent, and the object is kept as
@@ -3943,12 +3928,12 @@ next save.
 `links` are the invite links made on this computer (`peko-group-invite/2`,
 below), kept so they can be revoked.
 
-**Removing a member (ADR-133 D11, ADR-150 D2).** The owner or an admin
+**Removing a member (ADR-133 D11, ADR-150 D2).** The owner
 removes a member with a `remove` link, signed on any computer of theirs
 (`Channel remove`, IPC `channel_remove`); a member leaves with a `leave`
 link. Every copy, the removed member's computers included, is handed the
 chain; a copy that takes it drops every row of the member (matched by
-immutable key: member row, routes, a local peko's binding, an admin mark)
+immutable key: member row, routes, a local peko's binding)
 and appends a `member_left` line; the removed member's copy keeps what it
 had and takes nothing new. In a group that never left its computer (no
 chain) the removal is made there. No `MemberLeft` crosses computers for a
@@ -4211,8 +4196,8 @@ A post in a group may carry one change to the group's board:
 post that added it. Titles are one line of at most 120 characters, notes at
 most 500. The board is the fold of these ops in log order (`peko_channel::board`):
 authority comes from the post's author by actor key (claim for oneself;
-update by the claimant, the adder, or the group's owner or an admin; release
-by the claimant or an owner or admin; drop by the adder or an owner or admin),
+update by the claimant, the adder, or the group's owner; release
+by the claimant or an owner; drop by the adder or an owner),
 and an op that breaks it is ignored. Two crossing claims resolve to the
 earlier `at`, ties by `msg_id`. The writing store checks a local op against
 its board (and refuses one in a DM), resolves a short item reference to the
@@ -4372,11 +4357,11 @@ as its only local member with a binding to a new session (compartment
 `remote_members`; an existing conversation with that pair id (the Hub
 proxy's) is reused.
 
-Groups (ADR-092 D2): a member's computer invites a person by account, and each of
+Groups (ADR-092 D2): the owner's computer invites a person by account, and each of
 their runtimes keeps the invitation in `<runtime>/group_invitations/<channel>.json`
 until they answer; a joined group's `meta.json` carries `account`. An
-entry with `"requested": true` is the person's own request to join (by link,
-by ID, ADR-150 D6): it is not listed as an invitation and takes the
+entry with `"requested": true` is the person's own request to join by link
+(ADR-150 D6): it is not listed as an invitation and takes the
 admitting computer's invitation, with the chain, as the answer.
 
 The signed payloads of `tunnel_group_join` and `group_join_ask` may carry

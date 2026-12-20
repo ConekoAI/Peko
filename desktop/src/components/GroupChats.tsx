@@ -5,7 +5,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { useNavigate } from "@tanstack/react-router";
 import { Loader2, Mail, Users } from "lucide-react";
 import ContextMenu, { MenuDivider, MenuItem } from "./ContextMenu";
-import { copyText } from "./chat/copy";
+
 import { requestGroupAction, type GroupAction } from "../lib/groupActions";
 import { useTranslation } from "react-i18next";
 import { channelInfoQuery, hasLeftGroup, useChannels } from "../hooks/useChannels";
@@ -51,7 +51,7 @@ export function useGroupDirectory() {
   const visible = channels.flatMap((channel, i) =>
     hasLeftGroup(infos[i]?.data, infos[i]?.error)
       ? []
-      : [{ ...channel, name: infos[i]?.data?.name, members: infos[i]?.data?.members?.length }],
+      : [{ ...channel, canInvite: infos[i]?.data?.group?.homeHere, name: infos[i]?.data?.name, members: infos[i]?.data?.members?.length }],
   );
 
   function open(selectedId: string, runtimeId: string, memberPrincipals: string[]) {
@@ -117,8 +117,8 @@ export function GroupRow({
           <MenuItem disabled={!unread} onClick={() => pick(() => markSeen(channelId))}>
             {t("sidebar.context.markRead")}
           </MenuItem>
-          <MenuDivider />
-          <MenuItem onClick={() => ask("invite")}>{t("sidebar.context.invite")}</MenuItem>
+          {(group.canInvite || peko) && <MenuDivider />}
+          {group.canInvite && <MenuItem onClick={() => ask("invite")}>{t("sidebar.context.invite")}</MenuItem>}
           {peko && (
             <MenuItem onClick={() => ask("peko")}>{t("chat.panel.beside", { name: pekoTitle(peko) })}</MenuItem>
           )}
@@ -128,10 +128,6 @@ export function GroupRow({
           <MenuDivider />
           <MenuItem danger onClick={() => ask("leave")}>
             {t("channel.header.leaveTitle")}
-          </MenuItem>
-          <MenuDivider />
-          <MenuItem onClick={() => pick(() => void copyText(channelId))}>
-            {t("sidebar.context.copyGroupId")}
           </MenuItem>
         </ContextMenu>
       )}

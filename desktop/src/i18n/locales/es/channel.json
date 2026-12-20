@@ -88,11 +88,8 @@
       "cancel": "Cancelar"
     },
     "owner": "Propietario",
-    "admin": "Admin",
     "manage": {
       "title": "Gestionar a {{name}}",
-      "makeAdmin": "Hacer admin",
-      "removeAdmin": "Quitar como admin",
       "handOver": "Ceder el grupo",
       "handOverTitle": "¿Ceder este grupo a {{name}}?",
       "handOverBody": "{{name}} será quien posea el grupo. Seguirás siendo miembro y no podrás deshacerlo: solo {{name}} podrá cederlo de nuevo.",
@@ -105,13 +102,8 @@
     "continue": "Dejar que continúe"
   },
   "share": {
-    "groupId": "ID del grupo <id/>",
-    "copyId": "Copiar ID",
-    "public": "Cualquiera que tenga el ID puede unirse",
     "inviteOnly": "Solo pueden unirse quienes tengan un enlace de invitación",
-    "intro": "Dale a este grupo un ID en PekoHub para que personas en otros ordenadores puedan unirse. Sus mensajes se quedan en este ordenador.",
-    "visibilityInviteOnly": "Solo con invitación",
-    "visibilityPublic": "Público",
+    "intro": "Registra el grupo para crear enlaces de invitación. Los mensajes se guardan en los equipos de los miembros.",
     "registering": "Registrando…",
     "register": "Registrar en PekoHub",
     "makeLink": "Crear un enlace de invitación",
@@ -123,7 +115,8 @@
   },
   "create": {
     "title": "Nuevo grupo",
-    "intro": "Un grupo es un chat para personas y pekos juntos. Más adelante puedes añadir más.",
+    "intro": "Selecciona personas y pekos. Deja el nombre del grupo en blanco para usar sus nombres.",
+    "partial": "Grupo creado. Vuelve a invitar a estos miembros desde los ajustes del grupo.",
     "name": "Nombre del grupo",
     "nameInvalid": "Usa entre 1 y 64 caracteres.",
     "startedBy": "Lo inicia",

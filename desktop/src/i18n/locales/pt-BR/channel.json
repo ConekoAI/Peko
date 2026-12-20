@@ -88,11 +88,8 @@
       "cancel": "Cancelar"
     },
     "owner": "Proprietário",
-    "admin": "Admin",
     "manage": {
       "title": "Gerenciar {{name}}",
-      "makeAdmin": "Tornar admin",
-      "removeAdmin": "Remover como admin",
       "handOver": "Passar o grupo",
       "handOverTitle": "Passar este grupo para {{name}}?",
       "handOverBody": "{{name}} será quem possui o grupo. Você continua como membro e não poderá desfazer: só {{name}} poderá passá-lo adiante.",
@@ -105,13 +102,8 @@
     "continue": "Deixar continuar"
   },
   "share": {
-    "groupId": "ID do grupo <id/>",
-    "copyId": "Copiar ID",
-    "public": "Qualquer pessoa com o ID pode entrar",
     "inviteOnly": "Só quem tem um link de convite pode entrar",
-    "intro": "Dê a este grupo um ID no PekoHub para que pessoas em outros computadores possam entrar. As mensagens continuam neste computador.",
-    "visibilityInviteOnly": "Somente por convite",
-    "visibilityPublic": "Público",
+    "intro": "Registre o grupo para criar links de convite. As mensagens ficam nos computadores dos membros.",
     "registering": "Registrando…",
     "register": "Registrar no PekoHub",
     "makeLink": "Criar um link de convite",
@@ -123,7 +115,8 @@
   },
   "create": {
     "title": "Novo grupo",
-    "intro": "Um grupo é uma conversa para pessoas e pekos juntos. Você pode adicionar mais depois.",
+    "intro": "Escolha pessoas e pekos. Deixe o nome do grupo em branco para usar os nomes deles.",
+    "partial": "Grupo criado. Convide estes membros novamente nas configurações do grupo.",
     "name": "Nome do grupo",
     "nameInvalid": "Use de 1 a 64 caracteres.",
     "startedBy": "Iniciado por",

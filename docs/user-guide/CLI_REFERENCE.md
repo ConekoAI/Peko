@@ -1018,21 +1018,20 @@ Commands:
   ls           List the groups and DMs a peko is in
   show         Show a group: its name and members
   leave        Take one of your pekos out of a group
-  remove       Take someone out of a group you own (through one of your pekos) or are an admin of
-  admin        Make a member an admin of a group, or stop them being one
+  remove       Take someone out of a group you or one of your pekos owns
   transfer     Hand a group you own to another of its members
-  rename       Rename a group you own or are an admin of
+  rename       Rename a group you own
   dm           Open a DM with a peko on another computer, or with a person
   dms          Your DMs with people
   invitations  Groups on other computers that invited you
-  join         Join a group: accept its invitation, or use an invite link (or a public group's ID) from PekoHub
+  join         Accept an invitation or join by invite link
   decline      Decline a group's invitation, or a person's message request
   requests     People asking to DM you
   accept       Accept a person's message request: the DM opens here and they are told; what they wrote arrives
   block        Block a person: their requests, messages, and history requests are refused on every computer of your account
   unblock      Unblock a person
   blocked      The people you blocked
-  register     Give a group an ID on PekoHub, or change who may find it
+  register     Register a group on PekoHub to issue invite links
   link         Make an invite link to a registered group, or stop them all
   wakes        Show or change how often other pekos may wake one of yours in a group
   board        Show a group's board of work, or change it (ADR-101)
@@ -1064,7 +1063,7 @@ Usage: peko channel invite [OPTIONS] <CHANNEL> <INVITER> <INVITEE>
 
 Arguments:
   <CHANNEL>  Channel id (`chan_xxxxxxxx`)
-  <INVITER>  `me` when you own the group or are an admin of it, or the name of the peko doing the inviting (already a member)
+  <INVITER>  `me` when you own the group, or the name of the peko that owns it
   <INVITEE>  A peko on this computer by name, or a person's address such as `user:hub:<id>`
 
 ```
@@ -1170,7 +1169,7 @@ Arguments:
 ### `peko channel remove`
 
 ```text
-Take someone out of a group you own (through one of your pekos) or are an admin of.
+Take someone out of a group you or one of your pekos owns.
 
 It is a link on the group's signed member list, made on this computer and handed to every member's. Their copy keeps what it already had and gets nothing new. It does not stop them talking to your peko elsewhere (see `peko access`).
 
@@ -1183,27 +1182,6 @@ Arguments:
   <MEMBER>
           The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`
 
-```
-
-### `peko channel admin`
-
-```text
-Make a member an admin of a group, or stop them being one.
-
-An admin adds and removes members and makes admins. In a group a person owns you can do this from any of your computers; in a group a peko owns, only on the computer that keeps it.
-
-Usage: peko channel admin [OPTIONS] <CHANNEL> <MEMBER>
-
-Arguments:
-  <CHANNEL>
-          The group's channel id
-
-  <MEMBER>
-          The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`
-
-Options:
-      --remove
-          Stop them being an admin
 ```
 
 ### `peko channel transfer`
@@ -1227,7 +1205,7 @@ Arguments:
 ### `peko channel rename`
 
 ```text
-Rename a group you own or are an admin of.
+Rename a group you own.
 
 The new name reaches every member's computer. This works for a group with a signed member list: one shared with another computer or registered on PekoHub.
 
@@ -1286,15 +1264,15 @@ Usage: peko channel invitations [OPTIONS]
 ### `peko channel join`
 
 ```text
-Join a group: accept its invitation, or use an invite link (or a public group's ID) from PekoHub
+Accept an invitation or join by invite link
 
 Usage: peko channel join [OPTIONS] <CHANNEL>
 
 Arguments:
-  <CHANNEL>  Channel id from `peko channel invitations`, an invite link, or a public group's ID
+  <CHANNEL>  Channel id from `peko channel invitations` or an invite link
 
 Options:
-      --peko <PEKO>              Join as this peko (its name), not as you. Only with an invite link or a public group's ID
+      --peko <PEKO>              Join as this peko (its name), not as you. Only with an invite link
 ```
 
 ### `peko channel decline`
@@ -1366,19 +1344,12 @@ Usage: peko channel blocked [OPTIONS]
 ### `peko channel register`
 
 ```text
-Give a group an ID on PekoHub, or change who may find it.
-
-Registering is done on a computer of the group's owner. Once it is registered, the owner or an admin switches it between public and invite-only on any of their computers.
+Register a group on PekoHub to issue invite links
 
 Usage: peko channel register [OPTIONS] <CHANNEL>
 
 Arguments:
-  <CHANNEL>
-          The group's channel id
-
-Options:
-      --public
-          Anyone with the ID may join; otherwise only with an invite link
+  <CHANNEL>  The group's channel id
 ```
 
 ### `peko channel link`

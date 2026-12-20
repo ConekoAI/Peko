@@ -274,14 +274,14 @@ describe("ChannelView", () => {
     });
   });
 
-  it("keeps Invite and Leave out of the header: a member finds them in the group's settings", async () => {
+  it("lets ordinary members leave without offering owner controls", async () => {
     channelEventsMock.mockResolvedValue(sampleEvents);
     renderView();
     fireEvent.click(await screen.findByTestId("channel-header-identity"));
     expect(screen.queryByTestId("channel-invite-button")).toBeNull();
     fireEvent.click(await screen.findByTestId("open-group-settings"));
-    fireEvent.click(screen.getByTestId("settings-tab-sharing"));
-    expect(screen.getByTestId("channel-invite-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-tab-sharing")).toBeNull();
+    expect(screen.queryByTestId("channel-invite-button")).toBeNull();
     fireEvent.click(screen.getByTestId("settings-tab-danger"));
     expect(screen.getByTestId("channel-leave-button")).toBeInTheDocument();
   });

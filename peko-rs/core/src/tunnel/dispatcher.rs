@@ -7112,7 +7112,7 @@ mod tests {
             .await
             .unwrap();
         // ADR-150 §4.4: a shared group runs on its chain.
-        port.mint_chain(&channel, None).await.unwrap();
+        port.mint_chain(&channel).await.unwrap();
         let deliver = |request_id: &'static str, event: ChannelEvent| {
             let (signature, event) = build_signed_tunnel_channel_event(
                 &kp,
@@ -7474,7 +7474,7 @@ mod tests {
         port.add_remote_member(&channel, &source_runtime_id, &author_did)
             .await
             .expect("add_remote_member must succeed");
-        port.mint_chain(&channel, None).await.unwrap();
+        port.mint_chain(&channel).await.unwrap();
         let (sig, author_sig, event) = build("chan-evt-did-member");
         dispatcher
             .handle_inbound_tunnel_channel_event(
@@ -9466,7 +9466,10 @@ mod tests {
                 .await
                 .unwrap();
             holds_device_list(&h, &stranger, &[&q]);
-            let input = invite.clone().unwrap_or_else(|| group_id.clone());
+            let Some(input) = invite.clone() else {
+                assert!(q_port.join_group(&group_id).await.is_err());
+                continue;
+            };
             let joining = {
                 let port = Arc::clone(&q_port);
                 tokio::spawn(async move { port.join_group(&input).await })

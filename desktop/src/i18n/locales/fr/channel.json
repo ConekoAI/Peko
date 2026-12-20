@@ -88,11 +88,8 @@
       "cancel": "Annuler"
     },
     "owner": "Propriétaire",
-    "admin": "Admin",
     "manage": {
       "title": "Gérer {{name}}",
-      "makeAdmin": "Nommer admin",
-      "removeAdmin": "Retirer le rôle d'admin",
       "handOver": "Céder le groupe",
       "handOverTitle": "Céder ce groupe à {{name}} ?",
       "handOverBody": "{{name}} deviendra propriétaire du groupe. Vous restez membre et vous ne pourrez pas revenir en arrière : {{name}} sera la seule personne à pouvoir le céder à nouveau.",
@@ -105,13 +102,8 @@
     "continue": "Le laisser continuer"
   },
   "share": {
-    "groupId": "ID du groupe <id/>",
-    "copyId": "Copier l'ID",
-    "public": "Toute personne disposant de l'ID peut rejoindre le groupe",
     "inviteOnly": "Seules les personnes disposant d'un lien d'invitation peuvent rejoindre le groupe",
-    "intro": "Attribuez à ce groupe un ID sur PekoHub pour que des personnes sur d'autres ordinateurs puissent le rejoindre. Ses messages restent sur cet ordinateur.",
-    "visibilityInviteOnly": "Sur invitation",
-    "visibilityPublic": "Public",
+    "intro": "Enregistrez ce groupe pour créer des liens d’invitation. Les messages restent sur les ordinateurs des membres.",
     "registering": "Enregistrement…",
     "register": "Enregistrer sur PekoHub",
     "makeLink": "Créer un lien d'invitation",
@@ -123,7 +115,8 @@
   },
   "create": {
     "title": "Nouveau groupe",
-    "intro": "Un groupe est une discussion qui réunit des personnes et des pekos. Vous pourrez en ajouter d'autres plus tard.",
+    "intro": "Sélectionnez des personnes et des pekos. Laissez le nom du groupe vide pour utiliser leurs noms.",
+    "partial": "Groupe créé. Invitez à nouveau ces membres depuis les paramètres du groupe.",
     "name": "Nom du groupe",
     "nameInvalid": "Utilisez entre 1 et 64 caractères.",
     "startedBy": "Lancé par",

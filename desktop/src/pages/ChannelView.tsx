@@ -885,7 +885,8 @@ export default function ChannelView() {
       />
 
       <ChannelInviteModal
-        open={inviteOpen}
+        open={inviteOpen && !!liveInfo?.group?.homeHere}
+        owner={liveInfo?.group?.owner}
         channel={channelId}
         detail={detail ?? null}
         members={membersData ?? null}

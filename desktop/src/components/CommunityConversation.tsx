@@ -74,7 +74,7 @@ export default function CommunityConversation({
       anchor.current = null;
     } else if (follow.current) jump();
   }, [latest, feed.older]);
-  const canWrite = role === "owner" || (role === "member" && !channel.announcementOnly);
+  const canWrite = role === "owner" || ((role === "member" || role === "admin" || role === "moderator") && !channel.announcementOnly);
   const Icon = channel.announcementOnly ? Megaphone : Hash;
 
   return (
@@ -122,6 +122,7 @@ export default function CommunityConversation({
               <article key={m.id} className="group py-2">
                 <div className="flex items-center gap-2">
                   <bdi className="truncate text-sm font-semibold text-brand-text">@{m.author}</bdi>
+                  {m.badges?.map(b => <bdi key={b} className="badge-neutral text-xs">{b}</bdi>)}
                   <time className="shrink-0 text-xs text-fg-muted" dateTime={m.createdAt}>
                     {messageTime(m.createdAt, i18n.language)}
                   </time>

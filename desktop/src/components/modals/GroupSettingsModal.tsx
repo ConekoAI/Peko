@@ -70,7 +70,7 @@ export default function GroupSettingsModal({
     {
       items: [
         { id: "overview", label: t("channel.settings.overview"), icon: SlidersHorizontal },
-        { id: "sharing", label: t("channel.header.share"), icon: Share2 },
+        ...(share ? [{ id: "sharing" as const, label: t("channel.header.share"), icon: Share2 }] : []),
       ],
     },
     ...(onLeave
@@ -155,7 +155,7 @@ export default function GroupSettingsModal({
 
         {tab === "sharing" && (
           <>
-            {onInvite && (
+            {share && onInvite && (
               <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-raised p-3.5">
                 <p className="text-sm text-fg-soft">{t("channel.invite.intro")}</p>
                 <button

@@ -9,7 +9,7 @@
     "invitationSummary_other": "メンバー {{count}} 人 · {{inviter}} から",
     "joining": "参加中…",
     "joinGroup": "グループに参加",
-    "joinHint": "招待リンク、または公開グループの ID を貼り付けてください。",
+    "joinHint": "招待リンクを貼り付けてください。",
     "joinAsked": "{{name}} への参加を申請しました。所有者のコンピューターが承認すると、ここに表示されます。",
     "asking": "申請中…",
     "joinSignIn": "ほかのコンピューターのグループに参加するには PekoHub にサインインしてください。"

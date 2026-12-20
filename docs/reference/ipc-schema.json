@@ -3561,7 +3561,7 @@
           "type": "object"
         },
         {
-          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-150 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner or an admin (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
+          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-150 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
           "properties": {
             "channel": {
               "type": "string"
@@ -4306,7 +4306,7 @@
           "type": "object"
         },
         {
-          "description": "Join a group by its invite link, or a public one by its ID\n(ADR-092 D5, ADR-150 D6): PekoHub hands the request to a computer\nof the group's owner or an admin, which decides by the group's\nroster chain. Local callers only; answered with `ChannelGroupJoined`\nonce the request is on its way (the group arrives with that\ncomputer's invitation).\nWith `peko` (a name or local id of a peko the caller owns), that\npeko joins, for itself (ADR-098 D2); without, the person does.",
+          "description": "Join a group by its invite link\n(ADR-092 D5, ADR-150 D6): PekoHub hands the request to a computer\nof the group's owner, which decides by the group's\nroster chain. Local callers only; answered with `ChannelGroupJoined`\nonce the request is on its way (the group arrives with that\ncomputer's invitation).\nWith `peko` (a name or local id of a peko the caller owns), that\npeko joins, for itself (ADR-098 D2); without, the person does.",
           "properties": {
             "link": {
               "type": "string"
@@ -4335,7 +4335,7 @@
           "type": "object"
         },
         {
-          "description": "Register a group with PekoHub, or change who may find it\n(ADR-092 D5), at its home and as its owner peko. Only that peko's\nowner; answered with `ChannelGroupRegistered`.",
+          "description": "Register an invite-only group. Only the owner may register it.",
           "properties": {
             "channel": {
               "type": "string"
@@ -4350,7 +4350,7 @@
               "type": "string"
             },
             "visibility": {
-              "description": "`invite_only` or `public`.",
+              "description": "`invite_only`.",
               "type": "string"
             }
           },
@@ -4485,7 +4485,7 @@
           "type": "object"
         },
         {
-          "description": "Take `member` out of a group (ADR-133 D11). As the group's owner\npeko when the caller owns it, else as the caller, who must be an\nadmin: a `remove` link on the group's roster chain (ADR-150 D2).\nThe group's owner is never removed. Answered with\n`ChannelMemberLeft`.",
+          "description": "The group owner removes a member by signing a roster change.\nThe group's owner is never removed. Answered with\n`ChannelMemberLeft`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -4501,37 +4501,6 @@
             },
             "type": {
               "const": "channel_remove",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "request_id",
-            "channel",
-            "member"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Make `member` an admin of a group, or (`remove`) stop them being\none (ADR-150 D2). As the group's owner peko when the caller owns\nit, else as the caller. In a group with a signed roster it is a\nlink the caller's computer signs, from any of their computers;\nin any other group only its owner does this, at its home.\nAnswered with `Done`.",
-          "properties": {
-            "channel": {
-              "type": "string"
-            },
-            "member": {
-              "description": "The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).",
-              "type": "string"
-            },
-            "remove": {
-              "type": "boolean"
-            },
-            "request_id": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": {
-              "const": "channel_admin",
               "type": "string"
             }
           },
@@ -4572,7 +4541,7 @@
           "type": "object"
         },
         {
-          "description": "Rename a group (ADR-150 D2): its owner or an admin, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
+          "description": "Rename a group (ADR-150 D2): its owner, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -6172,15 +6141,8 @@
     "ChannelGroupSummary": {
       "description": "A group's home and PekoHub registration in a `ChannelInfoResult`\n(ADR-092 D1/D5).",
       "properties": {
-        "admins": {
-          "description": "The admins' addresses, as this computer holds them: every copy of\na group with a signed roster, else the owner's computer's.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
         "home_here": {
-          "description": "The group is managed on this computer: its settings, roster and\ninvite links. For a group with a signed roster (ADR-150) that is\nany computer of its owner or an admin; a group without one is on\nits owner's computer only. The name is kept for clients.",
+          "description": "The group is managed on this computer: its settings, roster and\ninvite links. For a group with a signed roster (ADR-150) that is\nany computer of its owner; a group without one is on\nits owner's computer only. The name is kept for clients.",
           "type": "boolean"
         },
         "hub_id": {
@@ -6202,11 +6164,11 @@
           ]
         },
         "signed": {
-          "description": "The group has a signed roster (ADR-150 D2), so it can be renamed\nand handed over, and its admins manage it from their computers.",
+          "description": "The group has a signed roster (ADR-150 D2), so it can be renamed\nand handed over.",
           "type": "boolean"
         },
         "visibility": {
-          "description": "`invite_only` or `public`, once registered.",
+          "description": "`invite_only`, once registered.",
           "type": [
             "string",
             "null"
@@ -11857,7 +11819,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-150 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner or an admin (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
+          "description": "Add `invitee_name` to `channel` (invited by `inviter_name`).\n\nADR-150 D1: without `inviter_name` (absent or empty) the person\ncalling invites, as the group's owner (local callers\nonly). `invitee_name` is a peko's name, a peko elsewhere\n(`peko:hub:<id>`), or a person by PekoHub account\n(`user:hub:<account>`).",
           "properties": {
             "channel": {
               "type": "string"
@@ -12628,7 +12590,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Join a group by its invite link, or a public one by its ID\n(ADR-092 D5, ADR-150 D6): PekoHub hands the request to a computer\nof the group's owner or an admin, which decides by the group's\nroster chain. Local callers only; answered with `ChannelGroupJoined`\nonce the request is on its way (the group arrives with that\ncomputer's invitation).\nWith `peko` (a name or local id of a peko the caller owns), that\npeko joins, for itself (ADR-098 D2); without, the person does.",
+          "description": "Join a group by its invite link\n(ADR-092 D5, ADR-150 D6): PekoHub hands the request to a computer\nof the group's owner, which decides by the group's\nroster chain. Local callers only; answered with `ChannelGroupJoined`\nonce the request is on its way (the group arrives with that\ncomputer's invitation).\nWith `peko` (a name or local id of a peko the caller owns), that\npeko joins, for itself (ADR-098 D2); without, the person does.",
           "properties": {
             "link": {
               "type": "string"
@@ -12658,7 +12620,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Register a group with PekoHub, or change who may find it\n(ADR-092 D5), at its home and as its owner peko. Only that peko's\nowner; answered with `ChannelGroupRegistered`.",
+          "description": "Register an invite-only group. Only the owner may register it.",
           "properties": {
             "channel": {
               "type": "string"
@@ -12673,7 +12635,7 @@
               "type": "string"
             },
             "visibility": {
-              "description": "`invite_only` or `public`.",
+              "description": "`invite_only`.",
               "type": "string"
             }
           },
@@ -12813,7 +12775,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Take `member` out of a group (ADR-133 D11). As the group's owner\npeko when the caller owns it, else as the caller, who must be an\nadmin: a `remove` link on the group's roster chain (ADR-150 D2).\nThe group's owner is never removed. Answered with\n`ChannelMemberLeft`.",
+          "description": "The group owner removes a member by signing a roster change.\nThe group's owner is never removed. Answered with\n`ChannelMemberLeft`.",
           "properties": {
             "channel": {
               "type": "string"
@@ -12829,38 +12791,6 @@
             },
             "type": {
               "const": "channel_remove",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "request_id",
-            "channel",
-            "member"
-          ],
-          "type": "object",
-          "x-stability": "stable"
-        },
-        {
-          "description": "Make `member` an admin of a group, or (`remove`) stop them being\none (ADR-150 D2). As the group's owner peko when the caller owns\nit, else as the caller. In a group with a signed roster it is a\nlink the caller's computer signs, from any of their computers;\nin any other group only its owner does this, at its home.\nAnswered with `Done`.",
-          "properties": {
-            "channel": {
-              "type": "string"
-            },
-            "member": {
-              "description": "The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).",
-              "type": "string"
-            },
-            "remove": {
-              "type": "boolean"
-            },
-            "request_id": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": {
-              "const": "channel_admin",
               "type": "string"
             }
           },
@@ -12903,7 +12833,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Rename a group (ADR-150 D2): its owner or an admin, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
+          "description": "Rename a group (ADR-150 D2): its owner, on any of\ntheir computers. Only a group with a signed roster: the new name\nis a link on it, which every member's computer follows. Answered\nwith `Done`.",
           "properties": {
             "channel": {
               "type": "string"

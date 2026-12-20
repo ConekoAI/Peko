@@ -261,14 +261,14 @@ impl TunnelChannelPort {
         }
     }
 
-    /// ADR-092 D5: only a group's owner or an admin `does` this.
+    /// ADR-092 D5: only a group's owner `does` this.
     async fn may_manage(&self, channel: &ChannelId, by: &ActorRef, does: &str) -> Result<()> {
         if self.local.may_manage_group(channel, by).await? {
             return Ok(());
         }
         let owner = self.local.group_owner(channel).await?;
         Err(peko_channel::ChannelError::Adapter(format!(
-            "Only the group's owner ({owner}) or an admin {does}"
+            "Only the group's owner ({owner}) {does}"
         )))
     }
 
@@ -1423,26 +1423,24 @@ impl TunnelChannelPort {
 
     /// Whether `actor` may change who is in a group (ADR-092 D1, ADR-150
     /// D2): by its chain when it has one, else (a group only on this
-    /// computer) its owner or an admin here.
+    /// computer) its owner here.
     pub(crate) async fn check_roster_change(
         &self,
         channel: &ChannelId,
         actor: &ActorRef,
     ) -> Result<()> {
         // ADR-150 D2, D6: a chain-backed group's roster is changed by
-        // whoever its chain allows, on any of their computers. Who is
-        // added decides whether a plain member of a public group may;
-        // the link is checked when it is signed.
+        // whoever its chain allows, on any of their computers. The signer must be the owner.
         if let Some(roster) = self.roster(channel).await {
             let rank = match self.roster_address(Some(&roster), actor).await {
                 Some(address) => roster.rank(&address),
                 None => None,
             };
             return match rank {
-                Some(crate::tunnel::roster_chain::Rank::Member) if !roster.public() => {
+                Some(crate::tunnel::roster_chain::Rank::Member) => {
                     let owner = self.local.group_owner(channel).await?;
                     Err(peko_channel::ChannelError::Adapter(format!(
-                        "Only the group's owner ({owner}) or an admin changes who is in it; ask them"
+                        "Only the group's owner ({owner}) changes who is in it; ask them"
                     )))
                 }
                 Some(_) => Ok(()),
@@ -1452,7 +1450,7 @@ impl TunnelChannelPort {
         if !self.local.may_manage_group(channel, actor).await? {
             let owner = self.local.group_owner(channel).await?;
             return Err(peko_channel::ChannelError::Adapter(format!(
-                "Only the group's owner ({owner}) or an admin changes who is in it; ask them"
+                "Only the group's owner ({owner}) changes who is in it; ask them"
             )));
         }
         Ok(())
@@ -1878,54 +1876,6 @@ impl ChannelPort for TunnelChannelPort {
     async fn group_info(&self, channel: &ChannelId) -> Result<Option<peko_channel::GroupInfo>> {
         self.local.group_info(channel).await
     }
-    async fn set_group_admin(
-        &self,
-        channel: &ChannelId,
-        by: &PrincipalId,
-        actor: &ActorRef,
-        admin: bool,
-    ) -> Result<()> {
-        self.set_group_admin_as(channel, &ActorRef::from(by), actor, admin)
-            .await
-    }
-    async fn set_group_admin_as(
-        &self,
-        channel: &ChannelId,
-        by: &ActorRef,
-        actor: &ActorRef,
-        admin: bool,
-    ) -> Result<()> {
-        // ADR-150 D2: in a chain-backed group it is a link `by` signs,
-        // on any of their computers.
-        if let Some(roster) = self.roster(channel).await {
-            let member = self
-                .roster_address(Some(&roster), actor)
-                .await
-                .filter(|a| roster.is_member(a))
-                .ok_or_else(|| {
-                    peko_channel::ChannelError::Adapter(format!(
-                        "{actor} is not a member of {channel}"
-                    ))
-                })?;
-            let op = if admin {
-                crate::tunnel::roster_chain::RosterOp::Admin { member }
-            } else {
-                crate::tunnel::roster_chain::RosterOp::Unadmin { member }
-            };
-            return self
-                .roster_append(channel, by, op)
-                .await
-                .map(|_| ())
-                .map_err(peko_channel::ChannelError::Adapter);
-        }
-        // A group only on this computer keeps its admins here.
-        self.local
-            .set_group_admin_as(channel, by, actor, admin)
-            .await
-    }
-    async fn members_admit_people(&self, channel: &ChannelId) -> bool {
-        self.roster(channel).await.is_some_and(|r| r.public())
-    }
     async fn transfer_group(
         &self,
         channel: &ChannelId,
@@ -2107,7 +2057,7 @@ impl ChannelPort for TunnelChannelPort {
         match peko_channel::local_principal(inviter) {
             Some(peko) => self.invite(channel, &peko, invitee).await?,
             // ADR-150 D1: this computer's person invites, as the group's
-            // owner or an admin.
+            // owner.
             None => self.invite_as_person(channel, inviter, invitee).await?,
         }
         // ADR-150 D2: whoever was added has their link, or is not added.
@@ -2198,7 +2148,7 @@ impl ChannelPort for TunnelChannelPort {
         // ADR-150 §4.4: nothing of a group leaves this computer without
         // its roster chain.
         if group && elsewhere {
-            self.share_chain(channel, None)
+            self.share_chain(channel)
                 .await
                 .map_err(peko_channel::ChannelError::Adapter)?;
         }
@@ -2968,7 +2918,7 @@ mod tests {
     /// as sharing it would (ADR-150 §4.4), with nothing sent: a group
     /// without one is on this computer only.
     async fn on_chain(port: &TunnelChannelPort, channel: &ChannelId) {
-        port.mint_chain(channel, None).await.unwrap();
+        port.mint_chain(channel).await.unwrap();
     }
 
     async fn build_test_ctx(

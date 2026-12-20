@@ -29,14 +29,14 @@ pub const OWNER_ONLY_TOOLS: &[&str] = &[
 /// `Channel` actions only the owner decides: `create` / `invite` change
 /// who can reach the principal and whom it can reach (ADR-082 D6);
 /// `role` changes the instructions it follows in a conversation (ADR-087
-/// D6); `admin` changes who may manage a group (ADR-092 D1); `join` puts
+/// D6); `join` puts
 /// the principal in a group someone else runs (ADR-098 D2). `wake` with
 /// `human` is one too (ADR-128 D5; see [`channel_owner_action`]). A visitor's
 /// run gets them only as the owner's decision: refused unless its
 /// `ACCESS.toml` section sets `ask_owner`, and then each call waits for
 /// the owner ([`crate::security::judge::owner_decides`], ADR-113 D1).
 pub const CHANNEL_OWNER_ACTIONS: &[&str] = &[
-    "create", "invite", "role", "admin", "remove", "register", "link", "join",
+    "create", "invite", "role", "remove", "register", "link", "join",
 ];
 
 /// The `Channel` owner action `params` call, if any.
@@ -155,7 +155,6 @@ pub fn action_refusal(
     }
     let what = match action {
         "role" => "Choosing the role for a conversation",
-        "admin" => "Choosing a group's admins",
         "remove" => "Removing someone from a group",
         "join" => "Joining a group",
         "wake" => "Taking a group's posts that address no one",

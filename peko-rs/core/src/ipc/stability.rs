@@ -79,7 +79,6 @@ pub const REQUESTS: &[(&str, Stability)] = &[
     ("binding_set", Internal),
     ("browser", Stable),
     ("channel_activity", Stable),
-    ("channel_admin", Stable),
     ("channel_annotate", Internal),
     ("channel_annotations", Internal),
     ("channel_block_person", Stable),

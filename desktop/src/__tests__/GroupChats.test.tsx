@@ -1,6 +1,6 @@
 // Standalone groups share the real Chats list and New chat menu with DMs.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const useChannelsMock = vi.fn();
@@ -23,6 +23,7 @@ vi.mock("../hooks/useChannels", () => ({
     queryKey: ["channel-info", id],
     queryFn: async () => ({
       name: groupNames[id],
+      group: { homeHere: id === "chan_alpha" },
       members: leftGroups.has(id) ? ["principal:prin_a"] : ["user:local"],
     }),
   }),
@@ -143,6 +144,26 @@ describe("Group chats", () => {
     expect(screen.getByTestId("channel-row-chan_bravo")).toBeInTheDocument();
   });
 
+  it("shows the invitation action only for a group managed here", async () => {
+    useChannelsMock.mockReturnValue({ data: sampleRows, isLoading: false });
+    groupNames.chan_alpha = "Owner group";
+    groupNames.chan_bravo = "Member group";
+    try {
+      renderSidebar();
+      await screen.findByText("Owner group");
+      await screen.findByText("Member group");
+      fireEvent.contextMenu(screen.getByTestId("channel-row-chan_alpha"));
+      expect(screen.getByRole("menuitem", { name: "Invite people" })).toBeVisible();
+      fireEvent.contextMenu(screen.getByTestId("channel-row-chan_bravo"));
+      const memberMenu = screen.getByTestId("group-menu-chan_bravo");
+      expect(memberMenu).toBeVisible();
+      expect(within(memberMenu).queryByRole("menuitem", { name: "Invite people" })).toBeNull();
+    } finally {
+      delete groupNames.chan_alpha;
+      delete groupNames.chan_bravo;
+    }
+  });
+
   it("opens a group's menu on a right-click, and its page opens what was chosen", () => {
     useChannelsMock.mockReturnValue({ data: sampleRows, isLoading: false });
     renderSidebar();
@@ -151,13 +172,11 @@ describe("Group chats", () => {
     // Words only, in a messenger's order.
     expect(Array.from(menu.querySelectorAll("[role=menuitem]")).map((i) => i.textContent)).toEqual([
       "Mark as read",
-      "Invite people",
       // Your peko, by its name.
       "Open alice beside this chat",
       "Group profile",
       "Group settings",
       "Leave group",
-      "Copy group ID",
     ]);
     expect(menu.querySelector("svg")).toBeNull();
     // Nothing unread here: greyed out.
@@ -306,7 +325,7 @@ describe("Group chats — groups on other computers", () => {
     );
   });
 
-  // Runtime ADR-092 D5: joining by invite link or a public group's ID.
+  // Runtime ADR-092 D5: joining by invite link.
   it("offers to sign in, signed out, where joining needs PekoHub", () => {
     groupInvitationsMock.mockResolvedValue([]);
     personGroupsMock.mockResolvedValue([]);

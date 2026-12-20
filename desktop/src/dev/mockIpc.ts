@@ -1204,7 +1204,6 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
           hubId: null,
           page: null,
           visibility: null,
-          admins: ["principal:local:prin_aria"],
           signed: true,
         },
         people: [
@@ -1252,7 +1251,6 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         hasMore: start > 0,
       };
     }
-    case "group_set_admin":
     case "group_transfer":
     case "group_rename":
       return null;

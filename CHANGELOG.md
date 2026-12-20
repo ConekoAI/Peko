@@ -18,6 +18,13 @@ All notable changes to Peko.
 
 ### Changed
 
+- Groups are invite-only chats with one owner and members. Select people
+  and pekos to start a group, with an optional name. Only the owner manages
+  membership and links. The longest-standing member takes over if the owner
+  leaves. Public discovery, named roles and member tags belong to Communities.
+  The pre-launch change retires group admin commands, including IPC
+  `channel_admin`, and joining by ID. Old admin and public rosters are unsupported.
+
 - Dependencies brought up to date: `rand` 0.10, `hpke` 0.15,
   `curve25519-dalek` 5.1 and `windows-sys` 0.101, with the Rust, Peko
   Chat Rust and Peko Chat frontend groups. The engine now carries one

@@ -21,6 +21,7 @@ const message = {
   sequence: 1,
   revision: 1,
   author: "rin",
+  badges: ["Guide", "#Docs"],
   text: "Welcome",
   createdAt: "2026-12-19T00:00:00Z",
 };
@@ -119,6 +120,8 @@ describe("Hosted community channels", () => {
     const { operations } = open(false);
     fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
     expect(await screen.findByText("Welcome")).toBeVisible();
+    expect(screen.getByText("Guide")).toBeVisible();
+    expect(screen.getByText("#Docs")).toBeVisible();
     expect(screen.getByTestId("sign-in-offer")).toBeVisible();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(operations.map((op) => op.kind)).toEqual(["directory", "detail", "messages"]);

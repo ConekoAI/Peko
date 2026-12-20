@@ -320,7 +320,6 @@ impl AppState {
             "open_dm" => self.verb_open_dm(args).await,
             "group_create" => self.verb_group_create(args).await,
             "group_info" => self.verb_group_info(args).await,
-            "group_admin" => self.verb_group_admin(device, args).await,
             "group_transfer" => self.verb_group_transfer(device, args).await,
             "group_rename" => self.verb_group_rename(device, args).await,
             "profile" => self.verb_profile(args).await,
@@ -676,14 +675,11 @@ impl AppState {
         let role_of = |person: &crate::ipc::packet::ChannelPerson| {
             if is(person, &group.owner) {
                 "owner"
-            } else if group.admins.iter().any(|admin| is(person, admin)) {
-                "admin"
             } else {
                 "member"
             }
         };
-        // What the person's own changes are made as (`channel_admin` and
-        // the others): the group's owner peko when it is theirs and
+        // The person or a peko they own can own the group.
         // hosted here, else themself.
         let mut acting = people.iter().find(|p| p.you).map_or("member", role_of);
         if let Some(owner) = people.iter().find(|p| is(p, &group.owner)) {
@@ -700,10 +696,9 @@ impl AppState {
                 }
             }
         }
-        // ADR-150 D2: a signed roster lets admins manage too, and is what
-        // a rename or a hand-over is written on.
+        // Rename and transfer require a signed roster.
         let signed = group.signed;
-        let manages = acting == "owner" || (signed && acting == "admin");
+        let manages = acting == "owner";
         let members: Vec<Value> = people
             .iter()
             .map(|person| {
@@ -724,7 +719,6 @@ impl AppState {
             "created_at": created_at,
             "members": members,
             "can": {
-                "admin": manages,
                 "rename": signed && manages,
                 "transfer": signed && acting == "owner",
             },
@@ -756,34 +750,6 @@ impl AppState {
             }
             _ => Err("unexpected answer".into()),
         }
-    }
-
-    /// ADR-108 D16: make a member of a group an admin, or (`remove`) stop
-    /// them being one, as the desktop does (`channel_admin`).
-    async fn verb_group_admin(&self, device: &DeviceRecord, args: &Value) -> Result<Value, String> {
-        let channel = self.person_channel(arg_str(args, "channel")?).await?;
-        let member = arg_str(args, "member")?;
-        let remove = match args.get("remove") {
-            None | Some(Value::Null) => false,
-            Some(Value::Bool(remove)) => *remove,
-            Some(_) => return Err("[bad_request] `remove` is true or false".into()),
-        };
-        Self::group_change_done(
-            self.as_local_user(RequestPacket::ChannelAdmin {
-                request_id: 1,
-                channel: channel.as_str().to_string(),
-                member: member.to_string(),
-                remove,
-            })
-            .await?,
-        )?;
-        self.audit_group_change(
-            device,
-            &channel,
-            json!({ "admin": !remove, "member": member }),
-        )
-        .await;
-        Ok(json!({ "channel": channel.as_str(), "member": member, "admin": !remove }))
     }
 
     /// ADR-108 D16: hand a group the person owns to another member, as
@@ -3726,7 +3692,7 @@ mod tests {
     }
 
     /// ADR-108 D16: a phone reads a group's members with who owns and
-    /// manages it, and changes its admins as the person, through the
+    /// manages it as the person through the
     /// signed request every verb arrives in; what the person may not do
     /// on the computer is refused. (Renaming and handing over a group
     /// with a signed roster: `a_phone_manages_a_chain_backed_group`.)
@@ -3734,7 +3700,6 @@ mod tests {
     async fn a_phone_manages_a_group_as_the_person() {
         let mut rig = Rig::new().await;
         let mochi = ActorRef::from(&hosted_peko(&rig, "mochi").await.id).canonical_address();
-        let stranger = "user:hub:7a1d0c7e-52c4-4c58-9d0b-3f0a6c1e2b11";
 
         // A conversation the person is not in does not exist for a phone.
         let private = rig
@@ -3749,10 +3714,6 @@ mod tests {
         for (verb, args) in [
             ("group_info", json!({ "channel": private.as_str() })),
             (
-                "group_admin",
-                json!({ "channel": private.as_str(), "member": mochi }),
-            ),
-            (
                 "group_transfer",
                 json!({ "channel": private.as_str(), "to": mochi }),
             ),
@@ -3765,7 +3726,7 @@ mod tests {
             assert!(refused.starts_with("[not_found]"), "{verb}: {refused}");
         }
 
-        // The person's own group: they own it and choose its admins.
+        // The person's own group: they own it.
         let made = rig
             .ask("group_create", json!({ "name": "weekend" }))
             .await
@@ -3773,11 +3734,6 @@ mod tests {
         let channel = made["channel"].as_str().unwrap().to_string();
         for (verb, args) in [
             ("group_info", json!({})),
-            ("group_admin", json!({ "channel": channel })),
-            (
-                "group_admin",
-                json!({ "channel": channel, "member": mochi, "remove": "yes" }),
-            ),
             ("group_transfer", json!({ "channel": channel })),
             ("group_rename", json!({ "channel": channel })),
             ("group_rename", json!({ "channel": channel, "name": "  " })),
@@ -3803,21 +3759,14 @@ mod tests {
         assert_eq!(members[0]["kind"], "user");
         assert_eq!(members[0]["role"], "owner");
         // This computer is not signed in to PekoHub, so the group has no
-        // signed roster: its owner chooses admins, and nothing else.
-        assert_eq!(
-            info["can"],
-            json!({ "admin": true, "rename": false, "transfer": false })
-        );
+        // signed roster: rename and transfer are unavailable.
+        assert_eq!(info["can"], json!({ "rename": false, "transfer": false }));
 
-        // Someone who is not in the group is not made an admin.
-        for member in [mochi.as_str(), stranger] {
-            rig.ask(
-                "group_admin",
-                json!({ "channel": channel, "member": member }),
-            )
+        assert!(rig
+            .ask("group_admin", json!({"channel":channel, "member":mochi}))
             .await
-            .expect_err("not a member");
-        }
+            .unwrap_err()
+            .contains("unknown_verb"));
 
         // The person's peko joins, as the desktop's invite adds it.
         rig.app
@@ -3838,43 +3787,6 @@ mod tests {
                 .unwrap_or_else(|| panic!("{of} in {info}"))["role"]
                 .clone()
         };
-        let info = rig
-            .ask("group_info", json!({ "channel": channel }))
-            .await
-            .unwrap();
-        assert_eq!(role(&info, &mochi), "member");
-
-        let done = rig
-            .ask(
-                "group_admin",
-                json!({ "channel": channel, "member": mochi }),
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            done,
-            json!({ "channel": channel, "member": mochi, "admin": true })
-        );
-        let info = rig
-            .ask("group_info", json!({ "channel": channel }))
-            .await
-            .unwrap();
-        assert_eq!(role(&info, &mochi), "admin");
-        // What a phone changed says which phone.
-        let audited = rig.app.observability.get_audit_log(100).await;
-        assert!(
-            audited.iter().any(|e| e.event_type == "group.roster_change"
-                && e.details["via_device"] == rig.phone.device_id.as_str()),
-            "the change is audited with the device"
-        );
-        let done = rig
-            .ask(
-                "group_admin",
-                json!({ "channel": channel, "member": mochi, "remove": true }),
-            )
-            .await
-            .unwrap();
-        assert_eq!(done["admin"], false);
         let info = rig
             .ask("group_info", json!({ "channel": channel }))
             .await
@@ -3918,10 +3830,7 @@ mod tests {
             .ask("group_info", json!({ "channel": group.as_str() }))
             .await
             .unwrap();
-        assert_eq!(
-            info["can"],
-            json!({ "admin": false, "rename": false, "transfer": false })
-        );
+        assert_eq!(info["can"], json!({ "rename": false, "transfer": false }));
         let you = info["members"]
             .as_array()
             .unwrap()
@@ -3938,10 +3847,6 @@ mod tests {
             (
                 "group_transfer",
                 json!({ "channel": group.as_str(), "to": you }),
-            ),
-            (
-                "group_admin",
-                json!({ "channel": group.as_str(), "member": you }),
             ),
         ] {
             let refused = rig.ask(verb, args).await.unwrap_err();

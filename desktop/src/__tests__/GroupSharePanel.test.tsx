@@ -29,13 +29,12 @@ describe("GroupSharePanel", () => {
     groupLinkMock.mockReset();
   });
 
-  it("registers an unregistered group with the chosen visibility", async () => {
-    groupRegisterMock.mockResolvedValue({ id: "123", page: "https://pekohub.ai/g/123", visibility: "public" });
+  it("registers an unregistered group as invite-only", async () => {
+    groupRegisterMock.mockResolvedValue({ id: "123", page: "https://pekohub.ai/g/123", visibility: "invite_only" });
     renderPanel({ homeHere: true, owner: "principal:local:p", hubId: null, page: null, visibility: null });
     expect(screen.queryByTestId("group-share-link")).toBeNull();
-    fireEvent.change(screen.getByTestId("group-share-visibility"), { target: { value: "public" } });
     fireEvent.click(screen.getByTestId("group-share-register"));
-    await waitFor(() => expect(groupRegisterMock).toHaveBeenCalledWith("chan_book", "public"));
+    await waitFor(() => expect(groupRegisterMock).toHaveBeenCalledWith("chan_book", "invite_only"));
   });
 
   it("makes an invite link and stops them all", async () => {
@@ -51,7 +50,7 @@ describe("GroupSharePanel", () => {
       page: "https://pekohub.ai/g/123",
       visibility: "invite_only",
     });
-    expect(screen.getByTestId("group-share-id")).toHaveTextContent("123");
+    expect(screen.queryByTestId("group-share-visibility")).toBeNull();
     fireEvent.click(screen.getByTestId("group-share-link"));
     expect(await screen.findByTestId("group-share-link-value")).toHaveTextContent(
       "https://pekohub.ai/g/123?invite=tok",

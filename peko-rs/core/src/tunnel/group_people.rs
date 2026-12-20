@@ -93,7 +93,7 @@ impl TunnelChannelPort {
             )
             .await?;
         // ADR-150 §4.4: nothing leaves this computer without the chain.
-        self.share_chain(channel, None)
+        self.share_chain(channel)
             .await
             .map_err(peko_channel::ChannelError::Adapter)?;
         self.local.invite_as(channel, inviter, person).await?;
@@ -323,7 +323,7 @@ impl TunnelChannelPort {
         _ctx: &Arc<CrossRuntimeChannelCtx>,
         channel: &ChannelId,
     ) -> anyhow::Result<()> {
-        self.share_chain(channel, None)
+        self.share_chain(channel)
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
         self.roster_settle(channel, None, None)

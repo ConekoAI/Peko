@@ -384,10 +384,6 @@ pub struct MetaJson {
     /// roster chain ([`ChannelStore::legacy_group_home`]).
     #[serde(rename = "home", default, skip_serializing_if = "Option::is_none")]
     pub legacy_home: Option<GroupHome>,
-    /// ADR-092 D1: members the owner lets manage the roster (canonical
-    /// addresses).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub admins: Vec<String>,
     /// ADR-092 D5: the group's PekoHub registration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<HubGroup>,
@@ -420,8 +416,6 @@ pub enum GroupVisibility {
     /// Only with an invite link.
     #[default]
     InviteOnly,
-    /// Anyone with the group's ID.
-    Public,
 }
 
 impl GroupVisibility {
@@ -430,7 +424,6 @@ impl GroupVisibility {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::InviteOnly => "invite_only",
-            Self::Public => "public",
         }
     }
 }
@@ -486,7 +479,7 @@ pub struct PekoJoinRequest {
     pub channel: ChannelId,
     /// The peko's local principal id.
     pub principal: String,
-    /// Who signed the invite link: the group's owner or an admin
+    /// Who signed the invite link: the group's owner
     /// (`user:hub:<account>`, or a peko's `did:key`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_by: Option<String>,
@@ -535,14 +528,12 @@ struct BlockState {
 /// Per account, each person's last block decision.
 type BlockBook = std::collections::BTreeMap<String, std::collections::BTreeMap<String, BlockState>>;
 
-/// A group's owner and admins (ADR-092 D1, ADR-150 D2), as `Channel
+/// A group's owner (ADR-092 D1, ADR-150 D2), as `Channel
 /// info` shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupInfo {
     /// The owner's address (this copy's record, else the creator).
     pub owner: String,
-    /// Canonical addresses.
-    pub admins: Vec<String>,
     /// The group's PekoHub ID, once registered (ADR-092 D5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub_id: Option<String>,
@@ -565,7 +556,6 @@ pub struct GroupRosterView {
     pub name: String,
     /// `None` once the owner left a group nobody else was in.
     pub owner: Option<ActorRef>,
-    pub admins: Vec<ActorRef>,
     pub members: Vec<ActorRef>,
 }
 
@@ -604,8 +594,6 @@ struct MetaJsonOnDisk {
     owner: Option<String>,
     #[serde(default)]
     home: Option<GroupHome>,
-    #[serde(default)]
-    admins: Vec<String>,
     #[serde(default)]
     hub: Option<HubGroup>,
     #[serde(default)]
@@ -652,7 +640,6 @@ impl From<MetaJsonOnDisk> for MetaJson {
                 .owner
                 .or_else(|| raw.home.as_ref().and_then(|h| h.owner.clone())),
             legacy_home: raw.home,
-            admins: raw.admins,
             hub: raw.hub,
             history_complete: raw.history_complete,
         }
@@ -1224,7 +1211,6 @@ impl ChannelStore {
             account: Some(account.to_string()),
             owner: None,
             legacy_home: None,
-            admins: Vec::new(),
             hub: None,
             history_complete: false,
         }
@@ -1271,49 +1257,8 @@ impl ChannelStore {
         meta.save(&dir).await
     }
 
-    /// A group's admins (ADR-092 D1), as canonical addresses.
-    pub async fn group_admins(&self, channel: &ChannelId) -> Result<Vec<String>> {
-        Ok(MetaJson::load(&self.cfg.channel_dir(channel), channel)
-            .await?
-            .admins)
-    }
-
-    /// Make `actor` an admin of a group, or not (ADR-092 D1). The actor
-    /// must be a member.
-    pub async fn write_group_admin(
-        &self,
-        channel: &ChannelId,
-        actor: &ActorRef,
-        admin: bool,
-    ) -> Result<()> {
-        let address = self.actor_info(actor).await.address;
-        let members = self.list_members(channel).await?;
-        let mut member = false;
-        for m in &members {
-            if self.actor_info(m).await.address == address {
-                member = true;
-            }
-        }
-        if admin && !member {
-            return Err(ChannelError::Adapter(format!(
-                "{address} is not a member of {channel}"
-            )));
-        }
-        let dir = self.cfg.channel_dir(channel);
-        let _guard = self.lock_members(&dir).await?;
-        let mut meta = MetaJson::load(&dir, channel).await?;
-        if meta.kind != ConversationKind::Group {
-            return Err(ChannelError::Adapter(format!("{channel} is not a group")));
-        }
-        meta.admins.retain(|a| a != &address);
-        if admin {
-            meta.admins.push(address);
-        }
-        meta.save(&dir).await
-    }
-
     /// Whether `actor` may change a group's roster and settings (ADR-092
-    /// D1): its owner, or an admin. The owner is this copy's record, else
+    /// D1): its owner. The owner is this copy's record, else
     /// the group's creator.
     pub async fn may_manage_group(&self, channel: &ChannelId, actor: &ActorRef) -> Result<bool> {
         let meta = MetaJson::load(&self.cfg.channel_dir(channel), channel).await?;
@@ -1325,11 +1270,11 @@ impl ChannelStore {
             Some(owner) => owner,
             None => self.creator_address(&meta.creator).await,
         };
-        Ok(owner == address || meta.admins.contains(&address))
+        Ok(owner == address)
     }
 
     /// Take every row of `leaving` out of a channel: its member row, its
-    /// routes on other runtimes, a local peko's binding, and its admin mark
+    /// routes on other runtimes, a local peko's binding
     /// (ADR-133 D11). Matched by immutable key, so every spelling of the
     /// actor goes. Returns whether it was a member here.
     async fn drop_member_rows(
@@ -1368,17 +1313,14 @@ impl ChannelStore {
                 meta_changed |= meta.bindings.remove(local_id).is_some();
             }
         }
-        let before_admins = meta.admins.len();
-        meta.admins.retain(|a| a != &leaving.address);
-        meta_changed |= meta.admins.len() != before_admins;
         if meta_changed {
             meta.save(chan_dir).await?;
         }
         Ok(removed)
     }
 
-    /// A group's owner or admin (`by`) removes a member (ADR-133 D11).
-    /// The owner is never removed, an admin only by the owner, and no one
+    /// A group's owner (`by`) removes a member (ADR-133 D11).
+    /// The owner is never removed, and no one
     /// removes themself this way (they leave). Appends the `MemberLeft`
     /// and returns the removed member's address.
     pub async fn remove_group_member(
@@ -1398,7 +1340,7 @@ impl ChannelStore {
         let owner = self.group_owner(channel).await?;
         if !self.may_manage_group(channel, by).await? {
             return Err(ChannelError::Adapter(format!(
-                "Only the group's owner ({owner}) or an admin removes members; ask them"
+                "Only the group's owner ({owner}) removes members; ask them"
             )));
         }
         let by_address = self.actor_info(by).await.address;
@@ -1412,11 +1354,6 @@ impl ChannelStore {
             return Err(ChannelError::Adapter(
                 "the group's owner cannot be removed".into(),
             ));
-        }
-        if meta.admins.contains(&leaving.address) && by_address != owner {
-            return Err(ChannelError::Adapter(format!(
-                "only the group's owner ({owner}) removes an admin"
-            )));
         }
         if !self.drop_member_rows(&chan_dir, channel, &leaving).await? {
             return Err(ChannelError::Adapter(format!(
@@ -1479,7 +1416,7 @@ impl ChannelStore {
     }
 
     /// Make this copy of a group say what its roster chain folds to
-    /// (ADR-150 D2): its name, owner and admins, and nobody on it who is
+    /// (ADR-150 D2): its name, owner, and nobody on it who is
     /// not a member of the chain. A row of someone the chain does not
     /// name goes (their member row, their routes, a local peko's
     /// binding), with a `MemberLeft` line. Rows are never added here:
@@ -1536,10 +1473,6 @@ impl ChannelStore {
             Some(owner) => Some(self.actor_info(owner).await.address),
             None => None,
         };
-        let mut admins = Vec::new();
-        for admin in &roster.admins {
-            admins.push(self.actor_info(admin).await.address);
-        }
         let _guard = self.lock_members(&dir).await?;
         let mut meta = MetaJson::load(&dir, channel).await?;
         let owner = owner.or_else(|| meta.owner.clone());
@@ -1548,9 +1481,8 @@ impl ChannelStore {
         } else {
             roster.name.clone()
         };
-        if meta.owner != owner || meta.admins != admins || meta.name != name {
+        if meta.owner != owner || meta.name != name {
             meta.owner = owner;
-            meta.admins = admins;
             meta.name = name;
             meta.save(&dir).await?;
         }
@@ -2237,7 +2169,6 @@ impl ChannelStore {
             account: Some(account.to_string()),
             owner: None,
             legacy_home: None,
-            admins: Vec::new(),
             hub: None,
             history_complete: false,
         }
@@ -4885,7 +4816,6 @@ impl ChannelStore {
             account: None,
             owner: None,
             legacy_home: None,
-            admins: Vec::new(),
             hub: None,
             history_complete: false,
         };
@@ -5248,11 +5178,7 @@ impl ChannelStore {
         }
         let info = ChannelPort::group_info(self, channel).await?;
         let keys = crate::port::PortKeys(self);
-        let auth = crate::board::Authority::new(
-            &keys,
-            info.as_ref().map(|i| i.owner.as_str()),
-            info.as_ref().map(|i| i.admins.as_slice()).unwrap_or(&[]),
-        );
+        let auth = crate::board::Authority::new(&keys, info.as_ref().map(|i| i.owner.as_str()));
         board.check(author, &op, &auth).map_err(refuse)?;
         let title = match op.item() {
             Some(reference) => {
@@ -5719,37 +5645,9 @@ impl ChannelPort for ChannelStore {
         }
         Ok(Some(GroupInfo {
             owner: self.group_owner(channel).await?,
-            admins: self.group_admins(channel).await?,
             hub_id: self.hub_group(channel).await?.map(|h| h.id),
             visibility: self.hub_group(channel).await?.map(|h| h.visibility),
         }))
-    }
-
-    async fn set_group_admin(
-        &self,
-        channel: &ChannelId,
-        by: &PrincipalId,
-        actor: &ActorRef,
-        admin: bool,
-    ) -> Result<()> {
-        self.set_group_admin_as(channel, &ActorRef::from(by), actor, admin)
-            .await
-    }
-
-    async fn set_group_admin_as(
-        &self,
-        channel: &ChannelId,
-        by: &ActorRef,
-        actor: &ActorRef,
-        admin: bool,
-    ) -> Result<()> {
-        let owner = self.group_owner(channel).await?;
-        if self.actor_info(by).await.address != owner {
-            return Err(ChannelError::Adapter(format!(
-                "Only the group's owner ({owner}) chooses its admins"
-            )));
-        }
-        self.write_group_admin(channel, actor, admin).await
     }
 
     async fn remove_member(
@@ -5954,7 +5852,6 @@ impl ChannelPort for ChannelStore {
             account: None,
             owner: None,
             legacy_home: None,
-            admins: Vec::new(),
             hub: None,
             history_complete: false,
         };
@@ -8770,7 +8667,6 @@ mod tests {
             account: None,
             owner: None,
             legacy_home: None,
-            admins: Vec::new(),
             hub: None,
             history_complete: false,
         };
@@ -10558,7 +10454,7 @@ mod tests {
 
     /// ADR-150 D2: a group's roster chain is kept beside it, and the
     /// copy is made to say what the chain folds to: nobody on it the
-    /// chain does not name, and the chain's owner, admins and name.
+    /// chain does not name, and the chain's owner and name.
     #[tokio::test]
     async fn a_copy_follows_what_its_roster_chain_folds_to() {
         use peko_protocol::channel::RosterLink;
@@ -10574,10 +10470,6 @@ mod tests {
         }
         store
             .add_remote_member(&channel, "did:key:zCarolsComputer", "user:local:carol")
-            .await
-            .unwrap();
-        store
-            .set_group_admin_as(&channel, &me, &carol, true)
             .await
             .unwrap();
 
@@ -10596,14 +10488,13 @@ mod tests {
             .is_err());
 
         // The chain names the owner and Bob, hands the group to Bob, and
-        // renames it: Carol goes, with her route and her admin mark.
+        // renames it: Carol goes, with her route.
         let gone = store
             .apply_group_roster(
                 &channel,
                 &GroupRosterView {
                     name: "the plans".into(),
                     owner: Some(bob.clone()),
-                    admins: vec![me.clone()],
                     members: vec![me.clone(), bob.clone()],
                 },
             )
@@ -10620,10 +10511,6 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(store.group_owner(&channel).await.unwrap(), "user:local:bob");
-        assert_eq!(
-            store.group_admins(&channel).await.unwrap(),
-            ["user:local:local"]
-        );
         assert_eq!(store.channel_name(&channel).await.unwrap(), "the plans");
         let left = store
             .peek(&channel, &Checkpoint::zero())
@@ -10640,7 +10527,6 @@ mod tests {
                 &GroupRosterView {
                     name: String::new(),
                     owner: Some(bob.clone()),
-                    admins: Vec::new(),
                     members: vec![me.clone(), bob.clone(), carol.clone()],
                 },
             )
@@ -10723,7 +10609,7 @@ mod tests {
         assert_eq!(meta.creator, "user:local:local");
         assert!(meta.bindings.is_empty(), "no peko, so no wake rules");
 
-        // They invite, choose admins and remove, as the owner.
+        // They invite and remove, as the owner.
         let bob = ActorRef::User("bob".into());
         let peko = pid("prin_ada");
         store.invite_as(&channel, &me, &bob).await.unwrap();
@@ -10731,18 +10617,7 @@ mod tests {
             .invite_as(&channel, &me, &ActorRef::from(&peko))
             .await
             .unwrap();
-        store
-            .set_group_admin_as(&channel, &me, &bob, true)
-            .await
-            .unwrap();
-        assert!(store.may_manage_group(&channel, &bob).await.unwrap());
-        assert!(
-            store
-                .set_group_admin(&channel, &peko, &bob, false)
-                .await
-                .is_err(),
-            "a member peko is not the owner"
-        );
+        assert!(!store.may_manage_group(&channel, &bob).await.unwrap());
         store
             .remove_group_member(&channel, &me, &ActorRef::from(&peko))
             .await
