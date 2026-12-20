@@ -74,7 +74,10 @@ export default function CommunityConversation({
       anchor.current = null;
     } else if (follow.current) jump();
   }, [latest, feed.older]);
-  const canWrite = role === "owner" || ((role === "member" || role === "admin" || role === "moderator") && !channel.announcementOnly);
+  const member = role === "member" || role === "admin" || role === "moderator";
+  const canWrite = role === "owner" || (member && !channel.announcementOnly);
+  // PekoHub takes reports from current members and the owner only.
+  const canReport = role === "owner" || member;
   const Icon = channel.announcementOnly ? Megaphone : Hash;
 
   return (
@@ -126,7 +129,7 @@ export default function CommunityConversation({
                   <time className="shrink-0 text-xs text-fg-muted" dateTime={m.createdAt}>
                     {messageTime(m.createdAt, i18n.language)}
                   </time>
-                  {m.text !== null && role && (
+                  {m.text !== null && canReport && (
                     <Report hub={hub} community={community} channel={channel} message={m.id} />
                   )}
                 </div>

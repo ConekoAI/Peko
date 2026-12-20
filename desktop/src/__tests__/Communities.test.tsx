@@ -157,6 +157,9 @@ describe("Hosted community channels", () => {
   it("joins, retries safely, reports, remembers the last channel and leaves", async () => {
     const { operations, router } = open(true);
     fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
+    // Only members report: a visitor reads without the button.
+    expect(await screen.findByText("Welcome")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Report message" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Join" }));
     const input = await screen.findByRole("textbox", { name: "Write a public message" });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1"));
