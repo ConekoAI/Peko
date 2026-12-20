@@ -36,6 +36,65 @@ pub(crate) fn nudge(community: Uuid, peko: Uuid) {
     WAKE.notify_one();
 }
 
+/// When each community's handed-back posts come due (Unix seconds), so the
+/// computer checks then instead of at its next slow check.
+static LATER: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<CommunityBinding, i64>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The turn each community is running now, so taking its peko out stops it
+/// at once instead of at the turn's next check.
+static RUNNING: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<CommunityBinding, CancellationToken>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Stops the running turn of `root`, if any (its peko was taken out).
+fn stop_running(root: &CommunityBinding) {
+    if let Some(cancel) = lock(&RUNNING).remove(root) {
+        cancel.cancel();
+    }
+}
+
+/// Holds `root`'s running turn in [`RUNNING`] while it lives.
+struct Running(CommunityBinding);
+
+impl Running {
+    fn register(root: &CommunityBinding, cancel: CancellationToken) -> Self {
+        lock(&RUNNING).insert(root.clone(), cancel);
+        Self(root.clone())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        lock(&RUNNING).remove(&self.0);
+    }
+}
+
+/// What the next turn in a channel is told when its previous answer there
+/// was never posted. The runtime's own words: how it works, not advice.
+const UNPOSTED_NOTE: &str = "Your previous answer in this channel was not posted: the turn \
+was stopped before it was sent, so no one here has seen it.";
+
+/// Marks a channel whose turn has not posted its answer yet: written before
+/// the turn runs, removed once its answer is posted or it chose to stay quiet.
+fn unposted_marker(
+    dir: &std::path::Path,
+    root: &CommunityBinding,
+    channel: Uuid,
+) -> Result<PathBuf> {
+    let child = CommunityBinding {
+        channel_id: Some(channel),
+        ..root.clone()
+    };
+    let key = Uuid::new_v5(&Uuid::NAMESPACE_URL, &serde_json::to_vec(&child)?);
+    Ok(dir.join(format!("community-unposted-{key}.json")))
+}
+
 pub(crate) fn take_nudges() -> std::collections::HashSet<(Uuid, Uuid)> {
     std::mem::take(
         &mut *NUDGED
@@ -146,7 +205,8 @@ fn refusal(answer: &crate::tunnel::hub_call::HubAnswer) -> String {
     }
     serde_json::from_str::<Refused>(&answer.text)
         .ok()
-        .and_then(|r| r.error.or(r.message))
+        // A reason in `message` (Fastify's own shape) beats a bare status word.
+        .and_then(|r| r.message.or(r.error))
         .unwrap_or_else(|| format!("PekoHub refused the request ({})", answer.status))
 }
 
@@ -289,6 +349,7 @@ pub(crate) async fn hosting(
             set_permission(&peko, &root, true).await?;
         } else {
             set_permission(&peko, &root, false).await?;
+            stop_running(&root);
             if take_out(&root).await.is_err() {
                 set_leaving(&peko, &root, true).await?;
             }
@@ -372,7 +433,28 @@ struct Wake {
     sequence: u64,
 }
 
-async fn reserve(dir: PathBuf, root: &CommunityBinding, event: &Event, now: i64) -> Result<bool> {
+/// Whether a claimed post may wake the peko now.
+#[derive(Debug, PartialEq)]
+enum Room {
+    Wake,
+    /// Not until this time (Unix seconds): a limit is full. The post is
+    /// handed back to PekoHub, which offers it again then.
+    Later(i64),
+    /// Already taken: the Hub never offers a claimed post twice.
+    Seen,
+}
+
+/// The time the `keep`-th newest of `times` leaves a window of `span`
+/// seconds, when there are at least `keep` of them.
+fn frees(mut times: Vec<i64>, keep: usize, span: i64) -> Option<i64> {
+    if times.len() < keep {
+        return None;
+    }
+    times.sort_unstable();
+    Some(times[times.len() - keep] + span)
+}
+
+async fn reserve(dir: PathBuf, root: &CommunityBinding, event: &Event, now: i64) -> Result<Room> {
     let key = Uuid::new_v5(&Uuid::NAMESPACE_URL, &serde_json::to_vec(root)?);
     let path = dir.join(format!("community-wakes-{key}.json"));
     let mut log: Vec<Wake> = match tokio::fs::read(&path).await {
@@ -380,16 +462,30 @@ async fn reserve(dir: PathBuf, root: &CommunityBinding, event: &Event, now: i64)
         result => serde_json::from_slice(&result?)?,
     };
     log.retain(|w| w.at > now - 86400);
+    // The Hub never offers a claimed post again, so the post ID is the
+    // whole check: claims can arrive out of sequence order.
+    if log.iter().any(|w| w.post == event.id) {
+        return Ok(Room::Seen);
+    }
     let author = event.author_id;
-    let hour = log.iter().filter(|w| w.at > now - 3600);
-    if log.len() >= 300
-        || hour.clone().count() >= 60
-        || hour.filter(|w| w.author == author).count() >= 6
-        // The Hub never offers a claimed post again, so the post ID is the
-        // whole check: claims can arrive out of sequence order.
-        || log.iter().any(|w| w.post == event.id)
-    {
-        return Ok(false);
+    let hour = || log.iter().filter(|w| w.at > now - 3600);
+    let full = [
+        frees(log.iter().map(|w| w.at).collect(), 300, 86400),
+        frees(hour().map(|w| w.at).collect(), 60, 3600),
+        frees(
+            hour()
+                .filter(|w| w.author == author)
+                .map(|w| w.at)
+                .collect(),
+            6,
+            3600,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
+    if let Some(until) = full {
+        return Ok(Room::Later(until.max(now + 1)));
     }
     log.push(Wake {
         at: now,
@@ -401,7 +497,16 @@ async fn reserve(dir: PathBuf, root: &CommunityBinding, event: &Event, now: i64)
     let temp = path.with_extension("tmp");
     tokio::fs::write(&temp, serde_json::to_vec(&log)?).await?;
     tokio::fs::rename(temp, path).await?;
-    Ok(true)
+    Ok(Room::Wake)
+}
+
+/// How a turn ended: an answer to post, a choice to stay quiet, or cut off
+/// before it could answer (stopped, taken out, too long to post).
+#[derive(Debug, PartialEq)]
+enum Driven {
+    Answer(String),
+    Quiet,
+    Cut,
 }
 
 async fn drive(
@@ -410,7 +515,8 @@ async fn drive(
     root: &CommunityBinding,
     event: &Event,
     cancel: CancellationToken,
-) -> Result<Option<String>> {
+    dir: &std::path::Path,
+) -> Result<Driven> {
     let child = CommunityBinding {
         channel_id: Some(event.channel_id),
         ..root.clone()
@@ -434,32 +540,47 @@ async fn drive(
         compartment,
         owner_request: false,
     };
-    let text = serde_json::json!({
+    let marker = unposted_marker(dir, root, event.channel_id)?;
+    let mut input = serde_json::json!({
         "author": event.author,
         "channel": event.channel_slug,
         "kind": event.kind,
         "text": event.text,
-    })
-    .to_string()
-    .replace('<', "\\u003c")
-    .replace('>', "\\u003e");
+    });
+    if tokio::fs::try_exists(&marker).await.unwrap_or(false) {
+        input["note"] = UNPOSTED_NOTE.into();
+    }
+    let text = input
+        .to_string()
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e");
     let (stop, registration) = register_run(runs, &session, turns.agent_name());
     ensure!(
         registration.is_some() && !cancel.is_cancelled(),
         "Community session unavailable"
     );
     let _stop_on_drop = stop.clone().drop_guard();
+    tokio::fs::write(&marker, b"{}").await?;
     let result = tokio::select! {
-        () = cancel.cancelled() => return Ok(None),
+        () = cancel.cancelled() => return Ok(Driven::Cut),
         result = turns.drive_turn_streaming(&session, &text, Arc::new(|_| {}), Some(stop.clone()), None, stamp) => result?,
     };
     #[cfg(test)]
     if let Some((input, output, _)) = result.token_usage {
         println!("PILOT_USAGE {input} {output}");
     }
-    Ok(quiet_reply::postable(&result.final_text, true)
-        .filter(|s| !stop.is_cancelled() && s.encode_utf16().count() <= 4000)
-        .map(str::to_string))
+    if stop.is_cancelled() || cancel.is_cancelled() {
+        return Ok(Driven::Cut);
+    }
+    Ok(match quiet_reply::postable(&result.final_text, true) {
+        None => {
+            // It chose not to answer: nothing went missing.
+            let _ = tokio::fs::remove_file(&marker).await;
+            Driven::Quiet
+        }
+        Some(s) if s.encode_utf16().count() > 4000 => Driven::Cut,
+        Some(s) => Driven::Answer(s.to_string()),
+    })
 }
 
 async fn call(
@@ -528,8 +649,35 @@ async fn poll(
             && event.sequence > 0,
         "Invalid community message"
     );
-    if !reserve(local(peko)?, root, &event, chrono::Utc::now().timestamp()).await? {
-        return Ok(true);
+    let dir = local(peko)?;
+    match reserve(dir.clone(), root, &event, chrono::Utc::now().timestamp()).await? {
+        Room::Wake => {}
+        Room::Seen => return Ok(true),
+        Room::Later(until) => {
+            // Past a limit: the post stays in the channel as it was, and
+            // PekoHub offers it again when the peko has room.
+            let at = chrono::DateTime::from_timestamp(until, 0)
+                .unwrap_or_default()
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            match call(
+                root,
+                &format!("{}/later", event.id),
+                Some(serde_json::json!({ "until": at })),
+            )
+            .await
+            {
+                Ok(_) => {
+                    tracing::info!(community = %root.community_id, post = %event.id, until = %at, "Community post past a wake limit handed back");
+                    let mut due = lock(&LATER);
+                    let at = due.entry(root.clone()).or_insert(until);
+                    *at = (*at).min(until);
+                }
+                Err(error) => {
+                    tracing::warn!(community = %root.community_id, post = %event.id, %error, "Community post past a wake limit not handed back")
+                }
+            }
+            return Ok(true);
+        }
     }
     let check = format!("{}/check", event.id);
     let validate = || async {
@@ -539,6 +687,7 @@ async fn poll(
     validate().await?;
     let cancel = CancellationToken::new();
     let _guard = cancel.clone().drop_guard();
+    let _running = Running::register(root, cancel.clone());
     let watch = async {
         loop {
             tokio::time::sleep(INTERVAL).await;
@@ -546,14 +695,14 @@ async fn poll(
         }
     };
     let answer = tokio::select! {
-        result = drive(&turns, runs, root, &event, cancel.clone()) => result?,
+        result = drive(&turns, runs, root, &event, cancel.clone(), &dir) => result?,
         result = watch => {
             let ended: Result<()> = result;
             return ended.map(|()| true);
         }
         () = tokio::time::sleep(Duration::from_mins(10)) => return Ok(true),
     };
-    if let Some(text) = answer {
+    if let Driven::Answer(text) = answer {
         permitted(manager, peko, root).await?;
         call(
             root,
@@ -561,6 +710,7 @@ async fn poll(
             Some(serde_json::json!({ "text": text })),
         )
         .await?;
+        let _ = tokio::fs::remove_file(unposted_marker(&dir, root, event.channel_id)?).await;
     }
     Ok(true)
 }
@@ -599,7 +749,13 @@ pub(crate) fn start(state: AppState) -> tokio::task::JoinHandle<()> {
                 let next = if worked || again.remove(root) {
                     now
                 } else {
-                    now + wait
+                    // Idle: check again when a handed-back post comes due,
+                    // if that is sooner than the slow check.
+                    let later = lock(&LATER).remove(root).map(|at| {
+                        let secs = u64::try_from(at - chrono::Utc::now().timestamp()).unwrap_or(0);
+                        now + Duration::from_secs(secs + 1)
+                    });
+                    later.map_or(now + wait, |at| at.min(now + wait))
                 };
                 due.insert(root.clone(), next);
                 false
@@ -732,21 +888,40 @@ mod tests {
         for i in 0..60 {
             post = event("hello");
             post.author_id = Uuid::from_u128(i / 6 + 1);
-            assert!(reserve(dir.clone(), &space, &post, 1).await.unwrap());
-            assert!(!reserve(dir.clone(), &space, &post, 1).await.unwrap());
+            assert_eq!(
+                reserve(dir.clone(), &space, &post, 1).await.unwrap(),
+                Room::Wake
+            );
+            assert_eq!(
+                reserve(dir.clone(), &space, &post, 1).await.unwrap(),
+                Room::Seen
+            );
             if i == 5 {
-                // A new handle is the same author.
+                // A new handle is the same author, and waits until its
+                // oldest wake this hour leaves the window.
                 let mut extra = event("extra");
                 extra.author = "renamed".into();
                 extra.author_id = post.author_id;
-                assert!(!reserve(dir.clone(), &space, &extra, 1).await.unwrap());
+                assert_eq!(
+                    reserve(dir.clone(), &space, &extra, 1).await.unwrap(),
+                    Room::Later(3601)
+                );
             }
         }
-        assert!(!reserve(dir.clone(), &space, &event("extra"), 1)
-            .await
-            .unwrap());
-        assert!(reserve(dir.clone(), &root(), &post, 1).await.unwrap());
-        assert!(reserve(dir, &space, &event("later"), 3601).await.unwrap());
+        assert_eq!(
+            reserve(dir.clone(), &space, &event("extra"), 1)
+                .await
+                .unwrap(),
+            Room::Later(3601)
+        );
+        assert_eq!(
+            reserve(dir.clone(), &root(), &post, 1).await.unwrap(),
+            Room::Wake
+        );
+        assert_eq!(
+            reserve(dir, &space, &event("later"), 3601).await.unwrap(),
+            Room::Wake
+        );
     }
     #[tokio::test]
     async fn community_claims_may_arrive_out_of_sequence_order() {
@@ -761,12 +936,61 @@ mod tests {
             sequence: 10,
             ..event("earlier")
         };
-        assert!(reserve(tmp.path().to_owned(), &space, &later, 1)
-            .await
-            .unwrap());
-        assert!(reserve(tmp.path().to_owned(), &space, &earlier, 1)
-            .await
-            .unwrap());
+        assert_eq!(
+            reserve(tmp.path().to_owned(), &space, &later, 1)
+                .await
+                .unwrap(),
+            Room::Wake
+        );
+        assert_eq!(
+            reserve(tmp.path().to_owned(), &space, &earlier, 1)
+                .await
+                .unwrap(),
+            Room::Wake
+        );
+    }
+
+    #[tokio::test]
+    async fn a_full_hour_waits_for_its_oldest_wake_and_a_full_day_for_its() {
+        let tmp = tempfile::tempdir().unwrap();
+        let space = root();
+        for i in 0..60_u128 {
+            let mut post = event("hello");
+            post.author_id = Uuid::from_u128(i + 1);
+            let at = 100 + i64::try_from(i).unwrap();
+            assert_eq!(
+                reserve(tmp.path().to_owned(), &space, &post, at)
+                    .await
+                    .unwrap(),
+                Room::Wake
+            );
+        }
+        // Sixty this hour: room again when the first of them is an hour old.
+        assert_eq!(
+            reserve(tmp.path().to_owned(), &space, &event("next"), 200)
+                .await
+                .unwrap(),
+            Room::Later(3700)
+        );
+        assert_eq!(
+            reserve(tmp.path().to_owned(), &space, &event("next"), 3701)
+                .await
+                .unwrap(),
+            Room::Wake
+        );
+    }
+
+    #[test]
+    fn taking_a_peko_out_stops_its_running_turn_at_once() {
+        let space = root();
+        let cancel = CancellationToken::new();
+        let running = Running::register(&space, cancel.clone());
+        stop_running(&root());
+        assert!(!cancel.is_cancelled());
+        stop_running(&space);
+        assert!(cancel.is_cancelled());
+        drop(running);
+        assert!(!lock(&RUNNING).contains_key(&space));
     }
 
     async fn fixture(
@@ -905,12 +1129,21 @@ mod tests {
             sequence: 2,
             ..event("more")
         };
+        let local = local(&peko).unwrap();
+        let channel = first.channel_id;
         for (space, post) in [(&a, first), (&b, event("beta_private")), (&a, again)] {
             adapter.queue_text("Sure thing.");
-            let reply = drive(&turns, &runs, space, &post, CancellationToken::new())
-                .await
-                .unwrap();
-            assert_eq!(reply.as_deref(), Some("Sure thing."));
+            let reply = drive(
+                &turns,
+                &runs,
+                space,
+                &post,
+                CancellationToken::new(),
+                &local,
+            )
+            .await
+            .unwrap();
+            assert_eq!(reply, Driven::Answer("Sure thing.".into()));
         }
         let requests = adapter.recorded_requests();
         assert_eq!(requests.len(), 3);
@@ -923,5 +1156,41 @@ mod tests {
         assert!(second.contains("beta_private") && !second.contains("alpha_private"));
         let third = format!("{:?}", requests[2].messages);
         assert!(third.contains("alpha_private") && !third.contains("beta_private"));
+        // `drive` alone posts nothing: the channel's next turn hears that its
+        // earlier answer never went out; the other channel's turn did not.
+        assert!(third.contains("was not posted") && !second.contains("was not posted"));
+
+        // An answer never posted (cut off, or the reply refused) leaves the
+        // channel marked: its next turn is told no one saw it.
+        let marker = unposted_marker(&local, &a, channel).unwrap();
+        assert!(marker.exists(), "an answer is unposted until poll posts it");
+        adapter.queue_text("Sorry, here it is again.");
+        let next = Event {
+            channel_id: channel,
+            sequence: 3,
+            ..event("still there?")
+        };
+        assert!(matches!(
+            drive(&turns, &runs, &a, &next, CancellationToken::new(), &local)
+                .await
+                .unwrap(),
+            Driven::Answer(_)
+        ));
+        let told = format!("{:?}", adapter.recorded_requests().last().unwrap().messages);
+        assert!(told.contains("was not posted"));
+        // Choosing to stay quiet is no missing answer.
+        adapter.queue_text("");
+        let quiet = Event {
+            channel_id: channel,
+            sequence: 4,
+            ..event("thanks all")
+        };
+        assert_eq!(
+            drive(&turns, &runs, &a, &quiet, CancellationToken::new(), &local)
+                .await
+                .unwrap(),
+            Driven::Quiet
+        );
+        assert!(!marker.exists());
     }
 }
