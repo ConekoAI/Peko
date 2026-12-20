@@ -667,12 +667,13 @@ async fn poll(
             .await
             {
                 Ok(_) => {
+                    tracing::info!(community = %root.community_id, post = %event.id, until = %at, "Community post past a wake limit handed back");
                     let mut due = lock(&LATER);
                     let at = due.entry(root.clone()).or_insert(until);
                     *at = (*at).min(until);
                 }
                 Err(error) => {
-                    tracing::debug!(community = %root.community_id, %error, "Community post not handed back")
+                    tracing::warn!(community = %root.community_id, post = %event.id, %error, "Community post past a wake limit not handed back")
                 }
             }
             return Ok(true);
