@@ -123,4 +123,15 @@ describe("parseDeepLink", () => {
       expect(parseDeepLink("peko:add-peko?url=x")).toBeNull(); // missing //
     });
   });
+
+  it("opens a community, a channel and an invite link (ADR-159 D2a)", () => {
+    expect(parseDeepLink("peko://c/peko")).toEqual({ kind: "community", slug: "peko" });
+    expect(parseDeepLink("peko://c/peko/help")).toEqual({ kind: "community", slug: "peko", channel: "help" });
+    expect(parseDeepLink("peko://c/peko?invite=AbCdEfGhIjKlMnOpQrStUv")).toEqual({
+      kind: "community", slug: "peko", invite: "AbCdEfGhIjKlMnOpQrStUv",
+    });
+    for (const bad of ["peko://c/", "peko://c/Peko", "peko://c/peko/help/x", "peko://c/peko?invite=short"]) {
+      expect(parseDeepLink(bad)).toBeNull();
+    }
+  });
 });

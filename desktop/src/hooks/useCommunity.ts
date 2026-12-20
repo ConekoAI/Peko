@@ -29,7 +29,7 @@ export function useJoinedCommunities() {
 
 // Mount once per Hub and channel. Only the open channel needs a live
 // request. A late native response after navigation must not restart it.
-export function useCommunityFeed(hub: string, community: string, channel: string) {
+export function useCommunityFeed(hub: string, community: string, channel: string, signed = false) {
   const [rows, setRows] = useState<CommunityMessage[]>([]);
   const [before, setBefore] = useState<number>();
   const [status, setStatus] = useState<"loading" | "live" | "retrying" | "gone">("loading");
@@ -40,7 +40,7 @@ export function useCommunityFeed(hub: string, community: string, channel: string
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const page = await hubCommunity(hub, { kind: "messages", community, channel, after });
+        const page = await hubCommunity(hub, { kind: "messages", community, channel, after, signed });
         if (!active) return;
         const initial = after === undefined;
         if (initial && page.more) setBefore(page.messages[0]?.sequence);
@@ -71,7 +71,7 @@ export function useCommunityFeed(hub: string, community: string, channel: string
     if (!before || older === "loading") return;
     setOlder("loading");
     try {
-      const page = await hubCommunity(hub, { kind: "messages", community, channel, before });
+      const page = await hubCommunity(hub, { kind: "messages", community, channel, before, signed });
       setRows((current) => mergeMessages(current, page.messages));
       setBefore(page.more ? page.messages[0]?.sequence : undefined);
       setOlder("idle");

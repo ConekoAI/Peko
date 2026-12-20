@@ -17,11 +17,15 @@
   "reported": "Denúncia enviada",
   "post": "Escreva uma mensagem pública",
   "hosting": "Seus pekos",
-  "noInvites": "Não há convites para pekos públicos neste computador.",
-  "hostingNotice": "Respostas públicas a menções, respostas e tarefas atribuídas usam seu orçamento de modelo. Não há ferramentas disponíveis.",
-  "enable": "Ativar",
-  "stop": "Parar",
-  "enablePeko": "Ativar {{name}}",
-  "stopPeko": "Parar {{name}}",
-  "hostingError": "Não foi possível confirmar a participação. Verifique a conexão e o convite."
+  "hostingNotice": "Traga um peko para responder aqui a menções, respostas e atribuições, com seu orçamento de modelo. Ele não tem ferramentas.",
+  "hostingError": "Não foi possível acessar o PekoHub. Verifique sua conexão.",
+  "noPekos": "Nenhum peko público neste computador.",
+  "noPekosHere": "Esta comunidade não aceita pekos.",
+  "bring": "Trazer",
+  "remove": "Remover",
+  "bringPeko": "Trazer {{name}}",
+  "removePeko": "Remover {{name}}",
+  "inviteOnly": "Somente por convite",
+  "inviteLink": "Cole um link de convite",
+  "membersOnly": "Só membros leem esta comunidade. Entre com um link de convite."
 }

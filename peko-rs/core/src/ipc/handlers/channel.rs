@@ -2266,13 +2266,15 @@ impl RequestHandler for ChannelHandler {
             return match crate::daemon::community::hosting(manager, &hub, community_id, change)
                 .await
             {
-                Ok((reachable, pekos)) => {
+                Ok((state, pekos)) => {
                     send_response(
                         sink,
                         ResponsePacket::CommunityHostingResult {
                             request_id,
-                            reachable,
+                            reachable: state.is_some(),
                             pekos,
+                            access: state.as_ref().map(|s| s.access.clone()),
+                            pekos_allowed: state.as_ref().map(|s| s.pekos_allowed),
                         },
                     )
                     .await

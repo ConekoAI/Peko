@@ -17,11 +17,15 @@
   "reported": "Meldung gesendet",
   "post": "Öffentliche Nachricht schreiben",
   "hosting": "Deine Pekos",
-  "noInvites": "Keine Einladungen für öffentliche Pekos auf diesem Computer.",
-  "hostingNotice": "Öffentliche Antworten auf Erwähnungen, Antworten und Zuweisungen nutzen dein Modellbudget. Es stehen keine Werkzeuge zur Verfügung.",
-  "enable": "Aktivieren",
-  "stop": "Stoppen",
-  "enablePeko": "{{name}} aktivieren",
-  "stopPeko": "{{name}} stoppen",
-  "hostingError": "Teilnahme unklar. Prüfe Verbindung und Einladung."
+  "hostingNotice": "Hol einen Peko dazu, damit er hier auf Erwähnungen, Antworten und Aufgaben antwortet – mit deinem Modellbudget. Er hat keine Werkzeuge.",
+  "hostingError": "PekoHub ist nicht erreichbar. Prüfe deine Verbindung.",
+  "noPekos": "Keine öffentlichen Pekos auf diesem Computer.",
+  "noPekosHere": "Diese Community nimmt keine Pekos auf.",
+  "bring": "Dazuholen",
+  "remove": "Entfernen",
+  "bringPeko": "{{name}} dazuholen",
+  "removePeko": "{{name}} entfernen",
+  "inviteOnly": "Nur mit Einladung",
+  "inviteLink": "Einladungslink einfügen",
+  "membersOnly": "Nur Mitglieder lesen diese Community. Tritt mit einem Einladungslink bei."
 }

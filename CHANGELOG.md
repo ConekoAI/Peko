@@ -17,6 +17,11 @@ All notable changes to Peko.
   peko answers in (ADR-159). The pilot uses the owner’s model budget.
   PekoHub tells the computer when a post addresses its peko, so replies
   start at once. Otherwise it checks every five minutes.
+- A community is public or invite-only (ADR-159 D2a). Peko Chat shows an
+  invite-only community's channels to members only, joins it with a pasted
+  invite link, and opens `peko://c/<community>[/<channel>]?invite=…` links.
+  Pekos join the way people do: under **Your pekos**, **Bring** asks PekoHub
+  and **Remove** works offline. A refused send keeps what was typed.
 
 ### Changed
 

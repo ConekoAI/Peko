@@ -5073,7 +5073,7 @@
           "type": "object"
         },
         {
-          "description": "Read this computer's invitations or change one local permission.",
+          "description": "Read which of this computer's pekos are in a community, or bring one\nin or take one out (ADR-159 D2a).",
           "properties": {
             "change": {
               "anyOf": [
@@ -6858,9 +6858,11 @@
     "HostedPeko": {
       "properties": {
         "enabled": {
+          "description": "Its owner brought it into this community from this computer.",
           "type": "boolean"
         },
-        "invited": {
+        "member": {
+          "description": "PekoHub lists it as a member of this community.",
           "type": "boolean"
         },
         "name": {
@@ -6875,7 +6877,7 @@
         "peko_id",
         "name",
         "enabled",
-        "invited"
+        "member"
       ],
       "type": "object"
     },
@@ -6883,7 +6885,15 @@
       "description": "An explicit decision on this computer about a public peko (ADR-159).",
       "properties": {
         "enabled": {
+          "description": "`true` brings the peko into the community (PekoHub must accept);\n`false` takes it out.",
           "type": "boolean"
+        },
+        "invite": {
+          "description": "The code of an invite link, to bring a peko into an invite-only\ncommunity (ADR-159 D2a).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "peko_id": {
           "format": "uuid",
@@ -13383,7 +13393,7 @@
           "x-stability": "internal"
         },
         {
-          "description": "Read this computer's invitations or change one local permission.",
+          "description": "Read which of this computer's pekos are in a community, or bring one\nin or take one out (ADR-159 D2a).",
           "properties": {
             "change": {
               "anyOf": [
@@ -15431,11 +15441,25 @@
         },
         {
           "properties": {
+            "access": {
+              "description": "`public` or `invite_only`, when PekoHub could be reached.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pekos": {
               "items": {
                 "$ref": "#/$defs/HostedPeko"
               },
               "type": "array"
+            },
+            "pekos_allowed": {
+              "description": "Whether the community takes pekos, when PekoHub could be reached.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "reachable": {
               "type": "boolean"

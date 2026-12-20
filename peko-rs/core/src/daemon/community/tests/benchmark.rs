@@ -86,11 +86,13 @@ async fn hosted_pilot() -> Result<()> {
         Some(HostingChange {
             peko_id: setup.peko,
             enabled,
+            invite: None,
         })
     };
     for root in &roots {
         let (_, rows) = hosting(&manager, &root.hub, root.community_id, None).await?;
-        ensure!(rows.len() == 1 && rows[0].invited && !rows[0].enabled);
+        // The pilot's Hub brought it in; this computer has not chosen yet.
+        ensure!(rows.len() == 1 && rows[0].member && !rows[0].enabled);
         hosting(&manager, &root.hub, root.community_id, decide(true)).await?;
         poll(&manager, &runs, &peko, root).await?;
     }

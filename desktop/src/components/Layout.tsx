@@ -106,6 +106,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     let stopLinks: (() => void) | undefined;
     let unlistenHandled: (() => void) | undefined;
     let unlistenError: (() => void) | undefined;
+    let unlistenCommunity: (() => void) | undefined;
     let cancelled = false;
 
     void (async () => {
@@ -130,6 +131,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           // the router can target the right page.
           void qc.invalidateQueries({ queryKey: ["remote-principals"] });
         });
+        unlistenCommunity = await listen<{ slug: string; channel?: string; invite?: string }>(
+          "deep-link-community",
+          ({ payload }) =>
+            void navigate({
+              to: "/c/{-$community}/{-$channel}",
+              params: { community: payload.slug, channel: payload.channel },
+              search: payload.invite ? { invite: payload.invite } : {},
+            }),
+        );
         unlistenError = await listen<string>("deep-link-error", (event) => {
           setDeepLinkError(event.payload);
           window.setTimeout(() => setDeepLinkError(null), 5_000);
@@ -148,6 +158,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       cancelled = true;
       stopLinks?.();
       unlistenHandled?.();
+      unlistenCommunity?.();
       unlistenError?.();
     };
   }, [qc, navigate]);

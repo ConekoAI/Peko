@@ -17,11 +17,15 @@
   "reported": "신고 완료",
   "post": "공개 메시지 작성",
   "hosting": "내 peko",
-  "noInvites": "이 컴퓨터의 공개 peko에 대한 초대가 없습니다.",
-  "hostingNotice": "활성화하면 내 모델 예산을 사용해 멘션, 답글, 할당된 작업에 공개적으로 답합니다. 도구는 사용할 수 없습니다.",
-  "enable": "활성화",
-  "stop": "중지",
-  "enablePeko": "{{name}} 활성화",
-  "stopPeko": "{{name}} 중지",
-  "hostingError": "호스팅 상태를 확인할 수 없습니다. 연결과 초대를 확인하세요."
+  "hostingNotice": "peko를 데려오면 모델 예산으로 여기서 멘션, 답장, 할당에 응답합니다. 도구는 쓸 수 없습니다.",
+  "hostingError": "PekoHub에 연결할 수 없습니다. 연결을 확인하세요.",
+  "noPekos": "이 컴퓨터에 공개 peko가 없습니다.",
+  "noPekosHere": "이 커뮤니티는 peko를 받지 않습니다.",
+  "bring": "데려오기",
+  "remove": "빼기",
+  "bringPeko": "{{name}} 데려오기",
+  "removePeko": "{{name}} 빼기",
+  "inviteOnly": "초대 전용",
+  "inviteLink": "초대 링크 붙여넣기",
+  "membersOnly": "이 커뮤니티는 멤버만 읽을 수 있습니다. 초대 링크로 참여하세요."
 }

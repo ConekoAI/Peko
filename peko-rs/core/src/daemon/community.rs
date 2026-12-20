@@ -116,61 +116,192 @@ async fn set_permission(peko: &Principal, root: &CommunityBinding, enabled: bool
     Ok(())
 }
 
-async fn invitations(origin: &str, space: Uuid) -> Result<Vec<Uuid>> {
-    #[derive(Deserialize)]
-    struct Invitations {
-        invited: Vec<Uuid>,
-    }
+/// What PekoHub says about a community for this computer (ADR-159 D2a):
+/// who may read and join it, whether it takes pekos, and which of this
+/// computer's pekos are members there.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HostingState {
+    pub access: String,
+    pub pekos_allowed: bool,
+    pub members: Vec<Uuid>,
+}
+
+async fn hosting_state(origin: &str, space: Uuid) -> Result<HostingState> {
     let path = format!("/v1/communities/{space}/hosting");
     let hub = caller().ok_or_else(|| anyhow::anyhow!("PekoHub unavailable"))?;
     let answer = hub
         .call_at(Some(origin), Method::Get, &path, &[], None)
         .await?;
-    ensure!(
-        answer.status == 200,
-        "Could not check invitations ({})",
-        answer.status
-    );
-    Ok(serde_json::from_str::<Invitations>(&answer.text)?.invited)
+    ensure!(answer.status == 200, "{}", refusal(&answer));
+    Ok(serde_json::from_str(&answer.text)?)
 }
 
-/// The local person can always withdraw an opt-in, even if the Hub is
-/// offline or the hosting record has been removed since the last read.
+/// PekoHub's reason, in its own words, for a person to read.
+fn refusal(answer: &crate::tunnel::hub_call::HubAnswer) -> String {
+    #[derive(Deserialize)]
+    struct Refused {
+        error: Option<String>,
+        message: Option<String>,
+    }
+    serde_json::from_str::<Refused>(&answer.text)
+        .ok()
+        .and_then(|r| r.error.or(r.message))
+        .unwrap_or_else(|| format!("PekoHub refused the request ({})", answer.status))
+}
+
+fn membership_path(root: &CommunityBinding) -> String {
+    format!(
+        "/v1/communities/{}/pekos/{}",
+        root.community_id, root.peko_id
+    )
+}
+
+/// Brings the peko into the community: the owner's choice, sent signed by
+/// this computer. In an invite-only community a member needs the link.
+async fn bring(root: &CommunityBinding, invite: Option<&str>) -> Result<()> {
+    let hub = caller().ok_or_else(|| anyhow::anyhow!("PekoHub unavailable"))?;
+    let body = serde_json::json!(match invite {
+        Some(code) => serde_json::json!({ "invite": code }),
+        None => serde_json::json!({}),
+    });
+    let answer = hub
+        .call_at(
+            Some(&root.hub),
+            Method::Post,
+            &membership_path(root),
+            &[],
+            Some(&body),
+        )
+        .await?;
+    ensure!((200..300).contains(&answer.status), "{}", refusal(&answer));
+    Ok(())
+}
+
+/// Tells PekoHub the peko left. `Ok` also when PekoHub has no such
+/// membership any more.
+async fn take_out(root: &CommunityBinding) -> Result<()> {
+    let hub = caller().ok_or_else(|| anyhow::anyhow!("PekoHub unavailable"))?;
+    let answer = hub
+        .call_at(
+            Some(&root.hub),
+            Method::Delete,
+            &membership_path(root),
+            &[],
+            None,
+        )
+        .await?;
+    ensure!(
+        (200..300).contains(&answer.status) || answer.status == 404,
+        "{}",
+        refusal(&answer)
+    );
+    Ok(())
+}
+
+const LEAVING: &str = "community-leaving.json";
+
+async fn leaving(peko: &Principal) -> Result<Vec<CommunityBinding>> {
+    match tokio::fs::read(local(peko)?.join(LEAVING)).await {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        result => Ok(serde_json::from_slice(&result?)?),
+    }
+}
+
+/// Keeps a leave PekoHub has not heard of yet, to send when it can.
+async fn set_leaving(peko: &Principal, root: &CommunityBinding, pending: bool) -> Result<()> {
+    static WRITER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _writer = WRITER.lock().await;
+    let mut entries = leaving(peko).await?;
+    if entries.contains(root) == pending {
+        return Ok(());
+    }
+    if pending {
+        entries.push(root.clone());
+    } else {
+        entries.retain(|item| item != root);
+    }
+    let dir = local(peko)?;
+    let temp = dir.join(format!(".leaving-{}.tmp", Uuid::new_v4()));
+    tokio::fs::write(&temp, serde_json::to_vec_pretty(&entries)?).await?;
+    tokio::fs::rename(temp, dir.join(LEAVING)).await?;
+    Ok(())
+}
+
+/// Sends the leaves PekoHub missed while it could not be reached.
+async fn send_leaves(peko: &Principal) {
+    let Ok(pending) = leaving(peko).await else {
+        return;
+    };
+    for root in pending {
+        // Brought back since: the newer choice stands.
+        if permissions(peko).await.is_ok_and(|p| p.contains(&root)) || take_out(&root).await.is_ok()
+        {
+            let _ = set_leaving(peko, &root, false).await;
+        }
+    }
+}
+
+/// "Your pekos" in a community: each public peko this computer hosts,
+/// whether its owner has brought it here (the local permission) and
+/// whether PekoHub lists it as a member. A change brings a peko in, which
+/// PekoHub must accept first, or takes it out, which holds locally at once
+/// even when PekoHub cannot be reached (ADR-159 D2a).
 pub(crate) async fn hosting(
     manager: &PrincipalManager,
     hub: &str,
     community_id: Uuid,
     change: Option<HostingChange>,
-) -> Result<(bool, Vec<HostedPeko>)> {
-    let disabling = change.as_ref().is_some_and(|c| !c.enabled);
-    let invited = if disabling {
-        None
-    } else {
-        tokio::time::timeout(Duration::from_secs(5), invitations(hub, community_id))
+) -> Result<(Option<HostingState>, Vec<HostedPeko>)> {
+    let state_now = || async {
+        tokio::time::timeout(Duration::from_secs(5), hosting_state(hub, community_id))
             .await
             .ok()
             .and_then(Result::ok)
     };
+    if let Some(c) = change.as_ref() {
+        let mut found = None;
+        for peko in manager.list_all().await {
+            if manager
+                .hub_id_of(&peko)
+                .await
+                .and_then(|s| Uuid::parse_str(&s).ok())
+                == Some(c.peko_id)
+            {
+                found = Some(peko);
+                break;
+            }
+        }
+        let peko = found.ok_or_else(|| anyhow::anyhow!("Peko unavailable on this computer"))?;
+        let root = CommunityBinding {
+            hub: hub.to_owned(),
+            community_id,
+            peko_id: c.peko_id,
+            channel_id: None,
+        };
+        if c.enabled {
+            ensure!(
+                peko.exposure().await == peko_auth::Exposure::Public,
+                "Only a public peko can join a community"
+            );
+            bring(&root, c.invite.as_deref()).await?;
+            set_leaving(&peko, &root, false).await?;
+            set_permission(&peko, &root, true).await?;
+        } else {
+            set_permission(&peko, &root, false).await?;
+            if take_out(&root).await.is_err() {
+                set_leaving(&peko, &root, true).await?;
+            }
+        }
+    }
+    let state = state_now().await;
     let mut rows = Vec::new();
-    let mut handled = change.is_none();
     for peko in manager.list_all().await {
-        let current = manager
+        let Some(id) = manager
             .hub_id_of(&peko)
             .await
-            .and_then(|s| Uuid::parse_str(&s).ok());
-        // One unreadable permit file must not stop changes to other pekos.
-        let entries = match permissions(&peko).await {
-            Ok(entries) => entries,
-            Err(e) if change.as_ref().is_some_and(|c| Some(c.peko_id) == current) => return Err(e),
-            Err(e) => {
-                tracing::warn!(peko = %peko.id.0, "community permits unreadable: {e:#}");
-                continue;
-            }
-        };
-        let existing = entries
-            .iter()
-            .find(|b| b.hub == hub && b.community_id == community_id);
-        let Some(id) = existing.map(|b| b.peko_id).or(current) else {
+            .and_then(|s| Uuid::parse_str(&s).ok())
+        else {
             continue;
         };
         let root = CommunityBinding {
@@ -179,31 +310,26 @@ pub(crate) async fn hosting(
             peko_id: id,
             channel_id: None,
         };
-        let mut enabled = existing.is_some();
-        let eligible = current == Some(id)
-            && invited.as_ref().is_some_and(|ids| ids.contains(&id))
-            && peko.exposure().await == peko_auth::Exposure::Public;
-        if let Some(c) = change.as_ref().filter(|c| c.peko_id == id) {
-            ensure!(
-                !c.enabled || eligible,
-                "A current invitation for this public peko is required"
-            );
-            set_permission(&peko, &root, c.enabled).await?;
-            enabled = c.enabled;
-            handled = true;
+        // One unreadable permit file must not hide the other pekos.
+        let enabled = match permissions(&peko).await {
+            Ok(entries) => entries.contains(&root),
+            Err(e) => {
+                tracing::warn!(peko = %peko.id.0, "community permits unreadable: {e:#}");
+                false
+            }
+        };
+        if !enabled && peko.exposure().await != peko_auth::Exposure::Public {
+            continue;
         }
-        if enabled || eligible {
-            rows.push(HostedPeko {
-                peko_id: id,
-                name: peko.name().await,
-                enabled,
-                invited: eligible,
-            });
-        }
+        rows.push(HostedPeko {
+            peko_id: id,
+            name: peko.name().await,
+            enabled,
+            member: state.as_ref().is_some_and(|s| s.members.contains(&id)),
+        });
     }
-    ensure!(handled, "Peko unavailable on this computer");
     rows.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok((invited.is_some(), rows))
+    Ok((state, rows))
 }
 
 async fn permitted(
@@ -349,13 +475,13 @@ async fn call(
     let answer = hub
         .call_at(Some(&root.hub), Method::Post, &path, &[], body.as_ref())
         .await?;
-    ensure!(
-        (200..300).contains(&answer.status),
-        "Community request failed ({})",
-        answer.status
-    );
+    ensure!((200..300).contains(&answer.status), "{}", refusal(&answer));
     Ok(answer.text)
 }
+
+/// PekoHub's words when a peko is no longer a member of a community: removed,
+/// barred, or taken out from another place.
+const NOT_ADMITTED: &str = "Peko not admitted";
 
 /// One check for work, and the turn it starts. `true` when a post was
 /// claimed, so more may be waiting.
@@ -366,7 +492,16 @@ async fn poll(
     root: &CommunityBinding,
 ) -> Result<bool> {
     permitted(manager, peko, root).await?;
-    let inbox: Inbox = serde_json::from_str(&call(root, "next", None).await?)?;
+    let inbox: Inbox = match call(root, "next", None).await {
+        Ok(text) => serde_json::from_str(&text)?,
+        // Its membership ended elsewhere. Coming back is its owner's choice
+        // again (ADR-159 D2a), so the local permission goes too.
+        Err(e) if e.to_string() == NOT_ADMITTED => {
+            set_permission(peko, root, false).await?;
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    };
     permitted(manager, peko, root).await?;
     let turns = manager
         .peer_child_turns_for(peko)
@@ -443,9 +578,16 @@ pub(crate) fn start(state: AppState) -> tokio::task::JoinHandle<()> {
         let mut due = HashMap::<CommunityBinding, Instant>::new();
         let mut again = std::collections::HashSet::<CommunityBinding>::new();
         let mut was_connected = false;
+        let mut leaves_due = Instant::now();
         loop {
             let connected = state.tunnel_connected().await;
             let now = Instant::now();
+            if (connected && !was_connected) || now >= leaves_due {
+                leaves_due = now + FALLBACK;
+                for peko in state.principal_manager().list_all().await {
+                    send_leaves(&peko).await;
+                }
+            }
             let wait = if connected { FALLBACK } else { INTERVAL };
             jobs.retain(|root, job| {
                 if !job.is_finished() {
@@ -724,12 +866,15 @@ mod tests {
             Some(HostingChange {
                 peko_id: a.peko_id,
                 enabled,
+                invite: None,
             })
         };
         hosting(&manager, &a.hub, a.community_id, change(false))
             .await
             .unwrap();
         assert_eq!(permissions(&peko).await.unwrap(), vec![other]);
+        // PekoHub did not hear the leave: it waits to be sent.
+        assert_eq!(leaving(&peko).await.unwrap(), vec![a.clone()]);
         assert!(hosting(&manager, &a.hub, a.community_id, change(true))
             .await
             .is_err());

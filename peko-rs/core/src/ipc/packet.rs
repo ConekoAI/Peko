@@ -94,7 +94,13 @@ pub struct ScheduledMessage {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HostingChange {
     pub peko_id: uuid::Uuid,
+    /// `true` brings the peko into the community (PekoHub must accept);
+    /// `false` takes it out.
     pub enabled: bool,
+    /// The code of an invite link, to bring a peko into an invite-only
+    /// community (ADR-159 D2a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,8 +108,10 @@ pub struct HostingChange {
 pub struct HostedPeko {
     pub peko_id: uuid::Uuid,
     pub name: String,
+    /// Its owner brought it into this community from this computer.
     pub enabled: bool,
-    pub invited: bool,
+    /// PekoHub lists it as a member of this community.
+    pub member: bool,
 }
 
 /// Request sent from CLI → Daemon
@@ -1950,7 +1958,8 @@ pub enum RequestPacket {
         allow: bool,
     },
 
-    /// Read this computer's invitations or change one local permission.
+    /// Read which of this computer's pekos are in a community, or bring one
+    /// in or take one out (ADR-159 D2a).
     #[serde(rename = "community_hosting")]
     CommunityHosting {
         request_id: u64,
@@ -3398,6 +3407,12 @@ pub enum ResponsePacket {
         request_id: u64,
         reachable: bool,
         pekos: Vec<HostedPeko>,
+        /// `public` or `invite_only`, when PekoHub could be reached.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        access: Option<String>,
+        /// Whether the community takes pekos, when PekoHub could be reached.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pekos_allowed: Option<bool>,
     },
 
     /// Response to `NetworkStatus` and `NetworkSettingsSet` (ADR-125 D9).

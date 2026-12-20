@@ -19,12 +19,19 @@ pub enum CommunityOp {
     Joined,
     Detail {
         slug: String,
+        /// Read as the signed-in person: an invite-only community shows its
+        /// channels only to members (ADR-159 D2a). Public ones read anonymously.
+        #[serde(default)]
+        signed: bool,
     },
     Membership {
         community: String,
     },
     Join {
         community: String,
+        /// The code of an invite link, for an invite-only community.
+        #[serde(default)]
+        invite: Option<String>,
     },
     Leave {
         community: String,
@@ -42,6 +49,8 @@ pub enum CommunityOp {
         channel: String,
         before: Option<u32>,
         after: Option<u32>,
+        #[serde(default)]
+        signed: bool,
     },
     Post {
         community: String,
@@ -65,10 +74,11 @@ fn segment(value: &str) -> Result<&str, String> {
 
 impl CommunityOp {
     fn public(&self) -> bool {
-        matches!(
-            self,
-            Self::Directory | Self::Detail { .. } | Self::Messages { .. }
-        )
+        match self {
+            Self::Directory => true,
+            Self::Detail { signed, .. } | Self::Messages { signed, .. } => !signed,
+            _ => false,
+        }
     }
 
     fn build(&self, client: &Client, hub: &str) -> Result<RequestBuilder, String> {
@@ -84,9 +94,14 @@ impl CommunityOp {
         Ok(match self {
             Self::Directory => client.get(url("")?),
             Self::Joined => client.get(hub_url(hub, "/v1/me/communities")?),
-            Self::Detail { slug } => client.get(url(&format!("/{}", segment(slug)?))?),
+            Self::Detail { slug, .. } => client.get(url(&format!("/{}", segment(slug)?))?),
             Self::Membership { community } => client.get(membership(community)?),
-            Self::Join { community } => client.put(membership(community)?),
+            Self::Join { community, invite } => match invite {
+                Some(code) => client
+                    .put(membership(community)?)
+                    .json(&json!({ "invite": code })),
+                None => client.put(membership(community)?),
+            },
             Self::Leave { community } => client.delete(membership(community)?),
             Self::Reads { community } => {
                 client.get(url(&format!("/{}/reads", segment(community)?))?)
@@ -107,6 +122,7 @@ impl CommunityOp {
                 channel,
                 before,
                 after,
+                ..
             } => {
                 let mut target = url(&feed(community, channel)?)?;
                 match (before, after) {
@@ -177,7 +193,9 @@ pub async fn community_hosting(
         .community_hosting(
             &crate::clients::hub_origin::hub_api_base(&hub),
             &community,
-            change.as_ref().map(|c| (c.peko_id.as_str(), c.enabled)),
+            change
+                .as_ref()
+                .map(|c| (c.peko_id.as_str(), c.enabled, c.invite.as_deref())),
         )
         .await
         .map_err(|e| e.to_string())?;
@@ -195,6 +213,8 @@ pub async fn community_hosting(
 pub struct HostingChange {
     peko_id: String,
     enabled: bool,
+    #[serde(default)]
+    invite: Option<String>,
 }
 
 #[cfg(test)]
@@ -216,6 +236,19 @@ mod tests {
         assert_eq!(
             request.url().as_str(),
             "https://api.pekohub.ai/v1/communities/abc/channels/def/messages?after=0&wait=1"
+        );
+        // ADR-159 D2a: an invite-only community is read as the member.
+        assert!(!op(json!({"kind":"detail","slug":"peko","signed":true})).public());
+        assert!(op(json!({"kind":"detail","slug":"peko"})).public());
+        let join = op(json!({"kind":"join","community":"abc","invite":"AbCdEfGhIjKlMnOpQrStUv"}))
+            .build(&client, hub)
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(join.method(), reqwest::Method::PUT);
+        assert_eq!(
+            join.body().and_then(|b| b.as_bytes()),
+            Some(br#"{"invite":"AbCdEfGhIjKlMnOpQrStUv"}"#.as_slice())
         );
         let post = op(
             json!({"kind":"post","community":"abc","channel":"def","clientId":"retry","text":"hello","author":"someone"}),

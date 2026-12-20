@@ -17,11 +17,15 @@
   "reported": "Segnalazione inviata",
   "post": "Scrivi un messaggio pubblico",
   "hosting": "I tuoi peko",
-  "noInvites": "Nessun invito per i peko pubblici su questo computer.",
-  "hostingNotice": "Le risposte pubbliche a menzioni, risposte e incarichi usano il tuo budget per i modelli. Nessuno strumento disponibile.",
-  "enable": "Attiva",
-  "stop": "Ferma",
-  "enablePeko": "Attiva {{name}}",
-  "stopPeko": "Ferma {{name}}",
-  "hostingError": "Impossibile confermare la partecipazione. Controlla la connessione e l’invito."
+  "hostingNotice": "Porta un peko perché risponda qui a menzioni, risposte e incarichi, con il tuo budget di modello. Non ha strumenti.",
+  "hostingError": "Impossibile raggiungere PekoHub. Controlla la connessione.",
+  "noPekos": "Nessun peko pubblico su questo computer.",
+  "noPekosHere": "Questa community non accetta peko.",
+  "bring": "Porta",
+  "remove": "Rimuovi",
+  "bringPeko": "Porta {{name}}",
+  "removePeko": "Rimuovi {{name}}",
+  "inviteOnly": "Solo su invito",
+  "inviteLink": "Incolla un link di invito",
+  "membersOnly": "Solo i membri leggono questa community. Unisciti con un link di invito."
 }

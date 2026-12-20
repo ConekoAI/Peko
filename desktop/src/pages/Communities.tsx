@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChevronRight, ExternalLink, Hash, Megaphone } from "lucide-react";
+import { ChevronRight, ExternalLink, Hash, Lock, Megaphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useCommunityAccount } from "../hooks/useCommunity";
 import { hubCommunity, hubWebOrigin } from "../lib/api";
-import type { CommunityDetail } from "../lib/communities";
+import { inviteCode, type CommunityDetail } from "../lib/communities";
 import { groupMonogram } from "../lib/format";
 import CommunityHosting from "../components/CommunityHosting";
 import CommunityConversation from "../components/CommunityConversation";
@@ -14,7 +14,15 @@ import SignInOffer from "../components/SignInOffer";
 
 const route = "/c/{-$community}/{-$channel}";
 
-export default function Communities({ slug, selected }: { slug?: string; selected?: string }) {
+export default function Communities({
+  slug,
+  selected,
+  invite,
+}: {
+  slug?: string;
+  selected?: string;
+  invite?: string;
+}) {
   const { t } = useTranslation();
   const { hub, person, ready } = useCommunityAccount();
   const directory = useQuery({
@@ -23,8 +31,15 @@ export default function Communities({ slug, selected }: { slug?: string; selecte
     enabled: ready && !slug,
   });
   const detail = useQuery({
-    queryKey: ["community", hub, slug],
-    queryFn: () => hubCommunity(hub, { kind: "detail", slug: slug! }),
+    queryKey: ["community", hub, slug, person],
+    // ADR-159 D2a: read a public community anonymously; ask again as the
+    // signed-in person only when it is invite-only, to see members' channels.
+    queryFn: async () => {
+      const open = await hubCommunity(hub, { kind: "detail", slug: slug! });
+      return open.access === "invite_only" && person
+        ? hubCommunity(hub, { kind: "detail", slug: slug!, signed: true })
+        : open;
+    },
     enabled: ready && !!slug,
     refetchInterval: 60_000,
   });
@@ -48,6 +63,7 @@ export default function Communities({ slug, selected }: { slug?: string; selecte
         person={person}
         space={detail.data}
         selected={selected}
+        invite={invite}
       />
     );
   }
@@ -79,11 +95,13 @@ function Space({
   person,
   space,
   selected,
+  invite,
 }: {
   hub: string;
   person: string | null;
   space: CommunityDetail;
   selected?: string;
+  invite?: string;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -95,13 +113,21 @@ function Space({
     retry: false,
     refetchInterval: 30_000,
   });
+  const inviteOnly = space.access === "invite_only";
+  const [pasted, setPasted] = useState("");
+  const code = invite ?? inviteCode(pasted) ?? undefined;
   const refresh = () =>
     Promise.all([
       standing.refetch(),
       qc.invalidateQueries({ queryKey: ["joined-communities", hub, person] }),
+      // An invite-only community's channels appear once you are a member.
+      inviteOnly && qc.invalidateQueries({ queryKey: ["community", hub, space.slug] }),
     ]);
   const membership = useMutation({
-    mutationFn: (kind: "join" | "leave") => hubCommunity(hub, { kind, community }),
+    mutationFn: (kind: "join" | "leave") =>
+      kind === "join"
+        ? hubCommunity(hub, { kind, community, ...(inviteOnly && code ? { invite: code } : {}) })
+        : hubCommunity(hub, { kind, community }),
     onSettled: refresh,
   });
   const role = standing.data;
@@ -150,6 +176,11 @@ function Space({
           <h1 className="truncate font-semibold" title={space.name}>
             {space.name}
           </h1>
+          {inviteOnly && (
+            <p className="mt-1 flex items-center gap-1 text-xs text-fg-muted">
+              <Lock className="size-3" /> {t("community.inviteOnly")}
+            </p>
+          )}
           <button
             className="mt-1 flex items-center gap-1 text-xs text-fg-muted hover:text-brand-text"
             onClick={() => void openUrl(web)}
@@ -185,13 +216,34 @@ function Space({
           })}
         </nav>
         <div className="space-y-2 p-3">
-          {person && <CommunityHosting key={key} person={person} hub={hub} community={community} />}
+          {person && (
+            <CommunityHosting key={key} person={person} hub={hub} community={community} invite={code} />
+          )}
           {!person ? (
             <SignInOffer why={t("community.signIn")} />
           ) : standing.isError ? (
             <button className="btn-secondary" onClick={() => void refresh()}>
               {t("common.retry")}
             </button>
+          ) : role === "visitor" && inviteOnly && !invite ? (
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (code) membership.mutate("join");
+              }}
+            >
+              <input
+                className="input input-sm w-full"
+                aria-label={t("community.inviteLink")}
+                placeholder={t("community.inviteLink")}
+                value={pasted}
+                onChange={(e) => setPasted(e.target.value)}
+              />
+              <button className="btn-primary w-full" disabled={membership.isPending || !code}>
+                {t("common.join")}
+              </button>
+            </form>
           ) : role === "visitor" ? (
             <button
               className="btn-primary w-full"
@@ -224,6 +276,7 @@ function Space({
           channel={channel}
           role={role}
           refresh={refresh}
+          signed={inviteOnly}
           read={
             reads.isEnabled
               ? reads.data?.channels.find((r) => r.channelId === channel.id)?.sequence
@@ -232,7 +285,9 @@ function Space({
           mark={mark.mutate}
         />
       ) : (
-        <p className="p-6">{t("community.unavailable")}</p>
+        <p className="p-6">
+          {inviteOnly && !space.channels.length ? t("community.membersOnly") : t("community.unavailable")}
+        </p>
       )}
     </div>
   );
