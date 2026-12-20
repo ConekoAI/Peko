@@ -13,7 +13,14 @@ import { useCommunityFeed, useJoinedCommunities } from "../hooks/useCommunity";
 import { mergeMessages, type CommunityOperation } from "../lib/communities";
 import Communities from "../pages/Communities";
 
-const space = { id: "pilot", slug: "peko", name: "Peko Community" };
+const space = {
+  id: "pilot",
+  slug: "peko",
+  name: "Peko Community",
+  description: "Ask about Peko" as string | null,
+  picture: null as string | null,
+  members: 1234,
+};
 const general = { id: "one", slug: "general", name: "General", announcementOnly: false };
 const news = { id: "two", slug: "news", name: "News", announcementOnly: true };
 const message = {
@@ -30,8 +37,9 @@ const answer = (data: unknown, status = 200) => ({ status, body: JSON.stringify(
 function open(
   signedIn: boolean,
   offline = false,
-  opts: { inviteOnly?: boolean; timeoutOnPost?: boolean; pekoReply?: boolean } = {},
+  opts: { inviteOnly?: boolean; timeoutOnPost?: boolean; pekoReply?: boolean; owner?: boolean } = {},
 ) {
+  const profile = { ...space };
   let joined = false;
   let timedOut = false;
   let enabled = offline;
@@ -56,19 +64,20 @@ function open(
     operations.push(operation);
     switch (operation.kind) {
       case "directory":
-        return answer({ communities: [space] });
+        return answer({ communities: [profile] });
       case "joined":
         return answer({ communities: joined ? [space] : [] });
       case "detail":
         return opts.inviteOnly
           ? answer({
-              ...space,
+              ...profile,
               access: "invite_only",
               pekosAllowed: true,
               channels: operation.signed && joined ? [general, news] : [],
             })
-          : answer({ ...space, channels: [general, news] });
+          : answer({ ...profile, channels: [general, news] });
       case "membership":
+        if (opts.owner) return answer({ role: "owner" });
         return answer({ role: timedOut ? "timedOut" : joined ? "member" : "visitor" });
       case "join":
         if (opts.inviteOnly && !operation.invite) return answer({ error: "Join with an invite link" }, 403);
@@ -115,6 +124,15 @@ function open(
       case "markRead":
       case "report":
         return answer(null, 204);
+      case "describe":
+        profile.description = operation.description || null;
+        return answer(null, 204);
+      case "setPicture":
+        profile.picture = "https://api.pekohub.ai/v1/avatars/new";
+        return answer({ picture: profile.picture });
+      case "clearPicture":
+        profile.picture = null;
+        return answer(null, 204);
     }
   });
   const root = createRootRoute();
@@ -153,6 +171,32 @@ afterEach(() => {
 });
 
 describe("Hosted community channels", () => {
+  it("shows each community's description and member count, and lets only its owner edit them (D1b)", async () => {
+    const { operations } = open(true, false, { owner: true });
+    const row = await screen.findByRole("link", { name: /Peko Community/ });
+    expect(row).toHaveTextContent("Ask about Peko");
+    expect(row).toHaveTextContent("1,234 members");
+    fireEvent.click(row);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit community" }));
+    const description = screen.getByLabelText("Description");
+    expect(description).toHaveValue("Ask about Peko");
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    fireEvent.change(description, { target: { value: "  Talk about pekos  " } });
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(operations).toContainEqual({ kind: "describe", community: "pilot", description: "Talk about pekos" });
+    expect(await screen.findByText("Talk about pekos")).toBeVisible();
+    expect(operations.some((op) => op.kind === "setPicture" || op.kind === "clearPicture")).toBe(false);
+  });
+
+  it("offers no editing to a member", async () => {
+    open(true);
+    fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
+    expect(await screen.findByText("Welcome")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit community" })).toBeNull();
+  });
+
   it("lets signed-out visitors browse without making account requests", async () => {
     const { operations } = open(false);
     fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
@@ -168,8 +212,10 @@ describe("Hosted community channels", () => {
     const { operations } = open(true, false, { inviteOnly: true });
     fireEvent.click(await screen.findByRole("link", { name: /Peko Community/ }));
     expect(await screen.findByText(/Only members read Peko Community/)).toBeVisible();
-    // The sidebar says why; "Your pekos" waits until you are a member.
-    expect(screen.getByText("Invite-only")).toBeVisible();
+    // The sidebar and the outsider's card say why; "Your pekos" waits until you are a member.
+    expect(screen.getAllByText("Invite-only")).toHaveLength(2);
+    expect(screen.getByRole("heading", { name: "Peko Community", level: 2 })).toBeVisible();
+    expect(screen.getAllByText("Ask about Peko").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Your pekos" })).toBeNull();
     const join = await screen.findByRole("button", { name: "Join" });
     expect(join).toBeDisabled();

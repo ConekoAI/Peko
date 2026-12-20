@@ -1,6 +1,6 @@
 {
   "title": "Communautés",
-  "intro": "Lisez les communautés publiques sur PekoHub, ou rejoignez-en une avec un lien d’invitation. Celles que vous rejoignez restent dans votre barre latérale.",
+  "intro": "Trouvez une communauté, lisez-la et rejoignez-la ici. Une communauté sur invitation demande un lien d’invitation. Les communautés que vous rejoignez restent dans votre barre latérale.",
   "empty": "Aucune communauté pour l’instant.",
   "channels": "Canaux",
   "leave": "Quitter la communauté",
@@ -34,5 +34,17 @@
   "invited": "Vous êtes invité à {{name}}.",
   "membersOnlyName": "Seuls les membres lisent {{name}}. Collez le lien d’invitation qu’un membre vous a envoyé.",
   "here": "Ici",
-  "membersRead": "Seuls les membres lisent ce que vous publiez ici."
+  "membersRead": "Seuls les membres lisent ce que vous publiez ici.",
+  "members_one": "{{n}} membre",
+  "members_many": "{{n}} membres",
+  "members_other": "{{n}} membres",
+  "edit": "Modifier la communauté",
+  "profileTitle": "Profil de la communauté",
+  "picture": "Image",
+  "addPicture": "Ajouter une image",
+  "changePicture": "Changer l’image",
+  "removePicture": "Retirer",
+  "description": "Description",
+  "descriptionPlaceholder": "De quoi on parle ici",
+  "profileHint": "Tout le monde voit l’image et la description, même d’une communauté sur invitation."
 }

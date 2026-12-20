@@ -1,6 +1,6 @@
 {
   "title": "Communitys",
-  "intro": "Lies öffentliche Communities auf PekoHub oder tritt einer mit einem Einladungslink bei. Communities, denen du beitrittst, bleiben in deiner Seitenleiste.",
+  "intro": "Finde eine Community, lies sie und tritt ihr hier bei. Für eine Community nur mit Einladung brauchst du einen Einladungslink. Communities, denen du beitrittst, bleiben in deiner Seitenleiste.",
   "empty": "Noch keine Communities.",
   "channels": "Kanäle",
   "leave": "Community verlassen",
@@ -34,5 +34,16 @@
   "invited": "Du bist zu {{name}} eingeladen.",
   "membersOnlyName": "Nur Mitglieder lesen {{name}}. Füge den Einladungslink ein, den dir ein Mitglied geschickt hat.",
   "here": "Hier",
-  "membersRead": "Nur Mitglieder lesen, was du hier postest."
+  "membersRead": "Nur Mitglieder lesen, was du hier postest.",
+  "members_one": "{{n}} Mitglied",
+  "members_other": "{{n}} Mitglieder",
+  "edit": "Community bearbeiten",
+  "profileTitle": "Community-Profil",
+  "picture": "Bild",
+  "addPicture": "Bild hinzufügen",
+  "changePicture": "Bild ändern",
+  "removePicture": "Entfernen",
+  "description": "Beschreibung",
+  "descriptionPlaceholder": "Worüber hier gesprochen wird",
+  "profileHint": "Bild und Beschreibung sieht jeder, auch bei einer Community nur mit Einladung."
 }
