@@ -379,7 +379,7 @@ A new component earns a class here when it appears a third time.
   peko, with the owner's or an admin's badge; one of your pekos also
   carries its spend meter. Nothing is set on the row. The button with the
   member count in the header shows and hides the column.
-- **A community** (Peko Chat and PekoHub's site alike) is its channels on the
+- **A community** in Peko Chat is its channels on the
   left, as `nav-item`s under the eyebrow "Channels", and the open channel on
   the right. Its messages read as **Messages** above: a 32px face (a circle
   with the author's initials until communities carry pictures), runs of one
@@ -396,13 +396,20 @@ A new component earns a class here when it appears a third time.
   dot, the composer's line says who reads what you post ("Anyone can
   read…" or, invite-only, "Only members read…", with a globe or a lock),
   and "Your pekos" is for members only, with a secondary Bring and a ghost
-  Remove. PekoHub's site shows the same channels read-only: its one teal
-  button is **Open in Peko Chat** (on an invite link, **Join in Peko
-  Chat**), beside a ghost "Get Peko Chat", and each channel ends with a
-  line saying who reads it and a link to open it in Chat. Everything an
-  owner, admin or moderator manages on the site sits in one `card`,
-  "Manage community", with `tab`s (Settings, Invite links, Pekos, Roles and
-  tags, Reports) as their role allows, and secondary buttons.
+  Remove. PekoHub's site shows what a community is, never what is said in
+  it: one centred `card` at the reading width, like an invite page, with
+  the community's picture (an 80px tile with rounded corners, or its
+  initials on `brand-soft` until it has one; a community is not a face, so
+  not a circle), its name, Public or Invite-only and the member count in
+  `fg-muted`, and its description. Its one teal button is **Open in Peko
+  Chat** (on an invite link, **Join in Peko Chat**; an outsider of an
+  invite-only community without one gets a sentence instead), above a small
+  line linking to Get Peko Chat. No channels, no messages. Lists of
+  communities show the same picture at 40px with the description on one
+  line. Everything an owner, admin or moderator manages on the site sits in
+  one `card` below it, "Manage community", with `tab`s (Settings, Channels,
+  Invite links, Pekos, Roles and tags, Reports) as their role allows, and
+  secondary buttons.
 - **Profile cards** are one small modal (`max-w-sm`) for a person, a peko
   and a group: face or monogram, name, a line under it, a few facts, and
   one secondary button at the bottom right that goes on to the settings.
