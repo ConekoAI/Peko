@@ -1,12 +1,12 @@
 //! ADR-150 D6, D7, D9 end to end, runtimes in process: PekoHub's copy of
 //! a roster chain is checked like any other; a join PekoHub hands over
-//! is admitted by the chain alone, on any admin's computer; and a group
+//! is admitted by the chain alone, on the owner's computer; and a group
 //! a peko owns gets a chain its members take only from its home. The
 //! test plays PekoHub: it answers what a runtime asks it and hands
 //! requests over. Uses the rig of the tests around it.
 
-use super::group_roster::{head_of, make_admin, people, roster_frame, roster_refusals, settle};
-use super::group_sync::{join, route_among};
+use super::group_roster::{head_of, people, roster_frame, roster_refusals, settle, transfer_to};
+use super::group_sync::join;
 use super::*;
 use crate::tunnel::roster_chain::{
     create_payload, peek_invite_link, sign_invite_link, sign_link, InviteLinkToken, RosterMember,
@@ -348,9 +348,9 @@ async fn a_new_computer_joins_from_pekohubs_chain_only_when_it_checks_out() {
 }
 
 /// ADR-150 D6: no computer is a group's home. PekoHub hands a request
-/// to join to an admin's computer while the owner's is off; that
+/// to join to a successor's computer while the owner's is off; that
 /// computer admits by the chain it holds: the link's signer, its
-/// revocation and its count, or the chain's public flag. PekoHub's
+/// revocation and its count, or the link's use limit. PekoHub's
 /// handing a request over admits nobody.
 #[tokio::test]
 #[allow(clippy::many_single_char_names)]
@@ -365,12 +365,12 @@ async fn a_join_pekohub_hands_over_is_admitted_by_the_chain_alone() {
     let channel = create_as_person(&a, "book club").await;
     Box::pin(join(&mut a, &mut b, &channel, &accounts[1])).await;
     Box::pin(join(&mut a, &mut c, &channel, &accounts[2])).await;
-    Box::pin(make_admin(&a, &channel, &person_of(&accounts[1]))).await;
+    Box::pin(transfer_to(&a, &channel, &person_of(&accounts[1]))).await;
     Box::pin(settle(&mut [&mut a, &mut b, &mut c], &channel)).await;
     let (b_port, c_port) = (b.app.tunnel_channel_port(), c.app.tunnel_channel_port());
     // The owner's computer is off from here on: nothing is routed to A.
 
-    // The admin, on their own computer, makes an invite link: signed on
+    // The successor, on their own computer, makes an invite link: signed on
     // that computer, not by a home.
     b_port.note_hub_group(&channel, &listing(&channel)).await;
     let (link, _) = b_port
@@ -460,7 +460,7 @@ async fn a_join_pekohub_hands_over_is_admitted_by_the_chain_alone() {
         port.roster(channel).await.unwrap().is_member(&address)
     }
 
-    // D joins with the admin's link: PekoHub hands the request to B.
+    // D joins with the successor's link: PekoHub hands the request to B.
     let request = Box::pin(ask(&mut d, &channel, link.clone())).await;
     assert!(
         matches!(&request, TunnelMessage::GroupJoinAsk { group_id, channel_id, invite, source_principal_did, .. }
@@ -498,7 +498,7 @@ async fn a_join_pekohub_hands_over_is_admitted_by_the_chain_alone() {
         "the owner's computer took no part"
     );
     let added = on_b.payloads().last().unwrap();
-    assert_eq!(added.by, person_of(&accounts[1]), "signed by the admin");
+    assert_eq!(added.by, person_of(&accounts[1]), "signed by the successor");
 
     // The same request handed over again changes nothing.
     let links = on_b.links().len();
@@ -566,15 +566,10 @@ async fn a_join_pekohub_hands_over_is_admitted_by_the_chain_alone() {
     let members = signed_by(&c, &accounts[2], "by-a-member", None);
     let request = Box::pin(ask(&mut e, &channel, members)).await;
     assert!(!Box::pin(admitted(&mut b, &mut e, &channel, &accounts[4], request)).await);
-    // The admin's name on a computer that is not theirs.
+    // The successor's name on a computer that is not theirs.
     let strays = signed_by(&c, &accounts[1], "stray", None);
     let request = Box::pin(ask(&mut e, &channel, strays)).await;
     assert!(!Box::pin(admitted(&mut b, &mut e, &channel, &accounts[4], request)).await);
-    // No link at all, to a group the chain does not call public: PekoHub
-    // saying otherwise (handing it over) admits nobody.
-    let request = Box::pin(ask(&mut e, &channel, GROUP_ID.into())).await;
-    assert!(!Box::pin(admitted(&mut b, &mut e, &channel, &accounts[4], request)).await);
-
     // One use: the first is admitted, the second is not.
     let once = signed_by(&b, &accounts[1], "once", Some(1));
     let request = Box::pin(ask(&mut e, &channel, once.clone())).await;
@@ -583,7 +578,7 @@ async fn a_join_pekohub_hands_over_is_admitted_by_the_chain_alone() {
     let request = Box::pin(ask(&mut f, &channel, once)).await;
     assert!(!Box::pin(admitted(&mut b, &mut f, &channel, &accounts[5], request)).await);
 
-    // Revoked on the chain: the admin's first link admits nobody more.
+    // Revoked on the chain: the successor's first link admits nobody more.
     assert!(b_port.revoke_group_links_as(&channel, &me()).await.unwrap() >= 1);
     assert!(b_port
         .roster(&channel)
@@ -592,47 +587,6 @@ async fn a_join_pekohub_hands_over_is_admitted_by_the_chain_alone() {
         .link_revoked(&claims.n));
     let request = Box::pin(ask(&mut f, &channel, link.clone())).await;
     assert!(!Box::pin(admitted(&mut b, &mut f, &channel, &accounts[5], request)).await);
-
-    // Public, by the chain: any member's computer admits a person who
-    // asks with the group's ID alone.
-    route_among(&mut [&mut b, &mut c, &mut d, &mut e]).await;
-    let request = Box::pin(ask(&mut f, &channel, GROUP_ID.into())).await;
-    assert!(
-        !Box::pin(admitted(
-            &mut c,
-            &mut f,
-            &channel,
-            &accounts[5],
-            request.clone()
-        ))
-        .await
-    );
-    b_port
-        .roster_append(
-            &channel,
-            &me(),
-            RosterOp::Settings {
-                public: Some(true),
-                revoke: Vec::new(),
-            },
-        )
-        .await
-        .unwrap();
-    Box::pin(settle(&mut [&mut b, &mut c, &mut d, &mut e], &channel)).await;
-    assert!(Box::pin(admitted(&mut c, &mut f, &channel, &accounts[5], request)).await);
-    let on_c = c_port.roster(&channel).await.unwrap();
-    assert_eq!(
-        on_c.payloads().last().unwrap().by,
-        person_of(&accounts[2]),
-        "a plain member signed the add"
-    );
-
-    // An asker whose computer is not on their device list as held here.
-    let stranger = uuid::Uuid::new_v4().to_string();
-    holds_device_list(&c, &stranger, &[&a]);
-    let mut g = person_runtime(&stranger).await;
-    let request = Box::pin(ask(&mut g, &channel, GROUP_ID.into())).await;
-    assert!(!Box::pin(admitted(&mut c, &mut g, &channel, &stranger, request)).await);
 }
 
 /// ADR-150 D9, §4.4: a group a peko owns gets a roster chain the peko
@@ -814,7 +768,7 @@ async fn a_pekos_group_gets_a_chain_its_members_take_only_under_its_owners_key()
 /// ADR-150 D6: a peko's request to join by link is answered only by an
 /// invitation from the group's owner whose chain shows the link's maker
 /// admitted the peko with that link. A chain someone else starts for the
-/// same channel id, making the real admin an admin of theirs, answers
+/// same channel id, making the real successor a successor of theirs, answers
 /// nothing; nor does an `add` naming another nonce, nor a request with
 /// no link.
 #[tokio::test]
@@ -833,7 +787,7 @@ async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
     let port = p.app.tunnel_channel_port();
     let key = || SigningKey::from_bytes(&rand::random::<[u8; 32]>());
     let did = |k: &SigningKey| crate::tunnel::verifying_key_to_did_key(&k.verifying_key());
-    let (owner, admin, forger) = (key(), key(), key());
+    let (owner, successor, forger) = (key(), key(), key());
     let peko = |address: String| RosterMember {
         address,
         hub_id: None,
@@ -858,16 +812,16 @@ async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
         member: peko(address),
         link: Some(nonce.to_string()),
     };
-    let appoint = |admin: &SigningKey| {
+    let appoint = |successor: &SigningKey| {
         vec![
             (
                 &owner,
                 RosterOp::Add {
-                    member: peko(did(admin)),
+                    member: peko(did(successor)),
                     link: None,
                 },
             ),
-            (&owner, RosterOp::Admin { member: did(admin) }),
+            (&owner, RosterOp::Transfer { to: did(successor) }),
         ]
     };
     let request = |channel: &ChannelId, by: Option<String>| peko_channel::PekoJoinRequest {
@@ -882,30 +836,22 @@ async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
         async move { port.local().save_peko_join_request(&request).await.unwrap() }
     };
 
-    // An admin's link to a group the real owner keeps.
+    // A successor's link to a group the real owner keeps.
     let group = ChannelId("chan_joinreal".into());
-    wait_for(&group, &admin).await;
-    let wanted = request(&group, Some(did(&admin)));
+    wait_for(&group, &successor).await;
+    let wanted = request(&group, Some(did(&successor)));
 
-    // Someone else starts a chain for the same channel id, makes the
-    // real admin an admin of theirs, and adds the peko with the link's
+    // Someone else starts a chain for the same channel id, adds the
+    // real owner as a member, and adds the peko with the link's
     // nonce: an invitation from them answers nothing.
     let forged = {
-        let mut steps = vec![
-            (
-                &forger,
-                RosterOp::Add {
-                    member: peko(did(&admin)),
-                    link: None,
-                },
-            ),
-            (
-                &forger,
-                RosterOp::Admin {
-                    member: did(&admin),
-                },
-            ),
-        ];
+        let mut steps = vec![(
+            &forger,
+            RosterOp::Add {
+                member: peko(did(&successor)),
+                link: None,
+            },
+        )];
         steps.push((&forger, add(ada_did.clone(), "n1")));
         chain(&group, &forger, steps)
     };
@@ -915,9 +861,9 @@ async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
     };
     assert!(!answers(&forged, &wanted));
 
-    // The real group: the admin admits the peko with the link.
-    let mut steps = appoint(&admin);
-    steps.push((&admin, add(ada_did.clone(), "n1")));
+    // The real group: the successor admits the peko with the link.
+    let mut steps = appoint(&successor);
+    steps.push((&successor, add(ada_did.clone(), "n1")));
     let real = chain(&group, &owner, steps);
     assert!(answers(&real, &wanted));
     assert!(
@@ -936,12 +882,12 @@ async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
 
     // The real group, but the `add` names another link's nonce.
     let other = ChannelId("chan_joinnonc".into());
-    wait_for(&other, &admin).await;
-    let mut steps = appoint(&admin);
-    steps.push((&admin, add(ada_did.clone(), "n2")));
+    wait_for(&other, &successor).await;
+    let mut steps = appoint(&successor);
+    steps.push((&successor, add(ada_did.clone(), "n2")));
     assert!(!answers(
         &chain(&other, &owner, steps),
-        &request(&other, Some(did(&admin)))
+        &request(&other, Some(did(&successor)))
     ));
 
     // An owner's link: the owner's own `add` answers it, whoever signs.
@@ -952,15 +898,6 @@ async fn only_the_real_groups_chain_answers_a_pekos_join_request() {
         &request(&owned, Some(did(&owner)))
     ));
 
-    // An admin's link whose `add` someone else signed (an admin the
-    // forger made, in the real group's chain shape): not answered.
-    let signed_by_other = ChannelId("chan_joinothr".into());
-    wait_for(&signed_by_other, &admin).await;
-    let mut steps = appoint(&admin);
-    steps.extend(appoint(&forger));
-    steps.push((&forger, add(ada_did.clone(), "n1")));
-    assert!(!answers(
-        &chain(&signed_by_other, &owner, steps),
-        &request(&signed_by_other, Some(did(&admin)))
-    ));
+    // A former owner cannot admit with a link after a transfer.
+    assert!(!answers(&real, &request(&group, Some(did(&owner)))));
 }

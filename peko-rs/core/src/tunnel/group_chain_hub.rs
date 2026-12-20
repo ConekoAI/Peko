@@ -12,11 +12,10 @@
 //!   rule, as for a chain from any computer.
 //! - **Joining without a home.** A person or a peko asks PekoHub
 //!   ([`TunnelChannelPort::ask_group_join`]); PekoHub hands the request
-//!   to a connected computer of the owner or an admin (any member's for
-//!   a public group), which decides by the chain it holds
+//!   to a connected owner computer, which decides from the chain it holds
 //!   ([`TunnelChannelPort::on_group_join_ask`],
 //!   `roster_chain::join_admission`).
-//! - **Invite links** are signed by the owner or an admin on any of
+//! - **Invite links** are signed by the owner on any of
 //!   their computers ([`TunnelChannelPort::invite_link_by_chain`]) and
 //!   revoked on the chain.
 //! - **A person's new computer** finds their groups in PekoHub's list,
@@ -110,11 +109,7 @@ impl TunnelChannelPort {
                 }
                 // A member's copy learns the group's ID here.
                 if self.local.hub_group(channel).await.ok().flatten().is_none() {
-                    let visibility = if roster.public() {
-                        GroupVisibility::Public
-                    } else {
-                        GroupVisibility::InviteOnly
-                    };
+                    let visibility = GroupVisibility::InviteOnly;
                     let _ = self
                         .local
                         .update_hub_group(channel, |old| {
@@ -236,7 +231,7 @@ impl TunnelChannelPort {
 
     /// [`Self::take_hub_chain`]. `hand_back`: when PekoHub's branch
     /// loses a fork here, hand PekoHub this computer's chain (which it
-    /// takes from an owner's or admin's computer).
+    /// takes from the owner's computer).
     async fn take_hub_links(
         &self,
         channel: &ChannelId,
@@ -281,7 +276,7 @@ impl TunnelChannelPort {
             return;
         };
         // A member's computer learns here that its group is on PekoHub,
-        // and under which ID: an admin needs it to make invite links, and
+        // and under which ID: the owner needs it to make invite links, and
         // every member's computer hands PekoHub the chain from then on.
         // The ID is PekoHub's own name for the group; nothing about who is
         // in it is taken from this.
@@ -294,11 +289,7 @@ impl TunnelChannelPort {
                 .flatten()
                 .is_none()
         {
-            let visibility = if roster.public() {
-                GroupVisibility::Public
-            } else {
-                GroupVisibility::InviteOnly
-            };
+            let visibility = GroupVisibility::InviteOnly;
             let id = group_id.to_string();
             let _ = self
                 .local
@@ -473,7 +464,7 @@ impl TunnelChannelPort {
     }
 
     /// Keep what PekoHub calls a group this computer holds (its ID and
-    /// page), so an admin here can make invite links to it.
+    /// page), so the owner here can make invite links to it.
     pub(crate) async fn note_hub_group(&self, channel: &ChannelId, group: &AccountGroup) {
         // Only for a group that is here; one already known is left alone.
         if self.local.conversation_kind(channel).await.is_err()
@@ -481,18 +472,10 @@ impl TunnelChannelPort {
         {
             return;
         }
-        let public = match self.roster(channel).await {
-            Some(roster) => roster.public(),
-            None => false,
-        };
         let hub = HubGroup {
             id: group.group_id.clone(),
             page: group.page_url.clone().unwrap_or_default(),
-            visibility: if public {
-                GroupVisibility::Public
-            } else {
-                GroupVisibility::InviteOnly
-            },
+            visibility: GroupVisibility::InviteOnly,
             links: Vec::new(),
         };
         let _ = self
@@ -502,7 +485,7 @@ impl TunnelChannelPort {
     }
 
     /// Whether a chain-backed group is managed on this computer: its
-    /// owner or an admin is this computer's person or a peko hosted
+    /// owner is this computer's person or a peko hosted
     /// here. `None` for a group without a chain, which is on this
     /// computer only.
     pub async fn managed_here(&self, channel: &ChannelId) -> Option<bool> {
@@ -517,9 +500,9 @@ impl TunnelChannelPort {
     // ── Invite links ────────────────────────────────────────────────────
 
     /// ADR-150 D6: an invite link to a chain-backed group, signed by
-    /// whoever on this computer is its owner or an admin: this
+    /// whoever on this computer is its owner: this
     /// computer's person on this computer's key, or a peko hosted here
-    /// on its own. Any admin's computer admits with it
+    /// on its own. An owner's computer admits with it
     /// (`roster_chain::link_admits`).
     pub(super) async fn invite_link_by_chain(
         &self,
@@ -537,9 +520,7 @@ impl TunnelChannelPort {
         let signer = self
             .local_signer_for(roster, &manages)
             .await
-            .ok_or_else(|| {
-                anyhow::anyhow!("Only the group's owner or an admin makes invite links")
-            })?;
+            .ok_or_else(|| anyhow::anyhow!("Only the group's owner makes invite links"))?;
         let key = self
             .roster_signer(&signer)
             .await
@@ -781,15 +762,10 @@ impl TunnelChannelPort {
     ///      key, hosted on `route`.
     /// 3. `roster_chain::join_admission` lets them in by the chain: they
     ///    are on it already; or their invite link is signed by someone
-    ///    who is the owner or an admin now, on a computer of that
+    ///    who is the owner now, on a computer of that
     ///    person's device list, is not expired, not revoked on the
-    ///    chain, and within its count on the chain; or, without a link,
-    ///    the chain says the group is public.
-    /// 4. Someone on this computer may sign their `add` at the chain's
-    ///    head (`Roster::may`): the owner or an admin, or in a public
-    ///    group any member for a person. The `add` names the link's
-    ///    nonce, and is taken through `accept_roster_links` like any
-    ///    link.
+    ///    chain, and within its use count.
+    /// 4. Only an owner signs the add, with the link nonce.
     pub(super) async fn admit_by_chain(
         &self,
         ctx: &Arc<CrossRuntimeChannelCtx>,

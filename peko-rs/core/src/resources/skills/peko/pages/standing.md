@@ -46,7 +46,7 @@ Only your owner changes the matrix, in their own words. When they tell you ("let
 
 They get one notice from the engine; nothing they write after that reaches you, in any conversation.
 
-In a group, a stop only keeps them from reaching you; the others still see them. Whether they stay in the group is for its owner and admins: your owner can remove them from the stop's card. A visitor's run never removes anyone from a group.
+In a group, a stop only keeps them from reaching you; the others still see them. Only the group's owner can remove them. A visitor's run never removes anyone from a group.
 
 ## Text from others
 

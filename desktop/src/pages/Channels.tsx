@@ -3,21 +3,7 @@ import { Plus, Users } from "lucide-react";
 import { useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
-/**
- * Groups landing page. Every group is a tile in the app rail
- * (`GroupRail`), so this page hosts an empty-state hint when no group
- * is open.
- *
- * P1.7 polish: the empty state now offers an in-app "+ New channel"
- * CTA. Reads `?newChannel=1` from the URL on mount and removes it
- * after dispatching — this lets the sidebar's "+ New channel"
- * button navigate to `/channels?newChannel=1` and open the layout-
- * level `ChannelCreateModal` without prop-drilling an opener
- * callback through the route tree.
- *
- * The CLI hint remains as a fallback for headless / scripted
- * workflows (tests, automation).
- */
+/** Landing page for group links, including the new group shortcut. */
 export default function Channels() {
   const { t } = useTranslation();
   const search = useSearch({ strict: false }) as { newChannel?: string };

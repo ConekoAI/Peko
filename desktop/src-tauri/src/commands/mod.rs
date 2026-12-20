@@ -6,6 +6,7 @@ pub mod daemon;
 pub mod device;
 pub mod engine;
 pub mod export;
+pub mod hub_community;
 pub mod hub_http;
 pub mod hub_links;
 pub mod hub_listing;
@@ -107,7 +108,6 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         channel::group_register,
         channel::group_link,
         channel::group_remove_member,
-        channel::group_set_admin,
         channel::group_transfer,
         channel::group_rename,
         channel::group_history_older,
@@ -198,6 +198,8 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         hub_listing::hub_listing_set,
         hub_links::hub_look,
         hub_listing::hub_peko_listing_set,
+        hub_community::hub_community,
+        hub_community::community_hosting,
         hub_http::hub_get,
         hub_http::hub_seed,
         hub_http::hub_oauth_revoke,

@@ -151,13 +151,12 @@ fn me() -> ActorRef {
     ActorRef::User("local".into())
 }
 
-pub(super) async fn make_admin(rt: &DmRuntime, channel: &ChannelId, member: &str) {
+pub(super) async fn transfer_to(rt: &DmRuntime, channel: &ChannelId, member: &str) {
     let done = rt
-        .ipc(RequestPacket::ChannelAdmin {
+        .ipc(RequestPacket::ChannelTransfer {
             request_id: 9,
             channel: channel.as_str().into(),
-            member: member.into(),
-            remove: false,
+            to: member.into(),
         })
         .await;
     assert!(
@@ -168,8 +167,7 @@ pub(super) async fn make_admin(rt: &DmRuntime, channel: &ChannelId, member: &str
 
 /// A person's group has a roster chain from its first moment; an invited
 /// person's computer takes the chain with the invitation, and every
-/// copy says what the chain says: who is in it, who owns it, who its
-/// admins are. The owner hands it over, and leaves.
+/// copy agrees on ownership and membership.
 #[tokio::test]
 async fn a_persons_group_keeps_its_roster_as_a_chain_every_copy_follows() {
     let Trio {
@@ -219,30 +217,16 @@ async fn a_persons_group_keeps_its_roster_as_a_chain_every_copy_follows() {
     assert!(held(&a, &channel, "hello from c").await.is_some());
     assert!(held(&b, &channel, "hello from c").await.is_some());
 
-    // The owner makes B an admin: one link, and every copy's record
-    // (what the rest of the runtime reads) says so.
-    make_admin(&a, &channel, &pb).await;
-    settle(&mut [&mut a, &mut b, &mut c], &channel).await;
     for port in [&a_port, &b_port, &c_port] {
         let roster = port.roster(&channel).await.unwrap();
-        assert_eq!(roster.rank(&pb), Some(Rank::Admin));
-        let info = port.group_info(&channel).await.unwrap().unwrap();
-        assert_eq!(info.admins.len(), 1, "{info:?}");
-        assert_eq!(
-            port.resolve_actor(&info.admins[0])
-                .await
-                .unwrap()
-                .hub_address(),
-            Some(pb.clone())
-        );
+        assert_eq!(roster.rank(&pb), Some(Rank::Member));
     }
-    // A plain member cannot (C is not an admin).
+    // A member cannot transfer ownership.
     let refused = c
-        .ipc(RequestPacket::ChannelAdmin {
+        .ipc(RequestPacket::ChannelTransfer {
             request_id: 9,
             channel: channel.as_str().into(),
-            member: pc.clone(),
-            remove: false,
+            to: pb.clone(),
         })
         .await;
     assert!(
@@ -274,13 +258,12 @@ async fn a_persons_group_keeps_its_roster_as_a_chain_every_copy_follows() {
             "the copy's owner is the chain's"
         );
     }
-    // The old owner can no longer make admins.
+    // The former owner cannot transfer again.
     let refused = a
-        .ipc(RequestPacket::ChannelAdmin {
+        .ipc(RequestPacket::ChannelTransfer {
             request_id: 9,
             channel: channel.as_str().into(),
-            member: pa.clone(),
-            remove: false,
+            to: pb.clone(),
         })
         .await;
     assert!(
@@ -289,21 +272,19 @@ async fn a_persons_group_keeps_its_roster_as_a_chain_every_copy_follows() {
     );
 
     // The new owner leaves: the group goes to its longest-standing
-    // admin, B, in the same link.
+    // member, A, in the same link.
     c_port.leave_actor(&channel, &me()).await.unwrap();
     route_among(&mut [&mut a, &mut b, &mut c]).await;
     settle(&mut [&mut a, &mut b], &channel).await;
     for port in [&a_port, &b_port] {
         let roster = port.roster(&channel).await.unwrap();
-        assert_eq!(roster.owner(), Some(pb.as_str()));
+        assert_eq!(roster.owner(), Some(pa.as_str()));
         assert!(!roster.is_member(&pc));
     }
 }
 
 /// ADR-108 D16: a paired phone manages a chain-backed group through its
-/// computer exactly as the person at that computer may: the owner makes
-/// admins, renames and hands over; an admin makes admins and renames; a
-/// plain member changes nothing.
+/// computer. Only owners may rename or transfer.
 #[tokio::test]
 async fn a_phone_manages_a_chain_backed_group() {
     use serde_json::json;
@@ -316,7 +297,7 @@ async fn a_phone_manages_a_chain_backed_group() {
     } = trio().await;
     let (pb, pc) = (person_of(&accounts[1]), person_of(&accounts[2]));
     let ch = channel.as_str();
-    let can = |admin: bool, rename: bool, transfer: bool| json!({ "admin": admin, "rename": rename, "transfer": transfer });
+    let can = |rename: bool, transfer: bool| json!({"rename":rename,"transfer":transfer});
     let role = |info: &serde_json::Value, of: &str| {
         info["members"]
             .as_array()
@@ -343,7 +324,7 @@ async fn a_phone_manages_a_chain_backed_group() {
         .unwrap();
     assert_eq!(info["members"].as_array().unwrap().len(), 3, "{info}");
     assert_eq!(you(&info), "owner");
-    assert_eq!(info["can"], can(true, true, true));
+    assert_eq!(info["can"], can(true, true));
     // A plain member's phone: nothing to change, and every change refused.
     let info = c
         .app
@@ -351,7 +332,7 @@ async fn a_phone_manages_a_chain_backed_group() {
         .await
         .unwrap();
     assert_eq!(you(&info), "member");
-    assert_eq!(info["can"], can(false, false, false));
+    assert_eq!(info["can"], can(false, false));
     for (verb, args) in [
         ("group_rename", json!({ "channel": ch, "name": "c's club" })),
         ("group_transfer", json!({ "channel": ch, "to": pc })),
@@ -367,11 +348,6 @@ async fn a_phone_manages_a_chain_backed_group() {
             .expect_err("a plain member changes nothing");
     }
 
-    // The owner makes B an admin and renames the group, from the phone.
-    a.app
-        .device_verb_for_test("group_admin", json!({ "channel": ch, "member": pb }))
-        .await
-        .unwrap();
     let renamed = a
         .app
         .device_verb_for_test(
@@ -391,17 +367,17 @@ async fn a_phone_manages_a_chain_backed_group() {
         assert_eq!(info["name"], "reading club");
         // On B's own computer, B is "you".
         let b_is = role(&info, &pb).unwrap_or_else(|| you(&info));
-        assert_eq!(b_is, "admin", "{info}");
+        assert_eq!(b_is, "member", "{info}");
     }
 
-    // The admin's phone: admins and the name, not the hand-over.
+    // B still has no management powers.
     let info = b
         .app
         .device_verb_for_test("group_info", json!({ "channel": ch }))
         .await
         .unwrap();
-    assert_eq!(you(&info), "admin");
-    assert_eq!(info["can"], can(true, true, false));
+    assert_eq!(you(&info), "member");
+    assert_eq!(info["can"], can(false, false));
     b.app
         .device_verb_for_test("group_transfer", json!({ "channel": ch, "to": pb }))
         .await
@@ -409,7 +385,7 @@ async fn a_phone_manages_a_chain_backed_group() {
     b.app
         .device_verb_for_test("group_rename", json!({ "channel": ch, "name": "b's club" }))
         .await
-        .unwrap();
+        .expect_err("only the owner renames");
     settle(&mut [&mut a, &mut b, &mut c], &channel).await;
 
     // The owner hands the group to C; the old owner's phone can change
@@ -426,10 +402,10 @@ async fn a_phone_manages_a_chain_backed_group() {
         .device_verb_for_test("group_info", json!({ "channel": ch }))
         .await
         .unwrap();
-    assert_eq!(info["name"], "b's club");
+    assert_eq!(info["name"], "reading club");
     assert_eq!(role(&info, &pc).unwrap(), "owner");
     assert_eq!(you(&info), "member");
-    assert_eq!(info["can"], can(false, false, false));
+    assert_eq!(info["can"], can(false, false));
     a.app
         .device_verb_for_test(
             "group_rename",
@@ -443,34 +419,30 @@ async fn a_phone_manages_a_chain_backed_group() {
         .await
         .unwrap();
     assert_eq!(you(&info), "owner");
-    assert_eq!(info["can"], can(true, true, true));
+    assert_eq!(info["can"], can(true, true));
 }
 
-/// ADR-150 D6: an admin admits someone from their own computer while
-/// the owner's computer is off. The new member's computer takes the
-/// chain, whose last link is the admin's, and the three talk; the
+/// ADR-150 D6: a new owner admits someone from their own computer while
+/// the previous owner's computer is off. The new member's computer takes the
+/// chain, whose last link is the new owner's, and the three talk; the
 /// owner's computer learns of it when it is back.
 #[tokio::test]
-async fn an_admins_computer_admits_someone_while_the_owners_is_off() {
+async fn a_new_owner_admits_while_the_previous_owner_is_offline() {
     let (mut runtimes, accounts) = people(3).await;
     let mut c = runtimes.pop().unwrap();
     let mut b = runtimes.pop().unwrap();
     let mut a = runtimes.pop().unwrap();
-    let (pa, pb, pc) = (
-        person_of(&accounts[0]),
-        person_of(&accounts[1]),
-        person_of(&accounts[2]),
-    );
+    let (pb, pc) = (person_of(&accounts[1]), person_of(&accounts[2]));
     let channel = create_as_person(&a, "book club").await;
     join(&mut a, &mut b, &channel, &accounts[1]).await;
 
-    // Not an admin yet: B's invitation is refused, and nothing is sent.
+    // Not a new owner yet: B's invitation is refused, and nothing is sent.
     let refused = invite_as_person(&b, &channel, &pc).await;
     assert!(
         matches!(refused, ResponsePacket::Error { .. }),
         "{refused:?}"
     );
-    make_admin(&a, &channel, &pb).await;
+    transfer_to(&a, &channel, &pb).await;
     settle(&mut [&mut a, &mut b], &channel).await;
     a.sent();
     b.sent();
@@ -489,9 +461,9 @@ async fn an_admins_computer_admits_someone_while_the_owners_is_off() {
         matches!(&last.op, RosterOp::Add { member, .. } if member.address == pc),
         "{last:?}"
     );
-    assert_eq!(last.by, pb, "the admin signed the add");
+    assert_eq!(last.by, pb, "the new owner signed the add");
     assert_eq!(last.device.as_deref(), Some(b.app.runtime_did().as_str()));
-    assert_eq!(on_c.owner(), Some(pa.as_str()));
+    assert_eq!(on_c.owner(), Some(pb.as_str()));
 
     post_as_person(&c, &channel, "c is in").await;
     post_as_person(&b, &channel, "welcome").await;
@@ -500,10 +472,10 @@ async fn an_admins_computer_admits_someone_while_the_owners_is_off() {
     assert!(held(&c, &channel, "welcome").await.is_some());
     assert!(
         held(&a, &channel, "c is in").await.is_none(),
-        "the owner's computer was off"
+        "the previous owner's computer was off"
     );
 
-    // A is back: it takes the admin's link, and what was said meanwhile.
+    // A is back: it takes the new owner's link, and what was said meanwhile.
     let a_port = a.app.tunnel_channel_port();
     b_port
         .group_catch_up(&channel, Some(&a.app.runtime_did()), true)
@@ -526,22 +498,16 @@ async fn an_admins_computer_admits_someone_while_the_owners_is_off() {
     .await;
 }
 
-/// ADR-150 D6: in a public group any member's computer admits a person;
-/// in a group that is not public a plain member's invitation is refused.
 #[tokio::test]
-async fn in_a_public_group_a_plain_member_admits_someone() {
+async fn members_cannot_admit_and_owners_cannot_publish_groups() {
     let (mut runtimes, accounts) = people(3).await;
-    let mut c = runtimes.pop().unwrap();
+    let _c = runtimes.pop().unwrap();
     let mut b = runtimes.pop().unwrap();
     let mut a = runtimes.pop().unwrap();
-    let (pb, pc) = (person_of(&accounts[1]), person_of(&accounts[2]));
+    let pc = person_of(&accounts[2]);
     let channel = create_as_person(&a, "open house").await;
     join(&mut a, &mut b, &channel, &accounts[1]).await;
-    let (a_port, b_port, c_port) = (
-        a.app.tunnel_channel_port(),
-        b.app.tunnel_channel_port(),
-        c.app.tunnel_channel_port(),
-    );
+    let (a_port, b_port) = (a.app.tunnel_channel_port(), b.app.tunnel_channel_port());
 
     let refused = invite_as_person(&b, &channel, &pc).await;
     assert!(
@@ -550,7 +516,7 @@ async fn in_a_public_group_a_plain_member_admits_someone() {
     );
     assert!(!b_port.roster(&channel).await.unwrap().is_member(&pc));
 
-    // The owner opens the group.
+    // Even the owner cannot make a group public.
     a_port
         .roster_append(
             &channel,
@@ -561,28 +527,7 @@ async fn in_a_public_group_a_plain_member_admits_someone() {
             },
         )
         .await
-        .unwrap();
-    settle(&mut [&mut a, &mut b], &channel).await;
-    a.sent();
-    b.sent();
-
-    // The owner's computer is off; B, a plain member, admits C.
-    assert_eq!(
-        b_port.roster(&channel).await.unwrap().rank(&pb),
-        Some(Rank::Member)
-    );
-    join(&mut b, &mut c, &channel, &accounts[2]).await;
-    route_until(&mut [&mut b, &mut c], || async {
-        c_port.roster(&channel).await.is_some()
-    })
-    .await;
-    let on_c = c_port.roster(&channel).await.unwrap();
-    let last = on_c.payloads().last().unwrap();
-    assert!(matches!(&last.op, RosterOp::Add { member, .. } if member.address == pc));
-    assert_eq!(last.by, pb, "a plain member signed the add");
-    post_as_person(&c, &channel, "found the door").await;
-    route_among(&mut [&mut b, &mut c]).await;
-    assert!(held(&b, &channel, "found the door").await.is_some());
+        .expect_err("groups stay invite-only");
 }
 
 /// ADR-150 D10: once a member is removed, their computer is handed no
@@ -723,145 +668,6 @@ async fn a_removed_members_computer_gets_nothing_more() {
     assert_eq!(security_refusals(&b).await, 0, "refused, not forged");
 }
 
-/// ADR-150 D2: two admins change the roster at once. Every computer
-/// ends on the same chain: the link with the lower hash stays (they
-/// rank alike), and the other admin's computer signs its change again
-/// on the new head, or drops it when it no longer applies.
-#[tokio::test]
-async fn two_admins_append_at_once_and_every_copy_converges() {
-    let Trio {
-        mut a,
-        mut b,
-        mut c,
-        accounts,
-        channel,
-    } = trio().await;
-    let (pb, pc) = (person_of(&accounts[1]), person_of(&accounts[2]));
-    let (a_port, b_port, c_port) = (
-        a.app.tunnel_channel_port(),
-        b.app.tunnel_channel_port(),
-        c.app.tunnel_channel_port(),
-    );
-    make_admin(&a, &channel, &pb).await;
-    make_admin(&a, &channel, &pc).await;
-    settle(&mut [&mut a, &mut b, &mut c], &channel).await;
-    let base = head_of(&a, &channel).await;
-
-    // Each renames the group before hearing of the other's link.
-    for (port, name) in [(&b_port, "b's name"), (&c_port, "c's name")] {
-        port.roster_append(&channel, &me(), RosterOp::Rename { name: name.into() })
-            .await
-            .unwrap();
-    }
-    let (by_b, by_c) = (head_of(&b, &channel).await, head_of(&c, &channel).await);
-    assert_eq!((by_b.seq, by_c.seq), (base.seq + 1, base.seq + 1));
-    assert_ne!(by_b.hash, by_c.hash, "a fork");
-    let (winner, loser_name) = if by_b.hash < by_c.hash {
-        (by_b.clone(), "c's name")
-    } else {
-        (by_c.clone(), "b's name")
-    };
-
-    settle(&mut [&mut a, &mut b, &mut c], &channel).await;
-    let end = a_port.roster(&channel).await.unwrap();
-    assert_eq!(
-        end.head().seq,
-        base.seq + 2,
-        "both renames, one after the other"
-    );
-    for port in [&a_port, &b_port, &c_port] {
-        let roster = port.roster(&channel).await.unwrap();
-        assert_eq!(roster.head(), end.head(), "every copy ends on one chain");
-        assert_eq!(
-            crate::tunnel::roster_chain::link_hash(&roster.links()[(base.seq + 1) as usize]),
-            winner.hash,
-            "the lower hash won the seq"
-        );
-        // The losing admin's computer signed its rename again, on top.
-        assert_eq!(roster.name(), loser_name);
-        assert_eq!(
-            port.local().channel_name(&channel).await.unwrap(),
-            loser_name
-        );
-    }
-
-    // The owner outranks an admin whatever the hashes: both change the
-    // name at once, and the owner's link keeps the seq.
-    let base = head_of(&a, &channel).await;
-    a_port
-        .roster_append(
-            &channel,
-            &me(),
-            RosterOp::Rename {
-                name: "the owner's".into(),
-            },
-        )
-        .await
-        .unwrap();
-    let owners = head_of(&a, &channel).await;
-    b_port
-        .roster_append(
-            &channel,
-            &me(),
-            RosterOp::Rename {
-                name: "the admin's".into(),
-            },
-        )
-        .await
-        .unwrap();
-    settle(&mut [&mut a, &mut b, &mut c], &channel).await;
-    for port in [&a_port, &b_port, &c_port] {
-        let roster = port.roster(&channel).await.unwrap();
-        assert_eq!(
-            crate::tunnel::roster_chain::link_hash(&roster.links()[(base.seq + 1) as usize]),
-            owners.hash
-        );
-        assert_eq!(
-            roster.name(),
-            "the admin's",
-            "signed again after the owner's"
-        );
-    }
-
-    // A change that no longer applies on the new head is dropped: the
-    // owner removes B (an admin, so only the owner may) while B renames.
-    let base = head_of(&a, &channel).await;
-    b_port
-        .roster_append(
-            &channel,
-            &me(),
-            RosterOp::Rename {
-                name: "b again".into(),
-            },
-        )
-        .await
-        .unwrap();
-    let removed = a
-        .ipc(RequestPacket::ChannelRemove {
-            request_id: 5,
-            channel: channel.as_str().into(),
-            member: pb.clone(),
-        })
-        .await;
-    assert!(
-        matches!(removed, ResponsePacket::ChannelMemberLeft { .. }),
-        "{removed:?}"
-    );
-    route_until(&mut [&mut a, &mut b, &mut c], || async {
-        let (on_a, on_b, on_c) = (
-            head_on(&a_port, &channel).await,
-            head_on(&b_port, &channel).await,
-            head_on(&c_port, &channel).await,
-        );
-        on_a == on_b && on_b == on_c
-    })
-    .await;
-    let end = a_port.roster(&channel).await.unwrap();
-    assert_eq!(end.head().seq, base.seq + 1, "B's rename is gone");
-    assert!(!end.is_member(&pb));
-    assert_eq!(end.name(), "the admin's");
-}
-
 /// ADR-150 D2: a link signed on a computer whose device list this
 /// computer does not hold is not taken, and not refused: the list is
 /// asked for, and the chain is taken when it arrives.
@@ -883,13 +689,13 @@ async fn a_link_waits_for_its_signers_device_list() {
     let channel = create_as_person(&a, "book club").await;
     join(&mut a, &mut b, &channel, &accounts[1]).await;
     join(&mut a, &mut c, &channel, &accounts[2]).await;
-    make_admin(&a, &channel, &pc).await;
+    transfer_to(&a, &channel, &pc).await;
     settle(&mut [&mut a, &mut b, &mut c], &channel).await;
     let (b_port, c_port) = (b.app.tunnel_channel_port(), c.app.tunnel_channel_port());
     let before = head_of(&b, &channel).await;
     b_port.forget_list_asks();
 
-    // C, an admin, renames the group. B cannot check C's computer.
+    // C, a new owner, renames the group. B cannot check C's computer.
     c_port
         .roster_append(
             &channel,
@@ -979,7 +785,9 @@ async fn a_chain_that_would_take_a_held_group_over_is_refused() {
 
     // 3. B, a plain member, signs its own promotion and a transfer.
     for op in [
-        RosterOp::Admin { member: pb.clone() },
+        RosterOp::Rename {
+            name: "takeover".into(),
+        },
         RosterOp::Transfer { to: pb.clone() },
         RosterOp::Remove { member: pa.clone() },
     ] {
@@ -1215,6 +1023,24 @@ async fn a_group_from_before_chains_gets_one_from_its_owners_computer() {
     // Again changes nothing.
     a_port.mint_rosters().await;
     assert_eq!(a_port.roster(&channel).await.unwrap().head(), minted.head());
+    // A stored chain that no longer folds (links an older runtime signed,
+    // say) is left alone: a fresh `create` would split the group.
+    let unfoldable = vec![minted.links()[1].clone()];
+    a_port
+        .local()
+        .write_roster_links(&channel, &unfoldable)
+        .await
+        .unwrap();
+    a_port.mint_rosters().await;
+    assert_eq!(
+        a_port.local().roster_links(&channel).await.unwrap(),
+        unfoldable
+    );
+    a_port
+        .local()
+        .write_roster_links(&channel, minted.links())
+        .await
+        .unwrap();
 
     // The owner's chain is taken by the upgrade rule, whoever hands it
     // over: here B's computer, for C.
@@ -1362,12 +1188,12 @@ async fn a_peko_is_a_member_of_a_chain_backed_group() {
 }
 
 /// ADR-150 §4.4 (closing the §4.3 gap): a peko hosted on B is added to a
-/// group a person on A owns by an admin on C, with A off. B makes its
+/// group a person on A owns by a new owner on C, with A off. B makes its
 /// copy from the chain C hands over (C's person signed the peko's `add`),
 /// the peko talks with C, and A catches up when it is back: no computer
 /// is the group's home.
 #[tokio::test]
-async fn an_admin_elsewhere_adds_a_peko_hosted_on_a_third_computer() {
+async fn a_new_owner_elsewhere_adds_a_peko_hosted_on_a_third_computer() {
     use crate::tunnel::hub_directory::FakeAgentDirectory;
     let accounts: Vec<String> = (0..2).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     let directory = Arc::new(FakeAgentDirectory::new());
@@ -1402,11 +1228,11 @@ async fn an_admin_elsewhere_adds_a_peko_hosted_on_a_third_computer() {
         .expect("ada has a key");
     let channel = create_as_person(&a, "repo").await;
     join(&mut a, &mut c, &channel, &accounts[1]).await;
-    make_admin(&a, &channel, &person_of(&accounts[1])).await;
+    transfer_to(&a, &channel, &person_of(&accounts[1])).await;
     settle(&mut [&mut a, &mut c], &channel).await;
     let _ = a.sent();
 
-    // A is off. The admin on C adds the peko on B.
+    // A is off. The new owner on C adds the peko on B.
     let invited = invite_as_person(&c, &channel, &format!("peko:hub:{ada_hub}")).await;
     assert!(
         matches!(invited, ResponsePacket::ChannelInvited { .. }),
@@ -1424,7 +1250,7 @@ async fn an_admin_elsewhere_adds_a_peko_hosted_on_a_third_computer() {
         .rev()
         .find(|p| matches!(&p.op, RosterOp::Add { member, .. } if member.address == ada_did))
         .expect("the peko's add");
-    assert_eq!(add.by, person_of(&accounts[1]), "signed by the admin");
+    assert_eq!(add.by, person_of(&accounts[1]), "signed by the new owner");
     assert_eq!(add.device.as_deref(), Some(c.app.runtime_did().as_str()));
     assert!(b_port
         .list_members(&channel)
@@ -1446,7 +1272,7 @@ async fn an_admin_elsewhere_adds_a_peko_hosted_on_a_third_computer() {
         "no home is recorded"
     );
 
-    // The peko and the admin talk without A.
+    // The peko and the new owner talk without A.
     b_port
         .post(
             &channel,

@@ -34,10 +34,12 @@ export default function ChannelInviteModal({
   channel,
   detail,
   members,
+  owner,
   onClose,
 }: {
   open: boolean;
   channel: string;
+  owner?: string;
   detail: ChannelDetail | null;
   members: ChannelMembers | null;
   onClose: () => void;
@@ -102,10 +104,12 @@ export default function ChannelInviteModal({
     );
   }, [candidates, search]);
 
-  // Who invites: a peko of yours that is in the group (its creator
-  // first), else you, as the group's owner or an admin. The engine
-  // refuses an inviter who may not.
+  // Ownership can change independently of the original creator.
   const inviterName = useMemo(() => {
+    if (owner) {
+      const peko = principals?.find(p => p.localId && (owner === `principal:local:${p.localId}` || owner === `principal:${p.localId}`));
+      return peko?.name ?? null;
+    }
     const creator = detail?.creator;
     const localMembers = (principals ?? []).filter(isLocalMember);
     const creatorPeko = localMembers.find(
@@ -115,7 +119,7 @@ export default function ChannelInviteModal({
           (creator === `principal:${p.localId}` || creator === `principal:local:${p.localId}`)),
     );
     return (creatorPeko ?? localMembers[0])?.name ?? null;
-  }, [detail?.creator, isLocalMember, principals]);
+  }, [detail?.creator, isLocalMember, principals, owner]);
 
   const inviteMut = useChannelInvite(channel);
 

@@ -4,6 +4,8 @@
  * the desktop build never includes it. Answers enough commands with
  * believable data to render every screen; anything else resolves to null.
  */
+import type { CommunityOperation } from "../lib/communities";
+import { mockCommunity } from "./mockCommunity";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 const now = Date.now();
@@ -1202,7 +1204,6 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
           hubId: null,
           page: null,
           visibility: null,
-          admins: ["principal:local:prin_aria"],
           signed: true,
         },
         people: [
@@ -1250,7 +1251,6 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         hasMore: start > 0,
       };
     }
-    case "group_set_admin":
     case "group_transfer":
     case "group_rename":
       return null;
@@ -1309,7 +1309,12 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         ? { id: `${person.handle}-account`, handle: person.handle, displayName: person.name, preset: "garden:fern", picture: null, bio: person.bio }
         : null;
     }
+    case "community_hosting":
+      return { reachable: true, pekos: [] };
+    case "hub_community":
+      return mockCommunity(args.operation as CommunityOperation);
     case "hub_account":
+      return mockSignedIn ? { handle: "mira", displayName: "Mira", avatar: null } : null;
     case "paired_phones":
     case "paired_phone_remove":
       return [
@@ -1511,6 +1516,7 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
           kind: "group",
           unread: 0,
           marked: true,
+          lastAt: ago(30),
           annotationsRev: notesOf(c.channelId).rev,
           sitIn: mockSitIns[c.channelId]
             ? { ...mockSitIns[c.channelId].peko, on: mockSitIns[c.channelId].on }

@@ -2,6 +2,7 @@ import board from "./board.json";
 import channel from "./channel.json";
 import chat from "./chat.json";
 import common from "./common.json";
+import community from "./community.json";
 import discover from "./discover.json";
 import engine from "./engine.json";
 import errors from "./errors.json";
@@ -22,6 +23,7 @@ export const en = {
   channel,
   chat,
   common,
+  community,
   discover,
   engine,
   errors,

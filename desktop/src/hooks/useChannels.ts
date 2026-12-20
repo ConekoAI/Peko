@@ -8,7 +8,6 @@ import type { BoardItem, BoardOp } from "../types";
 import {
   groupRemoveMember,
   groupRename,
-  groupSetAdmin,
   groupTransfer,
   channelBoard,
   channelCreate,
@@ -297,7 +296,7 @@ export function channelInfoQuery(channelId: string | undefined) {
     enabled: !!channelId,
     queryFn: () => channelInfo(channelId!).catch(rethrowAsChannelError),
     staleTime: 10_000,
-    // A new admin, owner or name made on another computer leaves no
+    // A new owner or name made on another computer leaves no
     // message to wake this on: look again now and then.
     refetchInterval: 30_000,
     // Not a member is an answer, not a hiccup: don't retry it.
@@ -385,18 +384,6 @@ function useGroupChanged(channelId: string | undefined) {
     void qc.invalidateQueries({ queryKey: ["channel"] });
     void qc.invalidateQueries({ queryKey: ["person-groups"] });
   };
-}
-
-/** Make a member an admin of a group, or (`remove`) stop them being one. */
-export function useSetGroupAdmin(channelId: string | undefined) {
-  const changed = useGroupChanged(channelId);
-  return useMutation<void, ChannelError, { member: string; remove: boolean }>({
-    mutationFn: (vars) => {
-      if (!channelId) return Promise.reject(new Error("channel id required"));
-      return groupSetAdmin(channelId, vars.member, vars.remove).catch(rethrowAsChannelError);
-    },
-    onSuccess: changed,
-  });
 }
 
 /** Hand a group to another of its members, who becomes its owner. */

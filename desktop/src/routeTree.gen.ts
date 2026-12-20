@@ -16,6 +16,7 @@ import { Route as ChannelsIndexRouteImport } from './routes/channels.index'
 import { Route as ChannelsChannelIdRouteImport } from './routes/channels.$channelId'
 import { Route as ChatPekoNameRouteImport } from './routes/chat.$pekoName'
 import { Route as PeopleChannelIdRouteImport } from './routes/people.$channelId'
+import { Route as CChar123CommunityChar125Char123ChannelChar125RouteImport } from './routes/c.{-$community}.{-$channel}'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -52,6 +53,12 @@ const PeopleChannelIdRoute = PeopleChannelIdRouteImport.update({
   path: '/people/$channelId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CChar123CommunityChar125Char123ChannelChar125Route =
+  CChar123CommunityChar125Char123ChannelChar125RouteImport.update({
+    id: '/c/{-$community}/{-$channel}',
+    path: '/c/{-$community}/{-$channel}',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -61,6 +68,7 @@ export interface FileRoutesByFullPath {
   '/chat/$pekoName': typeof ChatPekoNameRoute
   '/people/$channelId': typeof PeopleChannelIdRoute
   '/channels/': typeof ChannelsIndexRoute
+  '/c/{-$community}/{-$channel}': typeof CChar123CommunityChar125Char123ChannelChar125Route
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -70,6 +78,7 @@ export interface FileRoutesByTo {
   '/chat/$pekoName': typeof ChatPekoNameRoute
   '/people/$channelId': typeof PeopleChannelIdRoute
   '/channels': typeof ChannelsIndexRoute
+  '/c/{-$community}/{-$channel}': typeof CChar123CommunityChar125Char123ChannelChar125Route
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -80,6 +89,7 @@ export interface FileRoutesById {
   '/chat/$pekoName': typeof ChatPekoNameRoute
   '/people/$channelId': typeof PeopleChannelIdRoute
   '/channels/': typeof ChannelsIndexRoute
+  '/c/{-$community}/{-$channel}': typeof CChar123CommunityChar125Char123ChannelChar125Route
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -91,6 +101,7 @@ export interface FileRouteTypes {
     | '/chat/$pekoName'
     | '/people/$channelId'
     | '/channels/'
+    | '/c/{-$community}/{-$channel}'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -100,6 +111,7 @@ export interface FileRouteTypes {
     | '/chat/$pekoName'
     | '/people/$channelId'
     | '/channels'
+    | '/c/{-$community}/{-$channel}'
   id:
     | '__root__'
     | '/'
@@ -109,6 +121,7 @@ export interface FileRouteTypes {
     | '/chat/$pekoName'
     | '/people/$channelId'
     | '/channels/'
+    | '/c/{-$community}/{-$channel}'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -118,6 +131,7 @@ export interface RootRouteChildren {
   ChannelsChannelIdRoute: typeof ChannelsChannelIdRoute
   PeopleChannelIdRoute: typeof PeopleChannelIdRoute
   ChannelsIndexRoute: typeof ChannelsIndexRoute
+  CChar123CommunityChar125Char123ChannelChar125Route: typeof CChar123CommunityChar125Char123ChannelChar125Route
 }
 
 declare module '@tanstack/react-router' {
@@ -171,6 +185,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PeopleChannelIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/c/{-$community}/{-$channel}': {
+      id: '/c/{-$community}/{-$channel}'
+      path: '/c/{-$community}/{-$channel}'
+      fullPath: '/c/{-$community}/{-$channel}'
+      preLoaderRoute: typeof CChar123CommunityChar125Char123ChannelChar125RouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -191,6 +212,8 @@ const rootRouteChildren: RootRouteChildren = {
   ChannelsChannelIdRoute: ChannelsChannelIdRoute,
   PeopleChannelIdRoute: PeopleChannelIdRoute,
   ChannelsIndexRoute: ChannelsIndexRoute,
+  CChar123CommunityChar125Char123ChannelChar125Route:
+    CChar123CommunityChar125Char123ChannelChar125Route,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

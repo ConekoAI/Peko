@@ -862,6 +862,7 @@ impl TunnelClient {
             | TunnelMessage::PrincipalOwnerChanged { .. }
             | TunnelMessage::SavedSearchMatches { .. }
             | TunnelMessage::SavedSearchMatchesAck { .. }
+            | TunnelMessage::CommunityWork { .. }
             | TunnelMessage::InstanceDeregister { .. }
             | TunnelMessage::InstanceList { .. }
             | TunnelMessage::InstanceAnnounce { .. }

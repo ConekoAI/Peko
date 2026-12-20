@@ -80,7 +80,15 @@ pub(crate) async fn send(
     request: reqwest::RequestBuilder,
     host: &str,
 ) -> Result<HubResponse, String> {
-    let (client, request) = request.timeout(TIMEOUT).build_split();
+    send_with_timeout(request, host, TIMEOUT).await
+}
+
+pub(super) async fn send_with_timeout(
+    request: reqwest::RequestBuilder,
+    host: &str,
+    timeout: Duration,
+) -> Result<HubResponse, String> {
+    let (client, request) = request.timeout(timeout).build_split();
     let request = request.map_err(|e| format!("Couldn't ask {host}: {e}"))?;
     let signed_to = request
         .headers()

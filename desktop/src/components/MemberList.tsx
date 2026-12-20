@@ -6,13 +6,12 @@ import {
   useChannelWakes,
   useRemoveGroupMember,
   useSetChannelWake,
-  useSetGroupAdmin,
   useTransferGroup,
 } from "../hooks/useChannels";
 import type { ChannelInfo, ChannelPerson, ChannelWakes, WakePolicy } from "../lib/api";
-import { isGroupAdmin, isGroupOwner, memberPowers, type MemberPowers } from "../lib/channelPeople";
+import { isGroupOwner, memberPowers, type MemberPowers } from "../lib/channelPeople";
 import { useChannelDirectory } from "../hooks/useChannelDirectory";
-import { Check, Crown, Gauge, Loader2, ShieldMinus, ShieldPlus, UserMinus, UserRound } from "lucide-react";
+import { Check, Crown, Gauge, Loader2, UserMinus, UserRound } from "lucide-react";
 import ConfirmModal from "./modals/ConfirmModal";
 import { useTranslation } from "react-i18next";
 import { usePekoDirectory } from "../hooks/usePekoDirectory";
@@ -162,7 +161,7 @@ function PeopleList({
   channelId: string;
   people: ChannelPerson[];
   wakeOf: Map<string, WakePeko>;
-  /** The group: who owns it, who its admins are, and how you stand in it. */
+  /** The group: who owns it, and how you stand in it. */
   info: ChannelInfo;
 }) {
   const { t } = useTranslation();
@@ -178,7 +177,7 @@ function PeopleList({
         address={p.address}
         who={directory.resolve(p.address)}
         wakePeko={localId ? wakeOf.get(localId) : undefined}
-        rank={isGroupOwner(info, p) ? "owner" : isGroupAdmin(info, p) ? "admin" : null}
+        rank={isGroupOwner(info, p) ? "owner" : null}
         powers={memberPowers(info, p)}
       />
     );
@@ -203,13 +202,13 @@ function PeopleList({
   );
 }
 
-const NO_POWERS: MemberPowers = { makeAdmin: false, removeAdmin: false, handOver: false, remove: false };
+const NO_POWERS: MemberPowers = { handOver: false, remove: false };
 
 /**
  * One member: their face and name, a person and a peko alike. A click
  * opens their profile. What you may set about them is in the menu a
  * right-click opens: when one of your pekos replies here and how often
- * others may wake it, who is an admin, handing the group over, and
+ * others may wake it, handing the group over, and
  * taking them out of it. One of your pekos also carries its spend meter.
  */
 function MemberRow({
@@ -226,12 +225,11 @@ function MemberRow({
   who: Who;
   /** Set for a peko of yours on this computer, in a group. */
   wakePeko?: WakePeko;
-  rank?: "owner" | "admin" | null;
+  rank?: "owner" | null;
   powers?: MemberPowers;
   badge?: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const setAdmin = useSetGroupAdmin(channelId);
   const transfer = useTransferGroup(channelId);
   const remove = useRemoveGroupMember(channelId);
   const setWake = useSetChannelWake(channelId);
@@ -248,9 +246,9 @@ function MemberRow({
   const isPerson = !who.peko;
   // A person's card comes from PekoHub; a peko's, from this computer when it is yours.
   const hasProfile = isPerson || !!wakePeko;
-  const manages = powers.makeAdmin || powers.removeAdmin || powers.handOver;
-  const hasMenu = hasProfile || !!wakePeko || manages || powers.remove;
-  const error = setAdmin.error ?? transfer.error ?? remove.error ?? setWake.error;
+
+  const hasMenu = hasProfile || powers.handOver || powers.remove;
+  const error = transfer.error ?? remove.error ?? setWake.error;
   const wake = wakePeko ? (setWake.isPending ? (setWake.variables?.wake ?? wakePeko.wake) : wakePeko.wake) : null;
 
   function pick(run: () => void) {
@@ -347,55 +345,19 @@ function MemberRow({
               ))}
             </>
           )}
-          {manages && (
+          {powers.handOver && (
             <>
               <MenuDivider />
-              {powers.makeAdmin && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-item"
-                  data-testid={`make-admin-${address}`}
-                  onClick={() =>
-                    pick(() => {
-                      transfer.reset();
-                      setAdmin.mutate({ member: address, remove: false });
-                    })
-                  }
-                >
-                  <ShieldPlus className="h-4 w-4 text-fg-subtle" />
-                  {t("channel.members.manage.makeAdmin")}
-                </button>
-              )}
-              {powers.removeAdmin && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-item"
-                  data-testid={`remove-admin-${address}`}
-                  onClick={() =>
-                    pick(() => {
-                      transfer.reset();
-                      setAdmin.mutate({ member: address, remove: true });
-                    })
-                  }
-                >
-                  <ShieldMinus className="h-4 w-4 text-fg-subtle" />
-                  {t("channel.members.manage.removeAdmin")}
-                </button>
-              )}
-              {powers.handOver && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-item"
-                  data-testid={`hand-over-${address}`}
-                  onClick={() => pick(() => setHanding(true))}
-                >
-                  <Crown className="h-4 w-4 text-fg-subtle" />
-                  {t("channel.members.manage.handOver")}
-                </button>
-              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                data-testid={`hand-over-${address}`}
+                onClick={() => pick(() => setHanding(true))}
+              >
+                <Crown className="h-4 w-4 text-fg-subtle" />
+                {t("channel.members.manage.handOver")}
+              </button>
             </>
           )}
           {powers.remove && (
@@ -465,7 +427,6 @@ function MemberRow({
         onCancel={() => setHanding(false)}
         onConfirm={() => {
           setHanding(false);
-          setAdmin.reset();
           transfer.mutate({ to: address });
         }}
       />

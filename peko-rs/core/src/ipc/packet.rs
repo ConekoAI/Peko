@@ -89,6 +89,23 @@ pub struct ScheduledMessage {
     pub error: Option<String>,
 }
 
+/// An explicit decision on this computer about a public peko (ADR-159).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct HostingChange {
+    pub peko_id: uuid::Uuid,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct HostedPeko {
+    pub peko_id: uuid::Uuid,
+    pub name: String,
+    pub enabled: bool,
+    pub invited: bool,
+}
+
 /// Request sent from CLI → Daemon
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1335,7 +1352,7 @@ pub enum RequestPacket {
     /// Add `invitee_name` to `channel` (invited by `inviter_name`).
     ///
     /// ADR-150 D1: without `inviter_name` (absent or empty) the person
-    /// calling invites, as the group's owner or an admin (local callers
+    /// calling invites, as the group's owner (local callers
     /// only). `invitee_name` is a peko's name, a peko elsewhere
     /// (`peko:hub:<id>`), or a person by PekoHub account
     /// (`user:hub:<account>`).
@@ -1639,9 +1656,9 @@ pub enum RequestPacket {
         accept: bool,
     },
 
-    /// Join a group by its invite link, or a public one by its ID
+    /// Join a group by its invite link
     /// (ADR-092 D5, ADR-150 D6): PekoHub hands the request to a computer
-    /// of the group's owner or an admin, which decides by the group's
+    /// of the group's owner, which decides by the group's
     /// roster chain. Local callers only; answered with `ChannelGroupJoined`
     /// once the request is on its way (the group arrives with that
     /// computer's invitation).
@@ -1655,14 +1672,12 @@ pub enum RequestPacket {
         peko: Option<String>,
     },
 
-    /// Register a group with PekoHub, or change who may find it
-    /// (ADR-092 D5), at its home and as its owner peko. Only that peko's
-    /// owner; answered with `ChannelGroupRegistered`.
+    /// Register an invite-only group. Only the owner may register it.
     #[serde(rename = "channel_group_register")]
     ChannelGroupRegister {
         request_id: u64,
         channel: String,
-        /// `invite_only` or `public`.
+        /// `invite_only`.
         visibility: String,
     },
 
@@ -1714,9 +1729,7 @@ pub enum RequestPacket {
         id: Option<String>,
     },
 
-    /// Take `member` out of a group (ADR-133 D11). As the group's owner
-    /// peko when the caller owns it, else as the caller, who must be an
-    /// admin: a `remove` link on the group's roster chain (ADR-150 D2).
+    /// The group owner removes a member by signing a roster change.
     /// The group's owner is never removed. Answered with
     /// `ChannelMemberLeft`.
     #[serde(rename = "channel_remove")]
@@ -1725,22 +1738,6 @@ pub enum RequestPacket {
         channel: String,
         /// The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).
         member: String,
-    },
-
-    /// Make `member` an admin of a group, or (`remove`) stop them being
-    /// one (ADR-150 D2). As the group's owner peko when the caller owns
-    /// it, else as the caller. In a group with a signed roster it is a
-    /// link the caller's computer signs, from any of their computers;
-    /// in any other group only its owner does this, at its home.
-    /// Answered with `Done`.
-    #[serde(rename = "channel_admin")]
-    ChannelAdmin {
-        request_id: u64,
-        channel: String,
-        /// The member's address (`user:hub:<id>`, `principal:hub:<id>`, …).
-        member: String,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        remove: bool,
     },
 
     /// Hand a group to another of its members (ADR-150 D10): `to`
@@ -1754,7 +1751,7 @@ pub enum RequestPacket {
         to: String,
     },
 
-    /// Rename a group (ADR-150 D2): its owner or an admin, on any of
+    /// Rename a group (ADR-150 D2): its owner, on any of
     /// their computers. Only a group with a signed roster: the new name
     /// is a link on it, which every member's computer follows. Answered
     /// with `Done`.
@@ -1951,6 +1948,16 @@ pub enum RequestPacket {
         request_id: u64,
         call_id: String,
         allow: bool,
+    },
+
+    /// Read this computer's invitations or change one local permission.
+    #[serde(rename = "community_hosting")]
+    CommunityHosting {
+        request_id: u64,
+        hub: String,
+        community_id: uuid::Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change: Option<HostingChange>,
     },
 
     /// ADR-125 D9: how this computer connects to its other computers and
@@ -2267,7 +2274,6 @@ impl RequestPacket {
             | Self::ChannelCreate { request_id, .. }
             | Self::ChannelInvite { request_id, .. }
             | Self::ChannelRemove { request_id, .. }
-            | Self::ChannelAdmin { request_id, .. }
             | Self::ChannelTransfer { request_id, .. }
             | Self::ChannelRename { request_id, .. }
             | Self::AccessShow { request_id, .. }
@@ -2314,6 +2320,7 @@ impl RequestPacket {
             | Self::RecoveryKeyMake { request_id }
             | Self::DeviceJoin { request_id, .. }
             | Self::DeviceList { request_id }
+            | Self::CommunityHosting { request_id, .. }
             | Self::NetworkStatus { request_id }
             | Self::LendingList { request_id, .. }
             | Self::LendingSet { request_id, .. }
@@ -3384,6 +3391,13 @@ pub enum ResponsePacket {
     LendingResult {
         request_id: u64,
         body: serde_json::Value,
+    },
+
+    #[serde(rename = "community_hosting_result")]
+    CommunityHostingResult {
+        request_id: u64,
+        reachable: bool,
+        pekos: Vec<HostedPeko>,
     },
 
     /// Response to `NetworkStatus` and `NetworkSettingsSet` (ADR-125 D9).
@@ -4817,7 +4831,7 @@ impl std::fmt::Debug for ModelDiscoverArgs {
 pub struct ChannelGroupSummary {
     /// The group is managed on this computer: its settings, roster and
     /// invite links. For a group with a signed roster (ADR-150) that is
-    /// any computer of its owner or an admin; a group without one is on
+    /// any computer of its owner; a group without one is on
     /// its owner's computer only. The name is kept for clients.
     pub home_here: bool,
     /// The owner's address.
@@ -4828,15 +4842,11 @@ pub struct ChannelGroupSummary {
     /// Its page on the website, once registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
-    /// `invite_only` or `public`, once registered.
+    /// `invite_only`, once registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
-    /// The admins' addresses, as this computer holds them: every copy of
-    /// a group with a signed roster, else the owner's computer's.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub admins: Vec<String>,
     /// The group has a signed roster (ADR-150 D2), so it can be renamed
-    /// and handed over, and its admins manage it from their computers.
+    /// and handed over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed: bool,
 }
@@ -5454,6 +5464,7 @@ impl ResponsePacket {
             | Self::DeviceJoinAnswered { request_id, .. }
             | Self::RecoveryKeyMade { request_id, .. }
             | Self::DeviceListResult { request_id, .. }
+            | Self::CommunityHostingResult { request_id, .. }
             | Self::NetworkStatusResult { request_id, .. }
             | Self::LendingResult { request_id, .. }
             | Self::IdentityCodeResult { request_id, .. }
@@ -5596,6 +5607,7 @@ impl ResponsePacket {
             Self::DeviceJoinAnswered { .. } => "DeviceJoinAnswered",
             Self::RecoveryKeyMade { .. } => "RecoveryKeyMade",
             Self::DeviceListResult { .. } => "DeviceListResult",
+            Self::CommunityHostingResult { .. } => "CommunityHostingResult",
             Self::NetworkStatusResult { .. } => "NetworkStatusResult",
             Self::LendingResult { .. } => "LendingResult",
             Self::IdentityCodeResult { .. } => "IdentityCodeResult",

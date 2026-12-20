@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Users, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -6,25 +6,11 @@ import { useChannelCreate } from "../../hooks/useChannels";
 import { usePrincipals } from "../../hooks/usePrincipals";
 import { useModalA11y } from "../../hooks/useModalA11y";
 
-/**
- * PR-3: in-app channel creation. Wires the desktop to the runtime's
- * `channel_create` IPC variant. The user picks a local principal as
- * the creator and supplies a channel name; the runtime mints the
- * `ChannelId` and returns it so the modal can navigate to
- * `/channels/<id>` without a follow-up list refresh.
- *
- * Mirrors `CreatePrincipalModal` shape:
- *   - reset-on-open (avoids stale form bleed-in)
- *   - mutation.reset() on open so a previous failure doesn't linger
- *   - error displayed in a red card; the modal stays open on error
- *     so the user can fix + retry without losing context
- *
- * Tier selector: the runtime ships Runtime-tier only for now
- * (`peko_runtime::ipc::packet::RequestPacket::ChannelCreate` is the
- * only create variant). Shared-tier pinning is a separate
- * `ChannelPinToShared` command and isn't surfaced here yet — that's
- * a follow-up that lands with the shared-tier UX work.
- */
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { channelInvite, personDms } from "../../lib/api";
+import { personLabel } from "../../lib/people";
+import { useRemotePrincipals } from "../../hooks/useRemotePrincipals";
+
 export default function ChannelCreateModal({
   open,
   onClose,
@@ -42,11 +28,25 @@ export default function ChannelCreateModal({
   const [creatorName, setCreatorName] = useState<string | null>(null);
 
   const createMut = useChannelCreate();
+  const qc = useQueryClient();
+  const { data: people } = useQuery({ queryKey: ["person-dms"], queryFn: personDms, enabled: open });
+  const { data: remotes } = useRemotePrincipals();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [partial, setPartial] = useState<{ id: string; errors: string[] }>();
+  const [inviting, setInviting] = useState(false);
+  const choices = [
+    ...(people ?? []).filter(p => !p.waiting).map(p => ({ id: p.peer, label: personLabel(p) })),
+    ...(principals ?? []).filter(p => p.name !== creatorName).map(p => ({ id: p.name, label: p.name })),
+    ...(remotes ?? []).map(p => ({ id: p.principalName + "@" + p.runtimeId, label: p.principalName + " (" + p.hubUrl + ")" })),
+  ];
+  const invitees = choices.filter(p => selected.includes(p.id));
 
   // Reset form when reopened so a previous attempt doesn't bleed in.
   useEffect(() => {
     if (open) {
       setName("");
+      setSelected([]);
+      setPartial(undefined);
       setCreatorName(null);
       createMut.reset();
     }
@@ -55,23 +55,40 @@ export default function ChannelCreateModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const trimmedName = name.trim();
-  const nameValid = trimmedName.length > 0 && trimmedName.length <= 64;
-  const canSubmit = nameValid && !createMut.isPending;
+  const fallback = Array.from(invitees.map(p => p.label).join(", ")).slice(0, 64).join("");
+  const trimmedName = name.trim() || fallback;
+  const nameValid = trimmedName.length > 0 && Array.from(trimmedName).length <= 64;
+  const busy = createMut.isPending || inviting;
+  const canSubmit = !busy && (!!partial || nameValid);
+
+  function finish(id: string) {
+    onCreated?.(id);
+    onClose();
+  }
 
   function handleSubmit() {
-    if (!nameValid) return;
-    createMut.mutate(
-      { creatorName, name: trimmedName },
-      {
-        onSuccess: (channelId) => {
-          if (channelId) {
-            onCreated?.(channelId);
+    if (!canSubmit) return;
+    if (partial) return finish(partial.id);
+    createMut.mutate({ creatorName, name: trimmedName }, {
+      onSuccess: async id => {
+        // Invitations follow the committed create. A failed invitation
+        // must never turn a retry into a second group.
+        setInviting(true);
+        const errors: string[] = [];
+        for (const person of invitees) {
+          try {
+            await channelInvite(id, creatorName, person.id);
+          } catch (error) {
+            errors.push(person.label + " — " + (error instanceof Error ? error.message : String(error)));
           }
-          onClose();
-        },
+        }
+        setInviting(false);
+        void qc.invalidateQueries({ queryKey: ["person-groups"] });
+        void qc.invalidateQueries({ queryKey: ["channel-info", id] });
+        if (errors.length) setPartial({ id, errors });
+        else finish(id);
       },
-    );
+    });
   }
 
   const principalItems = useMemo(
@@ -90,16 +107,11 @@ export default function ChannelCreateModal({
         ? String(createMut.error)
         : null;
 
-  // Escape closes the modal and focus stays inside it. Hooks run on
-
-  // every render, open or not: called after the early return, they
-
-  // crashed the app the first time the dialog opened (React #310).
-
   const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useModalA11y(open, containerRef, onClose);
-
+  const dismiss = useCallback(() => {
+    if (!busy) onClose();
+  }, [busy, onClose]);
+  useModalA11y(open, containerRef, dismiss);
 
   if (!open) return null;
 
@@ -113,7 +125,7 @@ export default function ChannelCreateModal({
         // Backdrop click closes the modal — clicking inside the
         // inner card stops propagation so the form fields don't
         // accidentally dismiss the dialog. P1.5 UX parity.
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) dismiss();
       }}
       className="modal-backdrop"
     >
@@ -129,7 +141,8 @@ export default function ChannelCreateModal({
             </h2>
           </div>
           <button
-            onClick={onClose}
+            disabled={busy}
+            onClick={dismiss}
             className="btn-icon -mr-1.5"
             aria-label={t("common.close")}
             title={t("common.close")}
@@ -138,24 +151,37 @@ export default function ChannelCreateModal({
           </button>
         </div>
 
-        <div className="space-y-4 p-5 text-sm text-fg-soft">
+        <div className="max-h-[65vh] space-y-4 overflow-y-auto p-5 text-sm text-fg-soft">
           <p className="text-xs text-fg-muted">
             {t("channel.create.intro")}
           </p>
 
+          {choices.length > 0 && <fieldset disabled={busy || !!partial} className="max-h-44 space-y-1 overflow-y-auto">
+            <legend className="field-label mb-1">{t("channel.invite.invite")}</legend>
+            {choices.map(({ id, label }) => <label key={id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-surface-sunken">
+              <input type="checkbox" checked={selected.includes(id)} onChange={event =>
+                setSelected(event.target.checked ? [...selected, id] : selected.filter(x => x !== id))} />
+              <span className="truncate">{label}</span>
+            </label>)}
+          </fieldset>}
+          {partial && <div role="alert" className="note-danger">
+            <p>{t("channel.create.partial")}</p>
+            {partial.errors.map(error => <p key={error}>{error}</p>)}
+          </div>}
           <div>
             <label
               htmlFor="channel-name"
               className="field-label mb-1.5 block"
             >
-              {t("channel.create.name")} <span className="text-danger">*</span>
+              {t("channel.create.name")}
             </label>
             <input
               id="channel-name"
               autoFocus
+              disabled={busy || !!partial}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="team"
+              placeholder={fallback || t("channel.create.title")}
               maxLength={64}
               className="input"
               data-testid="channel-create-name"
@@ -175,6 +201,7 @@ export default function ChannelCreateModal({
               </label>
               <select
                 id="channel-creator"
+                disabled={busy || !!partial}
                 value={creatorName ?? ""}
                 onChange={(e) => setCreatorName(e.target.value || null)}
                 className="select"
@@ -199,7 +226,8 @@ export default function ChannelCreateModal({
 
         <div className="modal-footer shrink-0">
           <button
-            onClick={onClose}
+            disabled={busy}
+            onClick={dismiss}
             className="btn-secondary"
           >
             {t("common.cancel")}
@@ -211,7 +239,7 @@ export default function ChannelCreateModal({
             data-testid="channel-create-submit"
           >
             <Check className="h-3.5 w-3.5" />
-            {createMut.isPending ? t("channel.create.creating") : t("channel.create.create")}
+            {partial ? t("common.done") : busy ? t("channel.create.creating") : t("channel.create.create")}
           </button>
         </div>
       </div>

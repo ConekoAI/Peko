@@ -5,7 +5,7 @@
 //!
 //! - **Held.** A chain-backed group keeps its links in `roster.json`
 //!   beside `meta.json`. What the rest of the runtime reads
-//!   (`members.json`, the owner and admins in `meta.json`) is made to say
+//!   (`members.json`, the owner in `meta.json`) is made to say
 //!   what the chain folds to ([`TunnelChannelPort::take_roster`]), so a
 //!   group has one source of membership.
 //! - **Signed here.** A change this computer's person or a peko hosted
@@ -594,7 +594,7 @@ impl TunnelChannelPort {
         Ok(())
     }
 
-    /// Make this copy say what `roster` folds to: name, owner, admins,
+    /// Make this copy say what `roster` folds to: name, owner,
     /// and nobody on it who is not a member; then the routes.
     async fn settle_copy(
         &self,
@@ -607,20 +607,16 @@ impl TunnelChannelPort {
         for member in roster.members() {
             members.push(self.roster_subject(member).await);
         }
-        let mut admins = Vec::new();
         let mut owner = None;
         for member in roster.members() {
             let subject = self.roster_subject(member).await;
             if roster.owner() == Some(member.address.as_str()) {
                 owner = Some(subject);
-            } else if roster.admins().any(|a| a == member.address) {
-                admins.push(subject);
             }
         }
         let view = GroupRosterView {
             name: roster.name().to_string(),
             owner,
-            admins,
             members,
         };
         match self.local.apply_group_roster(channel, &view).await {
@@ -1094,11 +1090,7 @@ impl TunnelChannelPort {
                 None => self.local_signer_for(ahead, &op).await,
             };
             let Some(signer) = signer else {
-                refused = Some(
-                    "only the group's owner or an admin adds members (in a public group, any \
-                     member adds a person)"
-                        .to_string(),
-                );
+                refused = Some("only the group's owner adds members".to_string());
                 continue;
             };
             if let Err(e) = self.sign_onto(ahead, &signer, op).await {
@@ -1139,7 +1131,7 @@ impl TunnelChannelPort {
         if self.person_owner_here(channel).await.is_none() {
             return false;
         }
-        match self.mint_chain(channel, None).await {
+        match self.mint_chain(channel).await {
             Ok(()) => true,
             Err(why) => {
                 debug!(%channel, "this group stays on this computer for now: {why}");
@@ -1151,8 +1143,7 @@ impl TunnelChannelPort {
     /// ADR-150 §4.4: every group that reaches a second computer runs on
     /// its chain, started before anything leaves this one: the first
     /// invitation of someone elsewhere, adding a peko hosted elsewhere,
-    /// registering on PekoHub (`registering`: with this visibility,
-    /// `true` = public), minting a link. Returns the chain, started here
+    /// registering on PekoHub or minting a link. Returns the chain, started here
     /// when the group had none (and then handed to every computer the
     /// copy already reaches, queued for each peko's).
     ///
@@ -1162,15 +1153,26 @@ impl TunnelChannelPort {
     /// tried: its owner is not on this computer or not signed in here, or
     /// someone in it cannot be named by a chain (they are named, with
     /// what to do).
-    pub(super) async fn share_chain(
-        &self,
-        channel: &ChannelId,
-        registering: Option<bool>,
-    ) -> Result<Arc<Roster>, String> {
+    pub(super) async fn share_chain(&self, channel: &ChannelId) -> Result<Arc<Roster>, String> {
         if let Some(roster) = self.roster(channel).await {
             return Ok(roster);
         }
-        Box::pin(self.mint_chain(channel, registering)).await?;
+        // A chain stored here that no longer folds (one with links retired
+        // by ADR-159 D1a, say) is not replaced by a new one: a second
+        // `create` would split the group from every other copy and from
+        // the Hub's, for good.
+        if !self
+            .local
+            .roster_links(channel)
+            .await
+            .unwrap_or_default()
+            .is_empty()
+        {
+            return Err(
+                "the roster chain stored here no longer folds; it is not signed anew".into(),
+            );
+        }
+        Box::pin(self.mint_chain(channel)).await?;
         let roster = self
             .roster(channel)
             .await
@@ -1232,19 +1234,14 @@ impl TunnelChannelPort {
     }
 
     /// Start `channel`'s chain on this computer, from who is in it now:
-    /// the `create` link, an `add` per member, an `admin` per admin. A
+    /// the `create` link and an `add` per member. A
     /// person's group is signed on this computer's key in their account's
-    /// name, a peko's with the peko's own key. `registering`: the
-    /// visibility it is about to be registered with on PekoHub.
+    /// name, a peko's with the peko's own key.
     ///
     /// # Errors
     ///
     /// Why it cannot be (see [`Self::share_chain`]).
-    pub(crate) async fn mint_chain(
-        &self,
-        channel: &ChannelId,
-        registering: Option<bool>,
-    ) -> Result<(), String> {
+    pub(crate) async fn mint_chain(&self, channel: &ChannelId) -> Result<(), String> {
         let ctx = self
             .ctx
             .read()
@@ -1256,13 +1253,6 @@ impl TunnelChannelPort {
             .channel_name(channel)
             .await
             .map_err(|e| e.to_string())?;
-        let public = match registering {
-            Some(public) => public,
-            None => matches!(
-                self.local.hub_group(channel).await,
-                Ok(Some(hub)) if hub.visibility == peko_channel::GroupVisibility::Public
-            ),
-        };
         // Who owns it, and the key that signs for them here.
         let (owner, first, key) = if let Some(owner) = self.person_owner_here(channel).await {
             let info = self.local.actor_info(&owner).await;
@@ -1294,7 +1284,7 @@ impl TunnelChannelPort {
                 },
                 Some(&ctx.caller_runtime_id),
                 &name,
-                public,
+                false,
             );
             (owner, payload, Arc::clone(&ctx.signing_key))
         } else {
@@ -1341,7 +1331,7 @@ impl TunnelChannelPort {
                 },
                 None,
                 &name,
-                public,
+                false,
             );
             (info.subject(), payload, key)
         };
@@ -1356,7 +1346,6 @@ impl TunnelChannelPort {
                 blockers.join(", ")
             ));
         }
-        let address = first.by.clone();
         let mut ahead = Roster::replay(channel.as_str(), &[sign_link(&key, &first)])
             .map_err(|e| format!("the group's first link does not fold: {e:?}"))?;
         if let Some(why) = self
@@ -1364,20 +1353,6 @@ impl TunnelChannelPort {
             .await
         {
             return Err(why);
-        }
-        for admin in self.local.group_admins(channel).await.unwrap_or_default() {
-            let Ok(actor) = self.local.resolve_actor(&admin).await else {
-                continue;
-            };
-            let Some(member) = self.roster_address(Some(&ahead), &actor.subject()).await else {
-                continue;
-            };
-            if let Err(e) = self
-                .sign_onto(&mut ahead, &address, RosterOp::Admin { member })
-                .await
-            {
-                debug!(%channel, "an admin was not put on the roster chain: {e}");
-            }
         }
         match self
             .take_roster(channel, &ctx.caller_runtime_id, ahead.links(), &[])
@@ -1433,7 +1408,7 @@ impl TunnelChannelPort {
                 debug!(%channel, "this group's chain comes from its owner's computer");
                 continue;
             }
-            match self.share_chain(&channel, None).await {
+            match self.share_chain(&channel).await {
                 Ok(_) => {}
                 Err(why) => warn!(
                     %channel,
@@ -1775,12 +1750,9 @@ impl TunnelChannelPort {
     /// (its signing DID), answers `request`, that peko's request to join
     /// with a link. All of these hold:
     ///
-    /// - the link's maker is the owner or an admin at the chain's head,
+    /// - the link's maker is the owner at the chain's head,
     ///   and the peko is a member there, added by an `add` that names the
     ///   link's nonce;
-    /// - when the maker is an admin, that `add` is signed by the maker:
-    ///   anyone can start a chain of their own and make someone an admin
-    ///   in it, but no one else can sign as that admin.
     ///
     /// A request with no link (a join by ID) answers nothing.
     pub(crate) fn chain_answers_join_request(
@@ -1792,13 +1764,12 @@ impl TunnelChannelPort {
         else {
             return false;
         };
-        let by_owner = roster.owner() == Some(by);
-        (by_owner || roster.admins().any(|a| a == by))
+        roster.owner() == Some(by)
             && roster.is_member(peko)
             && roster.payloads().iter().any(|link| {
                 matches!(&link.op, RosterOp::Add { member, link: Some(n) }
                     if member.address == peko && n == nonce)
-                    && (by_owner || link.by == by)
+                    && link.by == by
             })
     }
 

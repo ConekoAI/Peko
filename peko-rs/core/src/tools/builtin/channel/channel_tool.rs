@@ -2,7 +2,7 @@
 //!
 //! Actions: `create` a group, `invite` an actor into one, `leave` it, set
 //! its own `wake` policy there, choose the `role` its turns run in a
-//! channel (ADR-087), make a member an `admin`, `register` it on PekoHub
+//! channel (ADR-087), `register` it on PekoHub
 //! and make invite `link`s (ADR-092), change its `board` (ADR-101), and
 //! read a channel's `info`. DMs are opened
 //! by `ChannelSend` and keep their members and wake policy: only `info`
@@ -101,16 +101,6 @@ impl ChannelTool {
                 }, "required":["channel"], "additionalProperties":false}),
             ),
             (
-                "admin",
-                json!({"type":"object", "properties":{
-                    "channel": channel,
-                    "actor":{"type":"string", "minLength":1,
-                        "description":"A member, as kind:local:<id> or kind:hub:<id>."},
-                    "admin":{"type":"boolean",
-                        "description":"true makes them an admin (they may add members); false stops it."}
-                }, "required":["channel", "actor", "admin"], "additionalProperties":false}),
-            ),
-            (
                 "remove",
                 json!({"type":"object", "properties":{
                     "channel": channel,
@@ -142,8 +132,6 @@ impl ChannelTool {
                 "register",
                 json!({"type":"object", "properties":{
                     "channel": channel,
-                    "visibility":{"type":"string", "enum":["invite_only", "public"],
-                        "description":"invite_only (default): people join only with an invite link; public: anyone with the group's ID may join."}
                 }, "required":["channel"], "additionalProperties":false}),
             ),
             (
@@ -160,7 +148,7 @@ impl ChannelTool {
                 "join",
                 json!({"type":"object", "properties":{
                     "link":{"type":"string", "minLength":1,
-                        "description":"A group's invite link (…/g/<id>?invite=<token>), its token, or a public group's ID."}
+                        "description":"A group's invite link (…/g/<id>?invite=<token>), or its token."}
                 }, "required":["link"], "additionalProperties":false}),
             ),
             (
@@ -448,9 +436,7 @@ impl ChannelTool {
         if let Some(group) = self.port.group_info(channel).await? {
             let me = self.port.actor_info(&ActorRef::from(id)).await.address;
             info["you"]["owner"] = json!(group.owner == me);
-            info["you"]["admin"] = json!(group.admins.contains(&me));
             info["owner"] = json!(group.owner);
-            info["admins"] = json!(group.admins);
             // ADR-101: the group's board.
             if let Some(board) = self.port.board(channel).await? {
                 let now = chrono::Utc::now();
@@ -501,8 +487,8 @@ impl Tool for ChannelTool {
          PekoHub IDs and invite links work.\n\
          - `create`: starts a group with you in it (and your owner, when made for them); can \
          invite members at once. `invite`: adds your owner or a principal from Contacts. \
-         `leave`: takes you out. `remove`: takes a member out (the group's owner or an admin; \
-         it does not stop them, see `Access`). `admin`: lets a member add members, or stops it.\n\
+         `leave`: takes you out. `remove`: takes a member out (the group's owner; \
+         it does not stop them, see `Access`).\n\
          - `wake`: what starts a turn for you in a group. `mention` (the default): a post that \
          addresses you. `human`: also a person's post that addresses no one, which is how a \
          chair is set. `off`: nothing.\n\
@@ -510,11 +496,8 @@ impl Tool for ChannelTool {
          default role.\n\
          - `board`: changes a group's board of work: add an item, claim it, update it, release it, drop one you added; `check_at` \
          brings an item you hold back to you once.\n\
-         - `register`: gives a group an ID on PekoHub (`invite_only`, the default, or \
-         `public`). `link`: makes an invite link to a registered group, or with `revoke` stops \
-         them all. `join`: makes you (not your owner) a member by an invite link or a public \
-         group's ID.\n\
-         - `info`: a channel's kind, members, owner, admins and board, and your wake policy, \
+         - `register`: gives a group an ID on PekoHub. `link`: makes an invite link or with `revoke` stops all links. `join`: joins by invite link.\n\
+         - `info`: a channel's kind, members, owner and board, and your wake policy, \
          role and how many wakes by other pekos are spent.\n\
          - `conversations`: your owner's conversations on this computer (their direct messages \
          with people, their groups), each with its id, who is in it, whether you are a member, \
@@ -526,7 +509,7 @@ impl Tool for ChannelTool {
          is posted there, and the people in it are told nothing. `brief` keeps your owner's \
          words for those turns. One peko sits in on a conversation at a time; `on: off` ends \
          it. Only in a turn acting for your owner. Each message costs one turn of your budget.\n\
-         Only the owner decides create, invite, admin, remove, register, link, join, role, and \
+         Only the owner decides create, invite, remove, register, link, join, role, and \
          wake human: a run acting for anyone else waits for the owner's approval, and a \
          visitor's run never removes anyone."
             .into()
@@ -605,28 +588,6 @@ impl Tool for ChannelTool {
                 let invited = self.invite_one(&principal, &channel, reference).await?;
                 Ok(json!({"channel": channel.as_str(), "invited": [invited]}))
             }
-            Some("admin") => {
-                let channel = self.channel_arg(&params, &stamp).await?;
-                self.require_group(&channel).await?;
-                self.require_member(&channel, &id).await?;
-                let reference = params["actor"].as_str().unwrap_or_default();
-                let actor = self
-                    .port
-                    .resolve_actor(reference)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Channel: admin {reference}: {e}"))?
-                    .subject();
-                let admin = params["admin"].as_bool().unwrap_or(false);
-                self.port
-                    .set_group_admin(&channel, &id, &actor, admin)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Channel: admin: {e}"))?;
-                Ok(json!({
-                    "channel": channel.as_str(),
-                    "actor": self.port.actor_info(&actor).await.address,
-                    "admin": admin,
-                }))
-            }
             Some("remove") => {
                 let channel = self.channel_arg(&params, &stamp).await?;
                 self.require_group(&channel).await?;
@@ -658,10 +619,7 @@ impl Tool for ChannelTool {
                 let channel = self.channel_arg(&params, &stamp).await?;
                 self.require_group(&channel).await?;
                 self.require_member(&channel, &id).await?;
-                let visibility = match params["visibility"].as_str() {
-                    Some("public") => peko_channel::GroupVisibility::Public,
-                    _ => peko_channel::GroupVisibility::InviteOnly,
-                };
+                let visibility = peko_channel::GroupVisibility::InviteOnly;
                 let hub = self
                     .port
                     .register_group(&channel, &id, visibility)
@@ -726,7 +684,7 @@ impl Tool for ChannelTool {
                         "You are a member; post there with ChannelSend."
                     } else {
                         "Asked to join; you become a member when the computer of the group's \
-                         owner or an admin lets you in (one of them must be online). Contacts \
+                         owner lets you in (the owner must be online). Contacts \
                          list shows the group then."
                     },
                 }))

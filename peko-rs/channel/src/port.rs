@@ -222,27 +222,13 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-092 D1: a group's owner and admins; `None` for a DM.
+    /// ADR-092 D1: a group's owner; `None` for a DM.
     async fn group_info(&self, channel: &ChannelId) -> Result<Option<crate::store::GroupInfo>> {
         let _ = channel;
         Ok(None)
     }
 
-    /// ADR-092 D1: a group's owner (`by`) makes a member an admin, or not.
-    async fn set_group_admin(
-        &self,
-        channel: &ChannelId,
-        by: &PrincipalId,
-        actor: &ActorRef,
-        admin: bool,
-    ) -> Result<()> {
-        let _ = (channel, by, actor, admin);
-        Err(ChannelError::Adapter(
-            "this channel port does not keep group admins".into(),
-        ))
-    }
-
-    /// ADR-133 D11: a group's owner or admin (`by`, a peko or a person)
+    /// ADR-133 D11: a group's owner (`by`, a peko or a person)
     /// removes a member: a `remove` link on the group's roster chain
     /// (ADR-150 D2), signed by `by` on any of their computers.
     async fn remove_member(
@@ -257,7 +243,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-092 D5: a group's owner or admin (`by`) registers it with
+    /// ADR-092 D5: a group's owner (`by`) registers it with
     /// PekoHub, or changes who may find it. Returns the registration.
     async fn register_group(
         &self,
@@ -272,7 +258,7 @@ pub trait ChannelPort: Send + Sync + 'static {
     }
 
     /// ADR-098 D2: a peko hosted here (`peko`) joins a group by its invite
-    /// link (or a public group by its ID), for itself. Returns the group's
+    /// link, for itself. Returns the group's
     /// channel and name; the admitting computer's roster chain completes
     /// the join.
     async fn join_group_as(&self, peko: &PrincipalId, link: &str) -> Result<(ChannelId, String)> {
@@ -282,7 +268,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-092 D5: a group's owner or admin (`by`) mints an invite link
+    /// ADR-092 D5: a group's owner (`by`) mints an invite link
     /// good for `days`. Returns the link and its expiry (unix seconds).
     async fn group_invite_link(
         &self,
@@ -296,36 +282,13 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-092 D5: a group's owner or admin (`by`) stops every invite
+    /// ADR-092 D5: a group's owner (`by`) stops every invite
     /// link from working. Returns how many were live.
     async fn revoke_group_links(&self, channel: &ChannelId, by: &PrincipalId) -> Result<usize> {
         let _ = (channel, by);
         Err(ChannelError::Adapter(
             "this channel port does not make invite links".into(),
         ))
-    }
-
-    /// ADR-150 D1: [`Self::set_group_admin`] by a peko or a person.
-    async fn set_group_admin_as(
-        &self,
-        channel: &ChannelId,
-        by: &ActorRef,
-        actor: &ActorRef,
-        admin: bool,
-    ) -> Result<()> {
-        match local_principal(by) {
-            Some(id) => self.set_group_admin(channel, &id, actor, admin).await,
-            None => Err(ChannelError::Adapter(
-                "this channel port does not keep group admins".into(),
-            )),
-        }
-    }
-
-    /// ADR-150 D6: whether any member of `channel` may add a person (a
-    /// public group with a signed roster).
-    async fn members_admit_people(&self, channel: &ChannelId) -> bool {
-        let _ = channel;
-        false
     }
 
     /// ADR-150 D10: a group's owner (`by`) hands it to another member.
@@ -341,7 +304,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         ))
     }
 
-    /// ADR-150 D2: a group's owner or an admin (`by`) renames it.
+    /// ADR-150 D2: a group's owner (`by`) renames it.
     async fn rename_group(&self, channel: &ChannelId, by: &ActorRef, name: &str) -> Result<()> {
         let _ = (channel, by, name);
         Err(ChannelError::Adapter(
@@ -931,7 +894,7 @@ pub trait ChannelPort: Send + Sync + 'static {
 
     /// ADR-101: the group's board, folded from its log; `None` for a DM.
     /// Authority is the registry's keys and the group's owner and
-    /// admins as this runtime knows them.
+    /// owner as this runtime knows them.
     async fn board(&self, channel: &ChannelId) -> Result<Option<crate::board::Board>> {
         if self.conversation_kind(channel).await? != ConversationKind::Group {
             return Ok(None);
@@ -939,11 +902,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         let events = self.peek_with_ids(channel, &Checkpoint::default()).await?;
         let info = self.group_info(channel).await?;
         let keys = SelfKeys(self);
-        let auth = crate::board::Authority::new(
-            &keys,
-            info.as_ref().map(|i| i.owner.as_str()),
-            info.as_ref().map(|i| i.admins.as_slice()).unwrap_or(&[]),
-        );
+        let auth = crate::board::Authority::new(&keys, info.as_ref().map(|i| i.owner.as_str()));
         Ok(Some(crate::board::Board::fold(
             events.iter().map(|(_, ev)| ev),
             &auth,
@@ -977,11 +936,7 @@ pub trait ChannelPort: Send + Sync + 'static {
         let events = self.peek_with_ids(channel, &Checkpoint::default()).await?;
         let info = self.group_info(channel).await?;
         let keys = SelfKeys(self);
-        let auth = crate::board::Authority::new(
-            &keys,
-            info.as_ref().map(|i| i.owner.as_str()),
-            info.as_ref().map(|i| i.admins.as_slice()).unwrap_or(&[]),
-        );
+        let auth = crate::board::Authority::new(&keys, info.as_ref().map(|i| i.owner.as_str()));
         let board = crate::board::Board::fold(events.iter().map(|(_, ev)| ev), &auth);
         let me = member.to_string();
         let served = match item {

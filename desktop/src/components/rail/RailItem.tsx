@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from "react-dom";
 
 /**
- * One icon in the far-left app rail (Chats, each group, Settings), in the
+ * One icon in the far-left app rail (Chats, Discover, Settings), in the
  * style chat apps share: a rounded tile that squares off when active or
  * hovered, a pill on the rail's edge marking where you are, and a label
  * that floats beside it on hover.
@@ -14,11 +14,8 @@ export function RailItem({
   badge,
   onClick,
   children,
-  variant = "tile",
   testId,
   ariaCurrent,
-  buttonRef,
-  onContextMenu,
 }: {
   label: string;
   active?: boolean;
@@ -28,24 +25,13 @@ export function RailItem({
   badge?: number;
   onClick?: () => void;
   children: ReactNode;
-  /** `tile` for places (Chats, groups); `action` for buttons (+, join). */
-  variant?: "tile" | "action";
   testId?: string;
   ariaCurrent?: boolean;
-  buttonRef?: React.Ref<HTMLButtonElement>;
-  /** A right-click on the tile (a group's menu). */
-  onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   const tip = useRailTooltip(label);
-  const tile =
-    variant === "action"
-      ? [
-          "rounded-xl border border-dashed border-line-strong text-fg-muted",
-          "group-hover/rail:rounded-xl group-hover/rail:border-solid group-hover/rail:border-brand group-hover/rail:bg-brand-soft group-hover/rail:text-brand-text",
-        ].join(" ")
-      : active
-        ? "rounded-xl bg-brand text-brand-fg shadow-sm"
-        : "rounded-xl border border-line-strong bg-surface-card text-fg-soft group-hover/rail:rounded-xl group-hover/rail:bg-brand-soft group-hover/rail:text-brand-text";
+  const tile = active
+    ? "rounded-xl bg-brand text-brand-fg shadow-sm"
+    : "rounded-xl border border-line-strong bg-surface-card text-fg-soft group-hover/rail:rounded-xl group-hover/rail:bg-brand-soft group-hover/rail:text-brand-text";
   return (
     <div
       className="group/rail relative flex w-full justify-center"
@@ -60,10 +46,8 @@ export function RailItem({
         ].join(" ")}
       />
       <button
-        ref={buttonRef}
         type="button"
         onClick={onClick}
-        onContextMenu={onContextMenu}
         aria-label={label}
         aria-current={ariaCurrent ? "page" : undefined}
         data-testid={testId}
@@ -84,14 +68,9 @@ export function RailItem({
   );
 }
 
-/** A thin rule between the rail's sections. */
-export function RailDivider() {
-  return <div aria-hidden className="mx-auto my-2 h-px w-8 shrink-0 rounded-full bg-line-strong" />;
-}
-
 /**
  * The floating label beside a rail item. Rendered into the body so the
- * rail's scrolling group list never clips it.
+ * rail never clips it.
  */
 function useRailTooltip(label: string) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -126,7 +105,7 @@ function useRailTooltip(label: string) {
 }
 
 /**
- * A panel that opens beside a rail item (an invitation, the join form).
+ * A panel that opens beside an invitation or the New chat menu.
  * Fixed to the anchor and rendered into the body so the rail never clips
  * it; closes on Escape or a click outside.
  */

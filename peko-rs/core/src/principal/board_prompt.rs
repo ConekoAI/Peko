@@ -100,11 +100,7 @@ pub(crate) async fn render_board_hiding(
     let board = port.board(channel).await.ok()??;
     let info = port.group_info(channel).await.ok().flatten();
     let keys = PortKeys(port.as_ref());
-    let auth = Authority::new(
-        &keys,
-        info.as_ref().map(|i| i.owner.as_str()),
-        info.as_ref().map(|i| i.admins.as_slice()).unwrap_or(&[]),
-    );
+    let auth = Authority::new(&keys, info.as_ref().map(|i| i.owner.as_str()));
     let me = port.actor_info(&ActorRef::from(principal)).await.address;
     let roster = port.participants(channel).await.unwrap_or_default();
     let name_of = |address: &str| -> String {
@@ -255,7 +251,7 @@ pub(crate) async fn due_check_ins(
         .await
         .unwrap_or_default();
     let keys = PortKeys(port.as_ref());
-    let auth = Authority::new(&keys, None, &[]);
+    let auth = Authority::new(&keys, None);
     let me = port.actor_info(&ActorRef::from(principal)).await;
     let mut addresses = vec![me.address.clone()];
     addresses.extend(me.hub_address());

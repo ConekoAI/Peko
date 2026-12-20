@@ -2186,6 +2186,10 @@ impl crate::tunnel::TunnelHost for AppState {
         self.runtime_identity.runtime_did.clone()
     }
 
+    async fn community_work(&self, community: uuid::Uuid, peko: uuid::Uuid) {
+        crate::daemon::community::nudge(community, peko);
+    }
+
     async fn hub_matches_arrived(&self, principal: &peko_subject::PrincipalId) {
         let Some(engine) = &self.cron_engine else {
             return;

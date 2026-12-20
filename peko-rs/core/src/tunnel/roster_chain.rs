@@ -1,6 +1,6 @@
-//! A group's roster as a chain its owner and admins sign (ADR-150 D2).
+//! A group's roster as a chain its owner signs (ADR-150 D2).
 //!
-//! Who is in a group, who owns it, who its admins are, its name and its
+//! Who is in a group, who owns it, its name and its
 //! settings are one chain of links per group, built like an account's
 //! device list (ADR-111, `security::device_list`). Each link is a compact
 //! JWS over `{ v, group, seq, prev, op…, by, device?, at }`:
@@ -75,7 +75,7 @@ pub enum RosterOp {
     Create {
         owner: RosterMember,
         name: String,
-        /// Anyone signed in who has the group's ID may join (D6).
+        /// Reserved wire field. Public admission is refused.
         #[serde(default)]
         public: bool,
     },
@@ -94,12 +94,6 @@ pub enum RosterOp {
     Leave {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         successor: Option<String>,
-    },
-    Admin {
-        member: String,
-    },
-    Unadmin {
-        member: String,
     },
     Rename {
         name: String,
@@ -123,8 +117,6 @@ impl RosterOp {
             Self::Add { .. } => "add",
             Self::Remove { .. } => "remove",
             Self::Leave { .. } => "leave",
-            Self::Admin { .. } => "admin",
-            Self::Unadmin { .. } => "unadmin",
             Self::Rename { .. } => "rename",
             Self::Settings { .. } => "settings",
             Self::Transfer { .. } => "transfer",
@@ -157,7 +149,6 @@ pub struct RosterPayload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rank {
     Member,
-    Admin,
     Owner,
 }
 
@@ -231,10 +222,8 @@ pub struct Roster {
     hashes: Vec<String>,
     payloads: Vec<RosterPayload>,
     name: String,
-    public: bool,
     /// `None` once an owner left a group with nobody else in it.
     owner: Option<String>,
-    admins: BTreeSet<String>,
     members: BTreeMap<String, Entry>,
     revoked: BTreeSet<String>,
     link_uses: BTreeMap<String, u64>,
@@ -248,9 +237,7 @@ impl Roster {
             hashes: Vec::new(),
             payloads: Vec::new(),
             name: String::new(),
-            public: false,
             owner: None,
-            admins: BTreeSet::new(),
             members: BTreeMap::new(),
             revoked: BTreeSet::new(),
             link_uses: BTreeMap::new(),
@@ -358,6 +345,16 @@ impl Roster {
     ///
     /// Why not, in words for whoever asked.
     pub fn may(&self, by: &str, op: &RosterOp) -> Result<(), String> {
+        if matches!(
+            op,
+            RosterOp::Create { public: true, .. }
+                | RosterOp::Settings {
+                    public: Some(true),
+                    ..
+                }
+        ) {
+            return Err("groups are invite-only".into());
+        }
         if self.links.is_empty() {
             let RosterOp::Create { owner, name, .. } = op else {
                 return Err("the first link must create the group".into());
@@ -373,8 +370,8 @@ impl Roster {
         let Some(rank) = self.rank(by) else {
             return Err(format!("{by} is not a member of the group"));
         };
-        let manages = rank >= Rank::Admin;
-        let managers = "only the group's owner or an admin";
+        let manages = rank == Rank::Owner;
+        let managers = "only the group's owner";
         match op {
             RosterOp::Create { .. } => Err("only the first link creates the group".into()),
             RosterOp::Add { member, link } => {
@@ -387,8 +384,7 @@ impl Roster {
                 if link.as_ref().is_some_and(|n| self.revoked.contains(n)) {
                     return Err("that invite link no longer admits anyone".into());
                 }
-                // D6: in a public group any member adds a person.
-                if manages || (self.public && is_person(&member.address)) {
+                if manages {
                     Ok(())
                 } else {
                     Err(format!("{managers} adds members"))
@@ -408,9 +404,6 @@ impl Roster {
                     return Err("the group's owner cannot be removed".into());
                 }
                 // ADR-133 D11.
-                if self.admins.contains(member) && rank != Rank::Owner {
-                    return Err("only the group's owner removes an admin".into());
-                }
                 Ok(())
             }
             RosterOp::Leave { successor } => {
@@ -421,37 +414,12 @@ impl Roster {
                         Ok(())
                     };
                 }
-                // D10: the longest-standing admin, else member.
+                // D10: the longest-standing member.
                 if *successor == self.successor() {
                     Ok(())
                 } else {
-                    Err(
-                        "an owner who leaves hands the group to its longest-standing admin, \
-                         else its longest-standing member"
-                            .into(),
-                    )
+                    Err("an owner who leaves hands the group to its longest-standing member".into())
                 }
-            }
-            RosterOp::Admin { member } => {
-                if !manages {
-                    return Err(format!("{managers} makes admins"));
-                }
-                if !self.members.contains_key(member) {
-                    return Err(format!("{member} is not a member"));
-                }
-                if self.rank(member) != Some(Rank::Member) {
-                    return Err(format!("{member} already manages the group"));
-                }
-                Ok(())
-            }
-            RosterOp::Unadmin { member } => {
-                if !manages {
-                    return Err(format!("{managers} unmakes admins"));
-                }
-                if !self.admins.contains(member) {
-                    return Err(format!("{member} is not an admin"));
-                }
-                Ok(())
             }
             RosterOp::Rename { name } => {
                 if !manages {
@@ -480,13 +448,8 @@ impl Roster {
 
     fn apply(&mut self, seq: u64, payload: &RosterPayload) {
         match &payload.op {
-            RosterOp::Create {
-                owner,
-                name,
-                public,
-            } => {
+            RosterOp::Create { owner, name, .. } => {
                 self.name.clone_from(name);
-                self.public = *public;
                 self.owner = Some(owner.address.clone());
                 self.members.insert(
                     owner.address.clone(),
@@ -510,52 +473,31 @@ impl Roster {
             }
             RosterOp::Remove { member } => {
                 self.members.remove(member);
-                self.admins.remove(member);
             }
             RosterOp::Leave { successor } => {
                 self.members.remove(&payload.by);
-                self.admins.remove(&payload.by);
                 if self.owner.as_deref() == Some(payload.by.as_str()) {
                     self.owner.clone_from(successor);
-                    if let Some(next) = successor {
-                        self.admins.remove(next);
-                    }
                 }
-            }
-            RosterOp::Admin { member } => {
-                self.admins.insert(member.clone());
-            }
-            RosterOp::Unadmin { member } => {
-                self.admins.remove(member);
             }
             RosterOp::Rename { name } => self.name.clone_from(name),
-            RosterOp::Settings { public, revoke } => {
-                if let Some(public) = public {
-                    self.public = *public;
-                }
+            RosterOp::Settings { revoke, .. } => {
                 self.revoked.extend(revoke.iter().cloned());
             }
             RosterOp::Transfer { to } => {
                 self.owner = Some(to.clone());
-                self.admins.remove(to);
             }
         }
     }
 
     /// Who takes the group over when its owner leaves (D10): the
-    /// longest-standing admin, else the longest-standing member; `None`
-    /// when the owner is alone.
+    /// longest-standing remaining member, if any.
     #[must_use]
     pub fn successor(&self) -> Option<String> {
-        let others = || {
-            self.members
-                .iter()
-                .filter(|(address, _)| self.owner.as_deref() != Some(address.as_str()))
-        };
-        others()
-            .filter(|(address, _)| self.admins.contains(*address))
+        self.members
+            .iter()
+            .filter(|(address, _)| self.owner.as_deref() != Some(address.as_str()))
             .min_by_key(|(_, entry)| entry.since)
-            .or_else(|| others().min_by_key(|(_, entry)| entry.since))
             .map(|(address, _)| address.clone())
     }
 
@@ -567,8 +509,6 @@ impl Roster {
         }
         Some(if self.owner.as_deref() == Some(address) {
             Rank::Owner
-        } else if self.admins.contains(address) {
-            Rank::Admin
         } else {
             Rank::Member
         })
@@ -585,17 +525,8 @@ impl Roster {
     }
 
     #[must_use]
-    pub fn public(&self) -> bool {
-        self.public
-    }
-
-    #[must_use]
     pub fn owner(&self) -> Option<&str> {
         self.owner.as_deref()
-    }
-
-    pub fn admins(&self) -> impl Iterator<Item = &str> {
-        self.admins.iter().map(String::as_str)
     }
 
     /// The members, by address.
@@ -800,11 +731,7 @@ pub enum ChainVerdict {
 ///       before it as `prev`;
 ///    b. dated no earlier than the link before it;
 ///    c. allowed: the signer may sign that op at that point of the chain
-///       ([`Roster::may`]): the owner anything; an admin `add`, `remove`
-///       (never the owner, and an admin only by the owner), `admin`,
-///       `unadmin`, `rename`, `settings`; any member their own `leave`,
-///       and in a public group the `add` of a person; `transfer` the
-///       owner only; an owner's `leave` names the successor D10 gives;
+///       ([`Roster::may`]): only owners manage membership. Members may leave.
 ///    d. for a person's link, signed on a computer that is on the
 ///       signer's device list, or was when the link is dated. When this
 ///       computer does not hold that list the chain waits
@@ -815,7 +742,7 @@ pub enum ChainVerdict {
 ///    they part at some `seq`, the two links there are a fork. A link
 ///    signed on a computer that is still on its signer's device list
 ///    beats one that is not; then the one whose signer ranks higher wins
-///    (owner, then admin, then member), a signer's rank being the lower
+///    (owner, then member), a signer's rank being the lower
 ///    of what they had at that point and what the *other* chain leaves
 ///    them at its end, so nobody signs over a chain that demoted or
 ///    removed them with the standing they had before; then the one with
@@ -981,12 +908,12 @@ pub fn upgrade_chain_allowed(
     Ok(())
 }
 
-/// Version tag of an invite link a chain-backed group's owner or admin
+/// Version tag of an invite link a chain-backed group's owner
 /// signs (ADR-150 D6).
 pub const INVITE_LINK_VERSION: &str = "peko-group-invite/2";
 
 /// An invite link to a chain-backed group (ADR-150 D6): a compact JWS by
-/// the owner or an admin (`by`), on a person's computer (`device`) or
+/// the owner (`by`), on a person's computer (`device`) or
 /// with a peko's own key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteLinkToken {
@@ -1032,7 +959,7 @@ pub fn sign_invite_link(key: &SigningKey, token: &InviteLinkToken) -> String {
 /// 1. it is a JWS by the key of `device` (a person's link) or of `by` (a
 ///    peko's), with version [`INVITE_LINK_VERSION`], naming this group's
 ///    channel;
-/// 2. `by` is the group's owner or an admin **now**, by the chain: a link
+/// 2. `by` is the group's owner **now**, by the chain: a link
 ///    signed by someone since demoted or removed admits nobody;
 /// 3. a person's link was signed on a computer that is on their device
 ///    list as this computer holds it (strict: without the list, nobody
@@ -1064,7 +991,10 @@ pub fn link_admits(
     if token.v != INVITE_LINK_VERSION || token.c != roster.group() {
         return Err("that is not an invite link to this group".into());
     }
-    if roster.rank(&token.by).is_none_or(|rank| rank < Rank::Admin) {
+    if roster
+        .rank(&token.by)
+        .is_none_or(|rank| rank != Rank::Owner)
+    {
         return Err("whoever made that invite link no longer manages the group".into());
     }
     if let Some(device) = &token.device {
@@ -1093,12 +1023,12 @@ pub fn link_admits(
 /// peko's signing `did:key`), who asked to join with `invite` or without
 /// one, is let in, judged by the chain this computer holds and nothing
 /// else. PekoHub relaying the request says nothing: it is not asked
-/// whether the link is good or the group public.
+/// whether the link is good.
 ///
 /// - Someone already on the chain is in: `Ok(None)`, and no link is signed.
 /// - With an invite link: only when [`link_admits`] passes it; the nonce
 ///   comes back for the `add`.
-/// - Without one: only when the chain says the group is public.
+/// - Without a link, a new member cannot join.
 ///
 /// Whether anyone on this computer may then sign the `add` is
 /// [`Roster::may`]'s to say.
@@ -1121,8 +1051,7 @@ pub fn join_admission(
     }
     match invite {
         Some(compact) => link_admits(roster, compact, now, devices).map(Some),
-        None if roster.public() => Ok(None),
-        None => Err("the group is not public, and no invite link was given".into()),
+        None => Err("an invite link is required".into()),
     }
 }
 
@@ -1131,9 +1060,7 @@ pub fn join_admission(
 pub fn describe(payload: &RosterPayload) -> String {
     let what = match &payload.op {
         RosterOp::Add { member, .. } => member.address.clone(),
-        RosterOp::Remove { member } | RosterOp::Admin { member } | RosterOp::Unadmin { member } => {
-            member.clone()
-        }
+        RosterOp::Remove { member } => member.clone(),
         RosterOp::Transfer { to } => to.clone(),
         RosterOp::Create { name, .. } | RosterOp::Rename { name } => name.clone(),
         RosterOp::Leave { .. } | RosterOp::Settings { .. } => String::new(),

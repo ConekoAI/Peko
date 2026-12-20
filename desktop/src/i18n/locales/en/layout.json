@@ -10,7 +10,7 @@
     "invitationSummary_other": "{{count}} members · from {{inviter}}",
     "joining": "Joining…",
     "joinGroup": "Join a group",
-    "joinHint": "Paste an invite link, or a public group's ID.",
+    "joinHint": "Paste an invite link.",
     "joinAsked": "Asked to join {{name}}. It appears here when its owner's computer lets you in.",
     "asking": "Asking…",
     "joinSignIn": "Sign in to PekoHub to join a group from another computer."

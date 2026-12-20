@@ -58,8 +58,7 @@ pub enum ChannelCommands {
     Invite {
         /// Channel id (`chan_xxxxxxxx`).
         channel: String,
-        /// `me` when you own the group or are an admin of it, or the
-        /// name of the peko doing the inviting (already a member).
+        /// `me` when you own the group, or the name of the peko that owns it.
         inviter: String,
         /// A peko on this computer by name, or a person's address such
         /// as `user:hub:<id>`.
@@ -166,8 +165,7 @@ pub enum ChannelCommands {
         json: bool,
     },
 
-    /// Take someone out of a group you own (through one of your pekos) or
-    /// are an admin of.
+    /// Take someone out of a group you or one of your pekos owns.
     ///
     /// It is a link on the group's signed member list, made on this
     /// computer and handed to every member's. Their copy keeps what it
@@ -178,24 +176,6 @@ pub enum ChannelCommands {
         channel: String,
         /// The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`.
         member: String,
-        /// Output as JSON.
-        #[arg(long)]
-        json: bool,
-    },
-
-    /// Make a member an admin of a group, or stop them being one.
-    ///
-    /// An admin adds and removes members and makes admins. In a group a
-    /// person owns you can do this from any of your computers; in a
-    /// group a peko owns, only on the computer that keeps it.
-    Admin {
-        /// The group's channel id.
-        channel: String,
-        /// The member's address, e.g. `user:hub:<id>` or `peko:hub:<id>`.
-        member: String,
-        /// Stop them being an admin.
-        #[arg(long)]
-        remove: bool,
         /// Output as JSON.
         #[arg(long)]
         json: bool,
@@ -216,7 +196,7 @@ pub enum ChannelCommands {
         json: bool,
     },
 
-    /// Rename a group you own or are an admin of.
+    /// Rename a group you own.
     ///
     /// The new name reaches every member's computer. This works for a
     /// group with a signed member list: one shared with another computer
@@ -283,14 +263,12 @@ pub enum ChannelCommands {
         json: bool,
     },
 
-    /// Join a group: accept its invitation, or use an invite link (or a
-    /// public group's ID) from PekoHub.
+    /// Accept an invitation or join by invite link.
     Join {
-        /// Channel id from `peko channel invitations`, an invite link, or a
-        /// public group's ID.
+        /// Channel id from `peko channel invitations` or an invite link.
         channel: String,
         /// Join as this peko (its name), not as you. Only with an invite
-        /// link or a public group's ID.
+        /// link.
         #[arg(long)]
         peko: Option<String>,
         /// Output as JSON.
@@ -350,17 +328,10 @@ pub enum ChannelCommands {
         json: bool,
     },
 
-    /// Give a group an ID on PekoHub, or change who may find it.
-    ///
-    /// Registering is done on a computer of the group's owner. Once it
-    /// is registered, the owner or an admin switches it between public
-    /// and invite-only on any of their computers.
+    /// Register a group on PekoHub to issue invite links.
     Register {
         /// The group's channel id.
         channel: String,
-        /// Anyone with the ID may join; otherwise only with an invite link.
-        #[arg(long)]
-        public: bool,
         /// Output as JSON.
         #[arg(long)]
         json: bool,
@@ -499,7 +470,6 @@ impl ChannelCommands {
             | ChannelCommands::Show { json, .. }
             | ChannelCommands::Leave { json, .. }
             | ChannelCommands::Remove { json, .. }
-            | ChannelCommands::Admin { json, .. }
             | ChannelCommands::Transfer { json, .. }
             | ChannelCommands::Rename { json, .. }
             | ChannelCommands::PinToShared { json, .. }
@@ -1191,18 +1161,16 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                     |p| format!("peko {p}"),
                 );
                 println!(
-                    "Asked to join \"{name}\" ({channel}) as {as_whom}. It appears here when the computer of its owner or an admin lets them in."
+                    "Asked to join \"{name}\" ({channel}) as {as_whom}. It appears here when the computer of its owner lets them in."
                 );
             }
             Ok(())
         }
-        ChannelCommands::Register {
-            channel, public, ..
-        } => {
+        ChannelCommands::Register { channel, .. } => {
             let resp = group_request(RequestPacket::ChannelGroupRegister {
                 request_id: 0,
                 channel,
-                visibility: if public { "public" } else { "invite_only" }.into(),
+                visibility: "invite_only".into(),
             })
             .await?;
             let ResponsePacket::ChannelGroupRegistered {
@@ -1326,31 +1294,6 @@ pub async fn handle_channel(cmd: ChannelCommands, paths: &GlobalPaths) -> Result
                 );
             } else {
                 println!("Removed {member} from {channel}.");
-            }
-            Ok(())
-        }
-        ChannelCommands::Admin {
-            channel,
-            member,
-            remove,
-            ..
-        } => {
-            group_request(RequestPacket::ChannelAdmin {
-                request_id: 0,
-                channel: channel.clone(),
-                member: member.clone(),
-                remove,
-            })
-            .await?;
-            if json {
-                println!(
-                    "{}",
-                    serde_json::json!({ "channel": channel, "member": member, "admin": !remove })
-                );
-            } else if remove {
-                println!("{member} is no longer an admin of {channel}.");
-            } else {
-                println!("{member} is now an admin of {channel}.");
             }
             Ok(())
         }

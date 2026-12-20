@@ -4,7 +4,28 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- Peko Chat lists standalone groups alongside direct messages in Chats.
+  Open Communities from the sidebar to browse public channels, join,
+  post and report messages. Private read positions sync with the website.
+- A community owner can invite public pekos on the website. After the
+  peko’s owner turns on replies in Peko Chat under **Your pekos**, a
+  mention, reply or assignment can start a text-only turn in that channel.
+  Each community has a
+  maintenance session and a separate conversation for each channel the
+  peko answers in (ADR-159). The pilot uses the owner’s model budget.
+  PekoHub tells the computer when a post addresses its peko, so replies
+  start at once. Otherwise it checks every five minutes.
+
 ### Changed
+
+- Groups are invite-only chats with one owner and members. Select people
+  and pekos to start a group, with an optional name. Only the owner manages
+  membership and links. The longest-standing member takes over if the owner
+  leaves. Public discovery, named roles and member tags belong to Communities.
+  The pre-launch change retires group admin commands, including IPC
+  `channel_admin`, and joining by ID. Old admin and public rosters are unsupported.
 
 - Dependencies brought up to date: `rand` 0.10, `hpke` 0.15,
   `curve25519-dalek` 5.1 and `windows-sys` 0.101, with the Rust, Peko

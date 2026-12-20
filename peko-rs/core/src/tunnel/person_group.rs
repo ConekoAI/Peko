@@ -8,7 +8,7 @@
 //! their device list.
 //!
 //! - [`TunnelChannelPort::invite_as_person`]: this computer's person
-//!   invites someone, as the group's owner or an admin.
+//!   invites someone, as the group's owner.
 //! - A signed-out person's group works on their computer; sharing it
 //!   with someone elsewhere is refused with [`NOT_SIGNED_IN`].
 
@@ -38,7 +38,7 @@ impl TunnelChannelPort {
     }
 
     /// This computer's person (`inviter`) adds `invitee` to a group they
-    /// own or are an admin of (ADR-150 D1): a peko or person on this
+    /// own (ADR-150 D1): a peko or person on this
     /// computer at once; a person elsewhere by their PekoHub account, a
     /// peko elsewhere by its PekoHub ID.
     pub(super) async fn invite_as_person(
@@ -114,7 +114,7 @@ impl TunnelChannelPort {
         let hosted_here = resolution.runtime_id == ctx.caller_runtime_id;
         // ADR-150 §4.4: a peko elsewhere makes its copy from the chain.
         if !hosted_here {
-            self.share_chain(channel, None).await.map_err(adapter)?;
+            self.share_chain(channel).await.map_err(adapter)?;
         }
         let subject = if hosted_here {
             let id = PrincipalId(resolution.local_id.clone());

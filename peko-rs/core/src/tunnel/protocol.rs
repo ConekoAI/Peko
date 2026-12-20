@@ -466,6 +466,16 @@ pub enum TunnelMessage {
     /// ADR-157: the matches this computer has kept. PekoHub stops sending them.
     #[serde(rename = "saved_search_matches_ack")]
     SavedSearchMatchesAck { ids: Vec<String> },
+    /// ADR-159: addressed work waits on PekoHub for a peko this computer
+    /// hosts in a community. IDs only, granting nothing: the computer
+    /// claims it with a signed request, as on its slow fallback check.
+    #[serde(rename = "community_work")]
+    CommunityWork {
+        #[serde(rename = "communityId")]
+        community_id: String,
+        #[serde(rename = "pekoId")]
+        peko_id: String,
+    },
     #[serde(rename = "instance_deregister")]
     InstanceDeregister { payload: InstanceDeregisterPayload },
     #[serde(rename = "instance_list")]
@@ -1304,7 +1314,7 @@ pub enum TunnelMessage {
         channel_id: String,
         name: String,
         owner_address: String,
-        /// `invite_only` or `public`.
+        /// `invite_only`.
         visibility: String,
     },
     /// Hub → that computer: the group's ID, a bare number, and its page on the
@@ -1413,10 +1423,9 @@ pub enum TunnelMessage {
         hash: String,
     },
     /// ADR-150 D6: a person (or a peko, for itself) asks to join a
-    /// registered group with an invite link, or a public one without.
+    /// registered group with an invite link.
     /// No computer is the group's home: PekoHub hands the request, as it
-    /// is, to a connected computer of the group's owner or an admin (any
-    /// member's, for a public group), or keeps it until one connects.
+    /// is, to a connected computer of the group's owner, or keeps it until one connects.
     /// That computer decides by the chain it holds
     /// (`roster_chain::join_admission`); PekoHub's handing it over admits
     /// nobody. `signature` is the asking runtime's compact JWS over

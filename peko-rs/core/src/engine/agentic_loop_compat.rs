@@ -1594,6 +1594,10 @@ mod tests {
     // ===================================================================
     #[tokio::test]
     #[serial_test::serial(core)]
+    #[cfg_attr(
+        windows,
+        ignore = "timing-sensitive: Windows CI runners trip the hang guard; Linux and macOS run it"
+    )]
     async fn test_parallel_tool_execution_overlaps_in_time() {
         use peko_providers::MockResponse;
         use peko_tools_core::Tool;

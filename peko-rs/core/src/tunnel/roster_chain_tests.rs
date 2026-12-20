@@ -124,31 +124,16 @@ fn taken(verdict: ChainVerdict) -> (Roster, Vec<RosterLink>) {
 
 #[test]
 fn a_chain_verifies_end_to_end_and_folds_to_its_roster() {
-    let (owner, admin, member, bot) = (person("owner"), person("admin"), person("member"), peko());
-    let lists = Lists::of(&[&owner, &admin, &member]);
+    let (owner, friend, member, bot) =
+        (person("owner"), person("friend"), person("member"), peko());
+    let lists = Lists::of(&[&owner, &friend, &member]);
     let roster = created(&owner, false);
-    let roster = grown(&roster, &owner, add(&admin));
+    let roster = grown(&roster, &owner, add(&friend));
+    let roster = grown(&roster, &owner, add(&member));
+    let roster = grown(&roster, &owner, add(&bot));
     let roster = grown(
         &roster,
         &owner,
-        RosterOp::Admin {
-            member: admin.address.clone(),
-        },
-    );
-    // An admin adds a person and a peko; the peko, once an admin, signs
-    // with its own key.
-    let roster = grown(&roster, &admin, add(&member));
-    let roster = grown(&roster, &admin, add(&bot));
-    let roster = grown(
-        &roster,
-        &admin,
-        RosterOp::Admin {
-            member: bot.address.clone(),
-        },
-    );
-    let roster = grown(
-        &roster,
-        &bot,
         RosterOp::Rename {
             name: "the plans, again".into(),
         },
@@ -164,16 +149,11 @@ fn a_chain_verifies_end_to_end_and_folds_to_its_roster() {
     assert!(dropped.is_empty());
     assert_eq!(folded, roster);
     assert_eq!(folded.owner(), Some(owner.address.as_str()));
-    assert_eq!(
-        folded.admins().collect::<Vec<_>>().len(),
-        2,
-        "the admin and the peko"
-    );
     assert_eq!(folded.name(), "the plans, again");
     assert!(folded.is_member(&bot.address));
     assert!(!folded.is_member(&member.address), "they left");
-    assert_eq!(folded.head().seq, 7);
-    assert_eq!(folded.rank(&admin.address), Some(Rank::Admin));
+    assert_eq!(folded.head().seq, 5);
+    assert_eq!(folded.rank(&friend.address), Some(Rank::Member));
 
     // The same chain again, or less of it, changes nothing.
     for links in [roster.links(), &roster.links()[..3]] {
@@ -308,159 +288,77 @@ fn a_link_that_does_not_follow_the_one_before_it_is_refused() {
 
 #[test]
 fn a_signer_does_only_what_their_standing_allows() {
-    let (owner, admin, other_admin, member, outsider, new) = (
-        person("owner"),
-        person("admin"),
-        person("admin2"),
-        person("member"),
-        person("outsider"),
-        person("new"),
-    );
-    let lists = Lists::of(&[&owner, &admin, &other_admin, &member, &outsider, &new]);
-    let mut roster = created(&owner, false);
-    for who in [&admin, &other_admin, &member] {
-        roster = grown(&roster, &owner, add(who));
-    }
-    for who in [&admin, &other_admin] {
-        roster = grown(
-            &roster,
-            &owner,
-            RosterOp::Admin {
-                member: who.address.clone(),
-            },
-        );
-    }
-    let refused = |by: &Who, op: RosterOp| {
+    let (owner, member, other) = (person("owner"), person("member"), peko());
+    let lists = Lists::of(&[&owner, &member]);
+    let base = grown(&created(&owner, false), &owner, add(&member));
+    for op in [
+        add(&other),
+        add(&person("new")),
+        RosterOp::Remove {
+            member: owner.address.clone(),
+        },
+        RosterOp::Transfer {
+            to: member.address.clone(),
+        },
+        RosterOp::Settings {
+            public: None,
+            revoke: vec!["key".into()],
+        },
+        RosterOp::Rename {
+            name: "mine".into(),
+        },
+    ] {
+        assert!(base.may(&member.address, &op).is_err());
         forged(accept_roster_links(
             GROUP,
-            Held::Chain(&roster),
-            &with(&roster, link(&roster, by, op)),
+            Held::Chain(&base),
+            &with(&base, link(&base, &member, op)),
             &lists.check(),
-        ))
-    };
-    let remove = |who: &Who| RosterOp::Remove {
-        member: who.address.clone(),
-    };
-
-    // A member signs only their own leave: not an add in a private group.
-    assert!(refused(&member, add(&new)).contains("only the group's owner or an admin adds"));
-    assert!(refused(&member, remove(&admin)).contains("removes members"));
-    assert!(refused(
-        &member,
-        RosterOp::Rename {
-            name: "mine".into()
-        }
-    )
-    .contains("renames"));
-    assert!(refused(
-        &member,
-        RosterOp::Settings {
-            public: Some(true),
-            revoke: Vec::new()
-        }
-    )
-    .contains("settings"));
-    assert!(refused(
-        &member,
-        RosterOp::Admin {
-            member: member.address.clone()
-        }
-    )
-    .contains("makes admins"));
-    // Nobody outside the group signs anything.
-    assert!(refused(&outsider, add(&new)).contains("is not a member"));
-    assert!(refused(&outsider, RosterOp::Leave { successor: None }).contains("is not a member"));
-
-    // An admin never removes the owner, and not another admin.
-    assert!(refused(&admin, remove(&owner)).contains("owner cannot be removed"));
-    assert!(
-        refused(&admin, remove(&other_admin)).contains("only the group's owner removes an admin")
-    );
-    assert!(refused(&admin, remove(&admin)).contains("they leave"));
-    // Only the owner hands the group over, and only to a member.
-    assert!(refused(
-        &admin,
-        RosterOp::Transfer {
-            to: admin.address.clone()
-        }
-    )
-    .contains("only the group's owner hands it over"));
-    assert!(refused(
-        &owner,
-        RosterOp::Transfer {
-            to: outsider.address.clone()
-        }
-    )
-    .contains("another of its members"));
-    // A second `create`, and adding someone twice.
-    assert!(refused(
-        &owner,
-        RosterOp::Create {
-            owner: RosterMember::of(&owner.address),
-            name: "again".into(),
-            public: false
-        }
-    )
-    .contains("only the first link creates"));
-    assert!(refused(&owner, add(&member)).contains("already a member"));
-
-    // What an admin may: add, remove a member, make and unmake admins.
-    let ok = grown(&roster, &admin, add(&new));
-    let ok = grown(&ok, &admin, remove(&member));
-    let ok = grown(
-        &ok,
-        &admin,
-        RosterOp::Admin {
-            member: new.address.clone(),
-        },
-    );
-    let ok = grown(
-        &ok,
-        &admin,
-        RosterOp::Unadmin {
-            member: other_admin.address.clone(),
-        },
-    );
-    assert_eq!(ok.rank(&other_admin.address), Some(Rank::Member));
-    assert_eq!(ok.rank(&new.address), Some(Rank::Admin));
-    assert!(!ok.is_member(&member.address));
+        ));
+    }
+    assert!(base
+        .may(&member.address, &RosterOp::Leave { successor: None })
+        .is_ok());
+    assert!(base
+        .may(
+            &owner.address,
+            &RosterOp::Remove {
+                member: owner.address.clone()
+            }
+        )
+        .is_err());
+    assert!(base
+        .may(
+            &owner.address,
+            &RosterOp::Transfer {
+                to: other.address.clone()
+            }
+        )
+        .is_err());
+    assert!(base
+        .may(&owner.address, &RosterOp::Rename { name: " ".into() })
+        .is_err());
 }
 
 #[test]
-fn in_a_public_group_any_member_adds_a_person() {
-    let (owner, member, new, bot) = (person("owner"), person("member"), person("new"), peko());
-    let lists = Lists::of(&[&owner, &member, &new]);
-    let roster = grown(&created(&owner, true), &owner, add(&member));
-    let (public, _) = taken(accept_roster_links(
-        GROUP,
-        Held::Chain(&roster),
-        &with(&roster, link(&roster, &member, add(&new))),
-        &lists.check(),
-    ));
-    assert!(public.is_member(&new.address));
-    // A person, not a peko; and nothing else a member could not do.
-    let why = forged(accept_roster_links(
-        GROUP,
-        Held::Chain(&roster),
-        &with(&roster, link(&roster, &member, add(&bot))),
-        &lists.check(),
-    ));
-    assert!(why.contains("adds members"), "{why}");
-    // The owner closes the group: the same add is refused after it.
-    let closed = grown(
-        &roster,
-        &owner,
-        RosterOp::Settings {
-            public: Some(false),
-            revoke: Vec::new(),
-        },
-    );
-    forged(accept_roster_links(
-        GROUP,
-        Held::Chain(&closed),
-        &with(&closed, link(&closed, &member, add(&new))),
-        &lists.check(),
-    ));
+fn no_public_or_admin_operations() {
+    let owner = person("owner");
+    let base = created(&owner, false);
+    assert!(base
+        .may(
+            &owner.address,
+            &RosterOp::Settings {
+                public: Some(true),
+                revoke: vec![]
+            }
+        )
+        .is_err());
+    for op in ["admin", "unadmin"] {
+        assert!(serde_json::from_value::<RosterOp>(
+            serde_json::json!({"op":op,"member":"user:hub:bob"})
+        )
+        .is_err());
+    }
 }
 
 #[test]
@@ -573,7 +471,7 @@ fn a_held_chain_is_never_replaced_from_its_first_link() {
 
     // The same owner signing a second, different first link.
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    let again = created(&owner, true);
+    let again = created(&owner, false);
     assert_ne!(again.links()[0], held.links()[0]);
     let why = forged(accept_roster_links(
         GROUP,
@@ -647,8 +545,8 @@ fn a_group_held_without_a_chain_keeps_its_owner() {
 /// key its members already hold for that peko.
 #[test]
 fn a_peko_owned_group_held_without_a_chain_keeps_its_owner() {
-    let (bot, rival, member, admin) = (peko(), peko(), person("member"), person("admin"));
-    let lists = Lists::of(&[&member, &admin]);
+    let (bot, rival, member, friend) = (peko(), peko(), person("member"), person("friend"));
+    let lists = Lists::of(&[&member, &friend]);
     // The copy names its owner by PekoHub ID; the registry holds its key.
     let unchained = Held::Unchained {
         owner: "principal:hub:156f1a95-d977-4c4a-979e-8ed4848ae6eb",
@@ -673,7 +571,7 @@ fn a_peko_owned_group_held_without_a_chain_keeps_its_owner() {
     let why = refused(unchained, created(&rival, false).links());
     assert!(why.contains("names another owner"), "{why}");
     // A person's chain for a group a peko owns.
-    let why = refused(unchained, created(&admin, false).links());
+    let why = refused(unchained, created(&friend, false).links());
     assert!(why.contains("names another owner"), "{why}");
     // A copy that holds no key for its owner takes no chain.
     let why = refused(
@@ -712,17 +610,10 @@ fn a_fork_goes_to_the_higher_rank_then_the_lower_hash() {
     let mut base = created(&owner, false);
     for who in [&a, &b] {
         base = grown(&base, &owner, add(who));
-        base = grown(
-            &base,
-            &owner,
-            RosterOp::Admin {
-                member: who.address.clone(),
-            },
-        );
     }
-    // Two admins append at the same seq.
-    let by_a = grown(&base, &a, add(&x));
-    let by_b = grown(&base, &b, add(&y));
+    // Two computers of the owner sign at the same sequence.
+    let by_a = grown(&base, &owner, add(&x));
+    let by_b = grown(&base, &owner, add(&y));
     let a_wins = by_a.head().hash < by_b.head().hash;
     let (winner, loser) = if a_wins {
         (&by_a, &by_b)
@@ -742,34 +633,6 @@ fn a_fork_goes_to_the_higher_rank_then_the_lower_hash() {
     assert_eq!(dropped, loser.links()[loser.links().len() - 1..].to_vec());
     assert!(matches!(
         accept_roster_links(GROUP, Held::Chain(winner), loser.links(), &lists.check()),
-        ChainVerdict::Lost
-    ));
-
-    // The owner outranks an admin, whatever the hashes; and everything
-    // built on the losing link goes with it.
-    let admin_branch = grown(
-        &grown(&base, &a, add(&x)),
-        &a,
-        RosterOp::Rename {
-            name: "built on it".into(),
-        },
-    );
-    let owner_branch = grown(&base, &owner, add(&y));
-    let (after, dropped) = taken(accept_roster_links(
-        GROUP,
-        Held::Chain(&admin_branch),
-        owner_branch.links(),
-        &lists.check(),
-    ));
-    assert_eq!(after, owner_branch);
-    assert_eq!(dropped.len(), 2);
-    assert!(matches!(
-        accept_roster_links(
-            GROUP,
-            Held::Chain(&owner_branch),
-            admin_branch.links(),
-            &lists.check()
-        ),
         ChainVerdict::Lost
     ));
 
@@ -822,30 +685,19 @@ fn a_fork_goes_to_the_higher_rank_then_the_lower_hash() {
 
 #[test]
 fn an_owner_who_leaves_hands_the_group_on() {
-    let (owner, old_member, admin, late_admin) = (
+    let (owner, old_member, friend, newer_member) = (
         person("owner"),
         person("old"),
-        person("admin"),
+        person("friend"),
         person("late"),
     );
     let mut roster = created(&owner, false);
-    for who in [&old_member, &late_admin, &admin] {
+    for who in [&old_member, &newer_member, &friend] {
         roster = grown(&roster, &owner, add(who));
     }
-    // Made admins in the other order than they joined.
-    for who in [&admin, &late_admin] {
-        roster = grown(
-            &roster,
-            &owner,
-            RosterOp::Admin {
-                member: who.address.clone(),
-            },
-        );
-    }
-    // The longest-standing admin, not the longest-standing member.
-    assert_eq!(roster.successor(), Some(late_admin.address.clone()));
+    assert_eq!(roster.successor(), Some(old_member.address.clone()));
     // Naming nobody, or someone else, is refused.
-    for successor in [None, Some(old_member.address.clone())] {
+    for successor in [None, Some(newer_member.address.clone())] {
         assert!(roster
             .may(&owner.address, &RosterOp::Leave { successor })
             .is_err());
@@ -857,22 +709,22 @@ fn an_owner_who_leaves_hands_the_group_on() {
             successor: roster.successor(),
         },
     );
-    assert_eq!(left.owner(), Some(late_admin.address.as_str()));
+    assert_eq!(left.owner(), Some(old_member.address.as_str()));
     assert!(!left.is_member(&owner.address));
-    assert_eq!(left.rank(&late_admin.address), Some(Rank::Owner));
+    assert_eq!(left.rank(&old_member.address), Some(Rank::Owner));
     // The owner who left signs nothing more.
     assert!(left.may(&owner.address, &add(&person("anyone"))).is_err());
 
-    // No admins: the longest-standing member. A member who leaves names
+    // The longest-standing member takes over. A member who leaves names
     // nobody.
     let mut plain = created(&owner, false);
-    for who in [&old_member, &admin] {
+    for who in [&old_member, &friend] {
         plain = grown(&plain, &owner, add(who));
     }
     assert_eq!(plain.successor(), Some(old_member.address.clone()));
     assert!(plain
         .may(
-            &admin.address,
+            &friend.address,
             &RosterOp::Leave {
                 successor: Some(old_member.address.clone())
             }
@@ -884,22 +736,18 @@ fn an_owner_who_leaves_hands_the_group_on() {
         &roster,
         &owner,
         RosterOp::Transfer {
-            to: admin.address.clone(),
+            to: friend.address.clone(),
         },
     );
-    assert_eq!(handed.owner(), Some(admin.address.as_str()));
+    assert_eq!(handed.owner(), Some(friend.address.as_str()));
     assert_eq!(handed.rank(&owner.address), Some(Rank::Member));
-    assert_eq!(
-        handed.admins().collect::<Vec<_>>(),
-        [late_admin.address.as_str()]
-    );
 
     // Alone: the group is left with nobody, and takes no more links.
     let alone = created(&owner, false);
     assert_eq!(alone.successor(), None);
     let empty = grown(&alone, &owner, RosterOp::Leave { successor: None });
     assert_eq!(empty.owner(), None);
-    assert!(empty.may(&owner.address, &add(&admin)).is_err());
+    assert!(empty.may(&owner.address, &add(&friend)).is_err());
 }
 
 #[test]
@@ -947,35 +795,28 @@ fn invite(roster: &Roster, by: &Who, nonce: &str, exp: i64, uses: Option<u64>) -
 /// admitting computer judges the link by the chain.
 #[test]
 fn an_invite_link_admits_only_as_the_chain_allows() {
-    let (owner, admin, member, joiner, bot) = (
+    let (owner, friend, member, joiner, bot) = (
         person("owner"),
-        person("admin"),
+        person("friend"),
         person("member"),
         person("joiner"),
         peko(),
     );
-    let lists = Lists::of(&[&owner, &admin, &member]);
+    let lists = Lists::of(&[&owner, &friend, &member]);
     let roster = created(&owner, false);
-    let roster = grown(&roster, &owner, add(&admin));
+    let roster = grown(&roster, &owner, add(&friend));
     let roster = grown(&roster, &owner, add(&member));
     let roster = grown(&roster, &owner, add(&bot));
-    let roster = grown(
-        &roster,
-        &owner,
-        RosterOp::Admin {
-            member: admin.address.clone(),
-        },
-    );
     let now = 1_000;
     let ask = |roster: &Roster, link: Option<&str>| {
         join_admission(roster, &joiner.address, link, now, &lists.check())
     };
 
-    // An admin's link, live: admitted, and the nonce comes back.
-    let good = invite(&roster, &admin, "n-1", now + 60, None);
+    // An owner's link, live: admitted, and the nonce comes back.
+    let good = invite(&roster, &owner, "n-1", now + 60, None);
     assert_eq!(ask(&roster, Some(&good)), Ok(Some("n-1".into())));
-    // Without a link, a group that is not public admits nobody.
-    assert!(ask(&roster, None).unwrap_err().contains("not public"));
+    // Without a link, the group admits nobody new.
+    assert!(ask(&roster, None).unwrap_err().contains("invite link"));
     // Someone already in is in, link or not.
     assert_eq!(
         join_admission(&roster, &member.address, None, now, &lists.check()),
@@ -985,7 +826,7 @@ fn an_invite_link_admits_only_as_the_chain_allows() {
     assert!(join_admission(&roster, "user:local", Some(&good), now, &lists.check()).is_err());
 
     // Expired.
-    let old = invite(&roster, &admin, "n-2", now, None);
+    let old = invite(&roster, &owner, "n-2", now, None);
     assert!(ask(&roster, Some(&old)).unwrap_err().contains("expired"));
     // Made by a plain member, or by someone not in the group.
     for maker in [&member, &joiner] {
@@ -1001,14 +842,14 @@ fn an_invite_link_admits_only_as_the_chain_allows() {
     assert!(ask(&roster, Some(&forged_link))
         .unwrap_err()
         .contains("signature"));
-    // Signed on a computer that is not on the admin's device list.
-    let stray = person("admin");
+    // Signed on a computer that is not on the owner's device list.
+    let stray = person("owner");
     let strays = invite(&roster, &stray, "n-5", now + 60, None);
     assert!(ask(&roster, Some(&strays))
         .unwrap_err()
         .contains("device list"));
-    // The admin's device list is not held here: nobody is admitted.
-    let blind = Lists::of(&[&owner]);
+    // The owner's device list is not held here: nobody is admitted.
+    let blind = Lists::of(&[&member]);
     assert!(
         join_admission(&roster, &joiner.address, Some(&good), now, &blind.check())
             .unwrap_err()
@@ -1017,7 +858,7 @@ fn an_invite_link_admits_only_as_the_chain_allows() {
     // A link to another group.
     let mut other = peek_invite_link(&good).unwrap();
     other.c = "chan_zzzzzzzz".into();
-    let other = sign_invite_link(&admin.key, &other);
+    let other = sign_invite_link(&owner.key, &other);
     assert!(ask(&roster, Some(&other)).is_err());
     // Anything else (such as a retired home-signed token) is not one.
     assert!(ask(&roster, Some("not.a.link")).is_err());
@@ -1026,8 +867,8 @@ fn an_invite_link_admits_only_as_the_chain_allows() {
     let managed = grown(
         &roster,
         &owner,
-        RosterOp::Admin {
-            member: bot.address.clone(),
+        RosterOp::Transfer {
+            to: bot.address.clone(),
         },
     );
     let bots = invite(&managed, &bot, "n-6", now + 60, None);
@@ -1049,23 +890,17 @@ fn an_invite_link_admits_only_as_the_chain_allows() {
         .unwrap_err()
         .contains("no longer admits"));
     // Its maker demoted since.
-    let demoted = grown(
-        &roster,
-        &owner,
-        RosterOp::Unadmin {
-            member: admin.address.clone(),
-        },
-    );
+    let demoted = managed;
     assert!(ask(&demoted, Some(&good))
         .unwrap_err()
         .contains("no longer manages"));
 
     // Counted: a link for one admits one.
-    let once = invite(&roster, &admin, "n-7", now + 60, Some(1));
+    let once = invite(&roster, &owner, "n-7", now + 60, Some(1));
     assert_eq!(ask(&roster, Some(&once)), Ok(Some("n-7".into())));
     let used = grown(
         &roster,
-        &admin,
+        &owner,
         RosterOp::Add {
             member: RosterMember::of("user:hub:first"),
             link: Some("n-7".into()),
@@ -1075,21 +910,6 @@ fn an_invite_link_admits_only_as_the_chain_allows() {
         .unwrap_err()
         .contains("admitted everyone"));
 
-    // A public group, by the chain's own flag, admits without a link; a
-    // bad link is still refused there.
-    let public = grown(
-        &roster,
-        &owner,
-        RosterOp::Settings {
-            public: Some(true),
-            revoke: Vec::new(),
-        },
-    );
-    assert_eq!(ask(&public, None), Ok(None));
-    assert!(ask(&public, Some(&old)).is_err());
-    // And any member may then sign the add of a person, not of a peko.
-    assert!(public.may(&member.address, &add(&joiner)).is_ok());
-    assert!(public.may(&member.address, &add(&peko())).is_err());
     assert!(roster.may(&member.address, &add(&joiner)).is_err());
 }
 
@@ -1097,14 +917,14 @@ fn an_invite_link_admits_only_as_the_chain_allows() {
 /// old one, never change who is in a group.
 #[test]
 fn a_chain_from_pekohub_is_checked_like_any_other() {
-    let (owner, admin, joiner, intruder) = (
+    let (owner, friend, joiner, intruder) = (
         person("owner"),
-        person("admin"),
+        person("friend"),
         person("joiner"),
         person("intruder"),
     );
-    let lists = Lists::of(&[&owner, &admin, &joiner, &intruder]);
-    let short = grown(&created(&owner, false), &owner, add(&admin));
+    let lists = Lists::of(&[&owner, &friend, &joiner, &intruder]);
+    let short = grown(&created(&owner, false), &owner, add(&friend));
     let held = grown(&short, &owner, add(&joiner));
 
     // An older copy (truncated): nothing changes.

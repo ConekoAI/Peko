@@ -11,7 +11,7 @@
     "invitationSummary_other": "{{count}} membri · da {{inviter}}",
     "joining": "Ingresso in corso…",
     "joinGroup": "Entra in un gruppo",
-    "joinHint": "Incolla un link di invito, oppure l'ID di un gruppo pubblico.",
+    "joinHint": "Incolla un link di invito.",
     "joinAsked": "Richiesta di ingresso in {{name}} inviata. Comparirà qui quando il computer del proprietario ti farà entrare.",
     "asking": "Richiesta in corso…",
     "joinSignIn": "Accedi a PekoHub per unirti a un gruppo di un altro computer."

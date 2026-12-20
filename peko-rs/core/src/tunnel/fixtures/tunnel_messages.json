@@ -140,6 +140,11 @@
     "type": "saved_search_matches_ack"
   },
   {
+    "communityId": "1d6b5c0e-0000-4000-8000-000000000001",
+    "pekoId": "8e2a1f4d-0000-4000-8000-000000000002",
+    "type": "community_work"
+  },
+  {
     "payload": {
       "id": "inst-1"
     },

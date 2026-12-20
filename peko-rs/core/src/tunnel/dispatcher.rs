@@ -1227,6 +1227,17 @@ impl TunnelDispatcher {
             TunnelMessage::PrincipalUnlinked { local_id, hub_id } => {
                 self.unlink_principal(&local_id, &hub_id).await?;
             }
+            TunnelMessage::CommunityWork {
+                community_id,
+                peko_id,
+            } => {
+                if let (Ok(community), Ok(peko)) = (
+                    uuid::Uuid::parse_str(&community_id),
+                    uuid::Uuid::parse_str(&peko_id),
+                ) {
+                    self.host.community_work(community, peko).await;
+                }
+            }
             TunnelMessage::SavedSearchMatches { matches } => {
                 // ADR-157: kept per peko until its next keepalive turn;
                 // what was kept is acknowledged so it is not sent again.
@@ -5849,6 +5860,32 @@ mod tests {
     /// that peko's book and acknowledged. A match for a saved search the
     /// peko did not make, or for a peko that is not here, is not kept and
     /// not acknowledged; one sent again is not kept twice.
+    /// ADR-159: PekoHub's `community_work` nudge reaches the engine's
+    /// community poller; a nudge with IDs that are not UUIDs is dropped.
+    #[tokio::test]
+    async fn community_work_nudges_the_community_poller() {
+        let dispatcher = TunnelDispatcher::new(Arc::new(create_test_app_state().await));
+        let (handle, _rx) = mock_tunnel_handle();
+        let (community, peko) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        for (community_id, peko_id) in [
+            ("not-a-uuid".to_string(), peko.to_string()),
+            (community.to_string(), peko.to_string()),
+        ] {
+            dispatcher
+                .dispatch(
+                    TunnelMessage::CommunityWork {
+                        community_id,
+                        peko_id,
+                    },
+                    handle.clone(),
+                )
+                .await
+                .unwrap();
+        }
+        let nudged = crate::daemon::community::take_nudges();
+        assert!(nudged.contains(&(community, peko)));
+    }
+
     #[tokio::test]
     async fn saved_search_matches_are_kept_for_the_peko_that_made_the_search() {
         use crate::principal::hub_matches::MatchBook;
@@ -7112,7 +7149,7 @@ mod tests {
             .await
             .unwrap();
         // ADR-150 §4.4: a shared group runs on its chain.
-        port.mint_chain(&channel, None).await.unwrap();
+        port.mint_chain(&channel).await.unwrap();
         let deliver = |request_id: &'static str, event: ChannelEvent| {
             let (signature, event) = build_signed_tunnel_channel_event(
                 &kp,
@@ -7474,7 +7511,7 @@ mod tests {
         port.add_remote_member(&channel, &source_runtime_id, &author_did)
             .await
             .expect("add_remote_member must succeed");
-        port.mint_chain(&channel, None).await.unwrap();
+        port.mint_chain(&channel).await.unwrap();
         let (sig, author_sig, event) = build("chan-evt-did-member");
         dispatcher
             .handle_inbound_tunnel_channel_event(
@@ -9466,7 +9503,10 @@ mod tests {
                 .await
                 .unwrap();
             holds_device_list(&h, &stranger, &[&q]);
-            let input = invite.clone().unwrap_or_else(|| group_id.clone());
+            let Some(input) = invite.clone() else {
+                assert!(q_port.join_group(&group_id).await.is_err());
+                continue;
+            };
             let joining = {
                 let port = Arc::clone(&q_port);
                 tokio::spawn(async move { port.join_group(&input).await })

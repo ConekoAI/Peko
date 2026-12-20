@@ -35,7 +35,7 @@ export function unreadKey(name: string, runtimeId?: string | null): string {
   return runtimeId && runtimeId !== "local" ? `${runtimeId}#${name}` : name;
 }
 
-/** Pekos and people: what the Chats list shows. */
+/** Direct chats with pekos and people. */
 let chats: Counts = {};
 /** Groups, by channel id. */
 let groups: Counts = {};
@@ -91,6 +91,7 @@ export function setReadState(rows: ReadState[], pekos: KnownPeko[]) {
       nextSitIns[row.channel] = was && sameSitIn(was, row.sitIn) ? was : row.sitIn;
     }
     if (row.kind === "group") {
+      if (row.lastAt) nextTimes[row.channel] = row.lastAt;
       nextChannels[row.channel] = row.channel;
       if (row.unread > 0) nextGroups[row.channel] = row.unread;
       continue;
@@ -199,7 +200,7 @@ export function useUnreadCounts(): Counts {
 
 /**
  * When each chat in the Chats list last had a message (ISO): pekos by
- * key, people by channel id. A chat with no message yet has none.
+ * key, people and groups by channel id. A chat with no message yet has none.
  */
 export function useLastActivity(): Record<string, string> {
   return useSyncExternalStore(subscribe, () => times);

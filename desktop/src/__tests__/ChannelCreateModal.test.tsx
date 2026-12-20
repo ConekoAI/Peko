@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+vi.mock("../lib/api", () => ({ personDms: async () => [], channelInvite: vi.fn() }));
 const useChannelCreateMock = vi.fn();
 const usePrincipalsMock = vi.fn();
 
@@ -93,6 +94,34 @@ describe("ChannelCreateModal", () => {
     expect(screen.getByTestId("channel-create-name")).toBeInTheDocument();
     expect(screen.getByTestId("channel-create-creator")).toBeInTheDocument();
     expect(screen.getByTestId("channel-create-submit")).toBeInTheDocument();
+  });
+
+  it("starts an unnamed group with selected pekos and uses their names", async () => {
+    const { channelInvite } = await import("../lib/api");
+    const mutate = vi.fn((_, options) => options.onSuccess("chan_new"));
+    useChannelCreateMock.mockReturnValue({ ...idleMut, mutate });
+    const { onCreated } = renderModal();
+    for (const name of ["alice", "bob"]) fireEvent.click(screen.getByRole("checkbox", { name }));
+    fireEvent.click(screen.getByTestId("channel-create-submit"));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith("chan_new"));
+    expect(mutate.mock.calls[0][0].name).toBe("alice, bob");
+    expect(channelInvite).toHaveBeenCalledWith("chan_new", null, "alice");
+    expect(channelInvite).toHaveBeenCalledWith("chan_new", null, "bob");
+  });
+
+  it("opens the created group once if an invitation fails", async () => {
+    const { channelInvite } = await import("../lib/api");
+    vi.mocked(channelInvite).mockRejectedValueOnce(new Error("offline"));
+    const mutate = vi.fn((_, options) => options.onSuccess("chan_partial"));
+    useChannelCreateMock.mockReturnValue({ ...idleMut, mutate });
+    const { onCreated } = renderModal();
+    fireEvent.click(screen.getByRole("checkbox", { name: "alice" }));
+    fireEvent.click(screen.getByTestId("channel-create-submit"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    expect(onCreated).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("channel-create-submit"));
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(onCreated).toHaveBeenCalledWith("chan_partial");
   });
 
   it("the submit button is disabled when the name is empty", () => {

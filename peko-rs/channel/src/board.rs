@@ -103,19 +103,17 @@ pub struct Board {
     pub items: Vec<BoardItem>,
 }
 
-/// Who may change what: the actor registry and the group's owner and
-/// admins (addresses).
+/// The actor registry and the group owner.
 pub struct Authority<'a> {
     pub keys: &'a dyn ActorKeys,
     pub managers: Vec<ActorKey>,
 }
 
 impl<'a> Authority<'a> {
-    /// `owner` and `admins` are addresses; unreadable ones are skipped.
-    pub fn new(keys: &'a dyn ActorKeys, owner: Option<&str>, admins: &[String]) -> Self {
+    /// Unresolvable owner addresses grant no authority.
+    pub fn new(keys: &'a dyn ActorKeys, owner: Option<&str>) -> Self {
         let managers = owner
             .into_iter()
-            .chain(admins.iter().map(String::as_str))
             .filter_map(|a| a.parse::<ActorRef>().ok())
             .map(|a| keys.key_of(&a))
             .collect();
@@ -292,7 +290,7 @@ impl Board {
             BoardOp::Update { state, .. } => {
                 if !(is_claimant || is_adder || manages) {
                     return Err(format!(
-                        "only whoever claimed “{title}”, whoever added it, or the group's owner or an admin may update it"
+                        "only whoever claimed “{title}”, whoever added it, or the group's owner may update it"
                     ));
                 }
                 match state {
@@ -311,7 +309,7 @@ impl Board {
                     Ok(())
                 } else {
                     Err(format!(
-                        "only whoever claimed “{title}”, or the group's owner or an admin, may release it"
+                        "only whoever claimed “{title}”, or the group's owner, may release it"
                     ))
                 }
             }
@@ -320,7 +318,7 @@ impl Board {
                     Ok(())
                 } else {
                     Err(format!(
-                        "only whoever added “{title}”, or the group's owner or an admin, may remove it"
+                        "only whoever added “{title}”, or the group's owner, may remove it"
                     ))
                 }
             }
@@ -841,7 +839,7 @@ mod tests {
     /// pushed for one fix).
     #[test]
     fn approved_work_already_covered_elsewhere_is_named() {
-        let auth = Authority::new(&CanonicalKeys, Some(MAYA), &[]);
+        let auth = Authority::new(&CanonicalKeys, Some(MAYA));
         let fold = |extra: &[&ChannelEvent]| {
             let base = [
                 posted(
@@ -910,7 +908,7 @@ mod tests {
             "msg_o",
             add("Write the release notes"),
         );
-        let auth2 = Authority::new(&CanonicalKeys, Some(MAYA), &[]);
+        let auth2 = Authority::new(&CanonicalKeys, Some(MAYA));
         let k = posted(
             KIT,
             "2026-11-09T10:00:00Z",
@@ -923,7 +921,7 @@ mod tests {
 
     #[test]
     fn crossed_claims_fold_the_same_whatever_the_order() {
-        let auth = Authority::new(&CanonicalKeys, Some(MAYA), &[]);
+        let auth = Authority::new(&CanonicalKeys, Some(MAYA));
         let a = posted(
             MAYA,
             "2026-11-09T10:00:00Z",
@@ -952,7 +950,7 @@ mod tests {
     /// applies, right after it.
     #[test]
     fn a_double_claim_resolves_the_same_on_every_copy() {
-        let auth = Authority::new(&CanonicalKeys, Some(MAYA), &[]);
+        let auth = Authority::new(&CanonicalKeys, Some(MAYA));
         let at = "2026-12-10T10:01:00Z";
         let a = posted(MAYA, "2026-12-10T10:00:00Z", "msg_item", add("ship it"));
         let kit = posted(KIT, at, "msg_b", claim("msg_item"));
@@ -978,7 +976,7 @@ mod tests {
 
     #[test]
     fn the_fold_ignores_ops_their_authors_may_not_make() {
-        let auth = Authority::new(&CanonicalKeys, Some(MAYA), &[]);
+        let auth = Authority::new(&CanonicalKeys, Some(MAYA));
         let a = posted(KIT, "2026-11-09T10:00:00Z", "msg_item", add("fix median"));
         let c = posted(KIT, "2026-11-09T10:01:00Z", "msg_c", claim("msg_item"));
         let steal = posted(
@@ -1020,7 +1018,7 @@ mod tests {
 
     #[test]
     fn posting_refuses_a_held_item_and_names_the_holder() {
-        let auth = Authority::new(&CanonicalKeys, None, &[]);
+        let auth = Authority::new(&CanonicalKeys, None);
         let a = posted(MAYA, "2026-11-09T10:00:00Z", "msg_b3f9a1ff", add("push"));
         let c = posted(KIT, "2026-11-09T10:01:00Z", "msg_c", claim("msg_b3f9a1ff"));
         let board = Board::fold([&a, &c], &auth);
@@ -1037,7 +1035,7 @@ mod tests {
 
     #[test]
     fn a_check_in_is_due_once_for_its_claimant() {
-        let auth = Authority::new(&CanonicalKeys, None, &[]);
+        let auth = Authority::new(&CanonicalKeys, None);
         let a = posted(MAYA, "2026-11-09T10:00:00Z", "msg_i", add("review"));
         let c = posted(KIT, "2026-11-09T10:01:00Z", "msg_c", claim("msg_i"));
         let blocked = posted(
@@ -1082,7 +1080,7 @@ mod tests {
 
     #[test]
     fn items_for_the_same_work_are_found_and_others_are_not() {
-        let auth = Authority::new(&CanonicalKeys, None, &[]);
+        let auth = Authority::new(&CanonicalKeys, None);
         let events = [
             posted(
                 REX,

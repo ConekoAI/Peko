@@ -449,7 +449,7 @@ pub struct ChannelInfo {
     pub name: String,
     pub members: Vec<String>,
     pub pekos: Vec<ChannelPekoWake>,
-    /// A group's home and PekoHub registration (runtime ADR-092 D1/D5).
+    /// A group's owner and PekoHub registration (runtime ADR-092 D1/D5).
     pub group: Option<ChannelGroupSummary>,
     /// Everyone in it once, with names, including those on other
     /// computers. Empty from runtimes before it.
@@ -491,12 +491,10 @@ pub struct ChannelGroupSummary {
     pub owner: String,
     pub hub_id: Option<String>,
     pub page: Option<String>,
-    /// `invite_only` or `public`.
+    /// `invite_only`.
     pub visibility: Option<String>,
-    /// The admins' addresses. Empty from runtimes before it.
-    pub admins: Vec<String>,
     /// The group has a signed roster (runtime ADR-150): it can be renamed
-    /// and handed over, and its admins manage it too.
+    /// and handed over.
     pub signed: bool,
 }
 
@@ -707,15 +705,6 @@ fn project_channel_info_envelope(value: &serde_json::Value) -> Result<ChannelInf
                 hub_id: opt("hub_id"),
                 page: opt("page"),
                 visibility: opt("visibility"),
-                admins: g
-                    .get("admins")
-                    .and_then(|v| v.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|x| x.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
                 signed: g.get("signed").and_then(serde_json::Value::as_bool) == Some(true),
             }
         }),
@@ -1386,7 +1375,7 @@ mod tests {
         assert_eq!(
             done_from(
                 &json!({"type": "done", "success": false, "error": "no"}),
-                "channel_admin"
+                "channel_remove"
             ),
             Err("no".to_string())
         );
@@ -1504,7 +1493,7 @@ mod tests {
             "pekos": [{"name": "alice", "local_id": "prin_alice", "wake": "mention"}],
             "group": {"home_here": true, "owner": "principal:local:prin_alice", "hub_id": "123",
                 "page": "https://pekohub.ai/g/123", "visibility": "invite_only",
-                "admins": ["user:hub:maya"], "signed": true},
+                "signed": true},
             "people": [
                 {"address": "user:local:local", "aliases": ["user:hub:66"], "kind": "user",
                     "name": "Frank", "you": true, "here": true},
@@ -1538,7 +1527,6 @@ mod tests {
         assert_eq!(info.kind, "group");
         let group = info.group.clone().unwrap();
         assert!(group.home_here);
-        assert_eq!(group.admins, vec!["user:hub:maya"]);
         assert!(group.signed);
         assert_eq!(group.hub_id.as_deref(), Some("123"));
         assert_eq!(info.members, vec!["principal:prin_alice", "user:local"]);
@@ -2167,7 +2155,7 @@ pub async fn group_history_older(
     })
 }
 
-/// What joining by link or ID asked for (runtime ADR-092 D5).
+/// What joining by invite link requested (runtime ADR-092 D5).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupJoinRequested {
@@ -2239,8 +2227,8 @@ fn group_link_from(value: &serde_json::Value) -> Result<GroupLink, String> {
     })
 }
 
-/// Join a group by its invite link, or a public one by its ID (runtime
-/// ADR-092 D5). The group appears once its home lets you in.
+/// Join a group by its invite link (runtime
+/// ADR-092 D5). The group appears once its owner admits you.
 #[tauri::command]
 pub async fn group_join(link: String) -> Result<GroupJoinRequested, String> {
     let client = crate::ipc::IpcClient::new()
@@ -2253,8 +2241,8 @@ pub async fn group_join(link: String) -> Result<GroupJoinRequested, String> {
     group_joined_from(&value)
 }
 
-/// Give a group an ID on PekoHub, or change who may find it (runtime
-/// ADR-092 D5). `visibility` is `invite_only` or `public`.
+/// Register an invite-only group on PekoHub (runtime
+/// ADR-092 D5). `visibility` is `invite_only`.
 #[tauri::command]
 pub async fn group_register(
     channel_id: String,
@@ -2302,24 +2290,6 @@ pub async fn group_remove_member(channel_id: String, member: String) -> Result<(
     member_removed_from(&value)
 }
 
-/// Make `member` an admin of a group, or (`remove`) stop them being one
-/// (runtime ADR-150 D2). The runtime decides whether you may.
-#[tauri::command]
-pub async fn group_set_admin(
-    channel_id: String,
-    member: String,
-    remove: bool,
-) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
-    let value = client
-        .channel_admin(&channel_id, &member, remove)
-        .await
-        .map_err(|e| format!("channel_admin failed: {e}"))?;
-    done_from(&value, "channel_admin")
-}
-
 /// Hand a group to another of its members, who becomes its owner (runtime
 /// ADR-150 D10). Only its owner, and only a group with a signed roster.
 #[tauri::command]
@@ -2334,7 +2304,7 @@ pub async fn group_transfer(channel_id: String, to: String) -> Result<(), String
     done_from(&value, "channel_transfer")
 }
 
-/// Rename a group (runtime ADR-150 D2): its owner or an admin, and only a
+/// Rename a group (runtime ADR-150 D2): its owner, and only a
 /// group with a signed roster.
 #[tauri::command]
 pub async fn group_rename(channel_id: String, name: String) -> Result<(), String> {
@@ -2393,7 +2363,7 @@ mod group_hub_tests {
             }
         );
         let registered = serde_json::json!({"type": "channel_group_registered", "channel": "chan_a",
-            "id": "123", "page": "https://pekohub.ai/g/123", "visibility": "public"});
+            "id": "123", "page": "https://pekohub.ai/g/123", "visibility": "invite_only"});
         assert_eq!(group_registered_from(&registered).unwrap().id, "123");
         let link = serde_json::json!({"type": "channel_group_link_result", "channel": "chan_a",
             "link": "https://pekohub.ai/g/123?invite=t", "expires": "2026-11-10T00:00:00+00:00"});

@@ -14,6 +14,7 @@
 //! file is the canonical entry point and is kept in lockstep with the
 //! runtime's `RequestPacket`/`ResponsePacket` enums.
 
+import type { CommunityOperation, CommunityResults } from "./communities";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { t } from "../i18n";
 
@@ -2171,6 +2172,26 @@ export function hubGet(
   );
 }
 
+export type HostingChange = { pekoId: string; enabled: boolean };
+
+export function communityHosting(hub: string, community: string, change?: HostingChange) {
+  return invoke<{
+    reachable: boolean;
+    pekos: { peko_id: string; name: string; enabled: boolean; invited: boolean }[];
+  }>("community_hosting", { hub, community, change });
+}
+
+/** Hosted community traffic never passes through a local conversation. */
+export async function hubCommunity<T extends CommunityOperation>(
+  hub: string,
+  operation: T,
+): Promise<CommunityResults[T["kind"]]> {
+  const response = await hubAnswer(invoke<HubAnswer>("hub_community", { hub, operation }));
+  if (!response.ok) throw Object.assign(await hubError(response), { status: response.status });
+  if (response.status === 204) return undefined as CommunityResults[T["kind"]];
+  return hubJson(response, hub);
+}
+
 /**
  * The newest text of the seed `owner/name` on a hub, through the backend
  * (see `hubGet`). Seeds are public, so no token is sent.
@@ -2573,7 +2594,7 @@ export async function channelUndelivered(channelId: string): Promise<string[]> {
   return invoke<string[]>("channel_undelivered", { channelId });
 }
 
-/** What joining by link or ID asked for (runtime ADR-092 D5). */
+/** What joining by invite link requested (runtime ADR-092 D5). */
 export interface GroupJoinRequested {
   channelId: string;
   name: string;
@@ -2583,7 +2604,7 @@ export interface GroupJoinRequested {
 export interface GroupRegistration {
   id: string;
   page: string;
-  visibility: "invite_only" | "public";
+  visibility: "invite_only";
 }
 
 /** A new invite link, or how many links `revoke` stopped. */
@@ -2593,15 +2614,15 @@ export interface GroupLink {
   revoked: number | null;
 }
 
-/** Join a group by its invite link, or a public one by its ID. */
+/** Join a group by its invite link. */
 export async function groupJoin(link: string): Promise<GroupJoinRequested> {
   return invoke<GroupJoinRequested>("group_join", { link });
 }
 
-/** Give a group an ID on PekoHub, or change who may find it. */
+/** Register an invite-only group on PekoHub. */
 export async function groupRegister(
   channelId: string,
-  visibility: "invite_only" | "public",
+  visibility: "invite_only",
 ): Promise<GroupRegistration> {
   return invoke<GroupRegistration>("group_register", { channelId, visibility });
 }
@@ -2619,20 +2640,13 @@ export async function groupLink(
 }
 
 /**
- * Take a member out of a group whose owner is one of your pekos, at its
- * home (runtime ADR-133 D11). Their copy keeps what it already had.
+ * Remove a member as the group's owner (runtime ADR-133 D11).
+ * Their copy keeps what it already had.
  */
 export async function groupRemoveMember(channelId: string, member: string): Promise<void> {
   return invoke<void>("group_remove_member", { channelId, member });
 }
 
-/**
- * Make a member an admin of a group, or (`remove`) stop them being one
- * (runtime ADR-150 D2). The engine decides whether you may.
- */
-export async function groupSetAdmin(channelId: string, member: string, remove: boolean): Promise<void> {
-  return invoke<void>("group_set_admin", { channelId, member, remove });
-}
 
 /**
  * Hand a group to another of its members, who becomes its owner (runtime
@@ -2642,7 +2656,7 @@ export async function groupTransfer(channelId: string, to: string): Promise<void
   return invoke<void>("group_transfer", { channelId, to });
 }
 
-/** Rename a group (runtime ADR-150 D2): its owner or an admin. */
+/** Rename a group (runtime ADR-150 D2): its owner. */
 export async function groupRename(channelId: string, name: string): Promise<void> {
   return invoke<void>("group_rename", { channelId, name });
 }
@@ -3155,19 +3169,17 @@ export interface ChannelInfo {
   /** Actors in `kind:id` form, e.g. `user:local`, `principal:prin_…`. */
   members: string[];
   pekos: { name: string; localId: string; wake: WakePolicy }[];
-  /** A group's home and PekoHub registration (runtime ADR-092 D1/D5). */
+  /** A group's owner and PekoHub registration (runtime ADR-092 D1/D5). */
   group?: {
-    /** This computer is the group's home: register it and make links here. */
+    /** The owner manages the group from this computer. */
     homeHere: boolean;
     owner: string;
     hubId: string | null;
     page: string | null;
-    visibility: "invite_only" | "public" | null;
-    /** The admins' addresses. Absent from older engines. */
-    admins?: string[];
+    visibility: "invite_only" | null;
     /**
      * The group has a signed member list (runtime ADR-150): it can be
-     * renamed and handed over, and its admins manage it too.
+     * renamed and handed over.
      */
     signed?: boolean;
   } | null;
@@ -3341,7 +3353,7 @@ export async function channelCreate(
  */
 export async function channelInvite(
   channelId: string,
-  /** The peko that invites; `null` when you do, as the group's owner or an admin. */
+  /** The peko that invites; `null` when you do, as the group's owner. */
   inviterName: string | null,
   inviteeName: string,
   runtimeId?: RuntimeId,

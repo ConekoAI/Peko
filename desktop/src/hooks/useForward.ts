@@ -38,7 +38,7 @@ export interface ForwardSection {
 
 /**
  * Every conversation picked messages can be forwarded to (issue #817),
- * as the sidebar and the group rail list them: your pekos and those of
+ * as the Chats sidebar lists them: your pekos and those of
  * others you talk with, the groups you are in, and the people you have a
  * DM with. `except` is the conversation the messages come from.
  */

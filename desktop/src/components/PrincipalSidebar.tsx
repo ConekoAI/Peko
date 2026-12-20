@@ -25,7 +25,7 @@ import {
 import { usePrincipalStatus, type PrincipalStatusValue } from "../hooks/usePrincipalStatus";
 import PekoProfileModal from "./modals/PekoProfileModal";
 import {
-  Search, X, ListFilter, SquarePen,
+  Search, X, ListFilter, SquarePen, Users,
   Loader2,
   Plus,
   Link as LinkIcon,
@@ -48,10 +48,11 @@ import { requestGroupAction } from "../lib/groupActions";
 import { usePekoBeside } from "../hooks/usePekoBeside";
 import ConfirmModal from "./modals/ConfirmModal";
 import { copyText } from "./chat/copy";
+import { GroupInvitations, GroupRow, JoinGroup, useGroupDirectory } from "./GroupChats";
 import ChatLabel from "./ChatLabel";
 import PekoAvatar from "./peko/PekoAvatar";
 import { pekoIdentity, pekoTitle, type PekoIdentity } from "../lib/pekoIdentity";
-import { byRecency, channelOf, markSeen, unreadKey, useLastActivity, useUnreadCounts } from "../lib/unread";
+import { byRecency, channelOf, markSeen, unreadKey, useLastActivity, useGroupUnread, useUnreadCounts } from "../lib/unread";
 import { useAnsweringIn } from "../hooks/useAnswering";
 import {
   DmRequests,
@@ -71,12 +72,14 @@ import { MESSAGE_PERSON_EVENT } from "../lib/pekohubSignIn";
  */
 function NewChatMenu({
   onCreate,
+  onCreateGroup,
   onImport,
   onConnect,
   onDiscover,
   onMessagePerson,
 }: {
   onCreate?: () => void;
+  onCreateGroup?: () => void;
   onImport?: () => void;
   onConnect?: () => void;
   onDiscover: () => void;
@@ -85,6 +88,7 @@ function NewChatMenu({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const [joining, setJoining] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -108,6 +112,8 @@ function NewChatMenu({
     { label: t("sidebar.menu.add"), icon: LinkIcon, run: onConnect },
     { label: t("sidebar.menu.discover"), icon: Compass, run: onDiscover },
     { label: t("sidebar.menu.messagePerson"), icon: MessageCircle, run: onMessagePerson },
+    { label: t("layout.rail.newGroup"), icon: Users, run: onCreateGroup, testId: "channel-new" },
+    { label: t("layout.rail.joinGroup"), icon: LinkIcon, run: () => setJoining(true), testId: "group-join-open" },
   ].filter((item) => item.run);
 
   return (
@@ -118,19 +124,24 @@ function NewChatMenu({
         aria-expanded={open}
         aria-label={t("sidebar.newChat")}
         title={t("sidebar.newChat")}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setJoining(false);
+          setOpen((v) => !v);
+        }}
         className={["btn-icon border border-line bg-surface-card", open ? "bg-surface-sunken text-fg" : ""].join(" ")}
       >
         <SquarePen className="h-4 w-4" />
       </button>
+      {joining && <JoinGroup anchor={ref.current} onClose={() => setJoining(false)} />}
       {open && (
         <div
           role="menu"
           className="popover absolute right-0 top-full z-40 mt-1.5 w-56"
         >
-          {items.map(({ label, icon: Icon, run }) => (
+          {items.map(({ label, icon: Icon, run, testId }) => (
             <button
               key={label}
+              data-testid={testId}
               role="menuitem"
               type="button"
               onClick={() => {
@@ -401,20 +412,22 @@ export function useChatDirectory(search: string) {
 
 export default function PrincipalSidebar({
   onCreateClick,
+  onCreateGroup,
   onConnectClick,
   onImportClick,
 }: {
   onCreateClick?: () => void;
+  onCreateGroup?: () => void;
   onConnectClick?: () => void;
   onImportClick?: () => void;
 } = {}) {
   const { t } = useTranslation();
-  const unread = useUnreadCounts();
+  const unread = { ...useUnreadCounts(), ...useGroupUnread() };
   const navigate = useNavigate();
   const params = useParams({ strict: false });
   const principalName = (params as Record<string, string | undefined>).pekoName ?? "";
   // Runtime ADR-095 D6: DMs with people sit with the pekos' chats.
-  const personChannel = (params as Record<string, string | undefined>).channelId ?? "";
+  const activeChannel = (params as Record<string, string | undefined>).channelId ?? "";
   const [messagingPerson, setMessagingPerson] = useState(false);
   // The empty chat page asks for "Message a person" too.
   useEffect(() => {
@@ -544,10 +557,15 @@ export default function PrincipalSidebar({
   const visibleAway = awayRemote.filter(rp => !onlyUnread || unread[unreadKey(rp.principalName, rp.runtimeId)]);
   const listed = filtered.length + filteredRemote.length;
   const people = usePeople(search);
+  const groups = useGroupDirectory();
+  const openGroup = (group: (typeof groups.visible)[number]) =>
+    groups.open(group.channelId, group.runtimeId || "local", group.memberPrincipals);
   // Everyone you chat with, in one list, newest message first.
   const lastActivity = useLastActivity();
   const chats = useMemo(() => {
+    const query = search.trim().toLowerCase();
     type Chat =
+      | { kind: "group"; key: string; group: (typeof groups.visible)[number] }
       | { kind: "person"; key: string; person: (typeof people)[number] }
       | { kind: "local"; key: string; peko: (typeof filtered)[number] }
       | { kind: "remote"; key: string; remote: RemotePrincipalSummary };
@@ -559,15 +577,17 @@ export default function PrincipalSidebar({
         remote,
       })),
       ...people.map((person) => ({ kind: "person" as const, key: person.channelId, person })),
+      ...groups.visible
+        .filter((g) => (g.name ?? g.channelId).toLowerCase().includes(query))
+        .map((group) => ({ kind: "group" as const, key: group.channelId, group })),
     ];
     return byRecency(all, (chat) => chat.key, lastActivity);
-  }, [filtered, presentRemote, people, lastActivity]);
+  }, [filtered, presentRemote, people, groups.visible, search, lastActivity]);
 
-  // First-run empty state shows a richer emerald CTA inside the list
-  // area; otherwise the persistent footer button below handles creation.
   const visible = onlyUnread ? chats.filter(chat => unread[chat.key]) : chats;
+  const loadingChats = (isLoading || groups.isLoading) && chats.length === 0;
   const showFirstRunCTA =
-    !isLoading && !loadFailed && !onlyUnread && !search.trim() && listed === 0 && people.length === 0;
+    !loadingChats && !loadFailed && !onlyUnread && !search.trim() && listed === 0 && chats.length === 0;
 
   function openContextMenu(e: React.MouseEvent, name: string, runtimeId: string) {
     e.preventDefault();
@@ -592,6 +612,7 @@ export default function PrincipalSidebar({
         </h3>
         <NewChatMenu
           onCreate={onCreateClick}
+          onCreateGroup={onCreateGroup}
           onImport={onImportClick}
           onConnect={onConnectClick}
           onDiscover={() => navigate({ to: "/discover" })}
@@ -613,6 +634,7 @@ export default function PrincipalSidebar({
               if (e.key === "Escape") setSearch("");
               if (e.key !== "Enter") return;
               const first = visible[0];
+              if (first?.kind === "group") return openGroup(first.group);
               if (first?.kind === "person") return openPerson(first.person.channelId);
               if (first?.kind === "local") return handleSelect(first.peko.name, "local");
               const remote = first?.remote ?? (showAway || search.trim() || onlyUnread ? visibleAway[0] : null);
@@ -636,20 +658,32 @@ export default function PrincipalSidebar({
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-line px-2 py-2">
         <DmRequests />
-        {isLoading && people.length === 0 ? (
+        <GroupInvitations />
+        {loadingChats ? (
           <div className="flex flex-col items-center justify-center gap-2 py-8">
             <Loader2 className="h-5 w-5 animate-spin text-fg-subtle" />
             <span className="text-xs text-fg-subtle">{t("sidebar.loading")}</span>
           </div>
         ) : visible.length + visibleAway.length > 0 ? (
-          // One list, as a messenger has: people and pekos together, the
-          // chat with the newest message first. Which is which shows in
-          // the chat's header and profile, not here.
           <div className="mb-3 space-y-0.5" data-testid="chat-list">
             {visible.map((chat) => {
+              if (chat.kind === "group") {
+                const active = chat.key === activeChannel;
+                return (
+                  <GroupRow
+                    key={chat.key}
+                    group={chat.group}
+                    at={lastActivity[chat.key]}
+                    active={active}
+                    rowClass={`${ROW_CLASS} ${rowTone(active)}`}
+                    unread={unread[chat.key] ?? 0}
+                    onSelect={() => openGroup(chat.group)}
+                  />
+                );
+              }
               if (chat.kind === "person") {
                 const person = chat.person;
-                const active = person.channelId === personChannel;
+                const active = person.channelId === activeChannel;
                 return (
                   <PersonRow
                     key={person.channelId}

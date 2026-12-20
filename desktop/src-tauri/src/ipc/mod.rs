@@ -2347,6 +2347,24 @@ impl IpcClient {
         self.lending_request(req).await
     }
 
+    pub async fn community_hosting(
+        &self,
+        hub: &str,
+        community: &str,
+        change: Option<(&str, bool)>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type":"community_hosting",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "hub":hub,
+            "community_id":community,
+            "change": change.map(|(id, enabled)| serde_json::json!({"peko_id":id, "enabled":enabled})),
+        });
+        self.request_response(req).await
+    }
+
     pub async fn network_status(&self) -> Result<serde_json::Value> {
         ensure_daemon().await?;
         let req = serde_json::json!({
@@ -2442,7 +2460,7 @@ impl IpcClient {
         self.request_response(req).await
     }
 
-    /// Join a group by its invite link, or a public one by its ID (runtime
+    /// Join a group by its invite link (runtime
     /// ADR-092 D5). Answered with `channel_group_joined`.
     pub async fn channel_group_join(&self, link: &str) -> Result<serde_json::Value> {
         ensure_daemon().await?;
@@ -2455,7 +2473,7 @@ impl IpcClient {
         self.request_response(req).await
     }
 
-    /// Register a group with PekoHub, or change who may find it (runtime
+    /// Register an invite-only group on PekoHub (runtime
     /// ADR-092 D5). Answered with `channel_group_registered`.
     pub async fn channel_group_register(
         &self,
@@ -2503,26 +2521,6 @@ impl IpcClient {
             "request_id": 1u64,
             "channel": channel,
             "member": member,
-        });
-        self.request_response(req).await
-    }
-
-    /// Make `member` an admin of a group, or (`remove`) stop them being
-    /// one (runtime ADR-150 D2). Answered with `done`.
-    pub async fn channel_admin(
-        &self,
-        channel: &str,
-        member: &str,
-        remove: bool,
-    ) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "channel_admin",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "channel": channel,
-            "member": member,
-            "remove": remove,
         });
         self.request_response(req).await
     }
