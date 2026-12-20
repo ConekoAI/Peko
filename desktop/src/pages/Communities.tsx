@@ -1,3 +1,4 @@
+import { safetyRefresh, useCommunityLive } from "../hooks/useCommunityLive";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -25,6 +26,7 @@ export default function Communities({
 }) {
   const { t } = useTranslation();
   const { hub, person, ready } = useCommunityAccount();
+  const live = useCommunityLive(hub, person);
   const directory = useQuery({
     queryKey: ["community-directory", hub],
     queryFn: async () => (await hubCommunity(hub, { kind: "directory" })).communities,
@@ -41,7 +43,7 @@ export default function Communities({
         : open;
     },
     enabled: ready && !!slug,
-    refetchInterval: 60_000,
+    refetchInterval: live ? safetyRefresh : 60_000,
   });
   const query = slug ? detail : directory;
   if (!ready || query.isPending) return <p className="p-6">{t("common.loading")}</p>;
@@ -147,12 +149,13 @@ function Space({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const community = space.id;
+  const live = useCommunityLive(hub, person);
   const standing = useQuery({
     queryKey: ["community-role", hub, person, community],
     queryFn: async () => (await hubCommunity(hub, { kind: "membership", community })).role,
     enabled: !!person,
     retry: false,
-    refetchInterval: 30_000,
+    refetchInterval: (q) => live && q.state.data !== "timedOut" ? safetyRefresh : 30_000,
   });
   const inviteOnly = space.access === "invite_only";
   const [pasted, setPasted] = useState("");
@@ -182,7 +185,7 @@ function Space({
     queryKey: readKey,
     queryFn: () => hubCommunity(hub, { kind: "reads", community }),
     enabled: role === "owner" || role === "member" || role === "admin" || role === "moderator" || role === "timedOut",
-    refetchInterval: 30_000,
+    refetchInterval: live ? safetyRefresh : 30_000,
   });
   const mark = useMutation({
     mutationFn: ({ channel, sequence }: { channel: string; sequence: number }) =>
@@ -315,6 +318,7 @@ function Space({
           channel={channel}
           role={role}
           refresh={refresh}
+          person={person}
           signed={inviteOnly}
           read={
             reads.isEnabled

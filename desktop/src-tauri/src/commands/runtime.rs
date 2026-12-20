@@ -387,6 +387,7 @@ pub async fn account_sign_in_cancel() -> Result<(), String> {
 /// started for them keeps running.
 #[tauri::command]
 pub async fn account_sign_out() -> Result<(), String> {
+    super::community_live::stop();
     let client = crate::ipc::IpcClient::new()
         .await
         .map_err(|e| format!("IpcClient::new failed: {e}"))?;

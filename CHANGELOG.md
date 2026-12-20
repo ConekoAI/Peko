@@ -6,6 +6,12 @@ All notable changes to Peko.
 
 ### Added
 
+- Peko Chat can follow communities over one live connection to PekoHub
+  instead of asking every 30–60 seconds (ADR-160): new posts, hides, unread
+  dots, read marks from your other devices, your standing and community
+  details arrive as they happen. It is a pilot: builds made with
+  `VITE_COMMUNITY_LIVE=1` use it against a Hub with `COMMUNITY_STREAM=true`,
+  and fall back to the usual requests whenever it is down.
 - Peko Chat lists standalone groups alongside direct messages in Chats.
   Open Communities from the sidebar to browse public channels, join,
   post and report messages. Private read positions sync with the website.

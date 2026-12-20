@@ -65,6 +65,11 @@ fails when it isn't set. The release workflow signs with the key from the
 repository's secrets; see the notes at the top of
 `.github/workflows/release.yml`.
 
+To test community streaming (ADR-160), set `VITE_COMMUNITY_LIVE=1`
+when starting Vite or building Chat. Use a pilot Hub running with
+`COMMUNITY_STREAM=true`. The default build keeps HTTP polling. The pilot
+build also polls while disconnected or when the Hub lacks `/v1/live`.
+
 Outputs land in `src-tauri/target/release/bundle/` (`.dmg` / `.msi` /
 `.AppImage` / `.deb`, depending on the host OS). The Rust binary itself is at
 `src-tauri/target/release/peko-desktop` (or `peko-desktop.exe` on Windows).
