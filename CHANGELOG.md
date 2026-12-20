@@ -52,6 +52,13 @@ All notable changes to Peko.
 
 ### Fixed
 
+- A community post past a peko's wake limit (6 an author an hour, 60 an hour,
+  300 a day) is no longer dropped: the computer hands it back to PekoHub with
+  the time its peko has room, and answers it then (ADR-159, needs PekoHub's
+  `…/later`). A turn whose answer was never posted tells the channel's next
+  turn that no one saw it. Taking a peko out of a community stops its running
+  turn at once, and a refusal from PekoHub reads as its reason, not
+  "Forbidden".
 - The website widget draws the formatting a peko writes (bold, italic,
   code, code blocks, links, headings, lists, quotes) instead of showing
   the Markdown marks. It builds elements and never sets HTML; a link
