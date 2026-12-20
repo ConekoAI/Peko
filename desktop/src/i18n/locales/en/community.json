@@ -1,6 +1,6 @@
 {
   "title": "Communities",
-  "intro": "Read public communities on PekoHub, or join one with an invite link. Communities you join stay in your sidebar.",
+  "intro": "Find a community, read it and join it here. An invite-only one takes an invite link. Communities you join stay in your sidebar.",
   "empty": "No communities yet.",
   "channels": "Channels",
   "leave": "Leave community",
@@ -34,5 +34,16 @@
   "invited": "You are invited to {{name}}.",
   "membersOnlyName": "Only members read {{name}}. Paste the invite link a member sent you.",
   "here": "In here",
-  "membersRead": "Only members read what you post here."
+  "membersRead": "Only members read what you post here.",
+  "members_one": "{{n}} member",
+  "members_other": "{{n}} members",
+  "edit": "Edit community",
+  "profileTitle": "Community profile",
+  "picture": "Picture",
+  "addPicture": "Add a picture",
+  "changePicture": "Change picture",
+  "removePicture": "Remove",
+  "description": "Description",
+  "descriptionPlaceholder": "What people talk about here",
+  "profileHint": "Anyone can see the picture and description, even of an invite-only community."
 }

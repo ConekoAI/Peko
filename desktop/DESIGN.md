@@ -379,7 +379,10 @@ A new component earns a class here when it appears a third time.
   peko, with the owner's or an admin's badge; one of your pekos also
   carries its spend meter. Nothing is set on the row. The button with the
   member count in the header shows and hides the column.
-- **A community** in Peko Chat is its channels on the
+- **A community** in Peko Chat is its header (its picture as a 40px rounded
+  tile, its name, Public or Invite-only and the member count, then its
+  description; for the owner a pencil `btn-icon` that opens "Community
+  profile", picture and description saved together) and its channels on the
   left, as `nav-item`s under the eyebrow "Channels", and the open channel on
   the right. Its messages read as **Messages** above: a 32px face (a circle
   with the author's initials until communities carry pictures), runs of one

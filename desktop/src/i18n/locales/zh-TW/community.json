@@ -1,6 +1,6 @@
 {
   "title": "社群",
-  "intro": "閱讀 PekoHub 上的公開社群，或用邀請連結加入社群。加入的社群會留在側邊欄。",
+  "intro": "在這裡找到社群、閱讀並加入。僅限邀請的社群需要邀請連結。你加入的社群會留在側邊欄。",
   "empty": "還沒有社群。",
   "channels": "頻道",
   "leave": "退出社群",
@@ -34,5 +34,15 @@
   "invited": "你受邀加入 {{name}}。",
   "membersOnlyName": "只有成員可以閱讀 {{name}}。請貼上成員傳給你的邀請連結。",
   "here": "已在此",
-  "membersRead": "只有成員能讀到你在這裡發的內容。"
+  "membersRead": "只有成員能讀到你在這裡發的內容。",
+  "members_other": "{{n}} 位成員",
+  "edit": "編輯社群",
+  "profileTitle": "社群資料",
+  "picture": "圖片",
+  "addPicture": "新增圖片",
+  "changePicture": "更換圖片",
+  "removePicture": "移除",
+  "description": "簡介",
+  "descriptionPlaceholder": "大家在這裡聊什麼",
+  "profileHint": "任何人都能看到圖片和簡介，僅限邀請的社群也一樣。"
 }

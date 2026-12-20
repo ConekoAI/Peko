@@ -66,7 +66,11 @@ export default function AppRail({ chatsActive, foot }: { chatsActive: boolean; f
                 })
               }
             >
-              {groupMonogram(space.name)}
+              {space.picture ? (
+                <img src={space.picture} alt="" className="size-full rounded-[inherit] object-cover" />
+              ) : (
+                groupMonogram(space.name)
+              )}
             </RailItem>
           );
         })}

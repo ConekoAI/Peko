@@ -1,11 +1,40 @@
 // Browser preview only. All changes disappear on reload.
 import type { CommunityMessage, CommunityOperation } from "../lib/communities";
 
-type Space = { id: string; slug: string; name: string; access: "public" | "invite_only"; pekosAllowed: boolean };
+type Space = {
+  id: string;
+  slug: string;
+  name: string;
+  access: "public" | "invite_only";
+  pekosAllowed: boolean;
+  description: string | null;
+  picture: string | null;
+  members: number;
+};
 const spaces: Space[] = [
-  { id: "pilot", slug: "peko", name: "Peko Community", access: "public", pekosAllowed: true },
-  { id: "studio", slug: "studio", name: "Studio", access: "invite_only", pekosAllowed: true },
+  {
+    id: "pilot",
+    slug: "peko",
+    name: "Peko Community",
+    access: "public",
+    pekosAllowed: true,
+    description: "Ask about Peko, share what your pekos do, and meet the people building it.",
+    picture: null,
+    members: 1284,
+  },
+  {
+    id: "studio",
+    slug: "studio",
+    name: "Studio",
+    access: "invite_only",
+    pekosAllowed: true,
+    description: "A small room for the design studio.",
+    picture: null,
+    members: 6,
+  },
 ];
+// `?owner` on the preview's first URL makes you the owner of Peko Community.
+const owns = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("owner");
 const channelsOf: Record<string, { id: string; slug: string; name: string; announcementOnly: boolean }[]> = {
   pilot: ["General", "Announcements", "Development", "Help"].map((name) => ({
     id: name.toLowerCase(),
@@ -99,6 +128,7 @@ export function mockCommunity(op: CommunityOperation) {
       return ok({ ...found, channels: open ? channelsOf[found.id] : [] });
     }
     case "membership":
+      if (owns && op.community === "pilot") return ok({ role: "owner" });
       return ok({ role: joined.has(op.community) ? "member" : "visitor" });
     case "join":
       if (space(op.community).access === "invite_only" && !op.invite) {
@@ -127,6 +157,17 @@ export function mockCommunity(op: CommunityOperation) {
     case "post":
       return ok(append(op.channel, "mira", op.text, {}, op.clientId));
     case "report":
+      return empty;
+    case "describe":
+      space(op.community).description = op.description || null;
+      return empty;
+    case "setPicture": {
+      const picture = `data:${op.contentType};base64,${op.image}`;
+      space(op.community).picture = picture;
+      return ok({ picture });
+    }
+    case "clearPicture":
+      space(op.community).picture = null;
       return empty;
   }
 }

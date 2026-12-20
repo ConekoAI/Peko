@@ -2,13 +2,13 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChevronRight, ExternalLink, Globe, Hash, Lock, Megaphone, Users } from "lucide-react";
+import { ChevronRight, ExternalLink, Globe, Hash, Lock, Megaphone, Pencil, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useCommunityAccount } from "../hooks/useCommunity";
 import { hubCommunity, hubWebOrigin } from "../lib/api";
 import { inviteCode, type CommunityDetail } from "../lib/communities";
-import { groupMonogram } from "../lib/format";
 import CommunityHosting from "../components/CommunityHosting";
+import { CommunityPicture, CommunityProfileModal } from "../components/CommunityProfile";
 import CommunityConversation from "../components/CommunityConversation";
 import SignInOffer from "../components/SignInOffer";
 
@@ -86,22 +86,13 @@ export default function Communities({
               params={{ community: space.slug, channel: undefined }}
               className="flex items-center gap-4 px-4 py-3 transition-colors hover:bg-surface-sunken"
             >
-              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-soft text-sm font-semibold text-brand-text">
-                {groupMonogram(space.name)}
-              </span>
+              <CommunityPicture community={space} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-fg">{space.name}</span>
-                <span className="mt-0.5 flex items-center gap-1 text-xs text-fg-muted">
-                  {space.access === "invite_only" ? (
-                    <>
-                      <Lock className="h-3 w-3" aria-hidden /> {t("community.inviteOnly")}
-                    </>
-                  ) : (
-                    <>
-                      <Globe className="h-3 w-3" aria-hidden /> {t("community.publicLabel")}
-                    </>
-                  )}
-                </span>
+                {space.description && (
+                  <span className="block truncate text-sm text-fg-soft">{space.description}</span>
+                )}
+                <Facts space={space} />
               </span>
               <ChevronRight className="size-4 text-fg-muted" />
             </Link>
@@ -109,6 +100,34 @@ export default function Communities({
         </div>
       )}
     </div>
+  );
+}
+
+/** Public or invite-only, and how many members, in one muted line. */
+function Facts({ space }: { space: Pick<CommunityDetail, "access" | "members"> }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted">
+      <span className="flex items-center gap-1">
+        {space.access === "invite_only" ? (
+          <>
+            <Lock className="h-3 w-3" aria-hidden /> {t("community.inviteOnly")}
+          </>
+        ) : (
+          <>
+            <Globe className="h-3 w-3" aria-hidden /> {t("community.publicLabel")}
+          </>
+        )}
+      </span>
+      {space.members !== undefined && (
+        <span className="flex items-center gap-1">
+          <Users className="h-3 w-3" aria-hidden /> {t("community.members", {
+            count: space.members,
+            n: new Intl.NumberFormat(i18n.language).format(space.members),
+          })}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -137,6 +156,7 @@ function Space({
   });
   const inviteOnly = space.access === "invite_only";
   const [pasted, setPasted] = useState("");
+  const [editing, setEditing] = useState(false);
   const code = invite ?? inviteCode(pasted) ?? undefined;
   const refresh = () =>
     Promise.all([
@@ -199,16 +219,32 @@ function Space({
     <div className="flex h-full">
       <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-surface-raised pb-[68px]">
         <div className="border-b border-line px-4 py-4">
-          <h1 className="truncate font-semibold" title={space.name}>
-            {space.name}
-          </h1>
-          {inviteOnly && (
-            <p className="mt-1 flex items-center gap-1 text-xs text-fg-muted">
-              <Lock className="size-3" /> {t("community.inviteOnly")}
+          <div className="flex items-start gap-3">
+            <CommunityPicture community={space} />
+            <div className="min-w-0 flex-1">
+              <h1 className="truncate font-semibold" title={space.name}>
+                {space.name}
+              </h1>
+              <Facts space={space} />
+            </div>
+            {role === "owner" && (
+              <button
+                className="btn-icon -mr-2"
+                aria-label={t("community.edit")}
+                title={t("community.edit")}
+                onClick={() => setEditing(true)}
+              >
+                <Pencil className="size-4" />
+              </button>
+            )}
+          </div>
+          {space.description && !locked && (
+            <p className="mt-3 line-clamp-4 whitespace-pre-line text-xs text-fg-soft [overflow-wrap:anywhere]">
+              {space.description}
             </p>
           )}
           <button
-            className="mt-1 flex items-center gap-1 text-xs text-fg-muted hover:text-brand-text"
+            className="mt-2 flex items-center gap-1 text-xs text-fg-muted hover:text-brand-text"
             onClick={() => void openUrl(web)}
           >
             {t("community.web")} <ExternalLink className="size-3" />
@@ -290,8 +326,15 @@ function Space({
       ) : locked ? (
         <div className="flex flex-1 items-center justify-center p-6">
           <div className="flex w-full max-w-sm flex-col items-center gap-3 text-center">
-            <Lock className="h-6 w-6 text-fg-muted" aria-hidden />
-            <p className="text-sm text-fg-soft">
+            <CommunityPicture community={space} size="lg" />
+            <h2 className="h-section">{space.name}</h2>
+            <span className="-mt-2">
+              <Facts space={space} />
+            </span>
+            {space.description && (
+              <p className="whitespace-pre-line text-sm text-fg-soft [overflow-wrap:anywhere]">{space.description}</p>
+            )}
+            <p className="text-sm text-fg-muted">
               {invite ? t("community.invited", { name: space.name }) : t("community.membersOnlyName", { name: space.name })}
             </p>
             {!person ? null : invite ? (
@@ -331,6 +374,9 @@ function Space({
         </div>
       ) : (
         <p className="p-6">{t("community.unavailable")}</p>
+      )}
+      {role === "owner" && (
+        <CommunityProfileModal open={editing} hub={hub} community={space} onClose={() => setEditing(false)} />
       )}
     </div>
   );

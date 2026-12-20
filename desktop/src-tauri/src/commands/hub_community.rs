@@ -64,6 +64,20 @@ pub enum CommunityOp {
         message: String,
         reason: String,
     },
+    /// The owner's few lines about the community (ADR-159 D1b); empty clears them.
+    Describe {
+        community: String,
+        description: String,
+    },
+    /// The owner's picture for the community: 256 px, PNG or JPEG, base64.
+    SetPicture {
+        community: String,
+        image: String,
+        content_type: String,
+    },
+    ClearPicture {
+        community: String,
+    },
 }
 
 fn segment(value: &str) -> Result<&str, String> {
@@ -153,6 +167,22 @@ impl CommunityOp {
                     segment(message)?
                 ))?)
                 .json(&json!({"action":"report","reason":reason})),
+            Self::Describe {
+                community,
+                description,
+            } => client
+                .patch(url(&format!("/{}", segment(community)?))?)
+                .json(&json!({ "description": description })),
+            Self::SetPicture {
+                community,
+                image,
+                content_type,
+            } => client
+                .put(url(&format!("/{}/picture", segment(community)?))?)
+                .json(&json!({ "image": image, "contentType": content_type })),
+            Self::ClearPicture { community } => {
+                client.delete(url(&format!("/{}/picture", segment(community)?))?)
+            }
         })
     }
 }
@@ -261,6 +291,50 @@ mod tests {
             json!({"clientId":"retry","text":"hello"})
         );
         assert!(!CommunityOp::Joined.public());
+    }
+
+    #[test]
+    fn the_owner_describes_the_community_and_sets_its_picture() {
+        let client = Client::new();
+        let hub = "https://pekohub.ai";
+        let built = |value: Value| {
+            let operation = op(value);
+            assert!(!operation.public());
+            operation.build(&client, hub).unwrap().build().unwrap()
+        };
+        let body = |request: &reqwest::Request| {
+            serde_json::from_slice::<Value>(request.body().unwrap().as_bytes().unwrap()).unwrap()
+        };
+        let describe = built(json!({"kind":"describe","community":"abc","description":"Ask here"}));
+        assert_eq!(describe.method(), reqwest::Method::PATCH);
+        assert_eq!(
+            describe.url().as_str(),
+            "https://api.pekohub.ai/v1/communities/abc"
+        );
+        assert_eq!(body(&describe), json!({"description":"Ask here"}));
+        let set = built(
+            json!({"kind":"setPicture","community":"abc","image":"AQID","contentType":"image/png"}),
+        );
+        assert_eq!(set.method(), reqwest::Method::PUT);
+        assert_eq!(
+            set.url().as_str(),
+            "https://api.pekohub.ai/v1/communities/abc/picture"
+        );
+        assert_eq!(
+            body(&set),
+            json!({"image":"AQID","contentType":"image/png"})
+        );
+        let clear = built(json!({"kind":"clearPicture","community":"abc"}));
+        assert_eq!(clear.method(), reqwest::Method::DELETE);
+        assert_eq!(
+            clear.url().as_str(),
+            "https://api.pekohub.ai/v1/communities/abc/picture"
+        );
+        assert!(
+            op(json!({"kind":"describe","community":"../x","description":""}))
+                .build(&client, hub)
+                .is_err()
+        );
     }
 
     #[test]

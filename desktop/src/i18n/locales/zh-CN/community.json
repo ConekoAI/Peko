@@ -1,6 +1,6 @@
 {
   "title": "社区",
-  "intro": "阅读 PekoHub 上的公开社区，或用邀请链接加入社区。加入的社区会留在侧边栏。",
+  "intro": "在这里找到社区、阅读并加入。仅限邀请的社区需要邀请链接。你加入的社区会留在侧边栏。",
   "empty": "还没有社区。",
   "channels": "频道",
   "leave": "退出社区",
@@ -34,5 +34,15 @@
   "invited": "你被邀请加入 {{name}}。",
   "membersOnlyName": "只有成员可以阅读 {{name}}。请粘贴成员发给你的邀请链接。",
   "here": "已在此",
-  "membersRead": "只有成员能读到你在这里发的内容。"
+  "membersRead": "只有成员能读到你在这里发的内容。",
+  "members_other": "{{n}} 位成员",
+  "edit": "编辑社区",
+  "profileTitle": "社区资料",
+  "picture": "图片",
+  "addPicture": "添加图片",
+  "changePicture": "更换图片",
+  "removePicture": "移除",
+  "description": "简介",
+  "descriptionPlaceholder": "大家在这里聊什么",
+  "profileHint": "任何人都能看到图片和简介，仅限邀请的社区也一样。"
 }

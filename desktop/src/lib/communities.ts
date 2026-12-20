@@ -4,6 +4,11 @@ export interface Community {
   name: string;
   /** ADR-159 D2a. An invite-only community lists its channels to members only. */
   access?: "public" | "invite_only";
+  /** ADR-159 D1b: what anyone sees of it, invite-only or not. */
+  description?: string | null;
+  /** A URL on the Hub, or null until the owner sets one. */
+  picture?: string | null;
+  members?: number;
 }
 
 export interface CommunityChannel extends Community {
@@ -46,7 +51,10 @@ export type CommunityOperation =
   | ({ kind: "markRead"; sequence: number } & Target)
   | ({ kind: "messages"; before?: number; after?: number; signed?: boolean } & Target)
   | ({ kind: "post"; text: string; clientId: string } & Target)
-  | ({ kind: "report"; message: string; reason: string } & Target);
+  | ({ kind: "report"; message: string; reason: string } & Target)
+  | { kind: "describe"; community: string; description: string }
+  | { kind: "setPicture"; community: string; image: string; contentType: "image/png" | "image/jpeg" }
+  | { kind: "clearPicture"; community: string };
 
 export interface CommunityResults {
   directory: { communities: Community[] };
@@ -60,6 +68,9 @@ export interface CommunityResults {
   messages: FeedPage;
   post: { id: string; sequence: number; duplicate: boolean };
   report: void;
+  describe: void;
+  setPicture: { picture: string };
+  clearPicture: void;
 }
 
 // A hide can arrive before a slower history request. Merge by revision,

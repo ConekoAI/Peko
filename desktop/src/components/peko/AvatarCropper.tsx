@@ -8,6 +8,8 @@ const VIEW = 240;
 const OUT = 256;
 /** The largest base64 picture sent: one IPC packet carries at most 60 000 bytes. */
 export const MAX_IMAGE_BASE64 = 56_000;
+/** The largest base64 picture PekoHub keeps as it is sent (40 KB of bytes). */
+export const HUB_IMAGE_BASE64 = 54_612;
 /** The largest file read. */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -31,10 +33,10 @@ function readDataUrl(file: File): Promise<string> {
  * Encode `canvas` small enough to send: PNG when it fits, else JPEG (on
  * white) at the best quality that fits. `null` when nothing fits.
  */
-export function encodeCanvas(canvas: HTMLCanvasElement): CroppedPicture | null {
+export function encodeCanvas(canvas: HTMLCanvasElement, max = MAX_IMAGE_BASE64): CroppedPicture | null {
   const png = canvas.toDataURL("image/png");
   const base64 = (url: string) => url.slice(url.indexOf(",") + 1);
-  if (png.startsWith("data:image/png") && base64(png).length <= MAX_IMAGE_BASE64) {
+  if (png.startsWith("data:image/png") && base64(png).length <= max) {
     return { image: base64(png), dataUrl: png };
   }
   const white = document.createElement("canvas");
@@ -47,7 +49,7 @@ export function encodeCanvas(canvas: HTMLCanvasElement): CroppedPicture | null {
   ctx.drawImage(canvas, 0, 0);
   for (const quality of [0.92, 0.85, 0.75, 0.65]) {
     const jpeg = white.toDataURL("image/jpeg", quality);
-    if (jpeg.startsWith("data:image/jpeg") && base64(jpeg).length <= MAX_IMAGE_BASE64) {
+    if (jpeg.startsWith("data:image/jpeg") && base64(jpeg).length <= max) {
       return { image: base64(jpeg), dataUrl: jpeg };
     }
   }
@@ -62,10 +64,13 @@ export default function AvatarCropper({
   file,
   onDone,
   onCancel,
+  maxBase64,
 }: {
   file: File;
   onDone: (picture: CroppedPicture) => void;
   onCancel: () => void;
+  /** The largest base64 picture the receiver keeps; the engine's packet limit by default. */
+  maxBase64?: number;
 }) {
   const { t } = useTranslation();
   const [src, setSrc] = useState<string | null>(null);
@@ -159,7 +164,7 @@ export default function AvatarCropper({
     const side = VIEW / scale;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(img, -offset.x / scale, -offset.y / scale, side, side, 0, 0, OUT, OUT);
-    const picture = encodeCanvas(canvas);
+    const picture = encodeCanvas(canvas, maxBase64);
     if (!picture) {
       setError(t("peko.avatar.tooDetailed"));
       return;
