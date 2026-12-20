@@ -167,9 +167,10 @@ pub async fn access_token(http: &reqwest::Client, api_base: &str) -> Option<Stri
         return Some(bundle.access_token);
     }
     let _refreshing = REFRESH.lock().await;
-    // A call that held the lock before us may have refreshed already.
+    // A call that held the lock before us may have refreshed already,
+    // or the user may have switched Hubs while this connection waited.
     let bundle = stored_bundle().await?;
-    if is_refused(&bundle) {
+    if bundle_hub(&bundle) != hub || is_refused(&bundle) {
         return None;
     }
     if !bundle.expiring(now_utc()) {

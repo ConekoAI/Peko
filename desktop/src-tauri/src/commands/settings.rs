@@ -395,6 +395,7 @@ async fn find_credential_id_by_namespace_and_name(
 /// `RuntimeConnection` rows with `connectionType === "pekohub"`.
 #[tauri::command]
 pub async fn pekohub_logout() -> Result<(), String> {
+    super::community_live::stop();
     let client = crate::ipc::IpcClient::new()
         .await
         .map_err(|e| e.to_string())?;

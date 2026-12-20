@@ -2,6 +2,7 @@ pub mod annotations;
 pub mod attachments;
 pub mod avatar;
 pub mod channel;
+pub mod community_live;
 pub mod daemon;
 pub mod device;
 pub mod engine;
@@ -199,6 +200,8 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         hub_links::hub_look,
         hub_listing::hub_peko_listing_set,
         hub_community::hub_community,
+        community_live::community_live,
+        community_live::community_live_send,
         hub_community::community_hosting,
         hub_http::hub_get,
         hub_http::hub_seed,

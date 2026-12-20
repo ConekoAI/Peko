@@ -43,16 +43,18 @@ export default function CommunityConversation({
   read,
   mark,
   signed = false,
+  person = null,
 }: Target & {
   /** Read as the signed-in person: an invite-only community. */
   signed?: boolean;
+  person?: string | null;
   role?: Standing;
   refresh: () => void;
   read?: number;
   mark: (position: { channel: string; sequence: number }) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const feed = useCommunityFeed(hub, community, channel.id, signed);
+  const feed = useCommunityFeed(hub, community, channel.id, signed, person);
   const list = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [away, setAway] = useState(false);
