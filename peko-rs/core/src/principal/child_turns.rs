@@ -1492,7 +1492,11 @@ impl PeerChildTurns {
             .await?;
         // ADR-143 D2, D7: the turn begins; `BeforeTurn` runs once, however
         // many model calls the turn then makes.
-        let hook_stamp = config.acting_for.clone();
+        // A public community turn is text-only (ADR-159): no hook runs for it.
+        let hook_stamp = config
+            .acting_for
+            .clone()
+            .filter(|stamp| !stamp.compartment.is_community());
         let peko = crate::principal::turn_hooks::turn_begins(
             &self.principal_id.0,
             hook_stamp.as_ref(),

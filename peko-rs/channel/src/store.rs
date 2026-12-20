@@ -413,8 +413,11 @@ pub struct HubGroup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupVisibility {
-    /// Only with an invite link.
+    /// Only with an invite link. A group stored as `public` before
+    /// ADR-159 D1a retired public groups reads as invite-only, so its
+    /// history stays reachable.
     #[default]
+    #[serde(alias = "public")]
     InviteOnly,
 }
 
@@ -6328,6 +6331,16 @@ mod tests {
     /// test-prefix keeps the test outputs readable.
     fn pid(s: &str) -> PrincipalId {
         PrincipalId(s.to_string())
+    }
+
+    #[test]
+    fn a_group_stored_as_public_reads_as_invite_only() {
+        let group: HubGroup = serde_json::from_str(r#"{"id":"7","visibility":"public"}"#).unwrap();
+        assert_eq!(group.visibility, GroupVisibility::InviteOnly);
+        assert_eq!(
+            serde_json::to_value(group.visibility).unwrap(),
+            serde_json::json!("invite_only")
+        );
     }
 
     fn fake_remote(runtime: &str, principal: &str) -> RemoteMember {

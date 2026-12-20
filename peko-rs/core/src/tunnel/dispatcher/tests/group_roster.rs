@@ -1023,6 +1023,24 @@ async fn a_group_from_before_chains_gets_one_from_its_owners_computer() {
     // Again changes nothing.
     a_port.mint_rosters().await;
     assert_eq!(a_port.roster(&channel).await.unwrap().head(), minted.head());
+    // A stored chain that no longer folds (links an older runtime signed,
+    // say) is left alone: a fresh `create` would split the group.
+    let unfoldable = vec![minted.links()[1].clone()];
+    a_port
+        .local()
+        .write_roster_links(&channel, &unfoldable)
+        .await
+        .unwrap();
+    a_port.mint_rosters().await;
+    assert_eq!(
+        a_port.local().roster_links(&channel).await.unwrap(),
+        unfoldable
+    );
+    a_port
+        .local()
+        .write_roster_links(&channel, minted.links())
+        .await
+        .unwrap();
 
     // The owner's chain is taken by the upgrade rule, whoever hands it
     // over: here B's computer, for C.

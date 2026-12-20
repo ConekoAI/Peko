@@ -1157,6 +1157,21 @@ impl TunnelChannelPort {
         if let Some(roster) = self.roster(channel).await {
             return Ok(roster);
         }
+        // A chain stored here that no longer folds (one with links retired
+        // by ADR-159 D1a, say) is not replaced by a new one: a second
+        // `create` would split the group from every other copy and from
+        // the Hub's, for good.
+        if !self
+            .local
+            .roster_links(channel)
+            .await
+            .unwrap_or_default()
+            .is_empty()
+        {
+            return Err(
+                "the roster chain stored here no longer folds; it is not signed anew".into(),
+            );
+        }
         Box::pin(self.mint_chain(channel)).await?;
         let roster = self
             .roster(channel)

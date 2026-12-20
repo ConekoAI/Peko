@@ -38,6 +38,9 @@ struct Event {
     channel_id: Uuid,
     channel_slug: String,
     author: String,
+    /// The author's account. Handles can change; limits and the visitor
+    /// a turn acts for key on this.
+    author_id: Uuid,
     sequence: u64,
     kind: Kind,
     text: String,
@@ -124,11 +127,19 @@ pub(crate) async fn hosting(
     let mut rows = Vec::new();
     let mut handled = change.is_none();
     for peko in manager.list_all().await {
-        let entries = permissions(&peko).await?;
         let current = manager
             .hub_id_of(&peko)
             .await
             .and_then(|s| Uuid::parse_str(&s).ok());
+        // One unreadable permit file must not stop changes to other pekos.
+        let entries = match permissions(&peko).await {
+            Ok(entries) => entries,
+            Err(e) if change.as_ref().is_some_and(|c| Some(c.peko_id) == current) => return Err(e),
+            Err(e) => {
+                tracing::warn!(peko = %peko.id.0, "community permits unreadable: {e:#}");
+                continue;
+            }
+        };
         let existing = entries
             .iter()
             .find(|b| b.hub == hub && b.community_id == community_id);
@@ -216,14 +227,14 @@ async fn reserve(dir: PathBuf, root: &CommunityBinding, event: &Event, now: i64)
         result => serde_json::from_slice(&result?)?,
     };
     log.retain(|w| w.at > now - 86400);
-    let author = Uuid::new_v5(&Uuid::NAMESPACE_URL, event.author.as_bytes());
+    let author = event.author_id;
     let hour = log.iter().filter(|w| w.at > now - 3600);
     if log.len() >= 300
         || hour.clone().count() >= 60
         || hour.filter(|w| w.author == author).count() >= 6
-        || log.iter().any(|w| {
-            w.post == event.id || (w.channel == event.channel_id && w.sequence >= event.sequence)
-        })
+        // The Hub never offers a claimed post again, so the post ID is the
+        // whole check: claims can arrive out of sequence order.
+        || log.iter().any(|w| w.post == event.id)
     {
         return Ok(false);
     }
@@ -260,10 +271,7 @@ async fn drive(
         .as_str();
     let compartment = child.compartment();
     let stamp = ActingFor {
-        actor: format!(
-            "visitor:community-{}",
-            Uuid::new_v5(&Uuid::NAMESPACE_URL, event.author.as_bytes())
-        ),
+        actor: format!("visitor:community-{}", event.author_id),
         name: Some(format!("@{}", event.author)),
         origin_actor: Some("visitor".into()),
         trust: Trust::Untrusted,
@@ -484,6 +492,7 @@ mod tests {
             sequence: 1,
             kind: Kind::Mention,
             author: "visitor".into(),
+            author_id: Uuid::nil(),
             text: text.into(),
         }
     }
@@ -495,12 +504,14 @@ mod tests {
         let mut post = event("hello");
         for i in 0..60 {
             post = event("hello");
-            post.author = format!("visitor{}", i / 6);
+            post.author_id = Uuid::from_u128(i / 6 + 1);
             assert!(reserve(dir.clone(), &space, &post, 1).await.unwrap());
             assert!(!reserve(dir.clone(), &space, &post, 1).await.unwrap());
             if i == 5 {
+                // A new handle is the same author.
                 let mut extra = event("extra");
-                extra.author.clone_from(&post.author);
+                extra.author = "renamed".into();
+                extra.author_id = post.author_id;
                 assert!(!reserve(dir.clone(), &space, &extra, 1).await.unwrap());
             }
         }
@@ -509,6 +520,26 @@ mod tests {
             .unwrap());
         assert!(reserve(dir.clone(), &root(), &post, 1).await.unwrap());
         assert!(reserve(dir, &space, &event("later"), 3601).await.unwrap());
+    }
+    #[tokio::test]
+    async fn community_claims_may_arrive_out_of_sequence_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let space = root();
+        let later = Event {
+            sequence: 11,
+            ..event("later")
+        };
+        let earlier = Event {
+            channel_id: later.channel_id,
+            sequence: 10,
+            ..event("earlier")
+        };
+        assert!(reserve(tmp.path().to_owned(), &space, &later, 1)
+            .await
+            .unwrap());
+        assert!(reserve(tmp.path().to_owned(), &space, &earlier, 1)
+            .await
+            .unwrap());
     }
 
     async fn fixture(
@@ -634,8 +665,10 @@ mod tests {
         assert!(adapter.recorded_requests().is_empty());
         let sample: Inbox = serde_json::from_value(serde_json::json!({
             "slug":"peko","event": { "channelId": Uuid::new_v4(), "channelSlug":"help",
-               "id":Uuid::new_v4(),"kind":"mention","text":"alpha_private","author":"helper","sequence":1 }
-        })).unwrap();
+               "id":Uuid::new_v4(),"kind":"mention","text":"alpha_private","author":"helper",
+               "authorId":Uuid::new_v4(),"sequence":1 }
+        }))
+        .unwrap();
         let first = sample.event.unwrap();
         let again = Event {
             channel_id: first.channel_id,
