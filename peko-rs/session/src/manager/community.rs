@@ -9,7 +9,7 @@ use peko_tools_core::Compartment;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CommunityBinding {
     pub hub: String,
     pub peko_id: Uuid,

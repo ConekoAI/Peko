@@ -16,6 +16,33 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const INTERVAL: Duration = Duration::from_secs(10);
+/// How often a computer checks for work PekoHub did not tell it about,
+/// while its tunnel is up: a nudge lost in a reconnect, say. PekoHub
+/// answers an idle check from memory.
+const FALLBACK: Duration = Duration::from_mins(5);
+
+/// Communities (by ID) and pekos (by Hub ID) PekoHub said have work.
+static NUDGED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(Uuid, Uuid)>>> =
+    std::sync::LazyLock::new(Default::default);
+static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// PekoHub says addressed work waits for `peko` in `community`: claim it
+/// now. A nudge grants nothing; the claim is signed and checked as ever.
+pub(crate) fn nudge(community: Uuid, peko: Uuid) {
+    NUDGED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((community, peko));
+    WAKE.notify_one();
+}
+
+pub(crate) fn take_nudges() -> std::collections::HashSet<(Uuid, Uuid)> {
+    std::mem::take(
+        &mut *NUDGED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
 
 #[derive(Deserialize)]
 struct Inbox {
@@ -330,12 +357,14 @@ async fn call(
     Ok(answer.text)
 }
 
+/// One check for work, and the turn it starts. `true` when a post was
+/// claimed, so more may be waiting.
 async fn poll(
     manager: &PrincipalManager,
     runs: &StreamingRuns,
     peko: &Arc<Principal>,
     root: &CommunityBinding,
-) -> Result<()> {
+) -> Result<bool> {
     permitted(manager, peko, root).await?;
     let inbox: Inbox = serde_json::from_str(&call(root, "next", None).await?)?;
     permitted(manager, peko, root).await?;
@@ -350,7 +379,7 @@ async fn poll(
         .ensure_community_session(turns.agent_name(), root, &inbox.slug)
         .await?;
     let Some(event) = inbox.event else {
-        return Ok(());
+        return Ok(false);
     };
     ensure!(
         !event.author.is_empty()
@@ -365,7 +394,7 @@ async fn poll(
         "Invalid community message"
     );
     if !reserve(local(peko)?, root, &event, chrono::Utc::now().timestamp()).await? {
-        return Ok(());
+        return Ok(true);
     }
     let check = format!("{}/check", event.id);
     let validate = || async {
@@ -383,8 +412,11 @@ async fn poll(
     };
     let answer = tokio::select! {
         result = drive(&turns, runs, root, &event, cancel.clone()) => result?,
-        result = watch => return result,
-        () = tokio::time::sleep(Duration::from_mins(10)) => return Ok(()),
+        result = watch => {
+            let ended: Result<()> = result;
+            return ended.map(|()| true);
+        }
+        () = tokio::time::sleep(Duration::from_mins(10)) => return Ok(true),
     };
     if let Some(text) = answer {
         permitted(manager, peko, root).await?;
@@ -395,34 +427,87 @@ async fn poll(
         )
         .await?;
     }
-    Ok(())
+    Ok(true)
 }
 
+/// Checks each enabled community when PekoHub nudges it, again at once
+/// after a claim (more may wait), on reconnecting, and otherwise every
+/// [`FALLBACK`]; every [`INTERVAL`] while the tunnel is down, since no
+/// nudge can arrive then.
 pub(crate) fn start(state: AppState) -> tokio::task::JoinHandle<()> {
+    use std::collections::HashMap;
+    use tokio::time::Instant;
     let mut shutdown = state.subscribe_shutdown();
     tokio::spawn(async move {
-        let mut jobs = Vec::<(CommunityBinding, tokio::task::JoinHandle<()>)>::new();
+        let mut jobs = HashMap::<CommunityBinding, tokio::task::JoinHandle<bool>>::new();
+        let mut due = HashMap::<CommunityBinding, Instant>::new();
+        let mut again = std::collections::HashSet::<CommunityBinding>::new();
+        let mut was_connected = false;
         loop {
-            jobs.retain(|(_, job)| !job.is_finished());
+            let connected = state.tunnel_connected().await;
+            let now = Instant::now();
+            let wait = if connected { FALLBACK } else { INTERVAL };
+            jobs.retain(|root, job| {
+                if !job.is_finished() {
+                    return true;
+                }
+                // A finished job's outcome is known without waiting.
+                let worked =
+                    futures::FutureExt::now_or_never(job).and_then(Result::ok) == Some(true);
+                let next = if worked || again.remove(root) {
+                    now
+                } else {
+                    now + wait
+                };
+                due.insert(root.clone(), next);
+                false
+            });
+            if connected && !was_connected {
+                // What was nudged while the tunnel was down never arrived.
+                for at in due.values_mut() {
+                    *at = now;
+                }
+            }
+            was_connected = connected;
+            let nudged = take_nudges();
+            let mut enabled = std::collections::HashSet::new();
             for peko in state.principal_manager().list_all().await {
                 let Ok(roots) = permissions(&peko).await else {
                     continue;
                 };
                 for root in roots {
-                    if jobs.iter().any(|(active, _)| *active == root) {
+                    enabled.insert(root.clone());
+                    let told = nudged.contains(&(root.community_id, root.peko_id));
+                    if jobs.contains_key(&root) {
+                        if told {
+                            again.insert(root);
+                        }
                         continue;
                     }
+                    if !told && due.get(&root).is_some_and(|at| *at > now) {
+                        continue;
+                    }
+                    due.insert(root.clone(), now + wait);
                     let state = state.clone();
                     let peko = peko.clone();
-                    jobs.push((root.clone(), tokio::spawn(async move {
-                        if let Err(error) = poll(state.principal_manager(), &state.streaming_runs(), &peko, &root).await {
-                            tracing::debug!(community = %root.community_id, %error, "Community poll skipped");
-                        }
-                    })));
+                    let job_root = root.clone();
+                    jobs.insert(root, tokio::spawn(async move {
+                        let worked = match poll(state.principal_manager(), &state.streaming_runs(), &peko, &job_root).await {
+                            Ok(worked) => worked,
+                            Err(error) => {
+                                tracing::debug!(community = %job_root.community_id, %error, "Community poll skipped");
+                                false
+                            }
+                        };
+                        WAKE.notify_one();
+                        worked
+                    }));
                 }
             }
+            due.retain(|root, _| enabled.contains(root));
             tokio::select! {
                 _ = shutdown.recv() => break,
+                () = WAKE.notified() => {}
                 () = tokio::time::sleep(INTERVAL) => {}
             }
         }

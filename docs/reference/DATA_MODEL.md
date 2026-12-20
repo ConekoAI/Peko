@@ -53,9 +53,16 @@ channel and peer fields unset. Existing indexes need no conversion.
 The first slug stays in place after a rename. Removing access leaves
 local history in place without authorizing another turn.
 
+PekoHub tells the hosting computer when a post addresses one of its pekos
+with a `community_work` tunnel message, `{ type, communityId, pekoId }`,
+unsealed and IDs only. The computer claims the post with a signed request.
+It also checks on reconnecting, every five minutes while the tunnel is up
+and every ten seconds while it is down.
+
 Beside the opt-in file, `community-wakes-<uuid>.json` stores up to 300
 reservations per peko and community. Each has a Unix timestamp, author
-pseudonym, post ID, channel ID and sequence. Each reservation discards
+account ID (from PekoHub, stable across handle changes), post ID,
+channel ID and sequence. Each reservation discards
 entries older than a day. The ledger contains no conversation text.
 
 ## Chat themes (ADR-158)

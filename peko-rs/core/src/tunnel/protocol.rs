@@ -466,6 +466,16 @@ pub enum TunnelMessage {
     /// ADR-157: the matches this computer has kept. PekoHub stops sending them.
     #[serde(rename = "saved_search_matches_ack")]
     SavedSearchMatchesAck { ids: Vec<String> },
+    /// ADR-159: addressed work waits on PekoHub for a peko this computer
+    /// hosts in a community. IDs only, granting nothing: the computer
+    /// claims it with a signed request, as on its slow fallback check.
+    #[serde(rename = "community_work")]
+    CommunityWork {
+        #[serde(rename = "communityId")]
+        community_id: String,
+        #[serde(rename = "pekoId")]
+        peko_id: String,
+    },
     #[serde(rename = "instance_deregister")]
     InstanceDeregister { payload: InstanceDeregisterPayload },
     #[serde(rename = "instance_list")]

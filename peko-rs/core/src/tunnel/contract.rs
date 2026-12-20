@@ -60,6 +60,7 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::PrincipalOwnerChanged { .. } => "principal_owner_changed",
         TunnelMessage::SavedSearchMatches { .. } => "saved_search_matches",
         TunnelMessage::SavedSearchMatchesAck { .. } => "saved_search_matches_ack",
+        TunnelMessage::CommunityWork { .. } => "community_work",
         TunnelMessage::InstanceDeregister { .. } => "instance_deregister",
         TunnelMessage::InstanceList { .. } => "instance_list",
         TunnelMessage::InstanceAnnounce { .. } => "instance_announce",
@@ -166,6 +167,7 @@ const ALL_VARIANTS: &[&str] = &[
     "principal_owner_changed",
     "saved_search_matches",
     "saved_search_matches_ack",
+    "community_work",
     "instance_deregister",
     "instance_list",
     "instance_announce",
@@ -409,6 +411,10 @@ fn samples() -> Vec<TunnelMessage> {
         },
         TunnelMessage::SavedSearchMatchesAck {
             ids: vec!["6f1d2c3b-0000-4000-8000-00000000000a".into()],
+        },
+        TunnelMessage::CommunityWork {
+            community_id: "1d6b5c0e-0000-4000-8000-000000000001".into(),
+            peko_id: "8e2a1f4d-0000-4000-8000-000000000002".into(),
         },
         TunnelMessage::InstanceDeregister {
             payload: InstanceDeregisterPayload {

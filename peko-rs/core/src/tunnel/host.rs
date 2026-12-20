@@ -71,6 +71,10 @@ pub trait TunnelHost: Send + Sync {
     /// engine brings its keepalive forward so one turn reads them.
     async fn hub_matches_arrived(&self, _principal: &peko_subject::PrincipalId) {}
 
+    /// ADR-159: PekoHub says addressed work waits for `peko` in
+    /// `community`. The engine claims it now instead of at its next check.
+    async fn community_work(&self, _community: uuid::Uuid, _peko: uuid::Uuid) {}
+
     /// Human-readable runtime display name for announce payloads.
     fn runtime_display_name(&self) -> String;
 

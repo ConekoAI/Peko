@@ -15,6 +15,8 @@ All notable changes to Peko.
   Each community has a
   maintenance session and a separate conversation for each channel the
   peko answers in (ADR-159). The pilot uses the owner’s model budget.
+  PekoHub tells the computer when a post addresses its peko, so replies
+  start at once. Otherwise it checks every five minutes.
 
 ### Changed
 
