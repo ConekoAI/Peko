@@ -1600,22 +1600,17 @@ impl AppState {
             let attempts_flag = attempts_for_cb.clone();
             let last_error_flag = last_error_for_cb.clone();
             let degraded_flag = degraded_for_cb.clone();
+            // Each write waits for the lock: one that gave up when someone
+            // was reading the flag lost the update. The client awaits each
+            // update in turn, so they keep their order.
             async move {
                 use crate::tunnel::TunnelStatusUpdate;
                 match update {
                     TunnelStatusUpdate::Connected => {
-                        if let Ok(mut g) = connected_flag.try_write() {
-                            *g = true;
-                        }
-                        if let Ok(mut g) = attempts_flag.try_write() {
-                            *g = 0;
-                        }
-                        if let Ok(mut g) = last_error_flag.try_write() {
-                            *g = None;
-                        }
-                        if let Ok(mut g) = degraded_flag.try_write() {
-                            *g = false;
-                        }
+                        *connected_flag.write().await = true;
+                        *attempts_flag.write().await = 0;
+                        *last_error_flag.write().await = None;
+                        *degraded_flag.write().await = false;
                         state.mark_healthy().await;
                     }
                     TunnelStatusUpdate::Disconnected {
@@ -1625,15 +1620,9 @@ impl AppState {
                         if crate::tunnel::sign_in::is_unknown_runtime(&last_error) {
                             state.forgotten_by_hub().await;
                         }
-                        if let Ok(mut g) = connected_flag.try_write() {
-                            *g = false;
-                        }
-                        if let Ok(mut g) = attempts_flag.try_write() {
-                            *g = attempts;
-                        }
-                        if let Ok(mut g) = last_error_flag.try_write() {
-                            *g = Some(last_error);
-                        }
+                        *connected_flag.write().await = false;
+                        *attempts_flag.write().await = attempts;
+                        *last_error_flag.write().await = Some(last_error);
                     }
                     TunnelStatusUpdate::Degraded {
                         attempts,
@@ -1642,18 +1631,10 @@ impl AppState {
                         if crate::tunnel::sign_in::is_unknown_runtime(&last_error) {
                             state.forgotten_by_hub().await;
                         }
-                        if let Ok(mut g) = connected_flag.try_write() {
-                            *g = false;
-                        }
-                        if let Ok(mut g) = attempts_flag.try_write() {
-                            *g = attempts;
-                        }
-                        if let Ok(mut g) = last_error_flag.try_write() {
-                            *g = Some(last_error);
-                        }
-                        if let Ok(mut g) = degraded_flag.try_write() {
-                            *g = true;
-                        }
+                        *connected_flag.write().await = false;
+                        *attempts_flag.write().await = attempts;
+                        *last_error_flag.write().await = Some(last_error);
+                        *degraded_flag.write().await = true;
                         state.mark_degraded().await;
                     }
                 }

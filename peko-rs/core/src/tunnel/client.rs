@@ -396,8 +396,14 @@ impl TunnelClient {
                     self.backoff.reset();
                     consecutive_failures = 0;
                     info!("Tunnel connection closed gracefully");
+                    // Down until the next connection is ready, which says
+                    // `Connected` itself.
                     if let Some(cb) = self.on_status.as_ref() {
-                        cb(TunnelStatusUpdate::Connected).await;
+                        cb(TunnelStatusUpdate::Disconnected {
+                            attempts: 0,
+                            last_error: "PekoHub closed the connection; reconnecting".into(),
+                        })
+                        .await;
                     }
                     // A Hub restart drops every runtime's tunnel at once;
                     // a random wait keeps them from all reconnecting in
@@ -638,6 +644,14 @@ impl TunnelClient {
         // 3. Forward TunnelReady to handler so dispatcher can announce instances
         let handle = self.router.handle();
         self.router.hub_state(true);
+        // Said when the connection is ready, not when it ends: a failed
+        // attempt before it set the daemon's flag to false, and nothing
+        // set it back for the life of this connection (found 2026-12-20:
+        // a computer polled its communities every 10 s, believing itself
+        // offline, after one "runtime already connected" retry).
+        if let Some(cb) = self.on_status.as_ref() {
+            cb(TunnelStatusUpdate::Connected).await;
+        }
 
         if let Some(handler) = &self.router.handler() {
             handler(
@@ -1308,6 +1322,34 @@ mod tests {
             while let Some(Ok(_)) = ws.next().await {}
         });
         (port, hub)
+    }
+
+    /// A status listener hears `Connected` once PekoHub lets the runtime in,
+    /// while the connection is still open, not only after it ends.
+    #[tokio::test]
+    async fn connected_is_said_when_the_connection_is_ready() {
+        let (port, hub) = hub_that_lets_in(30).await;
+        let cred = PekoHubCredential {
+            url: format!("ws://127.0.0.1:{port}/v1/tunnel"),
+            runtime_id: "did:key:z6MkTest".to_string(),
+            tls: None,
+        };
+        let mut client = TunnelClient::new(cred, test_key());
+        let heard: std::sync::Arc<tokio::sync::Mutex<Vec<TunnelStatusUpdate>>> =
+            std::sync::Arc::default();
+        let for_cb = heard.clone();
+        client.on_status(move |update| {
+            let heard = for_cb.clone();
+            async move { heard.lock().await.push(update) }
+        });
+        let served = timeout(Duration::from_secs(1), client.connect_and_serve()).await;
+        hub.abort();
+        assert!(served.is_err(), "the connection closed: {served:?}");
+        let heard = heard.lock().await;
+        assert!(
+            matches!(heard.as_slice(), [TunnelStatusUpdate::Connected]),
+            "{heard:?}"
+        );
     }
 
     /// After a heartbeat timeout the next connection starts afresh: it

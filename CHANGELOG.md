@@ -59,6 +59,11 @@ All notable changes to Peko.
   turn that no one saw it. Taking a peko out of a community stops its running
   turn at once, and a refusal from PekoHub reads as its reason, not
   "Forbidden".
+- After a failed attempt to reach PekoHub, the engine went on believing it
+  was offline for the whole of the next connection: it said it was connected
+  only when a connection ended, and an update could be dropped when the flag
+  was being read. Communities were checked every 10 seconds instead of every
+  5 minutes, and `peko daemon status` showed the tunnel down.
 - The website widget draws the formatting a peko writes (bold, italic,
   code, code blocks, links, headings, lists, quotes) instead of showing
   the Markdown marks. It builds elements and never sets HTML; a link
