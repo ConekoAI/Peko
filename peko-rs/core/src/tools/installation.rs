@@ -56,7 +56,7 @@ builtin_manifest! {
     RUNTIME_TOOL_NAMES: Runtime, Runtime, false => [
         "Bash", "Read", "Write", "Edit", "Glob", "Grep",
         "Cron", "ChannelRead", "Attach", "Suggest", "Ask", "Annotate", "Fetch", "Secret",
-        "Browser", "Computer", "Machines", "Hub"
+        "Browser", "Computer", "Machines", "Hub", "Page"
     ];
     DAEMON_TOOL_NAMES: Runtime, Daemon, false => ["ModelCall", "Workflow"];
     DAEMON_CALLER_TOOL_NAMES: Runtime, Daemon, true => ["Session", "Agent"];
@@ -176,6 +176,7 @@ pub async fn install_runtime(
         Arc::new(crate::tools::builtin::MachinesTool::new()),
         // ADR-156 — one signed call to PekoHub, as the owner.
         Arc::new(crate::tools::builtin::HubTool::new()),
+        Arc::new(crate::tools::builtin::PageTool),
     ];
 
     install_defaults(

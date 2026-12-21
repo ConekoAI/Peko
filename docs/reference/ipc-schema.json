@@ -2192,6 +2192,93 @@
           "type": "object"
         },
         {
+          "description": "Static pages (ADR-162). Local terminal only. Omit confirm for a\nreview, then repeat with its digest to authorize that exact release.",
+          "properties": {
+            "confirm": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "replace": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "slug": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "page_publish",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "page_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "confirm": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "page_remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "request_id": {
               "format": "uint64",
@@ -10498,6 +10585,96 @@
           "x-stability": "stable"
         },
         {
+          "description": "Static pages (ADR-162). Local terminal only. Omit confirm for a\nreview, then repeat with its digest to authorize that exact release.",
+          "properties": {
+            "confirm": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "replace": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "slug": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "page_publish",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "path"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "page_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "confirm": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "page_remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "address"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
           "properties": {
             "request_id": {
               "format": "uint64",
@@ -17393,6 +17570,28 @@
           ],
           "type": "object",
           "x-stability": "internal"
+        },
+        {
+          "description": "A page list, local review or confirmed change. No upload URLs or file bytes.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "result": true,
+            "type": {
+              "const": "page_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "result"
+          ],
+          "type": "object",
+          "x-stability": "stable"
         },
         {
           "description": "`SeedPublish` succeeded: the seed is on PekoHub as\n`<owner>/<name>@<version>`.",

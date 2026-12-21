@@ -23,7 +23,7 @@ use super::access::{Grant, Reach, Unreached};
 /// (ADR-145). `Hub` posts and deals on PekoHub in the owner's name
 /// (ADR-156).
 pub const OWNER_ONLY_TOOLS: &[&str] = &[
-    "Plan", "Bash", "Secret", "Changes", "Browser", "Computer", "Machines", "Hub",
+    "Plan", "Bash", "Secret", "Changes", "Browser", "Computer", "Machines", "Hub", "Page",
 ];
 
 /// `Channel` actions only the owner decides: `create` / `invite` change

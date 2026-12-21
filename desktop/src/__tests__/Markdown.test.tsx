@@ -148,3 +148,10 @@ describe("Markdown", () => {
     expect(svgDataUrl('<svg xmlns="http://www.w3.org/2000/svg"/>')).not.toContain("xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns");
   });
 });
+
+it("shows the actual published page host and opens its report path outside Chat", () => {
+  md("[Game](https://demo-123.peko.page/game) and [other](https://demo-123.peko.page.example.org/)");
+  expect(screen.getByText("(demo-123.peko.page)")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("link", { name: "Report page" }));
+  expect(openUrlMock).toHaveBeenCalledWith("https://demo-123.peko.page/_peko/report");
+});

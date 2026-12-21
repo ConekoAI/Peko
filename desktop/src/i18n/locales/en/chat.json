@@ -1,4 +1,21 @@
 {
+  "pages": {
+    "report": "Report page",
+    "mine": "My pages",
+    "publish": "Put online",
+    "remove": "Take offline",
+    "create": "New address",
+    "replace": "Replace",
+    "prefix": "Address prefix",
+    "destination": "Destination",
+    "review": "Review files",
+    "invite": "Publishing is by invitation.",
+    "empty": "No pages yet.",
+    "live": "Online",
+    "offline": "Offline",
+    "pending": "Pending",
+    "hidden": "Hidden"
+  },
   "attachments": {
     "listLabel": "Attached files",
     "remove": "Remove {{name}}",

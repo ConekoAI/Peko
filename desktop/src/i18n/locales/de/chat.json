@@ -1,4 +1,21 @@
 {
+  "pages": {
+    "report": "Seite melden",
+    "mine": "Meine Seiten",
+    "publish": "Veröffentlichen",
+    "remove": "Vom Netz nehmen",
+    "create": "Neue Adresse",
+    "replace": "Ersetzen",
+    "prefix": "Adresspräfix",
+    "destination": "Ziel",
+    "review": "Dateien prüfen",
+    "invite": "Veröffentlichung nur auf Einladung.",
+    "empty": "Noch keine Seiten.",
+    "live": "Online",
+    "offline": "Offline",
+    "pending": "Ausstehend",
+    "hidden": "Ausgeblendet"
+  },
   "attachments": {
     "listLabel": "Angehängte Dateien",
     "remove": "{{name}} entfernen",

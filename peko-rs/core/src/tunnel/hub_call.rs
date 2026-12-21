@@ -98,6 +98,17 @@ impl HubCaller {
         }
     }
 
+    /// Bind an approved release to both the account and its Hub.
+    pub(crate) async fn page_destination(&self) -> Result<(String, String)> {
+        let account = linked_account(&self.resolver)
+            .await
+            .context("Sign in to PekoHub first")?;
+        let credential =
+            crate::tunnel::PekoHubCredential::from_file(&self.resolver.pekohub_config())?;
+        let origin = crate::tunnel::hub_origin(&credential.url).context("Missing Hub origin")?;
+        Ok((origin, account.id))
+    }
+
     /// Send one call to the PekoHub this computer is signed in to.
     ///
     /// # Errors

@@ -1,4 +1,21 @@
 {
+  "pages": {
+    "report": "Denunciar página",
+    "mine": "Minhas páginas",
+    "publish": "Publicar",
+    "remove": "Tirar do ar",
+    "create": "Novo endereço",
+    "replace": "Substituir",
+    "prefix": "Prefixo do endereço",
+    "destination": "Destino",
+    "review": "Revisar arquivos",
+    "invite": "Publicação apenas por convite.",
+    "empty": "Ainda não há páginas.",
+    "live": "No ar",
+    "offline": "Fora do ar",
+    "pending": "Pendente",
+    "hidden": "Oculta"
+  },
   "attachments": {
     "listLabel": "Arquivos anexados",
     "remove": "Remover {{name}}",

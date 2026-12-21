@@ -806,6 +806,29 @@ pub enum RequestPacket {
         readme_path: Option<String>,
     },
 
+    /// Static pages (ADR-162). Local terminal only. Omit confirm for a
+    /// review, then repeat with its digest to authorize that exact release.
+    #[serde(rename = "page_publish")]
+    PagePublish {
+        request_id: u64,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slug: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replace: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm: Option<String>,
+    },
+    #[serde(rename = "page_list")]
+    PageList { request_id: u64 },
+    #[serde(rename = "page_remove")]
+    PageRemove {
+        request_id: u64,
+        address: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm: Option<String>,
+    },
+
     // ── Tunnel (ADR-035) ──
     #[serde(rename = "tunnel_stop")]
     TunnelStop { request_id: u64 },
@@ -2268,6 +2291,9 @@ impl RequestPacket {
             | Self::PersonNameSet { request_id, .. }
             | Self::PersonProfileSet { request_id, .. }
             | Self::PersonAvatarSet { request_id, .. }
+            | Self::PagePublish { request_id, .. }
+            | Self::PageList { request_id }
+            | Self::PageRemove { request_id, .. }
             | Self::SeedPublish { request_id, .. }
             | Self::Status { request_id }
             | Self::InstanceSetStatus { request_id, .. }
@@ -4030,6 +4056,13 @@ pub enum ResponsePacket {
         restart: bool,
     },
 
+    /// A page list, local review or confirmed change. No upload URLs or file bytes.
+    #[serde(rename = "page_result")]
+    PageResult {
+        request_id: u64,
+        result: serde_json::Value,
+    },
+
     /// `SeedPublish` succeeded: the seed is on PekoHub as
     /// `<owner>/<name>@<version>`.
     #[serde(rename = "seed_published")]
@@ -5486,6 +5519,7 @@ impl ResponsePacket {
             | Self::RuntimeRegistered { request_id, .. }
             | Self::AccountSignInState { request_id, .. }
             | Self::ComputerRemoved { request_id, .. }
+            | Self::PageResult { request_id, .. }
             | Self::SeedPublished { request_id, .. }
             | Self::Status { request_id, .. }
             | Self::QuotaStatus { request_id, .. }
@@ -5631,6 +5665,7 @@ impl ResponsePacket {
             Self::RuntimeRegistered { .. } => "RuntimeRegistered",
             Self::AccountSignInState { .. } => "AccountSignInState",
             Self::ComputerRemoved { .. } => "ComputerRemoved",
+            Self::PageResult { .. } => "PageResult",
             Self::SeedPublished { .. } => "SeedPublished",
             Self::Status { .. } => "Status",
             Self::QuotaStatus { .. } => "QuotaStatus",

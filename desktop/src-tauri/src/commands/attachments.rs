@@ -265,6 +265,63 @@ pub async fn attachment_open(app: tauri::AppHandle, path: String) -> Result<(), 
         .map_err(|e| e.to_string())
 }
 
+fn page_result(
+    response: Result<serde_json::Value, impl std::fmt::Display>,
+) -> Result<serde_json::Value, String> {
+    let mut value = response.map_err(|e| e.to_string())?;
+    if value["type"] == "page_result" && value["result"].is_object() {
+        Ok(value["result"].take())
+    } else {
+        Err(value["message"]
+            .as_str()
+            .unwrap_or("Unexpected response from the engine")
+            .to_owned())
+    }
+}
+
+fn publishable(path: &str, root: &Path) -> Result<String, String> {
+    let file = confined(path, root)?;
+    if !is_page(&file) || Path::new(path).is_symlink() {
+        return Err("Choose an HTML attachment".into());
+    }
+    file.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "Invalid file name".into())
+}
+
+#[tauri::command]
+pub async fn page_list() -> Result<serde_json::Value, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| e.to_string())?;
+    page_result(client.page_list().await)
+}
+
+#[tauri::command]
+pub async fn page_publish(
+    path: String,
+    slug: Option<String>,
+    replace: Option<String>,
+    confirm: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let path = publishable(&path, &peko_root()?)?;
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| e.to_string())?;
+    page_result(client.page_publish(path, slug, replace, confirm).await)
+}
+
+#[tauri::command]
+pub async fn page_remove(
+    address: String,
+    confirm: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| e.to_string())?;
+    page_result(client.page_remove(address, confirm).await)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +348,17 @@ mod tests {
         assert!(read_page(&enc(&elsewhere), root.path()).is_err());
         assert!(read_page(&enc(&big), root.path()).is_err());
         assert!(read_page("/%2Fetc%2Fpasswd", root.path()).is_err());
+        let allowed = |path: &Path| publishable(path.to_str().unwrap(), root.path()).is_ok();
+        assert!(allowed(&page));
+        assert!(!allowed(&text));
+        assert!(!allowed(&elsewhere));
+        assert!(!allowed(root.path()));
+        #[cfg(unix)]
+        {
+            let link = root.path().join("alias.html");
+            std::os::unix::fs::symlink(&page, &link).unwrap();
+            assert!(!allowed(&link));
+        }
         assert!(PAGE_POLICY.starts_with("sandbox allow-scripts;"));
         assert!(PAGE_POLICY.contains("default-src 'none'"));
         assert!(!PAGE_POLICY.contains("connect-src"));

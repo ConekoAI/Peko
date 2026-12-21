@@ -1,4 +1,7 @@
 [
+  {"type": "page_list", "protocol_version": 1, "request_id": 1},
+  {"type": "page_publish", "protocol_version": 1, "request_id": 1, "path": "/demo.html", "slug": "demo", "replace": null, "confirm": null},
+  {"type": "page_remove", "protocol_version": 1, "request_id": 1, "address": "https://demo-test.peko.page/", "confirm": null},
   {"type": "status", "protocol_version": 1, "request_id": 0},
   {"type": "ping", "protocol_version": 1, "request_id": 1},
   {"type": "tunnel_status", "protocol_version": 1, "request_id": 1},

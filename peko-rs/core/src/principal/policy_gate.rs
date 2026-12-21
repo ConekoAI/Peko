@@ -1950,6 +1950,7 @@ async fn decide_key_change(
 #[must_use]
 pub fn request_summary(record: &ApprovalRecord) -> String {
     match record.call.tool_name.as_str() {
+        "Page" => return "Change a public page".into(),
         RESET_REQUEST => {
             let account = record.call.params["account"].as_str().unwrap_or_default();
             return format!("PekoHub says {account}'s devices were reset. Use the new ones?");
@@ -2045,6 +2046,7 @@ pub fn request_group(record: &ApprovalRecord) -> Option<String> {
 #[must_use]
 pub fn request_kind(record: &ApprovalRecord) -> Option<String> {
     match record.call.tool_name.as_str() {
+        "Page" => return Some("page".into()),
         RESET_REQUEST => return Some("devices_reset".into()),
         OWNER_CHANGE_REQUEST => return Some("owner_change".into()),
         KEY_CHANGE_REQUEST => return Some("key_change".into()),
@@ -2110,7 +2112,8 @@ pub async fn decide_request_via(
     let dir = approvals_dir(principal);
     // ADR-100 D2: work run as the owner is approved one brief at a time.
     if matches!(decision, Decision::Approve { always: true })
-        && load_record(&dir, id).is_some_and(|r| is_owner_task(&r.call))
+        && load_record(&dir, id)
+            .is_some_and(|r| is_owner_task(&r.call) || r.call.tool_name == "Page")
     {
         anyhow::bail!(
             "Request {id} runs as you, so it is approved once, never always; approve it \

@@ -18,6 +18,7 @@ import {
 
 import { attachmentOpen, attachmentPendingPreview, attachmentPreview } from "../../lib/api";
 import type { ChatLogAttachment } from "../../types";
+import PageManager from "../PageManager";
 import ImageViewer from "./ImageViewer";
 import {
   PAGE_PORT_MESSAGE,
@@ -299,12 +300,17 @@ function Playable({ attachment, kind }: { attachment: ChatLogAttachment; kind: "
 function PageView({ attachment }: { attachment: ChatLogAttachment }) {
   const { t } = useTranslation();
   const [full, setFull] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const src = convertFileSrc(attachment.path, "pekopage");
   return (
     <div className="w-full max-w-[40rem] overflow-hidden rounded-xl border border-line bg-surface-card" data-testid="page-view">
       <div className="flex items-center gap-1.5 border-b border-line px-2.5 py-1.5 text-xs text-fg-soft">
         <AppWindow className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
         <span className="min-w-0 flex-1 truncate">{attachment.name}</span>
+        <button type="button" className="btn-secondary btn-sm shrink-0" onClick={() => setPublishing(true)}>
+          {t("chat.pages.publish")}
+        </button>
+        {publishing && <PageManager path={attachment.path} close={() => setPublishing(false)} />}
         <button
           type="button"
           onClick={() => setFull(true)}

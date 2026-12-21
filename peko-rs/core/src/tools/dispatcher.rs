@@ -1412,6 +1412,42 @@ impl ToolDispatcher {
             }
         }
 
+        // ADR-162. Even an owner turn needs a fresh decision on these bytes.
+        // Only the gate can authenticate a replay of the saved call.
+        if tool_name == "Page" && params["action"] != "list" {
+            let Some(gate) = self.policy_gate().filter(|_| stamp.is_owner()) else {
+                return Ok(Dispatched::refused(
+                    "Error: Page needs owner approval".into(),
+                    Outcome::FloorDenied,
+                ));
+            };
+            if !gate.is_approved_replay(&gated).await {
+                let mut pending = gated.clone();
+                let reason = match crate::tools::builtin::PageTool::prepare(
+                    &mut pending.params,
+                    workspace.as_deref(),
+                )
+                .await
+                {
+                    Ok(reason) => reason,
+                    Err(err) => {
+                        return Ok(Dispatched::refused(
+                            format!("Error: {err:#}"),
+                            Outcome::Error,
+                        ))
+                    }
+                };
+                pending.workspace = workspace
+                    .as_deref()
+                    .and_then(|p| p.to_str())
+                    .map(str::to_owned);
+                return Ok(awaiting_owner(
+                    gate.ask_owner(&pending, &reason).await,
+                    &reason,
+                ));
+            }
+        }
+
         // ADR-078 D7: a non-owner run's sensitive call goes to the
         // policy reviewer, which never sees the conversation behind it.
         let owner_decides = crate::security::judge::owner_decides(&stamp, &tool_name, &params);

@@ -2,6 +2,8 @@ import { Trans, useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink } from "lucide-react";
 
+import { useState } from "react";
+import PageManager from "../components/PageManager";
 import HubSearch from "../components/hub/HubSearch";
 import { useSettings } from "../hooks/useSettings";
 import { resolveHubUrl } from "../lib/discovery";
@@ -19,6 +21,7 @@ import { newPostUrlFor } from "../lib/hubPosts";
  */
 export default function Hub() {
   const { t } = useTranslation();
+  const [pagesOpen, setPagesOpen] = useState(false);
   const { data: settings } = useSettings();
   const hubUrl = resolveHubUrl(settings?.find((s) => s.key === "pekohub.base_url")?.value);
 
@@ -35,6 +38,10 @@ export default function Hub() {
               />
             </p>
           </div>
+          {pagesOpen && <PageManager close={() => setPagesOpen(false)} />}
+          <button type="button" className="btn-secondary btn-sm shrink-0" onClick={() => setPagesOpen(true)}>
+            {t("chat.pages.mine")}
+          </button>
           <button
             type="button"
             className="btn-secondary btn-sm shrink-0"

@@ -1,4 +1,21 @@
 {
+  "pages": {
+    "report": "Segnala pagina",
+    "mine": "Le mie pagine",
+    "publish": "Pubblica",
+    "remove": "Ritira",
+    "create": "Nuovo indirizzo",
+    "replace": "Sostituisci",
+    "prefix": "Prefisso indirizzo",
+    "destination": "Destinazione",
+    "review": "Controlla i file",
+    "invite": "Pubblicazione solo su invito.",
+    "empty": "Ancora nessuna pagina.",
+    "live": "Online",
+    "offline": "Offline",
+    "pending": "In attesa",
+    "hidden": "Nascosta"
+  },
   "attachments": {
     "listLabel": "File allegati",
     "remove": "Rimuovi {{name}}",

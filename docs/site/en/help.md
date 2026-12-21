@@ -39,6 +39,10 @@ Peko is open source and free. PekoHub is free while in beta. Model usage is bill
 
 In a folder named `.peko` in your home folder. Each peko has its own folder of plain text files there. Model keys are in your system keychain.
 
+## I lost the connection while publishing. Is my page online?
+
+Check **Hub → My pages** before trying again. If your new address is offline, choose it under **Replace** on the attachment to reuse it. An interrupted update can leave the previous version online. Open the link and check what visitors see. If a takedown is pending, the files may still be public. Report an unintended publication immediately using **Report page** beside the link in Chat.
+
 ## Still stuck
 
 Report a problem on [GitHub](https://github.com/peko-labs/peko/issues). Say what you did, what you expected, and what happened.

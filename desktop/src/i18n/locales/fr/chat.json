@@ -1,4 +1,21 @@
 {
+  "pages": {
+    "report": "Signaler la page",
+    "mine": "Mes pages",
+    "publish": "Publier",
+    "remove": "Mettre hors ligne",
+    "create": "Nouvelle adresse",
+    "replace": "Remplacer",
+    "prefix": "Préfixe de l’adresse",
+    "destination": "Destination",
+    "review": "Vérifier les fichiers",
+    "invite": "Publication sur invitation.",
+    "empty": "Aucune page pour le moment.",
+    "live": "En ligne",
+    "offline": "Hors ligne",
+    "pending": "En attente",
+    "hidden": "Masquée"
+  },
   "attachments": {
     "listLabel": "Fichiers joints",
     "remove": "Retirer {{name}}",

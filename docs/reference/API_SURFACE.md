@@ -12,6 +12,26 @@ This document defines the public API surface for Peko, including the new Unified
 
 ---
 
+## Public static pages (ADR-162)
+
+The local CLI and Peko Chat use the stable `PageList`, `PagePublish` and
+`PageRemove` IPC variants. A successful call returns `PageResult`.
+[Wire fields and review](DATA_MODEL.md#static-page-releases-adr-162).
+An HTTP key cannot use these terminal requests.
+
+```sh
+peko page list
+peko page publish ./demo.html --slug cover-lab
+peko page publish ./dist --replace https://cover-lab-k7m4p2x9.peko.page/
+peko page remove https://cover-lab-k7m4p2x9.peko.page/
+```
+
+Use the actual URL returned by the first publication. Changes require
+an interactive terminal. In Peko Chat, **Put online** beside an HTML
+attachment sends that file alone. **Hub → My pages** lists addresses and
+supports copying and withdrawal. A public link is separate from a Hub
+post or a Chat message.
+
 ## Hosted community sessions (ADR-159)
 
 `peko_session::manager::CommunityBinding` identifies a hosted peko in a

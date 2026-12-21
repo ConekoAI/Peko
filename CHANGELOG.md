@@ -4,6 +4,15 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- Invited accounts can put an HTML attachment online from Peko Chat,
+  copy a link or take it offline from **Hub → My pages**, and publish a
+  finished folder with `peko page`. The owner-only `Page` tool asks once
+  for each change and checks the reviewed files and destination again
+  before uploading. Chat opens published links in the browser and offers
+  a report link for peko.page (ADR-162).
+
 ## [0.19.1] - 2026-12-21
 
 ### Changed

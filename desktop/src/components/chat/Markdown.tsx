@@ -301,6 +301,18 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
       </button>
     );
   }
+  // Display the actual origin even when a markdown label obscures it.
+  if (href && /^https:\/\/[a-z0-9-]{1,63}\.peko\.page(?:[/?#]|$)/i.test(href)) {
+    const url = new URL(href);
+    const report = url.origin + "/_peko/report";
+    return (
+      <span>
+        <a href={href} {...inBrowser(href)}>{children}</a>
+        {textOf(children) !== href && <span className="ml-1 text-xs text-fg-muted">({url.hostname})</span>}
+        <a className="ml-2 text-xs" href={report} {...inBrowser(report)}>{t("chat.pages.report")}</a>
+      </span>
+    );
+  }
   if (href && EXTERNAL.test(href)) {
     return (
       <a href={href} {...inBrowser(href)}>

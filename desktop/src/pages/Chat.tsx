@@ -147,7 +147,7 @@ function askerName(request: ApprovalRequest): string {
 }
 
 /** Requests approved once, never *always*: a task run as you. */
-const ONCE_ONLY_KINDS = new Set(["owner_task", "access_change", "access_request", "visitor_budget"]);
+const ONCE_ONLY_KINDS = new Set(["page", "owner_task", "access_change", "access_request", "visitor_budget"]);
 
 /**
  * What is about your account rather than this peko's runs (runtime
@@ -232,6 +232,8 @@ function ApprovalCards({
                 {r.summary}
               </p>
             </>
+          ) : r.kind === "page" ? (
+            <p className="max-h-64 select-text overflow-y-auto whitespace-pre-wrap break-words text-sm">{r.reason}</p>
           ) : r.kind === "owner_task" ? (
             <>
               <p className="text-fg">
