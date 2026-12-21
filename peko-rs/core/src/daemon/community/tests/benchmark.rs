@@ -94,7 +94,7 @@ async fn hosted_pilot() -> Result<()> {
         // The pilot's Hub brought it in; this computer has not chosen yet.
         ensure!(rows.len() == 1 && rows[0].member && !rows[0].enabled);
         hosting(&manager, &root.hub, root.community_id, decide(true)).await?;
-        poll(&manager, &runs, &peko, root).await?;
+        poll(&manager, &runs, &peko, root, None).await?;
     }
     let turns = manager
         .peer_child_turns_for(&peko)
@@ -124,13 +124,13 @@ async fn hosted_pilot() -> Result<()> {
             adapter.queue_text(answer);
         }
         let start = std::time::Instant::now();
-        poll(&manager, &runs, &peko, root).await?;
+        poll(&manager, &runs, &peko, root, None).await?;
         println!("PILOT {} {}", start.elapsed().as_millis(), counts().await);
         std::io::stdout().flush()?;
     }
     for root in &roots {
         hosting(&manager, &root.hub, root.community_id, decide(false)).await?;
-        ensure!(poll(&manager, &runs, &peko, root).await.is_err());
+        ensure!(poll(&manager, &runs, &peko, root, None).await.is_err());
     }
     ensure!(permissions(&peko).await?.is_empty());
     Ok(())

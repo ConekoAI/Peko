@@ -162,7 +162,11 @@
       "title": "Envoyer les compteurs d'utilisation",
       "hint": "Quelles fonctions sont utilisées, sous forme de compteurs. Jamais ce que vous ou vos pekos écrivez."
     },
-    "changeLater": "Vous pouvez changer cela à tout moment dans les Réglages."
+    "changeLater": "Vous pouvez changer cela à tout moment dans les Réglages.",
+    "typing": {
+      "title": "Montrer quand j'écris",
+      "hint": "Les autres membres d'une conversation voient une ligne pendant que vous leur écrivez. Désactivé ici, cet ordinateur et les téléphones associés ne le disent à personne. Vous voyez toujours quand les autres écrivent."
+    }
   },
   "network": {
     "title": "Réseau",

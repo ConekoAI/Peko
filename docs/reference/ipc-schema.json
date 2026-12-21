@@ -5345,8 +5345,11 @@
           "type": "object"
         },
         {
-          "description": "ADR-140 D4: who is answering in the person's conversations, on\nthis computer or heard from another. Answered from memory; a\nclient that shows it asks about once a second.",
+          "description": "ADR-140 D4: who is answering in the person's conversations, on\nthis computer or heard from another. Answered from memory; a\nclient that shows it asks about once a second. With\n`include_typing` (ADR-161 D3) the answer also says who is typing.",
           "properties": {
+            "include_typing": {
+              "type": "boolean"
+            },
             "request_id": {
               "format": "uint64",
               "minimum": 0,
@@ -5360,6 +5363,85 @@
           "required": [
             "type",
             "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-161 D3: one window of Peko Chat says its person is typing in\n`channel` (`typing`) or stopped. `source` is the window's own id for\nits lifetime and `seq` orders its words. Answered with\n`ChannelTypingResult`; `accepted` is false while the person's\n*Show when I'm typing* is off (a start is dropped; a stop counts).",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "type": "string"
+            },
+            "type": {
+              "const": "channel_typing",
+              "type": "string"
+            },
+            "typing": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "source",
+            "seq",
+            "typing"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-161 D3: whether this computer tells others its person is\ntyping. Answered with `TypingSettingsResult`.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "typing_settings",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR-161 D3: turn *Show when I'm typing* on or off for this\ncomputer's person (terminal callers only). Answered with\n`TypingSettingsResult`.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "typing_settings_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "enabled"
           ],
           "type": "object"
         },
@@ -13674,8 +13756,11 @@
           "x-stability": "stable"
         },
         {
-          "description": "ADR-140 D4: who is answering in the person's conversations, on\nthis computer or heard from another. Answered from memory; a\nclient that shows it asks about once a second.",
+          "description": "ADR-140 D4: who is answering in the person's conversations, on\nthis computer or heard from another. Answered from memory; a\nclient that shows it asks about once a second. With\n`include_typing` (ADR-161 D3) the answer also says who is typing.",
           "properties": {
+            "include_typing": {
+              "type": "boolean"
+            },
             "request_id": {
               "format": "uint64",
               "minimum": 0,
@@ -13692,6 +13777,88 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "ADR-161 D3: one window of Peko Chat says its person is typing in\n`channel` (`typing`) or stopped. `source` is the window's own id for\nits lifetime and `seq` orders its words. Answered with\n`ChannelTypingResult`; `accepted` is false while the person's\n*Show when I'm typing* is off (a start is dropped; a stop counts).",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "type": "string"
+            },
+            "type": {
+              "const": "channel_typing",
+              "type": "string"
+            },
+            "typing": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "channel",
+            "source",
+            "seq",
+            "typing"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-161 D3: whether this computer tells others its person is\ntyping. Answered with `TypingSettingsResult`.",
+          "properties": {
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "typing_settings",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "ADR-161 D3: turn *Show when I'm typing* on or off for this\ncomputer's person (terminal callers only). Answered with\n`TypingSettingsResult`.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "typing_settings_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "enabled"
+          ],
+          "type": "object",
+          "x-stability": "internal"
         },
         {
           "description": "ADR-155 D1: the annotations kept on `channel_id`'s messages for\nthe owner: notes written by the owner's pekos or by the owner,\nkept on this computer and sent to no one. The person must be a\nmember of the conversation. Local callers only. Answered with\n`ChannelAnnotationsResult`. A client learns that they changed\nfrom `annotations_rev` in `channel_read_state`.",
@@ -15635,7 +15802,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "Response to `ChannelActivity` (ADR-140 D4): each peko answering,\nwith its conversation, phase and when its turn began.",
+          "description": "Response to `ChannelActivity` (ADR-140 D4): each peko answering,\nwith its conversation, phase and when its turn began. `typing`\n(ADR-161 D3), only when asked for: the people and pekos typing in\nthe person's conversations, never the person, in the order they\nstarted.",
           "properties": {
             "channels": {
               "items": {
@@ -15651,6 +15818,15 @@
             "type": {
               "const": "channel_activity_result",
               "type": "string"
+            },
+            "typing": {
+              "items": {
+                "$ref": "#/$defs/TypingEntry"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           "required": [
@@ -15660,6 +15836,60 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "Response to `ChannelTyping` (ADR-161 D3).",
+          "properties": {
+            "accepted": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "channel_typing_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "accepted"
+          ],
+          "type": "object",
+          "x-stability": "internal"
+        },
+        {
+          "description": "Response to `TypingSettings` and `TypingSettingsSet` (ADR-161 D3):\nthe person's PekoHub account (`user:hub:<id>`, `None` when this\ncomputer is used without one) and whether typing is shown.",
+          "properties": {
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "typing_settings_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "enabled"
+          ],
+          "type": "object",
+          "x-stability": "internal"
         },
         {
           "description": "Response to `ChannelSitIn` and `ChannelSitInSet` (ADR-155 D4): the\npeko sitting in on the conversation (absent when none does), `on`\n(`others`, `all`, or `off` when none does) and the owner's words.",
@@ -19283,6 +19513,30 @@
         "updated_at",
         "files",
         "shell"
+      ],
+      "type": "object"
+    },
+    "TypingEntry": {
+      "description": "Someone typing in a conversation (ADR-161), as a client is told.",
+      "properties": {
+        "actor": {
+          "description": "The person or peko, as the conversation's posts name them.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "The conversation's channel id.",
+          "type": "string"
+        },
+        "started": {
+          "description": "When this computer first saw them typing, without a break.",
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "actor",
+        "started"
       ],
       "type": "object"
     },

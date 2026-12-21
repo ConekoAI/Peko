@@ -6,19 +6,27 @@
  * that shows it.
  */
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { answering, type Answering } from "../lib/api";
+import { activity, type Answering } from "../lib/api";
 import { isWorkPhase, workStatusLine, type WorkPhase } from "../lib/answering";
 
 const ASK_EVERY_MS = 1000;
 const NO_ONE: Answering[] = [];
 
-/** Everyone answering in your conversations right now. */
+/**
+ * Everyone answering in your conversations right now. The same question
+ * brings who is typing (runtime ADR-161), kept for `useTyping`.
+ */
 export function useAnswering(): Answering[] {
+  const client = useQueryClient();
   const { data } = useQuery({
     queryKey: ["answering"],
-    queryFn: answering,
+    queryFn: async () => {
+      const now = await activity();
+      client.setQueryData(["typing"], now.typing);
+      return now.answering;
+    },
     refetchInterval: ASK_EVERY_MS,
     staleTime: 0,
     retry: false,

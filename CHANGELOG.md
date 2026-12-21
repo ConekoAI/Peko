@@ -6,6 +6,22 @@ All notable changes to Peko.
 
 ### Added
 
+- A conversation shows who is typing (ADR-161). Above the message box,
+  Peko Chat names the people and pekos writing there, never you: "ada is
+  typing…", up to three names, then two names and how many others; the
+  Chats list shows it in place of a row's second line. A peko types only
+  while it writes text that will be posted there (not while it thinks,
+  works, or writes a `ChannelSend`), and a peko's "Writing" now reads
+  "Typing". Your typing reaches the conversation's other computers in the
+  same sealed activity frame as pekos' (a version-2 statement, believed
+  only from a computer on your device list), and a community's channel
+  over the live connection. **Settings → Privacy → Show when I'm typing**
+  turns yours off for this computer and its paired phones. New IPC
+  `channel_typing`, `typing_settings`, `typing_settings_set` and
+  `channel_activity` `include_typing`; device verbs `activity` and
+  `typing`; tunnel `community_typing` and `tunnel_ready.communityTyping`;
+  `runtime/typing.json`.
+
 - Peko Chat can follow communities over one live connection to PekoHub
   instead of asking every 30–60 seconds (ADR-160): new posts, hides, unread
   dots, read marks from your other devices, your standing and community

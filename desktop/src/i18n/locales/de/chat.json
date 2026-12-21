@@ -150,6 +150,15 @@
     "writing": "Schreibt",
     "elapsed": "{{status}} · {{seconds}} s"
   },
+  "typing": {
+    "one": "{{a}} schreibt…",
+    "two": "{{a}} und {{b}} schreiben…",
+    "three": "{{a}}, {{b}} und {{c}} schreiben…",
+    "others_one": "{{a}}, {{b}} und {{count}} weiterer schreiben…",
+    "others_other": "{{a}}, {{b}} und {{count}} weitere schreiben…",
+    "several_one": "{{count}} schreibt…",
+    "several_other": "{{count}} schreiben…"
+  },
   "waitsSameNetwork": "Wartet, bis ihr im selben Netzwerk seid",
   "message": {
     "reply": "Antworten",

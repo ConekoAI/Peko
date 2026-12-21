@@ -64,6 +64,13 @@ unsealed and IDs only. The computer claims the post with a signed request.
 It also checks on reconnecting, every five minutes while the tunnel is up
 and every ten seconds while it is down.
 
+While a claimed turn writes its answer, the computer tells PekoHub
+(ADR-161 D5) with `community_typing`, `{ type, communityId, pekoId,
+messageId, typing }`, unsealed: `true` on the first reply text and every
+5 s while it writes, `false` when it stops or the turn ends. It is sent
+only to a PekoHub whose `tunnel_ready` carried `communityTyping: true`,
+and claims, answers and extends nothing.
+
 Beside the opt-in file, `community-wakes-<uuid>.json` stores up to 300
 reservations per peko and community. Each has a Unix timestamp, author
 account ID (from PekoHub, stable across handle changes), post ID,
@@ -216,6 +223,20 @@ resent. A receiver believes it only when the source signed it within the
 last 60 s and hosts that member of its copy, and forgets it 30 s after
 the last one. Kept in memory only; nothing of it is written to a
 conversation's log.
+
+A person typing (ADR-161 D4) rides the same frame as a version-2
+statement: `{ v: "peko-channel-activity/2", runtime_id, channel_id,
+actor, phase, since, iat, issued_ms }`, `actor` the person's
+`user:hub:<id>`, `phase` `writing` or `idle`, `issued_ms` UTC milliseconds
+that grow with each statement this computer makes about that person in
+that conversation. Sent at once when they start (at most once a second),
+every 5 s while they type and `idle` when they stop; a person without a
+PekoHub account is never told about. A receiver believes it only from a
+computer on that person's device list (ADR-111), about a member of its
+copy who is not its own person, within 10 s of now either way, and newer
+than that computer's last word; it forgets it 10 s after the last one.
+Older engines refuse version 2. Version-1 statements (pekos) are signed
+as before, without `issued_ms`.
 
 **`seq`** — the sealed body of `tunnel_channel_event` and
 `tunnel_channel_invite` carries `seq: { e, n }`: `e` is the sender's
@@ -5654,6 +5675,12 @@ runtime is known to Hub by its identity DID (`runtime/identity.toml`). There is 
 terminal login file: the terminal is the local user, whose registry record carries
 the fixed key `local@<runtime DID>` and, once the runtime is registered, the account
 as its Hub alias.
+
+`runtime/typing.json` (ADR-161 D3) keeps *Show when I'm typing* for the
+folder's person on this computer: `{"enabled": false}` while it is off; a
+missing file reads as on. Off, the engine takes no typing starts from Peko
+Chat or the phones paired here and tells no one; seeing others type does
+not depend on it.
 
 `runtime/signed_out.json` (ADR-151 D7) marks a folder whose person signed out:
 `{"account": "user:hub:<id>", "at": "<RFC 3339>"}`. The folder stays theirs and

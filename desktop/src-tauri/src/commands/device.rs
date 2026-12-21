@@ -441,6 +441,122 @@ fn answering_from(value: &serde_json::Value) -> Vec<Answering> {
         .collect()
 }
 
+/// Someone typing in one of your conversations (runtime ADR-161 D3).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Typing {
+    pub channel: String,
+    /// The person or peko, as the conversation's posts name them.
+    pub actor: String,
+    /// When they started typing (RFC 3339).
+    pub started: String,
+}
+
+/// Who is answering and who is typing in your conversations. `typing` is
+/// absent when the engine does not tell it (older than this app).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub answering: Vec<Answering>,
+    pub typing: Option<Vec<Typing>>,
+}
+
+fn typing_from(value: &serde_json::Value) -> Option<Vec<Typing>> {
+    let text = |row: &serde_json::Value, key: &str| {
+        row.get(key).and_then(|v| v.as_str()).map(str::to_string)
+    };
+    let rows = value.get("typing")?.as_array()?;
+    Some(
+        rows.iter()
+            .filter_map(|row| {
+                Some(Typing {
+                    channel: text(row, "channel")?,
+                    actor: text(row, "actor")?,
+                    started: text(row, "started")?,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Who is answering and typing in your conversations right now.
+#[tauri::command]
+pub async fn activity() -> Result<Activity, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    Ok(match client.channel_activity().await {
+        Ok(value) => Activity {
+            answering: answering_from(&value),
+            typing: typing_from(&value),
+        },
+        Err(_) => Activity {
+            answering: Vec::new(),
+            typing: None,
+        },
+    })
+}
+
+/// This window says you are typing in `channel`, or stopped. `false` when
+/// the engine dropped it (typing is not shown, or it is older than this
+/// app).
+#[tauri::command]
+pub async fn channel_typing(
+    channel: String,
+    source: String,
+    seq: u64,
+    typing: bool,
+) -> Result<bool, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = client
+        .channel_typing(channel.trim(), source.trim(), seq, typing)
+        .await
+        .map_err(|e| format!("channel_typing failed: {e}"))?;
+    Ok(value.get("accepted").and_then(|v| v.as_bool()) == Some(true))
+}
+
+/// Whether this computer shows others that you are typing, and the
+/// PekoHub account it is for (`null` without one).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypingSettings {
+    pub account: Option<String>,
+    pub enabled: bool,
+}
+
+fn typing_settings_from(value: &serde_json::Value) -> Result<TypingSettings, String> {
+    if value.get("type").and_then(|v| v.as_str()) != Some("typing_settings_result") {
+        let message = value
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unexpected answer");
+        return Err(message.to_string());
+    }
+    Ok(TypingSettings {
+        account: value
+            .get("account")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        enabled: value.get("enabled").and_then(|v| v.as_bool()) == Some(true),
+    })
+}
+
+/// Read *Show when I'm typing*, or change it with `enabled`.
+#[tauri::command]
+pub async fn typing_settings(enabled: Option<bool>) -> Result<TypingSettings, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let value = match enabled {
+        Some(enabled) => client.typing_settings_set(enabled).await,
+        None => client.typing_settings().await,
+    }
+    .map_err(|e| format!("typing_settings failed: {e}"))?;
+    typing_settings_from(&value)
+}
+
 /// Who is answering in your conversations right now. An engine that
 /// does not know the request (older than this app) answers no one.
 #[tauri::command]
@@ -585,6 +701,35 @@ mod tests {
         // An engine that refuses the request names no one.
         let refusal = serde_json::json!({"type": "error", "request_id": 1, "message": "unknown"});
         assert!(answering_from(&refusal).is_empty());
+    }
+
+    #[test]
+    fn reads_who_is_typing_and_the_setting() {
+        let value = serde_json::json!({"type": "channel_activity_result", "request_id": 1,
+        "channels": [], "typing": [
+            {"channel": "dm_aa", "actor": "user:hub:maya", "started": "2026-12-20T10:00:00Z"},
+            {"channel": "chan_cc"},
+        ]});
+        let typing = typing_from(&value).unwrap();
+        assert_eq!(typing.len(), 1);
+        assert_eq!(typing[0].actor, "user:hub:maya");
+        // An older engine leaves it out: unknown, not "no one".
+        let older =
+            serde_json::json!({"type": "channel_activity_result", "request_id": 1, "channels": []});
+        assert!(typing_from(&older).is_none());
+
+        let settings = serde_json::json!({"type": "typing_settings_result", "request_id": 1,
+            "account": "user:hub:abc", "enabled": false});
+        assert_eq!(
+            typing_settings_from(&settings).unwrap(),
+            TypingSettings {
+                account: Some("user:hub:abc".into()),
+                enabled: false
+            }
+        );
+        let refused =
+            serde_json::json!({"type": "error", "request_id": 1, "message": "unknown request"});
+        assert!(typing_settings_from(&refused).is_err());
     }
 
     #[test]

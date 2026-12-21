@@ -1450,8 +1450,11 @@ impl PeerChildTurns {
             Some(turn) => {
                 let turn = Arc::clone(turn);
                 let inner = on_event;
+                // ADR-161 D1: text shows as writing only when this turn's
+                // final text is posted here.
+                let phases = std::sync::Mutex::new(TurnPhases::new(final_text_posted()));
                 Arc::new(move |event| {
-                    if let Some(phase) = answering_phase(&event) {
+                    if let Some(phase) = phases.lock().unwrap().see(&event) {
                         turn.phase(phase);
                     }
                     inner(event);
@@ -1664,6 +1667,79 @@ fn withheld_note(reason: &str) -> String {
     )
 }
 
+tokio::task_local! {
+    /// ADR-161 D1: whether the turn driven in this task posts its final
+    /// text in its conversation. Unset: it does.
+    static FINAL_TEXT_POSTED: bool;
+}
+
+/// Run `turn` knowing whether its final text is posted (ADR-161 D1): the
+/// caller that decides to post it says so.
+pub(crate) async fn with_final_text_posted<F: std::future::Future>(
+    posted: bool,
+    turn: F,
+) -> F::Output {
+    FINAL_TEXT_POSTED.scope(posted, turn).await
+}
+
+fn final_text_posted() -> bool {
+    FINAL_TEXT_POSTED.try_with(|posted| *posted).unwrap_or(true)
+}
+
+/// What a turn's events say the peko is doing, minding whether its text
+/// will be posted (ADR-161 D1): reply text shows as writing only on a
+/// turn whose final text is posted, only before any tool call of the same
+/// step, and only once it is more than the start of `NO_REPLY`. Anything
+/// else streamed reads as thinking.
+pub(crate) struct TurnPhases {
+    posts: bool,
+    /// A tool call began in this step: what streams now is not the reply.
+    called: bool,
+    text: String,
+}
+
+impl TurnPhases {
+    pub(crate) fn new(posts: bool) -> Self {
+        Self {
+            posts,
+            called: false,
+            text: String::new(),
+        }
+    }
+
+    /// The phase `event` moves the turn to; `None` when it changes nothing.
+    pub(crate) fn see(
+        &mut self,
+        event: &peko_engine::AgenticEvent,
+    ) -> Option<peko_channel::AnsweringPhase> {
+        use peko_channel::AnsweringPhase;
+        use peko_engine::AgenticEvent;
+        match event {
+            AgenticEvent::IterationBoundary { .. } => {
+                self.called = false;
+                self.text.clear();
+            }
+            AgenticEvent::ToolCallDelta { .. } => self.called = true,
+            AgenticEvent::AssistantDelta {
+                text,
+                is_interstitial,
+                ..
+            } => {
+                if !self.posts || self.called || *is_interstitial {
+                    return Some(AnsweringPhase::Thinking);
+                }
+                self.text.push_str(text);
+                let said = self.text.trim();
+                if said.is_empty() || crate::principal::quiet_reply::NO_REPLY.starts_with(said) {
+                    return Some(AnsweringPhase::Thinking);
+                }
+            }
+            _ => {}
+        }
+        answering_phase(event)
+    }
+}
+
 /// What an event of a turn says the peko is doing (ADR-140 D2); `None`
 /// for events that change nothing.
 fn answering_phase(event: &peko_engine::AgenticEvent) -> Option<peko_channel::AnsweringPhase> {
@@ -1672,6 +1748,7 @@ fn answering_phase(event: &peko_engine::AgenticEvent) -> Option<peko_channel::An
     match event {
         AgenticEvent::IterationBoundary { .. }
         | AgenticEvent::Thinking { .. }
+        | AgenticEvent::ToolCallDelta { .. }
         | AgenticEvent::ToolEnd { .. } => Some(AnsweringPhase::Thinking),
         AgenticEvent::ToolStart { .. } => Some(AnsweringPhase::Working),
         AgenticEvent::AssistantDelta { .. } => Some(AnsweringPhase::Writing),
@@ -3251,6 +3328,57 @@ mod tests {
 
     /// Only turns a person started mark the principal active: cron
     /// turns and completion wakes leave the idle window alone.
+    /// ADR-161 D1: text shows as writing only when it will be posted
+    /// here, before any tool call of its step, and once it is more than
+    /// the start of `NO_REPLY`.
+    #[test]
+    fn only_text_that_will_be_posted_reads_as_writing() {
+        use peko_channel::AnsweringPhase::{Thinking, Working, Writing};
+        use peko_engine::AgenticEvent;
+        let delta = |text: &str, is_interstitial: bool| AgenticEvent::AssistantDelta {
+            run_id: "r".into(),
+            text: text.into(),
+            sequence: 0,
+            is_interstitial,
+        };
+        let call = AgenticEvent::ToolCallDelta {
+            run_id: "r".into(),
+            tool_call_id: "index-1".into(),
+            name: None,
+            arguments_delta: None,
+            is_final: false,
+        };
+        let step = AgenticEvent::IterationBoundary {
+            run_id: "r".into(),
+            iteration: 2,
+        };
+
+        let mut posted = TurnPhases::new(true);
+        assert_eq!(posted.see(&delta("NO_", false)), Some(Thinking));
+        assert_eq!(posted.see(&delta("REPLY", false)), Some(Thinking));
+        assert_eq!(posted.see(&step), Some(Thinking));
+        assert_eq!(posted.see(&delta("Sure, ", false)), Some(Writing));
+        // A tool call after it: what streamed was not the reply.
+        assert_eq!(posted.see(&call), Some(Thinking));
+        assert_eq!(posted.see(&delta("more", false)), Some(Thinking));
+        assert_eq!(
+            posted.see(&AgenticEvent::ToolStart {
+                run_id: "r".into(),
+                tool_id: "t".into(),
+                name: "ChannelSend".into(),
+                params: serde_json::json!({}),
+            }),
+            Some(Working)
+        );
+        assert_eq!(posted.see(&delta("later", true)), Some(Thinking));
+        assert_eq!(posted.see(&step), Some(Thinking));
+        assert_eq!(posted.see(&delta("Done.", false)), Some(Writing));
+
+        // A turn whose final text is not posted never writes.
+        let mut private = TurnPhases::new(false);
+        assert_eq!(private.see(&delta("Thinking aloud", false)), Some(Thinking));
+    }
+
     /// ADR-140 D2: a turn's events say thinking, working or writing, and
     /// nothing finer.
     #[test]

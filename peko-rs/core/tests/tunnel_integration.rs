@@ -187,6 +187,7 @@ async fn authenticate_tunnel(
     match ready {
         TunnelMessage::TunnelReady {
             heartbeat_interval_secs,
+            ..
         } => {
             assert!(heartbeat_interval_secs > 0);
         }

@@ -80,7 +80,7 @@ describe("ChannelHeader", () => {
       { channel: "chan_alpha", actor: "principal:local:prin_alice", phase: "writing", since: "2026-12-03T10:00:00Z" },
       { channel: "chan_other", actor: "principal:local:prin_alice", phase: "working", since: "2026-12-03T10:00:00Z" },
     ]);
-    expect(screen.getByTestId("channel-answering")).toHaveTextContent("alice · Writing");
+    expect(screen.getByTestId("channel-answering")).toHaveTextContent("alice · Typing");
     expect(screen.queryByText(/Created by/)).toBeNull();
   });
 

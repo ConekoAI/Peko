@@ -162,7 +162,11 @@
       "title": "Enviar recuentos de uso",
       "hint": "Qué funciones se usan, solo como recuentos. Nunca lo que escribís tú o tus pekos."
     },
-    "changeLater": "Puedes cambiarlo cuando quieras en Ajustes."
+    "changeLater": "Puedes cambiarlo cuando quieras en Ajustes.",
+    "typing": {
+      "title": "Mostrar cuando escribo",
+      "hint": "Los demás en una conversación ven una línea mientras les escribes. Si lo desactivas aquí, este ordenador y los teléfonos vinculados no se lo dicen a nadie. Sigues viendo cuando otros escriben."
+    }
   },
   "network": {
     "title": "Red",

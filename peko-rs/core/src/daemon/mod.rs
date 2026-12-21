@@ -17,6 +17,7 @@ pub(crate) mod lending;
 pub(crate) mod scheduled;
 pub(crate) mod sit_in;
 pub(crate) mod state;
+pub(crate) mod typing;
 
 use crate::daemon::cron_engine::CronEngine;
 use anyhow::Result;

@@ -148,6 +148,13 @@
     "writing": "正在輸入",
     "elapsed": "{{status}} · {{seconds}} 秒"
   },
+  "typing": {
+    "one": "{{a}} 正在輸入…",
+    "two": "{{a}} 和 {{b}} 正在輸入…",
+    "three": "{{a}}、{{b}} 和 {{c}} 正在輸入…",
+    "others_other": "{{a}}、{{b}} 和另外 {{count}} 人正在輸入…",
+    "several_other": "{{count}} 人正在輸入…"
+  },
   "waitsSameNetwork": "等到你們在同一網路時送出",
   "message": {
     "reply": "回覆",

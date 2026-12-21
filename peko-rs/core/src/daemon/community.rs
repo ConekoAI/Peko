@@ -2,10 +2,12 @@
 //! A claim authorizes one text-only visitor turn in one channel.
 use super::channel_binding::{register_run, StreamingRuns};
 use super::state::AppState;
+use crate::agents::subagent_executor::AgenticEventSink;
 use crate::ipc::packet::{HostedPeko, HostingChange};
-use crate::principal::child_turns::PeerChildTurns;
+use crate::principal::child_turns::{PeerChildTurns, TurnPhases};
 use crate::principal::manager::PrincipalManager;
 use crate::principal::{config::Status, paused, quiet_reply, Principal};
+use crate::tunnel::community_typing::CommunityTyping;
 use crate::tunnel::hub_call::{caller, Method};
 use anyhow::{ensure, Result};
 use peko_session::manager::CommunityBinding;
@@ -131,6 +133,9 @@ struct Event {
     kind: Kind,
     text: String,
 }
+
+/// The tunnel to PekoHub, as the daemon holds it.
+type Tunnel = Arc<tokio::sync::RwLock<Option<crate::tunnel::TunnelHandle>>>;
 
 fn local(peko: &Principal) -> Result<PathBuf> {
     Ok(peko
@@ -516,6 +521,7 @@ async fn drive(
     event: &Event,
     cancel: CancellationToken,
     dir: &std::path::Path,
+    tunnel: Option<Tunnel>,
 ) -> Result<Driven> {
     let child = CommunityBinding {
         channel_id: Some(event.channel_id),
@@ -561,10 +567,39 @@ async fn drive(
     );
     let _stop_on_drop = stop.clone().drop_guard();
     tokio::fs::write(&marker, b"{}").await?;
+    // ADR-161 D5: PekoHub is told while the answer is written.
+    let typing = tunnel.map(|tunnel| {
+        Arc::new(std::sync::Mutex::new((
+            TurnPhases::new(true),
+            CommunityTyping::new(
+                tunnel,
+                root.community_id.to_string(),
+                root.peko_id.to_string(),
+                event.id.to_string(),
+            ),
+        )))
+    });
+    let on_event: AgenticEventSink = match &typing {
+        Some(typing) => {
+            let typing = Arc::clone(typing);
+            Arc::new(move |event| {
+                let mut typing = typing.lock().unwrap();
+                let (phases, tell) = &mut *typing;
+                if let Some(phase) = phases.see(&event) {
+                    tell.writing(phase == peko_channel::AnsweringPhase::Writing);
+                }
+            })
+        }
+        None => Arc::new(|_| {}),
+    };
     let result = tokio::select! {
         () = cancel.cancelled() => return Ok(Driven::Cut),
-        result = turns.drive_turn_streaming(&session, &text, Arc::new(|_| {}), Some(stop.clone()), None, stamp) => result?,
+        result = turns.drive_turn_streaming(&session, &text, on_event, Some(stop.clone()), None, stamp) => result,
     };
+    if let Some(typing) = &typing {
+        typing.lock().unwrap().1.writing(false);
+    }
+    let result = result?;
     #[cfg(test)]
     if let Some((input, output, _)) = result.token_usage {
         println!("PILOT_USAGE {input} {output}");
@@ -611,6 +646,7 @@ async fn poll(
     runs: &StreamingRuns,
     peko: &Arc<Principal>,
     root: &CommunityBinding,
+    tunnel: Option<Tunnel>,
 ) -> Result<bool> {
     permitted(manager, peko, root).await?;
     let inbox: Inbox = match call(root, "next", None).await {
@@ -695,7 +731,7 @@ async fn poll(
         }
     };
     let answer = tokio::select! {
-        result = drive(&turns, runs, root, &event, cancel.clone(), &dir) => result?,
+        result = drive(&turns, runs, root, &event, cancel.clone(), &dir, tunnel) => result?,
         result = watch => {
             let ended: Result<()> = result;
             return ended.map(|()| true);
@@ -790,7 +826,7 @@ pub(crate) fn start(state: AppState) -> tokio::task::JoinHandle<()> {
                     let peko = peko.clone();
                     let job_root = root.clone();
                     jobs.insert(root, tokio::spawn(async move {
-                        let worked = match poll(state.principal_manager(), &state.streaming_runs(), &peko, &job_root).await {
+                        let worked = match poll(state.principal_manager(), &state.streaming_runs(), &peko, &job_root, Some(state.tunnel_handle_slot())).await {
                             Ok(worked) => worked,
                             Err(error) => {
                                 tracing::debug!(community = %job_root.community_id, %error, "Community poll skipped");
@@ -1140,6 +1176,7 @@ mod tests {
                 &post,
                 CancellationToken::new(),
                 &local,
+                None,
             )
             .await
             .unwrap();
@@ -1171,9 +1208,17 @@ mod tests {
             ..event("still there?")
         };
         assert!(matches!(
-            drive(&turns, &runs, &a, &next, CancellationToken::new(), &local)
-                .await
-                .unwrap(),
+            drive(
+                &turns,
+                &runs,
+                &a,
+                &next,
+                CancellationToken::new(),
+                &local,
+                None
+            )
+            .await
+            .unwrap(),
             Driven::Answer(_)
         ));
         let told = format!("{:?}", adapter.recorded_requests().last().unwrap().messages);
@@ -1186,9 +1231,17 @@ mod tests {
             ..event("thanks all")
         };
         assert_eq!(
-            drive(&turns, &runs, &a, &quiet, CancellationToken::new(), &local)
-                .await
-                .unwrap(),
+            drive(
+                &turns,
+                &runs,
+                &a,
+                &quiet,
+                CancellationToken::new(),
+                &local,
+                None
+            )
+            .await
+            .unwrap(),
             Driven::Quiet
         );
         assert!(!marker.exists());

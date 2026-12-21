@@ -152,6 +152,17 @@
     "writing": "Sta scrivendo",
     "elapsed": "{{status}} · {{seconds}} s"
   },
+  "typing": {
+    "one": "{{a}} sta scrivendo…",
+    "two": "{{a}} e {{b}} stanno scrivendo…",
+    "three": "{{a}}, {{b}} e {{c}} stanno scrivendo…",
+    "others_one": "{{a}}, {{b}} e {{count}} altro stanno scrivendo…",
+    "others_many": "{{a}}, {{b}} e altri {{count}} stanno scrivendo…",
+    "others_other": "{{a}}, {{b}} e altri {{count}} stanno scrivendo…",
+    "several_one": "{{count}} sta scrivendo…",
+    "several_many": "{{count}} stanno scrivendo…",
+    "several_other": "{{count}} stanno scrivendo…"
+  },
   "waitsSameNetwork": "Aspetta finché siete sulla stessa rete",
   "message": {
     "reply": "Rispondi",

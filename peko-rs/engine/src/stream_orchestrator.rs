@@ -186,10 +186,18 @@ impl StreamOrchestrator {
                 content_index: _,
                 content,
             } => self.handle_thinking_end(content),
-            StreamEvent::ToolCallStart { content_index: _ } => {
+            StreamEvent::ToolCallStart { content_index } => {
                 self.has_tool_calls = true;
                 self.state = OrchestratorState::ToolCall;
-                vec![]
+                // Said at once, with nothing of the call: what streamed so
+                // far is not the reply after all (ADR-161 D1).
+                vec![AgenticEvent::ToolCallDelta {
+                    run_id: self.run_id.clone(),
+                    tool_call_id: format!("index-{content_index}"),
+                    name: None,
+                    arguments_delta: None,
+                    is_final: false,
+                }]
             }
             StreamEvent::ToolCallDelta {
                 content_index,
@@ -533,8 +541,16 @@ mod tests {
             delta: "Let me search...".to_string(),
         });
 
-        // Then a tool call
-        orchestrator.process(StreamEvent::ToolCallStart { content_index: 1 });
+        // Then a tool call, said at once and with nothing of it
+        let started = orchestrator.process(StreamEvent::ToolCallStart { content_index: 1 });
+        assert!(matches!(
+            started.as_slice(),
+            [AgenticEvent::ToolCallDelta {
+                name: None,
+                arguments_delta: None,
+                ..
+            }]
+        ));
 
         // Now text is interstitial
         let events = orchestrator.process(StreamEvent::TextDelta {

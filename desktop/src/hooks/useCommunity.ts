@@ -71,7 +71,7 @@ export function useCommunityFeed(
       // Repair a missed last wake even if the channel stays quiet.
       const refresh = setInterval(() => {
         if (cursor.current !== undefined) {
-          live.send({ type: "watch", community, channel, after: cursor.current });
+          live.rewatch(community, channel, cursor.current);
         }
       }, safetyRefresh);
       const stop = live.watch(community, channel, after, (frame) => {
@@ -84,12 +84,7 @@ export function useCommunityFeed(
           else void poll();
         } else if (frame.type === "page") {
           if (frame.after !== cursor.current) {
-            live.send({
-              type: "watch",
-              community,
-              channel,
-              after: cursor.current,
-            });
+            if (cursor.current !== undefined) live.rewatch(community, channel, cursor.current);
             return;
           }
           setRows((current) => mergeMessages(current, frame.messages));

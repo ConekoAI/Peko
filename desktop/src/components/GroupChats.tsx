@@ -23,6 +23,7 @@ import { usePekoBeside } from "../hooks/usePekoBeside";
 import { pekoTitle } from "../lib/pekoIdentity";
 import { RailPopover } from "./rail/RailItem";
 import ChatLabel from "./ChatLabel";
+import TypingPreview from "./TypingPreview";
 
 export function useGroupDirectory() {
   const navigate = useNavigate();
@@ -154,7 +155,7 @@ export function GroupRow({
           at={at}
           unread={active ? 0 : unread}
           detail={
-            <>
+            <TypingPreview channel={channelId}>
               {t("channel.header.group")}
               {group.members != null && (
                 <span className="ml-2 inline-flex items-center gap-1 align-middle">
@@ -162,7 +163,7 @@ export function GroupRow({
                   {group.members}
                 </span>
               )}
-            </>
+            </TypingPreview>
           }
         />
         {unread > 0 && !active && (

@@ -16,6 +16,7 @@ import { usePekohubBundle } from "../hooks/useRuntimes";
 import SignInOffer from "./SignInOffer";
 import { personLabel } from "../lib/people";
 import ChatLabel from "./ChatLabel";
+import TypingPreview from "./TypingPreview";
 import { PersonFace } from "./PersonFace";
 
 /** Open a DM with a person: it sits with the chats (runtime ADR-095 D6). */
@@ -167,7 +168,11 @@ export function PersonRow({
     >
       <PersonFace address={person.peer} name={personLabel(person)} size="md" />
       <ChatLabel name={personLabel(person)} at={at} unread={unread}
-        detail={person.waiting ? t("people.invited") : t("sidebar.direct")} />
+        detail={
+          <TypingPreview channel={person.channelId}>
+            {person.waiting ? t("people.invited") : t("sidebar.direct")}
+          </TypingPreview>
+        } />
       {unread > 0 && (
         <span
           className="count-badge shrink-0"

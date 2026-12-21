@@ -605,9 +605,10 @@ impl TunnelClient {
 
         let ready = decode_tunnel_message(ready_msg)?;
 
-        let heartbeat_interval = match ready {
+        let (heartbeat_interval, community_typing) = match ready {
             TunnelMessage::TunnelReady {
                 heartbeat_interval_secs,
+                community_typing,
             } => {
                 info!(
                     "Tunnel authenticated, heartbeat interval: {}s",
@@ -626,7 +627,9 @@ impl TunnelClient {
                     // for hours).
                     state.missed_heartbeats = 0;
                 }
-                heartbeat_interval_secs
+                // ADR-161 D5: whether this PekoHub takes `community_typing`.
+                crate::tunnel::community_typing::set_hub_takes_it(community_typing == Some(true));
+                (heartbeat_interval_secs, community_typing)
             }
             TunnelMessage::Disconnect { reason } => {
                 return Err(TunnelError::AuthFailed(format!(
@@ -657,6 +660,7 @@ impl TunnelClient {
             handler(
                 TunnelMessage::TunnelReady {
                     heartbeat_interval_secs: heartbeat_interval,
+                    community_typing,
                 },
                 handle.clone(),
             )
@@ -877,6 +881,7 @@ impl TunnelClient {
             | TunnelMessage::SavedSearchMatches { .. }
             | TunnelMessage::SavedSearchMatchesAck { .. }
             | TunnelMessage::CommunityWork { .. }
+            | TunnelMessage::CommunityTyping { .. }
             | TunnelMessage::InstanceDeregister { .. }
             | TunnelMessage::InstanceList { .. }
             | TunnelMessage::InstanceAnnounce { .. }
@@ -1315,6 +1320,7 @@ mod tests {
             let _ack = ws.next().await.unwrap().unwrap();
             let ready = TunnelMessage::TunnelReady {
                 heartbeat_interval_secs,
+                community_typing: None,
             };
             ws.send(Message::Binary(ready.to_bytes().unwrap().into()))
                 .await

@@ -123,7 +123,7 @@ const answeringState: { list: { channel: string; actor: string; phase: string; s
   list: [],
 };
 vi.mock("../hooks/useAnswering", () => {
-  const word: Record<string, string> = { thinking: "Thinking", working: "Working", writing: "Writing" };
+  const word: Record<string, string> = { thinking: "Thinking", working: "Working", writing: "Typing" };
   const inChannel = (channel?: string | null) => answeringState.list.filter((a) => a.channel === channel);
   return {
     useAnswering: () => answeringState.list,
@@ -408,7 +408,7 @@ describe("Chat ToS gate", () => {
     // The reply is the last step's text, in one bubble.
     expect(screen.getByText("It is Tuesday.")).toBeInTheDocument();
     expect(screen.queryByText("Let me check.")).toBeNull();
-    expect(screen.getByTestId("peko-status")).toHaveTextContent("Writing");
+    expect(screen.getByTestId("peko-status")).toHaveTextContent("Typing");
     await act(async () => settle("It is Tuesday."));
     expect(screen.queryByTestId("peko-status")).toBeNull();
   });

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { track } from "../lib/usage";
 import { usePrivacy, useSetPrivacy } from "../hooks/usePrivacy";
 import PrivacySwitches from "./PrivacySwitches";
+import { useSetTypingShown, useTypingSettings } from "../hooks/useTypingSettings";
 
 /**
  * Settings → Privacy: the same two switches as first-run setup's privacy
@@ -42,6 +43,44 @@ export default function PrivacySettings({ className }: { className?: string }) {
       {save.error && (
         <p className="mt-2 text-xs text-danger" role="alert">
           {save.error instanceof Error ? save.error.message : String(save.error)}
+        </p>
+      )}
+      <TypingSwitch />
+    </div>
+  );
+}
+
+/**
+ * *Show when I'm typing* (runtime ADR-161 D3): the engine keeps it, for
+ * this computer's windows, communities and paired phones. Hidden when the
+ * engine does not have it.
+ */
+function TypingSwitch() {
+  const { t } = useTranslation();
+  const settings = useTypingSettings();
+  const set = useSetTypingShown();
+  if (!settings) return null;
+  return (
+    <div className="mt-4 border-t border-line pt-4">
+      <label className="flex cursor-pointer items-start gap-3">
+        <input
+          type="checkbox"
+          role="switch"
+          aria-checked={settings.enabled}
+          checked={settings.enabled}
+          disabled={set.isPending}
+          onChange={(e) => set.mutate(e.target.checked)}
+          className="mt-1 h-4 w-4 shrink-0"
+          data-testid="privacy-typing-toggle"
+        />
+        <span>
+          <span className="text-sm font-medium text-fg">{t("settings.privacy.typing.title")}</span>
+          <span className="field-hint mt-0.5 block">{t("settings.privacy.typing.hint")}</span>
+        </span>
+      </label>
+      {set.error && (
+        <p className="mt-2 text-xs text-danger" role="alert">
+          {set.error instanceof Error ? set.error.message : String(set.error)}
         </p>
       )}
     </div>

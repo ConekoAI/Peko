@@ -2053,9 +2053,39 @@ pub enum RequestPacket {
 
     /// ADR-140 D4: who is answering in the person's conversations, on
     /// this computer or heard from another. Answered from memory; a
-    /// client that shows it asks about once a second.
+    /// client that shows it asks about once a second. With
+    /// `include_typing` (ADR-161 D3) the answer also says who is typing.
     #[serde(rename = "channel_activity")]
-    ChannelActivity { request_id: u64 },
+    ChannelActivity {
+        request_id: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_typing: bool,
+    },
+
+    /// ADR-161 D3: one window of Peko Chat says its person is typing in
+    /// `channel` (`typing`) or stopped. `source` is the window's own id for
+    /// its lifetime and `seq` orders its words. Answered with
+    /// `ChannelTypingResult`; `accepted` is false while the person's
+    /// *Show when I'm typing* is off (a start is dropped; a stop counts).
+    #[serde(rename = "channel_typing")]
+    ChannelTyping {
+        request_id: u64,
+        channel: String,
+        source: String,
+        seq: u64,
+        typing: bool,
+    },
+
+    /// ADR-161 D3: whether this computer tells others its person is
+    /// typing. Answered with `TypingSettingsResult`.
+    #[serde(rename = "typing_settings")]
+    TypingSettings { request_id: u64 },
+
+    /// ADR-161 D3: turn *Show when I'm typing* on or off for this
+    /// computer's person (terminal callers only). Answered with
+    /// `TypingSettingsResult`.
+    #[serde(rename = "typing_settings_set")]
+    TypingSettingsSet { request_id: u64, enabled: bool },
 
     /// ADR-155 D1: the annotations kept on `channel_id`'s messages for
     /// the owner: notes written by the owner's pekos or by the owner,
@@ -2342,7 +2372,10 @@ impl RequestPacket {
             | Self::SecurityDecide { request_id, .. }
             | Self::ChannelMarkRead { request_id, .. }
             | Self::ChannelReadState { request_id }
-            | Self::ChannelActivity { request_id }
+            | Self::ChannelActivity { request_id, .. }
+            | Self::ChannelTyping { request_id, .. }
+            | Self::TypingSettings { request_id }
+            | Self::TypingSettingsSet { request_id, .. }
             | Self::ChannelAnnotations { request_id, .. }
             | Self::ChannelAnnotate { request_id, .. }
             | Self::ChannelSitIn { request_id, .. }
@@ -3452,11 +3485,30 @@ pub enum ResponsePacket {
     },
 
     /// Response to `ChannelActivity` (ADR-140 D4): each peko answering,
-    /// with its conversation, phase and when its turn began.
+    /// with its conversation, phase and when its turn began. `typing`
+    /// (ADR-161 D3), only when asked for: the people and pekos typing in
+    /// the person's conversations, never the person, in the order they
+    /// started.
     #[serde(rename = "channel_activity_result")]
     ChannelActivityResult {
         request_id: u64,
         channels: Vec<peko_channel::AnsweringEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        typing: Option<Vec<peko_channel::TypingEntry>>,
+    },
+
+    /// Response to `ChannelTyping` (ADR-161 D3).
+    #[serde(rename = "channel_typing_result")]
+    ChannelTypingResult { request_id: u64, accepted: bool },
+
+    /// Response to `TypingSettings` and `TypingSettingsSet` (ADR-161 D3):
+    /// the person's PekoHub account (`user:hub:<id>`, `None` when this
+    /// computer is used without one) and whether typing is shown.
+    #[serde(rename = "typing_settings_result")]
+    TypingSettingsResult {
+        request_id: u64,
+        account: Option<String>,
+        enabled: bool,
     },
 
     /// Response to `ChannelSitIn` and `ChannelSitInSet` (ADR-155 D4): the
@@ -5486,6 +5538,8 @@ impl ResponsePacket {
             | Self::ChannelReadMarked { request_id, .. }
             | Self::ChannelReadStateResult { request_id, .. }
             | Self::ChannelActivityResult { request_id, .. }
+            | Self::ChannelTypingResult { request_id, .. }
+            | Self::TypingSettingsResult { request_id, .. }
             | Self::ChannelAnnotationsResult { request_id, .. }
             | Self::ChannelAnnotated { request_id, .. }
             | Self::ChannelSitInResult { request_id, .. } => *request_id,
@@ -5629,6 +5683,8 @@ impl ResponsePacket {
             Self::ChannelReadMarked { .. } => "ChannelReadMarked",
             Self::ChannelReadStateResult { .. } => "ChannelReadStateResult",
             Self::ChannelActivityResult { .. } => "ChannelActivityResult",
+            Self::ChannelTypingResult { .. } => "ChannelTypingResult",
+            Self::TypingSettingsResult { .. } => "TypingSettingsResult",
             Self::ChannelAnnotationsResult { .. } => "ChannelAnnotationsResult",
             Self::ChannelAnnotated { .. } => "ChannelAnnotated",
             Self::ChannelSitInResult { .. } => "ChannelSitInResult",

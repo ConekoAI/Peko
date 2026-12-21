@@ -331,6 +331,10 @@ pub enum TunnelMessage {
     TunnelReady {
         /// Heartbeat interval in seconds
         heartbeat_interval_secs: u32,
+        /// ADR-161 D5: PekoHub takes `community_typing`. Absent from an
+        /// older PekoHub, which would not know it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        community_typing: Option<bool>,
     },
 
     /// Heartbeat ping
@@ -475,6 +479,20 @@ pub enum TunnelMessage {
         community_id: String,
         #[serde(rename = "pekoId")]
         peko_id: String,
+    },
+    /// ADR-161 D5: a peko hosted here is writing its answer to the
+    /// community post `messageId` it claimed (`typing`), or stopped. Sent
+    /// only to a PekoHub that said it takes it (`tunnel_ready`); it claims,
+    /// answers and extends nothing.
+    #[serde(rename = "community_typing")]
+    CommunityTyping {
+        #[serde(rename = "communityId")]
+        community_id: String,
+        #[serde(rename = "pekoId")]
+        peko_id: String,
+        #[serde(rename = "messageId")]
+        message_id: String,
+        typing: bool,
     },
     #[serde(rename = "instance_deregister")]
     InstanceDeregister { payload: InstanceDeregisterPayload },
@@ -1867,6 +1885,7 @@ mod tests {
     fn test_tunnel_ready_roundtrip() {
         let msg = TunnelMessage::TunnelReady {
             heartbeat_interval_secs: 30,
+            community_typing: None,
         };
         let bytes = msg.to_bytes().unwrap();
         let json = String::from_utf8(bytes.clone()).unwrap();
@@ -1880,6 +1899,7 @@ mod tests {
         match decoded {
             TunnelMessage::TunnelReady {
                 heartbeat_interval_secs,
+                ..
             } => {
                 assert_eq!(heartbeat_interval_secs, 30);
             }

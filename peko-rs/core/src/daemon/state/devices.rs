@@ -207,6 +207,10 @@ impl AppState {
     /// No such device, or PekoHub did not take the change.
     pub(crate) async fn device_remove(&self, device_id: &str, by: &str) -> Result<bool, String> {
         self.device_sync().remove(device_id).await?;
+        // ADR-161 D6: a phone taken off stops typing at once.
+        if let Some(board) = self.channel_port.answering() {
+            board.stop_local_typing(Some(&format!("device:{device_id}")));
+        }
         let _ = self
             .observability
             .audit_security(
@@ -353,6 +357,29 @@ impl AppState {
                 self.device_remove(&device.device_id, "device").await?;
                 Ok(json!({ "paired": false }))
             }
+            // ADR-161 D6 (amends ADR-108): who is answering and typing in
+            // the person's conversations, and whether typing is shown.
+            "activity" => Ok(json!({
+                "answering": crate::ipc::handlers::device::DeviceHost::answering(self).await,
+                "typing": self.typing_in_person_channels().await,
+                "typing_enabled": self.typing_shown(),
+            })),
+            "typing" => {
+                let channel = arg_str(args, "channel")?;
+                let seq = args
+                    .get("seq")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "[bad_request] `seq` is required".to_string())?;
+                let typing = args
+                    .get("typing")
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| "[bad_request] `typing` is required".to_string())?;
+                let source = format!("device:{}", device.device_id);
+                let accepted = self
+                    .note_person_typing(&source, channel, seq, typing)
+                    .await?;
+                Ok(json!({ "accepted": accepted }))
+            }
             other => Err(format!("[unknown_verb] a phone cannot ask for `{other}`")),
         }
     }
@@ -375,6 +402,83 @@ impl AppState {
             last_seen: None,
         };
         self.device_verb(&device, verb, &args).await
+    }
+
+    /// The person's PekoHub address (`user:hub:<id>`), when they have one.
+    async fn person_hub_address(&self) -> Option<String> {
+        self.channel_port.actor_info(&me()).await.hub_address()
+    }
+
+    fn typing_setting_path(&self) -> std::path::PathBuf {
+        crate::daemon::typing::setting_path(&self.path_resolver.runtime_dir())
+    }
+
+    /// ADR-161 D3: whether this computer tells others its person types.
+    pub(crate) fn typing_shown(&self) -> bool {
+        crate::daemon::typing::enabled(&self.typing_setting_path())
+    }
+
+    /// ADR-161 D3: keep the choice; turning it off stops every window and
+    /// phone typing now (the other computers are told it stopped).
+    pub(crate) fn set_typing_shown(&self, enabled: bool) -> Result<(), String> {
+        crate::daemon::typing::set_enabled(&self.typing_setting_path(), enabled)
+            .map_err(|e| format!("could not keep the setting: {e}"))?;
+        if !enabled {
+            if let Some(board) = self.channel_port.answering() {
+                board.stop_local_typing(None);
+            }
+        }
+        Ok(())
+    }
+
+    /// ADR-161 D3: a window or phone of the person says they are typing in
+    /// `channel` (a conversation they are in), or stopped. A start while
+    /// typing is not shown is dropped (`false`); a stop always counts.
+    pub(crate) async fn note_person_typing(
+        &self,
+        source: &str,
+        channel: &str,
+        seq: u64,
+        typing: bool,
+    ) -> Result<bool, String> {
+        let channel = self.person_channel(channel).await?;
+        let shown = self.typing_shown();
+        if typing && !shown {
+            return Ok(false);
+        }
+        let Some(board) = self.channel_port.answering() else {
+            return Ok(false);
+        };
+        let person = match self.person_hub_address().await {
+            Some(address) => address,
+            None => self.channel_port.actor_info(&me()).await.address,
+        };
+        board.local_typing(source, &person, channel.as_str(), seq, typing);
+        Ok(shown)
+    }
+
+    /// ADR-161 D3: who is typing in the conversations the person is in,
+    /// never the person.
+    pub(crate) async fn typing_in_person_channels(&self) -> Vec<peko_channel::TypingEntry> {
+        let entries = self.tunnel_channel_port.typing_now().await;
+        if entries.is_empty() {
+            return entries;
+        }
+        let mine: std::collections::HashSet<String> = self
+            .store()
+            .person_channels()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(channel, _)| channel.as_str().to_string())
+            .collect();
+        let me_info = self.channel_port.actor_info(&me()).await;
+        let mut own = vec![me_info.address.clone()];
+        own.extend(me_info.hub_address());
+        entries
+            .into_iter()
+            .filter(|entry| mine.contains(&entry.channel) && !own.contains(&entry.actor))
+            .collect()
     }
 
     /// A conversation the person is in, by its id.
@@ -2625,6 +2729,29 @@ impl crate::ipc::handlers::device::DeviceHost for AppState {
             .collect()
     }
 
+    async fn typing(&self) -> Vec<peko_channel::TypingEntry> {
+        self.typing_in_person_channels().await
+    }
+
+    async fn typing_settings(&self) -> (Option<String>, bool) {
+        (self.person_hub_address().await, self.typing_shown())
+    }
+
+    async fn set_typing_enabled(&self, enabled: bool) -> Result<(Option<String>, bool), String> {
+        self.set_typing_shown(enabled)?;
+        Ok((self.person_hub_address().await, enabled))
+    }
+
+    async fn person_typing(
+        &self,
+        source: &str,
+        channel: &str,
+        seq: u64,
+        typing: bool,
+    ) -> Result<bool, String> {
+        self.note_person_typing(source, channel, seq, typing).await
+    }
+
     async fn read_state(&self) -> Result<Vec<crate::ipc::packet::ChannelReadInfo>, String> {
         let store = self.store();
         let own = me();
@@ -4284,7 +4411,10 @@ mod tests {
             let sink = Collect(Mutex::new(Vec::new()));
             RequestDispatcher::dispatch(
                 rig.app.clone(),
-                RequestPacket::ChannelActivity { request_id: 1 },
+                RequestPacket::ChannelActivity {
+                    request_id: 1,
+                    include_typing: false,
+                },
                 &CallerContext::local(),
                 &sink,
                 &peer,
@@ -4320,6 +4450,163 @@ mod tests {
 
         board.heard(dm.as_str(), &peko.to_string(), None, since);
         assert!(answering().await.is_empty());
+    }
+
+    /// ADR-161 D3, D6: a window and the phone say the person is typing,
+    /// whether it is shown is the person's choice, and the person is told
+    /// who else is typing, never themselves.
+    #[tokio::test]
+    async fn the_person_types_and_is_told_who_else_types() {
+        use crate::ipc::handlers::RequestDispatcher;
+        use peko_channel::{AnsweringPhase, ChannelPort};
+        let mut rig = Rig::new().await;
+        let (dm, peko) = rig.dm().await;
+        let peer = crate::ipc::server::PeerAddr::Ip(([127, 0, 0, 1], 0).into());
+        let app = rig.app.clone();
+        let send = |request: RequestPacket| {
+            let app = app.clone();
+            let peer = peer.clone();
+            async move {
+                let sink = Collect(Mutex::new(Vec::new()));
+                RequestDispatcher::dispatch(app, request, &CallerContext::local(), &sink, &peer)
+                    .await
+                    .unwrap();
+                sink.0.into_inner().unwrap().pop().unwrap()
+            }
+        };
+        let typing = |seq: u64, typing: bool| RequestPacket::ChannelTyping {
+            request_id: 1,
+            channel: dm.as_str().to_string(),
+            source: "w1".into(),
+            seq,
+            typing,
+        };
+        let board = rig.app.tunnel_channel_port.answering().unwrap();
+
+        // A window types in the DM; the other computers would be told.
+        assert!(matches!(
+            send(typing(1, true)).await,
+            ResponsePacket::ChannelTypingResult { accepted: true, .. }
+        ));
+        let local = board.local_people_typing();
+        assert_eq!(local.len(), 1, "{local:?}");
+        assert_eq!(local[0].channel, dm.as_str());
+        // A conversation the person is not in does not exist for it.
+        let refused = send(RequestPacket::ChannelTyping {
+            request_id: 1,
+            channel: "chan_not_mine".into(),
+            source: "w1".into(),
+            seq: 2,
+            typing: true,
+        })
+        .await;
+        assert!(
+            matches!(refused, ResponsePacket::Error { .. }),
+            "{refused:?}"
+        );
+        // The phone types too: one person, one entry.
+        let said = rig
+            .ask(
+                "typing",
+                json!({ "channel": dm.as_str(), "seq": 1, "typing": true }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(said["accepted"], true);
+        assert_eq!(board.local_people_typing().len(), 1);
+
+        // Turned off: every window and phone stops, and starts are dropped.
+        match send(RequestPacket::TypingSettingsSet {
+            request_id: 1,
+            enabled: false,
+        })
+        .await
+        {
+            ResponsePacket::TypingSettingsResult { enabled, .. } => assert!(!enabled),
+            other => panic!("{other:?}"),
+        }
+        assert!(board.local_people_typing().is_empty());
+        assert!(matches!(
+            send(typing(3, true)).await,
+            ResponsePacket::ChannelTypingResult {
+                accepted: false,
+                ..
+            }
+        ));
+        assert!(board.local_people_typing().is_empty());
+        let activity = rig.ask("activity", json!({})).await.unwrap();
+        assert_eq!(activity["typing_enabled"], false);
+        match send(RequestPacket::TypingSettings { request_id: 1 }).await {
+            ResponsePacket::TypingSettingsResult { enabled, .. } => assert!(!enabled),
+            other => panic!("{other:?}"),
+        }
+        send(RequestPacket::TypingSettingsSet {
+            request_id: 1,
+            enabled: true,
+        })
+        .await;
+
+        // Others typing: the peko writing and a person another computer
+        // told of; the person themselves never.
+        let now = chrono::Utc::now();
+        board.heard(
+            dm.as_str(),
+            &peko.to_string(),
+            Some(AnsweringPhase::Writing),
+            now,
+        );
+        board.heard_typing(
+            "did:key:zOther",
+            dm.as_str(),
+            "user:hub:maya",
+            true,
+            now.timestamp_millis(),
+        );
+        let own = rig.app.channel_port.actor_info(&me()).await;
+        for address in std::iter::once(own.address.clone()).chain(own.hub_address()) {
+            board.heard_typing(
+                "did:key:zMine",
+                dm.as_str(),
+                &address,
+                true,
+                now.timestamp_millis(),
+            );
+        }
+        match send(RequestPacket::ChannelActivity {
+            request_id: 1,
+            include_typing: true,
+        })
+        .await
+        {
+            ResponsePacket::ChannelActivityResult { typing, .. } => {
+                let mut actors: Vec<String> = typing
+                    .unwrap()
+                    .into_iter()
+                    .map(|entry| entry.actor)
+                    .collect();
+                actors.sort();
+                let mut expected = vec![peko.to_string(), "user:hub:maya".to_string()];
+                expected.sort();
+                assert_eq!(actors, expected);
+            }
+            other => panic!("{other:?}"),
+        }
+        // An older client does not ask, and is not told.
+        match send(RequestPacket::ChannelActivity {
+            request_id: 1,
+            include_typing: false,
+        })
+        .await
+        {
+            ResponsePacket::ChannelActivityResult { typing, .. } => assert!(typing.is_none()),
+            other => panic!("{other:?}"),
+        }
+        let activity = rig.ask("activity", json!({})).await.unwrap();
+        assert_eq!(
+            activity["typing"].as_array().unwrap().len(),
+            2,
+            "{activity}"
+        );
     }
 
     #[tokio::test]

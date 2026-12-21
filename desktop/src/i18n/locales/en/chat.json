@@ -147,8 +147,17 @@
   "status": {
     "thinking": "Thinking",
     "working": "Working",
-    "writing": "Writing",
+    "writing": "Typing",
     "elapsed": "{{status}} · {{seconds}}s"
+  },
+  "typing": {
+    "one": "{{a}} is typing…",
+    "two": "{{a}} and {{b}} are typing…",
+    "three": "{{a}}, {{b}} and {{c}} are typing…",
+    "others_one": "{{a}}, {{b}} and {{count}} other are typing…",
+    "others_other": "{{a}}, {{b}} and {{count}} others are typing…",
+    "several_one": "{{count}} is typing…",
+    "several_other": "{{count}} are typing…"
   },
   "waitsSameNetwork": "Waits until you are on the same network",
   "message": {
