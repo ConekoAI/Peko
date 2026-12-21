@@ -18,17 +18,17 @@ each needs.
 Each release is published as `ghcr.io/conekoai/peko`, for amd64 and arm64:
 
 ```bash
-docker pull ghcr.io/conekoai/peko:0.17
+docker pull ghcr.io/conekoai/peko:0.19
 ```
 
-Tags: the exact version (`0.17.0`), the version line (`0.17`, which follows
-its newest patch) and `latest`. `docker run --rm ghcr.io/conekoai/peko:0.17
+Tags: the exact version (`0.19.0`), the version line (`0.19`, which follows
+its newest patch) and `latest`. `docker run --rm ghcr.io/conekoai/peko:0.19
 version` prints the version.
 
 To build it yourself instead, from a checkout of this repository:
 
 ```bash
-docker build -t ghcr.io/conekoai/peko:0.17 .
+docker build -t ghcr.io/conekoai/peko:0.19 .
 ```
 
 The first build compiles the runtime and takes a while (about 15 minutes on
@@ -41,7 +41,7 @@ docker run -d --name peko \
   -v peko-data:/data \
   -e PEKO_MASTER_PASSPHRASE='choose-a-long-passphrase' \
   --restart unless-stopped \
-  ghcr.io/conekoai/peko:0.17
+  ghcr.io/conekoai/peko:0.19
 ```
 
 - **`/data`** holds everything: pekos, conversations, keys. Keep it on a
@@ -277,7 +277,7 @@ runtime's volume, with no passphrase and no network between the two:
 
 ```bash
 docker run --rm --volumes-from peko --entrypoint peko \
-  ghcr.io/conekoai/peko:0.17 send desk --as 'visitor:+15550100' "Hello"
+  ghcr.io/conekoai/peko:0.19 send desk --as 'visitor:+15550100' "Hello"
 ```
 
 Build it on this image (or copy `/opt/peko/bin/peko` into yours), mount
@@ -642,7 +642,7 @@ Pull the new image, then replace the container. The data stays in the
 volume.
 
 ```bash
-docker pull ghcr.io/conekoai/peko:0.17
+docker pull ghcr.io/conekoai/peko:0.19
 docker stop peko && docker rm peko
 # run the same `docker run` as in step 2
 ```

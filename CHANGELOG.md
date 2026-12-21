@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-21
+
 ### Added
 
 - A conversation shows who is typing (ADR-161). Above the message box,
