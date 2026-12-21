@@ -2,17 +2,17 @@
 
 Thanks for helping. Bug reports, fixes and translations are welcome. For
 the engine and the `peko` command, see
-[ConekoAI/Peko](https://github.com/ConekoAI/Peko).
+[peko-labs/peko](https://github.com/peko-labs/peko).
 
 Please report security problems privately:
-[Peko's security policy](https://github.com/ConekoAI/Peko/blob/master/SECURITY.md)
+[Peko's security policy](https://github.com/peko-labs/peko/blob/master/SECURITY.md)
 covers this app too.
 
 ## Prerequisites
 
 | Tool         | Version        | Why                                                  |
 | ------------ | -------------- | ---------------------------------------------------- |
-| **Rust**     | 1.74+ stable   | Tauri 2 backend ([`src-tauri/`](src-tauri/)) and the bundled `peko` sidecar (built from [`Peko`](https://github.com/ConekoAI/Peko)) |
+| **Rust**     | 1.74+ stable   | Tauri 2 backend ([`src-tauri/`](src-tauri/)) and the bundled `peko` sidecar (built from [`Peko`](https://github.com/peko-labs/peko)) |
 | **Node.js**  | 22.22+ or 24+  | Vite + React frontend ([`src/`](src/))               |
 | **npm**      | 10+            | Install JS dependencies                              |
 
@@ -28,7 +28,7 @@ covers this app too.
 ## Run it from source
 
 ```bash
-# From desktop/ in a checkout of ConekoAI/Peko
+# From desktop/ in a checkout of peko-labs/peko
 
 # 1. Install JS dependencies
 npm ci

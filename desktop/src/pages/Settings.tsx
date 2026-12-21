@@ -521,9 +521,9 @@ function AdvancedSection() {
 const LINKS = [
   {
     key: "gettingStarted",
-    url: "https://github.com/ConekoAI/Peko/blob/master/docs/getting-started/GETTING_STARTED.md",
+    url: "https://github.com/peko-labs/peko/blob/master/docs/getting-started/GETTING_STARTED.md",
   },
-  { key: "report", url: "https://github.com/ConekoAI/Peko/issues" },
+  { key: "report", url: "https://github.com/peko-labs/peko/issues" },
 ] as const;
 
 function AboutSection() {

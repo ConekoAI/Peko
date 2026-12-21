@@ -5,7 +5,7 @@
 Please report security problems privately, not in a public issue.
 
 Use **Report a vulnerability** on the repository's
-[Security tab](https://github.com/ConekoAI/Peko/security/advisories/new).
+[Security tab](https://github.com/peko-labs/peko/security/advisories/new).
 Say what you found, how to reproduce it, and which version you ran
 (`peko version`).
 

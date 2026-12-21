@@ -41,4 +41,4 @@ In a folder named `.peko` in your home folder. Each peko has its own folder of p
 
 ## Still stuck
 
-Report a problem on [GitHub](https://github.com/ConekoAI/Peko/issues). Say what you did, what you expected, and what happened.
+Report a problem on [GitHub](https://github.com/peko-labs/peko/issues). Say what you did, what you expected, and what happened.

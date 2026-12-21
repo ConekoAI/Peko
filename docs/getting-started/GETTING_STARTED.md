@@ -25,7 +25,7 @@ between conversations, and runs in the background on your machine.
 ## 1. Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ConekoAI/Peko/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/peko-labs/peko/master/install.sh | bash
 ```
 
 This installs two binaries, `peko` and `peko-daemon`, into `/usr/local/bin`
@@ -33,7 +33,7 @@ This installs two binaries, `peko` and `peko-daemon`, into `/usr/local/bin`
 runtime home `~/.peko`. To install somewhere else, pass `--install-dir`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ConekoAI/Peko/master/install.sh | bash -s -- --install-dir ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/peko-labs/peko/master/install.sh | bash -s -- --install-dir ~/.local/bin
 ```
 
 Peko keeps everything (pekos, models, the vault) in that one folder. To keep
@@ -44,7 +44,7 @@ first-run setup: the app records it in `<local config>/peko/home.toml`
 
 The installer takes the newest release. To install a particular one, name
 it with `--version`, for example `bash -s -- --version 0.1.0`. The
-[releases page](https://github.com/ConekoAI/Peko/releases) lists
+[releases page](https://github.com/peko-labs/peko/releases) lists
 them.
 
 On Windows, run the PowerShell installer instead. It installs per user,
@@ -52,8 +52,8 @@ without administrator rights, into `%LOCALAPPDATA%\Programs\peko\bin`, adds
 that directory to your user `PATH`, and takes `-Version` and `-InstallDir`:
 
 ```powershell
-irm https://raw.githubusercontent.com/ConekoAI/Peko/master/install.ps1 | iex
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ConekoAI/Peko/master/install.ps1))) -Version <version>
+irm https://raw.githubusercontent.com/peko-labs/peko/master/install.ps1 | iex
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/peko-labs/peko/master/install.ps1))) -Version <version>
 ```
 
 Check the install:

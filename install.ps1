@@ -1,10 +1,10 @@
 #
 # Peko Installer for Windows - Download from GitHub Releases
 # Usage (PowerShell):
-#   irm https://raw.githubusercontent.com/ConekoAI/Peko/master/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/peko-labs/peko/master/install.ps1 | iex
 #
 # With options:
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ConekoAI/Peko/master/install.ps1))) -Version 0.2.0
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/peko-labs/peko/master/install.ps1))) -Version 0.2.0
 #
 # Or save the file and run: .\install.ps1 -Version 0.2.0 -InstallDir C:\tools\peko
 #
@@ -33,7 +33,7 @@ function Install-Peko {
     # Windows PowerShell 5.1 may default to TLS 1.0, which GitHub refuses.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    $repo = 'ConekoAI/Peko'
+    $repo = 'peko-labs/peko'
     if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\peko\bin' }
     if (-not $BaseUrl) { $BaseUrl = "https://github.com/$repo/releases/download" }
     $BaseUrl = $BaseUrl.TrimEnd('/')
@@ -41,7 +41,7 @@ function Install-Peko {
 
     Write-Host '==================================================='
     Write-Host '  Peko Installer'
-    Write-Host '  github.com/ConekoAI/Peko'
+    Write-Host '  github.com/peko-labs/peko'
     Write-Host '==================================================='
     Write-Host ''
 
@@ -169,7 +169,7 @@ function Install-Peko {
         Write-Host ''
     }
     Write-Host 'Documentation:'
-    Write-Host '  https://github.com/ConekoAI/Peko#readme'
+    Write-Host '  https://github.com/peko-labs/peko#readme'
     Write-Host ''
 }
 

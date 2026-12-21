@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Peko Installer - Download from GitHub Releases
-# Usage: curl -fsSL https://raw.githubusercontent.com/ConekoAI/Peko/master/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/peko-labs/peko/master/install.sh | bash
 #
 
 set -e
@@ -14,7 +14,7 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 # Configuration
-GITHUB_REPO="ConekoAI/Peko"
+GITHUB_REPO="peko-labs/peko"
 GITHUB_API="https://api.github.com/repos/${GITHUB_REPO}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 PEKO_HOME_DIR="${PEKO_HOME:-$HOME/.peko}"
@@ -170,7 +170,7 @@ install_systemd_service() {
     unit=$(cat <<EOF
 [Unit]
 Description=Peko Agent Runtime (%i)
-Documentation=https://github.com/ConekoAI/Peko
+Documentation=https://github.com/peko-labs/peko
 After=network-online.target
 Wants=network-online.target
 
@@ -261,7 +261,7 @@ print_post_install() {
         echo ""
     fi
     echo -e "${BLUE}Documentation:${NC}"
-    echo "  https://github.com/ConekoAI/Peko#readme"
+    echo "  https://github.com/peko-labs/peko#readme"
     echo ""
 }
 
@@ -269,7 +269,7 @@ print_post_install() {
 main() {
     echo -e "${BLUE}═══════════════════════════════════════════════════${NC}"
     echo -e "${BLUE}  Peko Installer${NC}"
-    echo -e "${BLUE}  github.com/ConekoAI/Peko${NC}"
+    echo -e "${BLUE}  github.com/peko-labs/peko${NC}"
     echo -e "${BLUE}═══════════════════════════════════════════════════${NC}"
     echo ""
 

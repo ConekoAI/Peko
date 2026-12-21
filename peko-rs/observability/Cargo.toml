@@ -5,7 +5,7 @@ edition = "2021"
 authors = ["Peko <peko@coneko.ai>"]
 description = "Observability hub — audit log + metrics + tracing (Phase 14 entry point of the post-migration cleanup). Replaces root src/observability/. Depends only on peko-auth (for Subject caller attribution) plus chrono/serde/tokio/anyhow. No runtime deps on session/agent/daemon."
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/ConekoAI/Peko"
+repository = "https://github.com/peko-labs/peko"
 
 [dependencies]
 # ADR-121 D6: the IPC JSON Schema, only with `--features schema`.

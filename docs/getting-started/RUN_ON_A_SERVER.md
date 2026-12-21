@@ -15,20 +15,20 @@ each needs.
 
 ## 1. Get the image
 
-Each release is published as `ghcr.io/conekoai/peko`, for amd64 and arm64:
+Each release is published as `ghcr.io/peko-labs/peko`, for amd64 and arm64:
 
 ```bash
-docker pull ghcr.io/conekoai/peko:0.19
+docker pull ghcr.io/peko-labs/peko:0.19
 ```
 
 Tags: the exact version (`0.19.0`), the version line (`0.19`, which follows
-its newest patch) and `latest`. `docker run --rm ghcr.io/conekoai/peko:0.19
+its newest patch) and `latest`. `docker run --rm ghcr.io/peko-labs/peko:0.19
 version` prints the version.
 
 To build it yourself instead, from a checkout of this repository:
 
 ```bash
-docker build -t ghcr.io/conekoai/peko:0.19 .
+docker build -t ghcr.io/peko-labs/peko:0.19 .
 ```
 
 The first build compiles the runtime and takes a while (about 15 minutes on
@@ -41,7 +41,7 @@ docker run -d --name peko \
   -v peko-data:/data \
   -e PEKO_MASTER_PASSPHRASE='choose-a-long-passphrase' \
   --restart unless-stopped \
-  ghcr.io/conekoai/peko:0.19
+  ghcr.io/peko-labs/peko:0.19
 ```
 
 - **`/data`** holds everything: pekos, conversations, keys. Keep it on a
@@ -277,7 +277,7 @@ runtime's volume, with no passphrase and no network between the two:
 
 ```bash
 docker run --rm --volumes-from peko --entrypoint peko \
-  ghcr.io/conekoai/peko:0.19 send desk --as 'visitor:+15550100' "Hello"
+  ghcr.io/peko-labs/peko:0.19 send desk --as 'visitor:+15550100' "Hello"
 ```
 
 Build it on this image (or copy `/opt/peko/bin/peko` into yours), mount
@@ -462,7 +462,7 @@ memory or more for this route.
 swapfile, Docker, and the compose files in `/opt/peko`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ConekoAI/Peko/master/docker/vps-setup.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/peko-labs/peko/master/docker/vps-setup.sh | sudo sh
 ```
 
 Then point your name at the server, open ports 80 and 443 in the host's
@@ -484,11 +484,11 @@ steps are for Ubuntu or Debian, as root.
    echo 'vm.swappiness=10' > /etc/sysctl.d/60-peko-swap.conf && sysctl -p /etc/sysctl.d/60-peko-swap.conf
    ```
 
-2. **The engine**, from the [latest release](https://github.com/ConekoAI/Peko/releases/latest)
+2. **The engine**, from the [latest release](https://github.com/peko-labs/peko/releases/latest)
    (`peko-linux-x86_64.tar.gz`, or `aarch64`), under a user of its own.
 
    ```sh
-   curl -fsSL -o /tmp/peko.tgz https://github.com/ConekoAI/Peko/releases/latest/download/peko-linux-x86_64.tar.gz
+   curl -fsSL -o /tmp/peko.tgz https://github.com/peko-labs/peko/releases/latest/download/peko-linux-x86_64.tar.gz
    tar -xzf /tmp/peko.tgz -C /usr/local/bin peko peko-daemon
    useradd --system --home-dir /var/lib/peko --create-home --shell /usr/sbin/nologin peko
    chmod 700 /var/lib/peko && mkdir -p /etc/peko
@@ -580,7 +580,7 @@ user on the server itself. Give that user nothing it does not need.
 ### On a container platform
 
 A platform that runs an image for you (Fly.io, Railway, Render and the
-like) needs no server of your own: it starts `ghcr.io/conekoai/peko`
+like) needs no server of your own: it starts `ghcr.io/peko-labs/peko`
 directly, with no Docker to install, and serves HTTPS itself. It needs to
 give the engine:
 
@@ -642,7 +642,7 @@ Pull the new image, then replace the container. The data stays in the
 volume.
 
 ```bash
-docker pull ghcr.io/conekoai/peko:0.19
+docker pull ghcr.io/peko-labs/peko:0.19
 docker stop peko && docker rm peko
 # run the same `docker run` as in step 2
 ```

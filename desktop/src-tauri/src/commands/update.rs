@@ -6,8 +6,8 @@
 //! signature against the public key in the config, stop the engine,
 //! replace the app, start again.
 //!
-//! The feed is ConekoAI/Peko's: each release there carries the app beside
-//! the command line. Apps up to 0.7.3 came from ConekoAI/peko-desktop;
+//! The feed is peko-labs/peko's: each release there carries the app beside
+//! the command line. Apps up to 0.7.3 came from peko-labs/peko-desktop;
 //! 0.7.3 reads Peko's feed first and that repository's second, and so
 //! moves over with the first Peko release that carries the app.
 //!

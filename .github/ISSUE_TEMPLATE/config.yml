@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a security problem
-    url: https://github.com/ConekoAI/Peko/security/advisories/new
+    url: https://github.com/peko-labs/peko/security/advisories/new
     about: Please report vulnerabilities privately, not as an issue.

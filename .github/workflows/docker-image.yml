@@ -1,12 +1,17 @@
 name: Docker Image
 
-# Publishes ghcr.io/conekoai/peko for a release: the image the Dockerfile
+# Publishes ghcr.io/peko-labs/peko for a release: the image the Dockerfile
 # describes, with that release's own Linux binaries (nothing is compiled
 # here), for amd64 and arm64. Called by release.yml once the release is
 # published; can also be run by hand for an existing release.
 #
 # Tags: <version>, and for a plain release also <major>.<minor> and latest.
 # A prerelease gets only its own tag.
+#
+# Up to 0.19.0 the image was ghcr.io/conekoai/peko (the repository was
+# ConekoAI/Peko). The same tags are copied there too, so servers whose
+# compose file still names it keep getting releases; that copy may fail
+# without failing the release.
 
 on:
   workflow_call:
@@ -30,7 +35,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/conekoai/peko
+      IMAGE: ghcr.io/peko-labs/peko
     steps:
       - name: Name the release
         id: tag
@@ -86,6 +91,15 @@ jobs:
           tags: ${{ steps.tag.outputs.tags }}
           labels: org.opencontainers.image.version=${{ steps.tag.outputs.version }}
           push: true
+
+      - name: Copy the tags to the old name (ghcr.io/conekoai/peko)
+        continue-on-error: true
+        run: |
+          IFS=',' read -ra REFS <<< "${{ steps.tag.outputs.tags }}"
+          for ref in "${REFS[@]}"; do
+            docker buildx imagetools create \
+              -t "ghcr.io/conekoai/peko:${ref##*:}" "$ref"
+          done
 
       # The published image starts, refuses to run without a passphrase,
       # runs a daemon with one, and names the release's version.

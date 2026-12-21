@@ -256,7 +256,7 @@ jobs:
       - name: Checkout pekohub master
         uses: actions/checkout@v7
         with:
-          repository: ConekoAI/pekohub
+          repository: peko-labs/pekohub
           ref: master
           path: pekohub
           token: ${{ secrets.PEKOHUB_READ_TOKEN }}
@@ -434,10 +434,10 @@ jobs:
         # `context: ../../pekohub` resolves correctly from
         # peko-runtime/peko-rs/core/tests/docker/. pekohub is private:
         # PEKOHUB_READ_TOKEN is a fine-grained token with Contents: read
-        # on ConekoAI/pekohub only.
+        # on peko-labs/pekohub only.
         uses: actions/checkout@v7
         with:
-          repository: ConekoAI/pekohub
+          repository: peko-labs/pekohub
           path: pekohub
           token: ${{ secrets.PEKOHUB_READ_TOKEN }}
       - uses: docker/setup-buildx-action@v4
