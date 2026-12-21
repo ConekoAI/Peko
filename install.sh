@@ -19,36 +19,65 @@ GITHUB_API="https://api.github.com/repos/${GITHUB_REPO}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 PEKO_HOME_DIR="${PEKO_HOME:-$HOME/.peko}"
 
-# Detect architecture and OS
+# Detect architecture and OS. Prints the platform, or explains on stderr
+# and fails: the caller reads stdout through $( ), so a message there
+# would never be seen.
 detect_platform() {
-    local arch=$(uname -m)
-    local os=$(uname -s | tr '[:upper:]' '[:lower:]')
-    
-    case "$arch" in
-        x86_64|amd64) arch="x86_64" ;;
-        aarch64|arm64) arch="aarch64" ;;
-        *) echo -e "${RED}Unsupported architecture: $arch${NC}"; exit 1 ;;
-    esac
-    
+    local arch os
+    arch=$(uname -m)
+    os=$(uname -s | tr '[:upper:]' '[:lower:]')
+
     case "$os" in
         linux) os="linux" ;;
         darwin) os="macos" ;;
-        *) echo -e "${RED}Unsupported OS: $os${NC}"; exit 1 ;;
+        mingw*|msys*|cygwin*)
+            # Git Bash, MSYS2 or Cygwin on Windows: the Windows build is a
+            # .zip that install.ps1 installs and puts on the user PATH.
+            echo -e "${YELLOW}This looks like Windows (${os}). Peko for Windows installs from PowerShell:${NC}" >&2
+            echo "" >&2
+            echo "   irm https://raw.githubusercontent.com/${GITHUB_REPO}/master/install.ps1 | iex" >&2
+            echo "" >&2
+            echo "Or get Peko Chat, the desktop app: https://github.com/${GITHUB_REPO}/releases/latest" >&2
+            return 1
+            ;;
+        *) echo -e "${RED}Unsupported OS: $os (Peko runs on macOS, Linux and Windows)${NC}" >&2; return 1 ;;
     esac
-    
+
+    case "$arch" in
+        x86_64|amd64) arch="x86_64" ;;
+        aarch64|arm64) arch="aarch64" ;;
+        *) echo -e "${RED}Unsupported architecture: $arch${NC}" >&2; return 1 ;;
+    esac
+
     echo "${os}-${arch}"
 }
 
-# Get latest release version from GitHub
+# Get latest release version from GitHub. Prints it, or fails: never
+# guesses, since a guess installs an old release without saying so.
 get_latest_version() {
     local version
-    version=$(curl -fsSL "${GITHUB_API}/releases/latest" 2>/dev/null | grep -o '"tag_name": "[^"]*"' | cut -d'"' -f4 | sed 's/^v//')
-    
+    version=$(curl -fsSL "${GITHUB_API}/releases/latest" 2>/dev/null \
+        | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | cut -d'"' -f4 | sed 's/^v//')
+
+    # The API allows 60 unauthenticated calls an hour per address, which a
+    # shared network runs out of. The releases page is not counted: its
+    # /latest redirects to /tag/v<version>.
     if [ -z "$version" ]; then
-        echo "0.1.0"  # Fallback version
-    else
-        echo "$version"
+        local url
+        url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${GITHUB_REPO}/releases/latest" 2>/dev/null || true)
+        case "$url" in
+            */releases/tag/*) version=$(printf '%s' "${url##*/releases/tag/}" | sed 's/^v//') ;;
+        esac
     fi
+
+    if [ -z "$version" ]; then
+        echo -e "${RED}Could not find the latest Peko release.${NC}" >&2
+        echo -e "${YELLOW}GitHub did not answer, or limited this network's requests. Try again later," >&2
+        echo -e "or pick a version from https://github.com/${GITHUB_REPO}/releases and run:${NC}" >&2
+        echo "   curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/master/install.sh | bash -s -- --version <version>" >&2
+        return 1
+    fi
+    echo "$version"
 }
 
 # Download and install binary
@@ -243,7 +272,14 @@ main() {
     echo -e "${BLUE}  github.com/ConekoAI/Peko${NC}"
     echo -e "${BLUE}═══════════════════════════════════════════════════${NC}"
     echo ""
-    
+
+    # First, so a computer this script can't install on (Windows under Git
+    # Bash, say) is told so before being asked anything.
+    local platform
+    if ! platform=$(detect_platform); then
+        exit 1
+    fi
+
     # Check if already installed
     if command -v peko >/dev/null 2>&1; then
         local current_version
@@ -270,10 +306,12 @@ main() {
     
     check_dependencies
     
-    local platform
-    platform=$(detect_platform)
     local version
-    version="${VERSION:-$(get_latest_version)}"
+    if [ -n "$VERSION" ]; then
+        version="${VERSION#v}"
+    elif ! version=$(get_latest_version); then
+        exit 1
+    fi
     
     echo -e "Platform: ${GREEN}${platform}${NC}"
     echo -e "Version:  ${GREEN}v${version}${NC}"
