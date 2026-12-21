@@ -39,16 +39,32 @@ detect_platform() {
     echo "${os}-${arch}"
 }
 
-# Get latest release version from GitHub
+# Get latest release version from GitHub. Prints it, or fails: never
+# guesses, since a guess installs an old release without saying so.
 get_latest_version() {
     local version
-    version=$(curl -fsSL "${GITHUB_API}/releases/latest" 2>/dev/null | grep -o '"tag_name": "[^"]*"' | cut -d'"' -f4 | sed 's/^v//')
-    
+    version=$(curl -fsSL "${GITHUB_API}/releases/latest" 2>/dev/null \
+        | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | cut -d'"' -f4 | sed 's/^v//')
+
+    # The API allows 60 unauthenticated calls an hour per address, which a
+    # shared network runs out of. The releases page is not counted: its
+    # /latest redirects to /tag/v<version>.
     if [ -z "$version" ]; then
-        echo "0.1.0"  # Fallback version
-    else
-        echo "$version"
+        local url
+        url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${GITHUB_REPO}/releases/latest" 2>/dev/null || true)
+        case "$url" in
+            */releases/tag/*) version=$(printf '%s' "${url##*/releases/tag/}" | sed 's/^v//') ;;
+        esac
     fi
+
+    if [ -z "$version" ]; then
+        echo -e "${RED}Could not find the latest Peko release.${NC}" >&2
+        echo -e "${YELLOW}GitHub did not answer, or limited this network's requests. Try again later," >&2
+        echo -e "or pick a version from https://github.com/${GITHUB_REPO}/releases and run:${NC}" >&2
+        echo "   curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/master/install.sh | bash -s -- --version <version>" >&2
+        return 1
+    fi
+    echo "$version"
 }
 
 # Download and install binary
@@ -273,7 +289,11 @@ main() {
     local platform
     platform=$(detect_platform)
     local version
-    version="${VERSION:-$(get_latest_version)}"
+    if [ -n "$VERSION" ]; then
+        version="${VERSION#v}"
+    elif ! version=$(get_latest_version); then
+        exit 1
+    fi
     
     echo -e "Platform: ${GREEN}${platform}${NC}"
     echo -e "Version:  ${GREEN}v${version}${NC}"
