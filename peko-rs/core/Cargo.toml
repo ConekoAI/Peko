@@ -358,7 +358,7 @@ windows = { version = "0.101", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "0.31.3", default-features = false, features = ["socket", "uio"] }
+nix = { version = "0.32.0", default-features = false, features = ["socket", "uio"] }
 
 [features]
 # `test-utils` is intentionally NOT in `default`: it exposes resolver/hub-directory
