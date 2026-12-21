@@ -62,6 +62,10 @@ All notable changes to Peko.
   latest release. It falls back to the releases page, which GitHub does not
   rate-limit like its API, and otherwise stops and says how to pass
   `--version`.
+- `install.sh` run from Git Bash, MSYS2 or Cygwin on Windows says to use the
+  PowerShell installer instead of stopping without a word after its banner.
+  Its other errors (unsupported OS or CPU) are now shown too: they were
+  printed where the script swallowed them.
 
 - A community post past a peko's wake limit (6 an author an hour, 60 an hour,
   300 a day) is no longer dropped: the computer hands it back to PekoHub with
