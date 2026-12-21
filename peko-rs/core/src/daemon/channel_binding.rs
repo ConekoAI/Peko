@@ -1779,9 +1779,10 @@ impl BoundTurnDriver for PeerTurnDriver {
         }
         let channel = self.turns.session_channel(session_id).await;
         let watched = self.turns.channel_port().zip(channel.as_ref());
-        let outcome = self
-            .turns
-            .drive_conversation_turn(
+        // ADR-161 D1: the same decision the post path makes.
+        let outcome = crate::principal::child_turns::with_final_text_posted(
+            replies_by_itself(author),
+            self.turns.drive_conversation_turn(
                 watched,
                 session_id,
                 message,
@@ -1790,8 +1791,9 @@ impl BoundTurnDriver for PeerTurnDriver {
                 Some(cancel.clone()),
                 None,
                 acting_for,
-            )
-            .await;
+            ),
+        )
+        .await;
         match outcome {
             Ok(outcome) => Ok(outcome.final_text),
             Err(_) if cancel.is_cancelled() => Err(anyhow::anyhow!("stopped by user")),

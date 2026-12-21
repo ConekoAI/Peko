@@ -61,6 +61,7 @@ fn variant(message: &TunnelMessage) -> &'static str {
         TunnelMessage::SavedSearchMatches { .. } => "saved_search_matches",
         TunnelMessage::SavedSearchMatchesAck { .. } => "saved_search_matches_ack",
         TunnelMessage::CommunityWork { .. } => "community_work",
+        TunnelMessage::CommunityTyping { .. } => "community_typing",
         TunnelMessage::InstanceDeregister { .. } => "instance_deregister",
         TunnelMessage::InstanceList { .. } => "instance_list",
         TunnelMessage::InstanceAnnounce { .. } => "instance_announce",
@@ -168,6 +169,7 @@ const ALL_VARIANTS: &[&str] = &[
     "saved_search_matches",
     "saved_search_matches_ack",
     "community_work",
+    "community_typing",
     "instance_deregister",
     "instance_list",
     "instance_announce",
@@ -325,6 +327,7 @@ fn samples() -> Vec<TunnelMessage> {
         },
         TunnelMessage::TunnelReady {
             heartbeat_interval_secs: 30,
+            community_typing: Some(true),
         },
         TunnelMessage::Heartbeat { seq: 7 },
         TunnelMessage::HeartbeatAck { seq: 7 },
@@ -415,6 +418,12 @@ fn samples() -> Vec<TunnelMessage> {
         TunnelMessage::CommunityWork {
             community_id: "1d6b5c0e-0000-4000-8000-000000000001".into(),
             peko_id: "8e2a1f4d-0000-4000-8000-000000000002".into(),
+        },
+        TunnelMessage::CommunityTyping {
+            community_id: "1d6b5c0e-0000-4000-8000-000000000001".into(),
+            peko_id: "8e2a1f4d-0000-4000-8000-000000000002".into(),
+            message_id: "3c9e7a10-0000-4000-8000-000000000003".into(),
+            typing: true,
         },
         TunnelMessage::InstanceDeregister {
             payload: InstanceDeregisterPayload {

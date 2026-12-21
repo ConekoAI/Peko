@@ -2198,14 +2198,63 @@ impl IpcClient {
         self.request_response(req).await
     }
 
-    /// Who is answering in your conversations (runtime ADR-140 D4).
-    /// Answered with `channel_activity_result`.
+    /// Who is answering in your conversations (runtime ADR-140 D4), and
+    /// who is typing there (ADR-161 D3; an older engine ignores the ask
+    /// and leaves `typing` out). Answered with `channel_activity_result`.
     pub async fn channel_activity(&self) -> Result<serde_json::Value> {
         ensure_daemon().await?;
         let req = serde_json::json!({
             "type": "channel_activity",
             "protocol_version": PROTOCOL_VERSION,
             "request_id": 1u64,
+            "include_typing": true,
+        });
+        self.request_response(req).await
+    }
+
+    /// This window says you are typing in `channel`, or stopped (runtime
+    /// ADR-161 D3). Answered with `channel_typing_result`.
+    pub async fn channel_typing(
+        &self,
+        channel: &str,
+        source: &str,
+        seq: u64,
+        typing: bool,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "channel_typing",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "channel": channel,
+            "source": source,
+            "seq": seq,
+            "typing": typing,
+        });
+        self.request_response(req).await
+    }
+
+    /// Whether this computer shows others that you are typing (runtime
+    /// ADR-161 D3). Answered with `typing_settings_result`.
+    pub async fn typing_settings(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "typing_settings",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response(req).await
+    }
+
+    /// Turn *Show when I'm typing* on or off (runtime ADR-161 D3).
+    /// Answered with `typing_settings_result`.
+    pub async fn typing_settings_set(&self, enabled: bool) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "typing_settings_set",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "enabled": enabled,
         });
         self.request_response(req).await
     }

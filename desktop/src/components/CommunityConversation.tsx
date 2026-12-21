@@ -3,6 +3,10 @@ import { useMutation } from "@tanstack/react-query";
 import { CornerDownRight, Flag, Globe, Hash, Lock, Megaphone, Send } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useCommunityFeed } from "../hooks/useCommunity";
+import { useCommunityLive, useCommunityTyping } from "../hooks/useCommunityLive";
+import { useTypingSender } from "../hooks/useTypingSender";
+import { useTypingSettings } from "../hooks/useTypingSettings";
+import TypingLine from "./TypingLine";
 import { hubCommunity } from "../lib/api";
 import type { CommunityChannel, CommunityMessage, Standing } from "../lib/communities";
 import { messageTime } from "../lib/format";
@@ -55,6 +59,8 @@ export default function CommunityConversation({
 }) {
   const { t, i18n } = useTranslation();
   const feed = useCommunityFeed(hub, community, channel.id, signed, person);
+  // Runtime ADR-161 D5: who is typing here, as PekoHub tells this watch.
+  const typing = useCommunityTyping(hub, person, community, channel.id);
   const list = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [away, setAway] = useState(false);
@@ -231,6 +237,10 @@ export default function CommunityConversation({
                 ? t("community.membersRead")
                 : t("community.public")}
         </p>
+        <TypingLine
+          names={(typing?.who ?? []).map((who) => who.name || who.handle)}
+          more={typing?.more ?? 0}
+        />
         {(canWrite || blocked) && feed.status !== "gone" && (
           <Composer
             hub={hub}
@@ -239,6 +249,7 @@ export default function CommunityConversation({
             refresh={refresh}
             sent={jump}
             blocked={blocked}
+            person={person}
           />
         )}
       </footer>
@@ -253,9 +264,16 @@ function Composer({
   refresh,
   sent,
   blocked,
-}: Target & { refresh: () => void; sent: () => void; blocked: boolean }) {
+  person,
+}: Target & { refresh: () => void; sent: () => void; blocked: boolean; person: string | null }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState("");
+  // Runtime ADR-161 D5: PekoHub is told while you write here.
+  const live = useCommunityLive(hub, person);
+  const shown = useTypingSettings()?.enabled === true;
+  const typing = useTypingSender(live ? `${community}/${channel.id}` : null, shown, (now) =>
+    live?.sendTyping(now),
+  );
   const retry = useRef<{ text: string; clientId: string } | null>(null);
   const post = useMutation({
     mutationFn: async (text: string) => {
@@ -272,7 +290,10 @@ function Composer({
     },
   });
   const submit = () => {
-    if (draft.trim() && !post.isPending && !blocked) post.mutate(draft.trim());
+    if (draft.trim() && !post.isPending && !blocked) {
+      typing?.stop();
+      post.mutate(draft.trim());
+    }
   };
   return (
     <div>
@@ -290,7 +311,10 @@ function Composer({
           value={draft}
           readOnly={post.isPending || blocked}
           maxLength={4000}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            typing?.edit(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();

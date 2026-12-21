@@ -81,6 +81,35 @@ pub(crate) trait DeviceHost: Send + Sync {
 
     /// Who is answering in the person's conversations (ADR-140 D4).
     async fn answering(&self) -> Vec<peko_channel::AnsweringEntry>;
+
+    /// ADR-161 D3: who is typing in the person's conversations, never the
+    /// person.
+    async fn typing(&self) -> Vec<peko_channel::TypingEntry> {
+        Vec::new()
+    }
+
+    /// ADR-161 D3: the person's PekoHub account and whether this computer
+    /// tells others they are typing.
+    async fn typing_settings(&self) -> (Option<String>, bool) {
+        (None, false)
+    }
+
+    /// ADR-161 D3: turn *Show when I'm typing* on or off.
+    async fn set_typing_enabled(&self, _enabled: bool) -> Result<(Option<String>, bool), String> {
+        Err("this engine does not show typing".into())
+    }
+
+    /// ADR-161 D3: a window or phone (`source`) says the person is typing
+    /// in `channel`, or stopped; `false` when typing is not shown.
+    async fn person_typing(
+        &self,
+        _source: &str,
+        _channel: &str,
+        _seq: u64,
+        _typing: bool,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
 }
 
 /// `device` domain request handler.
@@ -116,6 +145,9 @@ impl RequestHandler for DeviceHandler {
                 | RequestPacket::ChannelMarkRead { .. }
                 | RequestPacket::ChannelReadState { .. }
                 | RequestPacket::ChannelActivity { .. }
+                | RequestPacket::ChannelTyping { .. }
+                | RequestPacket::TypingSettings { .. }
+                | RequestPacket::TypingSettingsSet { .. }
         )
     }
 
@@ -251,10 +283,60 @@ impl RequestHandler for DeviceHandler {
                 },
                 Err(message) => error(message),
             },
-            RequestPacket::ChannelActivity { .. } => ResponsePacket::ChannelActivityResult {
-                request_id,
-                channels: self.host.answering().await,
-            },
+            RequestPacket::ChannelActivity { include_typing, .. } => {
+                ResponsePacket::ChannelActivityResult {
+                    request_id,
+                    channels: self.host.answering().await,
+                    typing: if include_typing {
+                        Some(self.host.typing().await)
+                    } else {
+                        None
+                    },
+                }
+            }
+            RequestPacket::ChannelTyping {
+                channel,
+                source,
+                seq,
+                typing,
+                ..
+            } => {
+                // A window's own id, apart from the phones' (ADR-161 D3).
+                let source = format!("window:{source}");
+                match self
+                    .host
+                    .person_typing(&source, &channel, seq, typing)
+                    .await
+                {
+                    Ok(accepted) => ResponsePacket::ChannelTypingResult {
+                        request_id,
+                        accepted,
+                    },
+                    Err(message) => error(message),
+                }
+            }
+            RequestPacket::TypingSettings { .. } => {
+                let (account, enabled) = self.host.typing_settings().await;
+                ResponsePacket::TypingSettingsResult {
+                    request_id,
+                    account,
+                    enabled,
+                }
+            }
+            RequestPacket::TypingSettingsSet { enabled, .. } => {
+                if caller.is_terminal() {
+                    match self.host.set_typing_enabled(enabled).await {
+                        Ok((account, enabled)) => ResponsePacket::TypingSettingsResult {
+                            request_id,
+                            account,
+                            enabled,
+                        },
+                        Err(message) => error(message),
+                    }
+                } else {
+                    error("[permission_denied] only this computer's own apps change this".into())
+                }
+            }
             _ => unreachable!("DeviceHandler::matches allowed an unhandled variant"),
         };
         send_response(sink, response).await

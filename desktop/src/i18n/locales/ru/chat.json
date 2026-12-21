@@ -154,6 +154,19 @@
     "writing": "Пишет",
     "elapsed": "{{status}} · {{seconds}} с"
   },
+  "typing": {
+    "one": "{{a}} печатает…",
+    "two": "{{a}} и {{b}} печатают…",
+    "three": "{{a}}, {{b}} и {{c}} печатают…",
+    "others_one": "{{a}}, {{b}} и ещё {{count}} печатают…",
+    "others_few": "{{a}}, {{b}} и ещё {{count}} печатают…",
+    "others_many": "{{a}}, {{b}} и ещё {{count}} печатают…",
+    "others_other": "{{a}}, {{b}} и ещё {{count}} печатают…",
+    "several_one": "{{count}} печатает…",
+    "several_few": "{{count}} печатают…",
+    "several_many": "{{count}} печатают…",
+    "several_other": "{{count}} печатают…"
+  },
   "waitsSameNetwork": "Ждёт, пока вы не окажетесь в одной сети",
   "message": {
     "reply": "Ответить",

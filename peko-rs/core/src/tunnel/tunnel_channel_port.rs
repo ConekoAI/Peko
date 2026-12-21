@@ -3707,6 +3707,165 @@ mod tests {
         assert_eq!(line, "1");
     }
 
+    /// ADR-161 D4: this computer's person typing goes to the other
+    /// computers of the conversation as a version-2 statement, at once,
+    /// again later, and `idle` when they stop; a computer believes it only
+    /// from a computer on that person's device list, and keeps its newest
+    /// word.
+    #[tokio::test]
+    async fn a_person_typing_is_told_and_believed_only_from_their_computers() {
+        use super::activity::{sign_person_activity, verify_activity};
+        use crate::security::device_list::{self, DeviceKind, DeviceLists};
+        use crate::tunnel::cross_runtime_channel::TestPrincipalKeys;
+        use base64::Engine as _;
+        use ed25519_dalek::SigningKey;
+        use std::collections::HashMap;
+
+        let did_of =
+            |key: &SigningKey| crate::tunnel::verifying_key_to_did_key(&key.verifying_key());
+        let key_a = Arc::new(SigningKey::from_bytes(&[31u8; 32]));
+        let runtime_a = did_of(&key_a);
+        let runtime_b = did_of(&SigningKey::from_bytes(&[32u8; 32]));
+        let key_c = SigningKey::from_bytes(&[33u8; 32]);
+        let runtime_c = did_of(&key_c);
+        let maya = "user:hub:maya";
+
+        // Computer A: maya's, in a conversation computer B also holds.
+        let tmp_a = TempDir::new().unwrap();
+        let port_a =
+            TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
+                runtime_dir: tmp_a.path().to_path_buf(),
+                shared_dir: None,
+            })));
+        let (tx, mut rx) = mpsc::channel::<crate::tunnel::TunnelMessage>(16);
+        *port_a.ctx.write().await = Some(Arc::new(CrossRuntimeChannelCtx {
+            directory: Arc::new(FakeAgentDirectory::default()),
+            signing_key: Arc::clone(&key_a),
+            caller_runtime_id: runtime_a.clone(),
+            tunnel: Arc::new(RwLock::new(Some(TunnelHandle::new(tx)))),
+            principal_keys: Arc::new(TestPrincipalKeys(Vec::new())),
+        }));
+        let channel = port_a
+            .create(
+                &PrincipalId("prin_alice".into()),
+                CreateOpts::runtime("team"),
+            )
+            .await
+            .unwrap();
+        port_a
+            .add_remote_member(&channel, &runtime_b, &far_peko("bob"))
+            .await
+            .unwrap();
+        let board_a = port_a.answering().unwrap();
+        let mut told = HashMap::new();
+        let mut said = HashMap::new();
+        let frames = |rx: &mut mpsc::Receiver<crate::tunnel::TunnelMessage>| {
+            let mut out = Vec::new();
+            while let Ok(msg) = rx.try_recv() {
+                if let crate::tunnel::TunnelMessage::TunnelChannelActivity {
+                    recipient_runtime_id,
+                    statement,
+                    ..
+                } = msg
+                {
+                    assert_eq!(recipient_runtime_id, runtime_b);
+                    out.push(verify_activity(&statement, &runtime_a).unwrap());
+                }
+            }
+            out
+        };
+
+        board_a.local_typing("w1", maya, channel.as_str(), 1, true);
+        port_a.tell_people_typing(&mut told, &mut said).await;
+        let started = frames(&mut rx);
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].0.actor, maya);
+        assert!(started[0].1.is_some());
+        let first_ms = started[0].0.issued_ms.unwrap();
+        // Nothing new within the five seconds.
+        port_a.tell_people_typing(&mut told, &mut said).await;
+        assert!(frames(&mut rx).is_empty());
+        board_a.local_typing("w1", maya, channel.as_str(), 2, false);
+        port_a.tell_people_typing(&mut told, &mut said).await;
+        let stopped = frames(&mut rx);
+        assert_eq!(stopped.len(), 1);
+        assert!(stopped[0].1.is_none());
+        assert!(stopped[0].0.issued_ms.unwrap() > first_ms);
+        // A person with no PekoHub account is not told about.
+        board_a.local_typing("w1", "user:local:me", channel.as_str(), 3, true);
+        port_a.tell_people_typing(&mut told, &mut said).await;
+        assert!(frames(&mut rx).is_empty());
+
+        // Computer B: its copy, with maya a member at A.
+        let tmp_b = TempDir::new().unwrap();
+        let port_b =
+            TunnelChannelPort::new(Arc::new(peko_channel::ChannelStore::new(ChannelConfig {
+                runtime_dir: tmp_b.path().to_path_buf(),
+                shared_dir: None,
+            })));
+        let copy = port_b
+            .create(&PrincipalId("prin_bob".into()), CreateOpts::runtime("team"))
+            .await
+            .unwrap();
+        port_b
+            .add_remote_member(&copy, &runtime_a, maya)
+            .await
+            .unwrap();
+        port_b
+            .add_remote_member(&copy, &runtime_c, &far_peko("carol"))
+            .await
+            .unwrap();
+        let lists = Arc::new(DeviceLists::new(None));
+        port_b.set_device_lists(Arc::clone(&lists));
+        let board_b = port_b.answering().unwrap();
+        let now = chrono::Utc::now();
+        let say = |key: &SigningKey, runtime: &str, writing: bool, ms: i64| {
+            sign_person_activity(key, runtime, copy.as_str(), maya, writing, now, ms)
+        };
+        let ms = now.timestamp_millis();
+
+        // Until B holds maya's list, it believes nothing about her.
+        port_b
+            .on_activity(&runtime_a, &say(&key_a, &runtime_a, true, ms))
+            .await;
+        assert!(board_b.people_typing().is_empty());
+        let agreement = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([5u8; 32]);
+        lists
+            .accept(
+                maya,
+                vec![device_list::genesis(
+                    &key_a,
+                    maya,
+                    DeviceKind::Computer,
+                    None,
+                    &agreement,
+                )],
+            )
+            .unwrap();
+        // A computer not on her list cannot speak for her.
+        port_b
+            .on_activity(&runtime_c, &say(&key_c, &runtime_c, true, ms + 1))
+            .await;
+        assert!(board_b.people_typing().is_empty());
+
+        port_b
+            .on_activity(&runtime_a, &say(&key_a, &runtime_a, true, ms + 2))
+            .await;
+        let heard = board_b.people_typing();
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        assert_eq!(heard[0].channel, copy.as_str());
+        assert_eq!(heard[0].actor, maya);
+        // An older word arriving late changes nothing; a newer stop ends it.
+        port_b
+            .on_activity(&runtime_a, &say(&key_a, &runtime_a, false, ms + 1))
+            .await;
+        assert_eq!(board_b.people_typing().len(), 1);
+        port_b
+            .on_activity(&runtime_a, &say(&key_a, &runtime_a, false, ms + 3))
+            .await;
+        assert!(board_b.people_typing().is_empty());
+    }
+
     /// ADR-140 D3: what a peko answering here is doing goes to the other
     /// computers of its conversation, signed; and a computer believes it
     /// only from the one that hosts that member of its own copy.

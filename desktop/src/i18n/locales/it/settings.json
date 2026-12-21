@@ -162,7 +162,11 @@
       "title": "Invia conteggi di utilizzo",
       "hint": "Quali funzioni vengono usate, solo come conteggi. Mai ciò che scrivete tu o i tuoi peko."
     },
-    "changeLater": "Puoi cambiarlo in qualsiasi momento nelle Impostazioni."
+    "changeLater": "Puoi cambiarlo in qualsiasi momento nelle Impostazioni.",
+    "typing": {
+      "title": "Mostra quando scrivo",
+      "hint": "Gli altri in una conversazione vedono una riga mentre scrivi loro. Se lo disattivi qui, questo computer e i telefoni abbinati non lo dicono a nessuno. Continui a vedere quando gli altri scrivono."
+    }
   },
   "network": {
     "title": "Rete",

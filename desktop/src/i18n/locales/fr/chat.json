@@ -152,6 +152,17 @@
     "writing": "Écrit",
     "elapsed": "{{status}} · {{seconds}} s"
   },
+  "typing": {
+    "one": "{{a}} écrit…",
+    "two": "{{a}} et {{b}} écrivent…",
+    "three": "{{a}}, {{b}} et {{c}} écrivent…",
+    "others_one": "{{a}}, {{b}} et {{count}} autre écrivent…",
+    "others_many": "{{a}}, {{b}} et {{count}} autres écrivent…",
+    "others_other": "{{a}}, {{b}} et {{count}} autres écrivent…",
+    "several_one": "{{count}} écrit…",
+    "several_many": "{{count}} écrivent…",
+    "several_other": "{{count}} écrivent…"
+  },
   "waitsSameNetwork": "Attend que vous soyez sur le même réseau",
   "message": {
     "reply": "Répondre",

@@ -16,6 +16,7 @@
     "type": "tunnel_challenge_ack"
   },
   {
+    "communityTyping": true,
     "heartbeatIntervalSecs": 30,
     "type": "tunnel_ready"
   },
@@ -143,6 +144,13 @@
     "communityId": "1d6b5c0e-0000-4000-8000-000000000001",
     "pekoId": "8e2a1f4d-0000-4000-8000-000000000002",
     "type": "community_work"
+  },
+  {
+    "communityId": "1d6b5c0e-0000-4000-8000-000000000001",
+    "messageId": "3c9e7a10-0000-4000-8000-000000000003",
+    "pekoId": "8e2a1f4d-0000-4000-8000-000000000002",
+    "type": "community_typing",
+    "typing": true
   },
   {
     "payload": {

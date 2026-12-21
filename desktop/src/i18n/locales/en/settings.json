@@ -162,7 +162,11 @@
       "title": "Send usage counts",
       "hint": "Which features are used, as counts. Never what you or your pekos write."
     },
-    "changeLater": "You can change this any time in Settings."
+    "changeLater": "You can change this any time in Settings.",
+    "typing": {
+      "title": "Show when I'm typing",
+      "hint": "Others in a conversation see a line while you write to them. Off here, this computer and the phones paired with it tell no one. You still see others type."
+    }
   },
   "network": {
     "title": "Network",

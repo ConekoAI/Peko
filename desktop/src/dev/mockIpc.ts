@@ -21,6 +21,7 @@ const mockMods = [
 });
 const mockInstalled = new Set<string>();
 let mockActive: string | null = null;
+let mockTypingShown = true;
 
 /** A picture shaped like a pairing code (not a real one). */
 function mockCode(): string {
@@ -1484,6 +1485,29 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
         { channel: "dm_bolt", actor: "principal:local:prin_bolt", phase, since },
         { channel: "chan_launch", actor: "principal:local:prin_aria", phase, since },
       ];
+    }
+    // Who is answering and typing (runtime ADR-161): the same peko turns,
+    // and maya typing in the launch group for a while.
+    case "activity": {
+      const secs = Math.floor((Date.now() - now) / 1000);
+      const since = new Date(now).toISOString();
+      const phase = ["thinking", "working", "writing"][Math.floor(secs / 6) % 3];
+      const answering =
+        secs > 40
+          ? []
+          : [
+              { channel: "dm_bolt", actor: "principal:local:prin_bolt", phase, since },
+              { channel: "chan_launch", actor: "principal:local:prin_aria", phase, since },
+            ];
+      const typing = secs > 30 ? [] : [{ channel: "chan_launch", actor: "user:hub:maya", started: since }];
+      return { answering, typing };
+    }
+    case "channel_typing":
+      return mockTypingShown;
+    case "typing_settings": {
+      const { enabled } = (args ?? {}) as { enabled?: boolean | null };
+      if (typeof enabled === "boolean") mockTypingShown = enabled;
+      return { account: "user:hub:you", enabled: mockTypingShown };
     }
     case "read_state":
       return [

@@ -20,6 +20,13 @@ vi.mock("../hooks/usePrivacy", () => ({
   usePrivacy: () => privacy,
   useSetPrivacy: () => ({ mutate, isPending: false, error: null }),
 }));
+// Runtime ADR-161: the engine keeps *Show when I'm typing*.
+const typingShown = { data: { account: "user:hub:you", enabled: true } as { account: string; enabled: boolean } | undefined };
+const setTyping = vi.fn();
+vi.mock("../hooks/useTypingSettings", () => ({
+  useTypingSettings: () => typingShown.data,
+  useSetTypingShown: () => ({ mutate: setTyping, isPending: false, error: null }),
+}));
 
 import PrivacySettings from "../components/PrivacySettings";
 import {

@@ -148,6 +148,13 @@
     "writing": "入力中",
     "elapsed": "{{status}} · {{seconds}} 秒"
   },
+  "typing": {
+    "one": "{{a}} が入力中…",
+    "two": "{{a}} と {{b}} が入力中…",
+    "three": "{{a}}、{{b}}、{{c}} が入力中…",
+    "others_other": "{{a}}、{{b}} と他 {{count}} 人が入力中…",
+    "several_other": "{{count}} 人が入力中…"
+  },
   "waitsSameNetwork": "同じネットワークに来るまで待っています",
   "message": {
     "reply": "返信",

@@ -1377,6 +1377,7 @@ impl TunnelDispatcher {
             }
             TunnelMessage::TunnelReady {
                 heartbeat_interval_secs,
+                ..
             } => {
                 self.mark_ready(heartbeat_interval_secs).await;
                 // ADR-145 D4: tell hosts what is lent here, and ask the
@@ -6648,6 +6649,7 @@ mod tests {
             .dispatch(
                 TunnelMessage::TunnelReady {
                     heartbeat_interval_secs: 30,
+                    community_typing: None,
                 },
                 handle.clone(),
             )

@@ -148,6 +148,13 @@
     "writing": "작성 중",
     "elapsed": "{{status}} · {{seconds}}초"
   },
+  "typing": {
+    "one": "{{a}} 입력 중…",
+    "two": "{{a}}, {{b}} 입력 중…",
+    "three": "{{a}}, {{b}}, {{c}} 입력 중…",
+    "others_other": "{{a}}, {{b}} 외 {{count}}명 입력 중…",
+    "several_other": "{{count}}명 입력 중…"
+  },
   "waitsSameNetwork": "같은 네트워크에 올 때까지 기다리는 중",
   "message": {
     "reply": "답장",

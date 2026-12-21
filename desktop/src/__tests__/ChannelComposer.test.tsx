@@ -24,8 +24,13 @@ vi.mock("../hooks/useScheduled", () => {
     useScheduled: () => ({ messages: [], add: idle, update: idle, cancel: idle, sendNow: idle }),
   };
 });
+const channelTypingMock = vi.fn(async (..._args: unknown[]) => true);
+const typingNow: { rows: { channel: string; actor: string; started: string }[] } = { rows: [] };
 vi.mock("../lib/api", () => ({
   channelPost: (...args: unknown[]) => channelPostMock(...args),
+  channelTyping: (...args: unknown[]) => channelTypingMock(...args),
+  typingSettings: async () => ({ account: "user:hub:you", enabled: true }),
+  activity: async () => ({ answering: [], typing: typingNow.rows }),
   pickAttachments: () => pickAttachmentsMock(),
   attachmentStage: async (file: File) => `C:\\staged\\${file.name}`,
   channelInfo: async () => ({
@@ -46,16 +51,71 @@ vi.mock("../lib/api", () => ({
   }),
 }));
 
+// Names as the conversation shows them (its people directory).
+vi.mock("../hooks/useChannelDirectory", () => ({
+  useChannelDirectory: () => ({
+    resolve: (actor: string) => ({
+      label: ({ "user:hub:7777": "Gina", "principal:hub:b1ec": "ada" } as Record<string, string>)[actor] ?? actor,
+      peko: null,
+      isYou: false,
+    }),
+  }),
+}));
+
 import ChannelComposer from "../components/ChannelComposer";
 
-function renderComposer() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderComposer(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={qc}>
       <ChannelComposer channelId="chan_alpha" channelName="Launch crew" />
     </QueryClientProvider>,
   );
 }
+
+// Runtime ADR-161: you are shown typing while you write, and see who
+// else is.
+describe("ChannelComposer typing", () => {
+  beforeEach(() => {
+    channelPostMock.mockReset();
+    channelTypingMock.mockClear();
+  });
+
+  it("says you are typing once you write, and stopped once it is sent", async () => {
+    channelPostMock.mockResolvedValue("task_1");
+    renderComposer();
+    const input = screen.getByTestId("channel-composer-input");
+    // Nothing is said before the setting is known; the next edit starts.
+    fireEvent.change(input, { target: { value: "h" } });
+    await waitFor(() => {
+      fireEvent.change(input, { target: { value: input.textContent === "h" ? "he" : "h" } });
+      expect(channelTypingMock).toHaveBeenCalled();
+    });
+    const [channel, source, seq, typing] = channelTypingMock.mock.calls[0];
+    expect([channel, typing]).toEqual(["chan_alpha", true]);
+    expect(typeof source).toBe("string");
+    expect(typeof seq).toBe("number");
+    fireEvent.change(input, { target: { value: "hi" } });
+    expect(channelTypingMock).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(channelTypingMock.mock.calls[channelTypingMock.mock.calls.length - 1]?.[3]).toBe(false));
+  });
+
+  it("names who else is typing above the box", async () => {
+    typingNow.rows = [
+      { channel: "chan_alpha", actor: "user:hub:7777", started: "2026-12-20T10:00:00Z" },
+      { channel: "chan_alpha", actor: "principal:hub:b1ec", started: "2026-12-20T10:00:01Z" },
+      { channel: "chan_other", actor: "user:hub:9999", started: "2026-12-20T10:00:00Z" },
+    ];
+    try {
+      renderComposer();
+      await waitFor(() =>
+        expect(screen.getByTestId("typing-line")).toHaveTextContent("Gina and ada are typing…"),
+      );
+    } finally {
+      typingNow.rows = [];
+    }
+  });
+});
 
 describe("ChannelComposer", () => {
   beforeEach(() => {

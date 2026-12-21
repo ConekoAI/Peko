@@ -13,8 +13,12 @@ import { useScheduled } from "../hooks/useScheduled";
 import { saveDraft, useDraft } from "../hooks/useDraft";
 import { useTypeToFocus } from "../hooks/useTypeToFocus";
 import { useFileDrop } from "../hooks/useFileDrop";
-import { attachmentStage, pickAttachments, type RuntimeId } from "../lib/api";
+import { attachmentStage, channelTyping, pickAttachments, type RuntimeId } from "../lib/api";
 import { MAX_ATTACHMENTS } from "./chat/Attachments";
+import { useTypingSender } from "../hooks/useTypingSender";
+import { useTypingSettings } from "../hooks/useTypingSettings";
+import { nextTypingSeq, WINDOW_SOURCE } from "../lib/typing";
+import { ChannelTypingLine } from "./TypingLine";
 
 /**
  * PR-2a post composer. Mounts at the bottom of `<ChannelView>`. The
@@ -114,6 +118,12 @@ export default function ChannelComposer({
     }
   }
   const { data: info } = useChannelInfo(channelId);
+  // Runtime ADR-161: who else is typing here, and saying that you are.
+  // Only a conversation this computer's engine keeps.
+  const typingShown = useTypingSettings()?.enabled === true;
+  const typing = useTypingSender(canAttach ? channelId : null, typingShown, (now) => {
+    void channelTyping(channelId, WINDOW_SOURCE, nextTypingSeq(), now).catch(() => {});
+  });
   // The group's pekos: those here, and those on other computers.
   const pekoNames = useMemo(() => {
     const names = (info?.pekos ?? []).map((p) => p.name);
@@ -171,6 +181,7 @@ export default function ChannelComposer({
 
   async function submit() {
     if (!canSubmit) return;
+    typing?.stop();
     const sentFrom = draftKey;
     try {
       await mutation.mutateAsync({
@@ -198,6 +209,7 @@ export default function ChannelComposer({
   /** Keep the draft for the engine to post at `at`. */
   async function schedule(at: Date) {
     if (!trimmed && files.length === 0) return;
+    typing?.stop();
     const sentFrom = draftKey;
     setScheduleError(null);
     try {
@@ -242,7 +254,8 @@ export default function ChannelComposer({
   }
 
   return (
-    <div className="bg-surface px-4 pb-4 pt-2">
+    <div className="bg-surface px-4 pb-4 pt-1">
+      <ChannelTypingLine channel={canAttach ? channelId : null} />
       <ScheduledMessages messages={scheduled.messages} />
       {scheduleError && (
         <div className="note-danger mb-2 text-xs" data-testid="channel-composer-schedule-error">
@@ -279,6 +292,7 @@ export default function ChannelComposer({
         onChange={(value) => {
           setDraft(value);
           setHighlight(0);
+          typing?.edit(value);
         }}
         onSend={() => void submit()}
         attachments={files}

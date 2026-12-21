@@ -2784,6 +2784,55 @@ export async function answering(): Promise<Answering[]> {
   return invoke<Answering[]>("answering");
 }
 
+/** Someone typing in one of your conversations (runtime ADR-161 D3). */
+export interface Typing {
+  channel: string;
+  /** The person or peko, as the conversation's posts name them. */
+  actor: string;
+  /** When they started typing (ISO). */
+  started: string;
+}
+
+/**
+ * Who is answering and who is typing in your conversations. `typing` is
+ * null when the engine does not say (older than this app).
+ */
+export interface Activity {
+  answering: Answering[];
+  typing: Typing[] | null;
+}
+
+/** Who is answering and typing in your conversations right now. */
+export async function activity(): Promise<Activity> {
+  return invoke<Activity>("activity");
+}
+
+/**
+ * This window says you are typing in `channel`, or stopped. False when
+ * the engine dropped it: you turned typing off, or it is older than this
+ * app.
+ */
+export async function channelTyping(
+  channel: string,
+  source: string,
+  seq: number,
+  typing: boolean,
+): Promise<boolean> {
+  return invoke<boolean>("channel_typing", { channel, source, seq, typing });
+}
+
+/** *Show when I'm typing* on this computer, and the account it is for. */
+export interface TypingSettings {
+  /** `user:hub:<id>`, or null when this computer is used without one. */
+  account: string | null;
+  enabled: boolean;
+}
+
+/** Read *Show when I'm typing*, or change it. */
+export async function typingSettings(enabled?: boolean): Promise<TypingSettings> {
+  return invoke<TypingSettings>("typing_settings", { enabled: enabled ?? null });
+}
+
 /** Where you have read up to in each of your conversations. */
 export async function readState(): Promise<ReadState[]> {
   return invoke<ReadState[]>("read_state");

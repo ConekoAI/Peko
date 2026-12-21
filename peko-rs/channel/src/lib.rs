@@ -94,7 +94,7 @@ pub mod subscription;
 // submodule a type lives in. Mirrors `peko_cron::lib.rs:59-65` and
 // `peko-rs/cron/src/lib.rs:53-67`.
 pub use annotations::{Annotation, AnnotationRef, AnnotationWrite, ChannelAnnotations};
-pub use answering::{Answering, AnsweringEntry, AnsweringPhase, AnsweringTurn};
+pub use answering::{Answering, AnsweringEntry, AnsweringPhase, AnsweringTurn, TypingEntry};
 pub use attention::{AttentionItem, ChannelAttention};
 pub use board::{Authority, Board, BoardItem, Covered};
 pub use cli_handlers::ChannelCliRouter;
