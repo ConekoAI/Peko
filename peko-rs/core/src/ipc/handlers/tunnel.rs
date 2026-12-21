@@ -238,6 +238,9 @@ impl RequestHandler for TunnelHandler {
                 | RequestPacket::PersonProfileSet { .. }
                 | RequestPacket::PersonAvatarSet { .. }
                 | RequestPacket::PageList { .. }
+                | RequestPacket::PagePreview { .. }
+                | RequestPacket::PageHistory { .. }
+                | RequestPacket::PageRestore { .. }
                 | RequestPacket::PagePublish { .. }
                 | RequestPacket::PageRemove { .. }
                 | RequestPacket::SeedPublish { .. }
@@ -323,6 +326,9 @@ impl RequestHandler for TunnelHandler {
             }
 
             req @ (RequestPacket::PageList { .. }
+            | RequestPacket::PagePreview { .. }
+            | RequestPacket::PageHistory { .. }
+            | RequestPacket::PageRestore { .. }
             | RequestPacket::PagePublish { .. }
             | RequestPacket::PageRemove { .. }) => {
                 let request_id = req.request_id();
@@ -796,8 +802,24 @@ mod tests {
         let host = Arc::new(Host::default());
         for request in [
             RequestPacket::PageList { request_id: 1 },
+            RequestPacket::PagePreview {
+                request_id: 4,
+                path: "/demo.zip".into(),
+                spa: false,
+            },
+            RequestPacket::PageHistory {
+                request_id: 5,
+                address: "demo".into(),
+            },
+            RequestPacket::PageRestore {
+                request_id: 6,
+                address: "demo".into(),
+                version: "abc".into(),
+                confirm: None,
+            },
             RequestPacket::PagePublish {
                 request_id: 2,
+                spa: false,
                 path: "/demo.html".into(),
                 slug: Some("demo".into()),
                 replace: None,

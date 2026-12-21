@@ -1,5 +1,11 @@
 {
   "pages": {
+    "preview": "로컬 미리보기",
+    "history": "기록",
+    "current": "현재",
+    "restore": "복원",
+    "spa": "단일 페이지 앱 경로에 index.html 사용",
+    "unavailable": "미리 볼 수 없음",
     "report": "페이지 신고",
     "mine": "내 페이지",
     "publish": "공개하기",

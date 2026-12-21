@@ -19,6 +19,7 @@ import { useStickToBottom } from "../hooks/useStickToBottom";
 import { useDraft } from "../hooks/useDraft";
 import { useTypeToFocus } from "../hooks/useTypeToFocus";
 import JumpToLatest from "../components/chat/JumpToLatest";
+import { PageApproval } from "../components/PageManager";
 import { attachmentStage, pickAttachments } from "../lib/api";
 import { usePeople } from "../components/PeopleSection";
 import { useModels } from "../hooks/useModels";
@@ -233,7 +234,7 @@ function ApprovalCards({
               </p>
             </>
           ) : r.kind === "page" ? (
-            <p className="max-h-64 select-text overflow-y-auto whitespace-pre-wrap break-words text-sm">{r.reason}</p>
+            <PageApproval reason={r.reason ?? r.summary} />
           ) : r.kind === "owner_task" ? (
             <>
               <p className="text-fg">

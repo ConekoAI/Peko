@@ -1,5 +1,11 @@
 {
   "pages": {
+    "preview": "本機預覽",
+    "history": "版本記錄",
+    "current": "目前版本",
+    "restore": "還原",
+    "spa": "單頁應用程式路由使用 index.html",
+    "unavailable": "無法預覽",
     "report": "檢舉網頁",
     "mine": "我的網頁",
     "publish": "發佈到網路",

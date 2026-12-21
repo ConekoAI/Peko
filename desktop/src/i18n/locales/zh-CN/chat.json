@@ -1,5 +1,11 @@
 {
   "pages": {
+    "preview": "本地预览",
+    "history": "版本历史",
+    "current": "当前版本",
+    "restore": "恢复",
+    "spa": "单页应用路由使用 index.html",
+    "unavailable": "无法预览",
     "report": "举报网页",
     "mine": "我的网页",
     "publish": "发布到网上",

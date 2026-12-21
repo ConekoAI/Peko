@@ -16,10 +16,14 @@ impl PageTool {
         let root = workspace.context("Page needs the peko's workspace")?;
         let review = run(action, Some(root.into()), None).await?;
         params["_page_digest"] = review["digest"].clone();
-        Ok(review["review"]
+        let mut reason = review["review"]
             .as_str()
             .context("Missing page review")?
-            .to_owned())
+            .to_owned();
+        if let Some(url) = review["preview"].as_str() {
+            reason += &format!("\nLocal preview (10 min): {url}");
+        }
+        Ok(reason)
     }
 }
 
@@ -30,16 +34,18 @@ impl Tool for PageTool {
     }
 
     fn description(&self) -> String {
-        "Manage public static pages as your owner. List the owner's pages, publish a workspace HTML file or finished folder containing index.html, or remove a page. Use slug for a new address or replace for an existing URL. Each change waits for one owner approval. Everyone with the link can copy all files. Never include secrets. Share the returned link separately. See the publishing page of the peko skill.\n\n## Result\nList returns publishing and pages. A completed change returns page with url and state.".into()
+        "Manage public static pages as your owner. List pages, review history, restore a retained release, publish a workspace HTML file, ZIP or folder containing index.html, or remove a page. Use slug for a new address or replace for an existing URL. Each change waits for one owner approval. Everyone with the link can copy all files. Never include secrets. Share the returned link separately. See the publishing page of the peko skill.\n\n## Result\nList returns publishing and pages. A completed change returns page with url and state.".into()
     }
 
     fn parameters(&self) -> Value {
         json!({"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["list","publish","remove"],"description":"What to do."},
+            "action":{"type":"string","enum":["list","publish","remove","history","restore"],"description":"What to do."},
+            "spa":{"type":"boolean","description":"For publish, serve index.html on unmatched extensionless navigation."},
+            "version":{"type":"string","description":"Release UUID from history to restore."},
             "path":{"type":"string","description":"Workspace-relative source for publish."},
             "slug":{"type":"string","description":"New URL prefix, up to 40 lowercase letters, digits and single hyphens."},
             "replace":{"type":"string","description":"Existing URL to update instead of creating a page."},
-            "address":{"type":"string","description":"URL to take offline for remove."}
+            "address":{"type":"string","description":"Page URL for history, restore or remove."}
         }})
     }
     fn parallelizable(&self) -> bool {
@@ -57,7 +63,7 @@ impl Tool for PageTool {
             .as_object_mut()
             .and_then(|o| o.remove("_page_digest"));
         let action: Action = serde_json::from_value(params)?;
-        if matches!(action, Action::List) {
+        if matches!(action, Action::List | Action::History { .. }) {
             return run(action, None, None).await;
         }
         ensure!(

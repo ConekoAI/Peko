@@ -1,5 +1,11 @@
 {
   "pages": {
+    "preview": "Prévia local",
+    "history": "Histórico",
+    "current": "Atual",
+    "restore": "Restaurar",
+    "spa": "Usar index.html nas rotas de apps de página única",
+    "unavailable": "Prévia indisponível",
     "report": "Denunciar página",
     "mine": "Minhas páginas",
     "publish": "Publicar",

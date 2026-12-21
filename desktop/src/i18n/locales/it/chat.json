@@ -1,5 +1,11 @@
 {
   "pages": {
+    "preview": "Anteprima locale",
+    "history": "Cronologia",
+    "current": "Attuale",
+    "restore": "Ripristina",
+    "spa": "Usa index.html per le app a pagina singola",
+    "unavailable": "Anteprima non disponibile",
     "report": "Segnala pagina",
     "mine": "Le mie pagine",
     "publish": "Pubblica",

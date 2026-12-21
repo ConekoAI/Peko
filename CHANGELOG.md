@@ -6,12 +6,16 @@ All notable changes to Peko.
 
 ### Added
 
-- Invited accounts can put an HTML attachment online from Peko Chat,
+- Invited accounts can put an HTML or ZIP attachment online from Peko Chat,
   copy a link or take it offline from **Hub → My pages**, and publish a
   finished folder with `peko page`. The owner-only `Page` tool asks once
   for each change and checks the reviewed files and destination again
   before uploading. Chat opens published links in the browser and offers
   a report link for peko.page (ADR-162).
+- Preview projects locally before publishing. Pages support clean URLs,
+  directory indexes, a custom 404 page, opt-in single-page app routing,
+  WebAssembly and dedicated workers. Use **History** to restore a retained
+  version at the same address.
 
 ## [0.19.1] - 2026-12-21
 

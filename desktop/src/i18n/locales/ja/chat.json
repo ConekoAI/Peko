@@ -1,5 +1,11 @@
 {
   "pages": {
+    "preview": "この端末でプレビュー",
+    "history": "履歴",
+    "current": "現在",
+    "restore": "復元",
+    "spa": "単一ページアプリのルートには index.html を使う",
+    "unavailable": "プレビューできません",
     "report": "ページを報告",
     "mine": "マイページ一覧",
     "publish": "公開する",

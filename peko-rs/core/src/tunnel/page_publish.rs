@@ -9,11 +9,13 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Read,
     path::{Component, Path, PathBuf},
     time::Duration,
 };
 use uuid::Uuid;
+
+mod preview;
+mod source;
 
 const MIB: usize = 1024 * 1024;
 
@@ -21,10 +23,19 @@ const MIB: usize = 1024 * 1024;
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Action {
     List,
+    History {
+        address: String,
+    },
+    Restore {
+        address: String,
+        version: Uuid,
+    },
     Publish {
         path: PathBuf,
         slug: Option<String>,
         replace: Option<String>,
+        #[serde(default)]
+        spa: bool,
     },
     Remove {
         address: String,
@@ -46,6 +57,22 @@ struct Page {
     url: String,
     state: String,
     bytes: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Version {
+    id: Uuid,
+    current: bool,
+    activated_at: String,
+    expires_at: Option<String>,
+    files: u32,
+    bytes: u64,
+    spa: bool,
+}
+#[derive(Serialize, Deserialize)]
+struct History {
+    versions: Vec<Version>,
 }
 
 impl Pages {
@@ -146,109 +173,7 @@ fn snapshot(path: &Path, workspace: Option<&Path>) -> Result<(PathBuf, Vec<File>
             "Use a path inside your workspace"
         );
     }
-    let single = root.is_file();
-    if single {
-        ensure!(
-            matches!(
-                root.extension()
-                    .and_then(|s| s.to_str())
-                    .map(str::to_ascii_lowercase)
-                    .as_deref(),
-                Some("html" | "htm")
-            ),
-            "Choose HTML or a folder containing index.html"
-        );
-    }
-    let mut files = vec![];
-    let mut remaining = 10 * MIB;
-    for entry in walkdir::WalkDir::new(&root)
-        .min_depth(usize::from(!single))
-        .follow_links(false)
-    {
-        let entry = entry?;
-        ensure!(
-            workspace.is_none() || !crate::security::floor::in_people_only(entry.path()),
-            "Private conversations cannot be published"
-        );
-        let path = if single {
-            "index.html".to_owned()
-        } else {
-            entry
-                .path()
-                .strip_prefix(&root)?
-                .to_str()
-                .context("Use ASCII file names")?
-                .replace(std::path::MAIN_SEPARATOR, "/")
-        };
-        ensure!(
-            path.len() <= 240 && path.split('/').all(simple) && !path.starts_with("_peko/"),
-            "Remove hidden or reserved paths and use simple file names"
-        );
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        ensure!(
-            entry.file_type().is_file() && files.len() < 100,
-            "Choose at most 100 regular files, without links"
-        );
-        let ext = path
-            .rsplit_once('.')
-            .context("Missing file extension")?
-            .1
-            .to_ascii_lowercase();
-        ensure!(
-            matches!(
-                ext.as_str(),
-                "html"
-                    | "css"
-                    | "js"
-                    | "mjs"
-                    | "json"
-                    | "txt"
-                    | "png"
-                    | "jpg"
-                    | "jpeg"
-                    | "webp"
-                    | "gif"
-                    | "avif"
-                    | "ico"
-                    | "svg"
-                    | "woff"
-                    | "woff2"
-                    | "mp3"
-                    | "wav"
-                    | "ogg"
-                    | "mp4"
-                    | "webm"
-            ),
-            "Unsupported file type for {path}"
-        );
-        let limit = if ext == "html" {
-            remaining.min(2 * MIB)
-        } else {
-            remaining
-        };
-        let mut data = Vec::new();
-        fs::File::open(entry.path())?
-            .take((limit + 1) as u64)
-            .read_to_end(&mut data)?;
-        ensure!(
-            data.len() <= limit,
-            "Limit the page to 10 MiB and each HTML file to 2 MiB"
-        );
-        remaining -= data.len();
-        files.push(File {
-            path,
-            bytes: data.len(),
-            sha256: hex::encode(Sha256::digest(&data)),
-            data,
-        });
-    }
-    ensure!(
-        files.iter().any(|f| f.path == "index.html"),
-        "The folder needs index.html at its root"
-    );
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let files = source::collect(&root, workspace.is_some())?;
     Ok((root, files))
 }
 
@@ -260,6 +185,7 @@ fn review(
     slug: Option<&str>,
     root: Option<&Path>,
     files: &[File],
+    spa: bool,
 ) -> Result<Value> {
     let source = root
         .map(|p| p.to_str().context("Use a UTF-8 path"))
@@ -275,6 +201,7 @@ fn review(
         target,
         slug,
         source,
+        spa,
         files,
     ))?;
     let digest = hex::encode(Sha256::digest(binding));
@@ -291,6 +218,9 @@ fn review(
                 slug.context("Choose a prefix")?,
                 pages.domain
             );
+        }
+        if spa {
+            review += "Single-page navigation fallback enabled.\n";
         }
         review += "Anyone with the link can open this page and copy its files.\n";
         if files.iter().any(|f| {
@@ -454,12 +384,60 @@ async fn release(
     for page in &pages.pages {
         check_address(page, &pages.domain)?;
     }
-    let (target, slug, root, files) = match action {
+    if let Action::History { address } | Action::Restore { address, .. } = &action {
+        let page = pages.find(address)?;
+        let history: History = service
+            .call(
+                Method::Get,
+                &format!("/v1/pages/{}/versions", page.id),
+                None,
+            )
+            .await?;
+        let Action::Restore { version, .. } = action else {
+            return Ok(serde_json::to_value(history)?);
+        };
+        ensure!(
+            pages.publishing && matches!(page.state.as_str(), "live" | "offline"),
+            "Page cannot be restored now"
+        );
+        let old = history
+            .versions
+            .iter()
+            .find(|v| v.id == version && !v.current)
+            .context("Choose a retained version from this page's history")?;
+        let digest = hex::encode(Sha256::digest(serde_json::to_vec(&(
+            "restore", origin, account, page, old,
+        ))?));
+        let Some(confirm) = confirm else {
+            return Ok(json!({"digest":digest,"review":format!(
+                "Account {account} on {origin}\nRestore {} at {} over generation {}?\nReleased {} · {} files · {} bytes · SPA {}. Anyone with the link can copy these files.",
+                version,page.url,page.generation,old.activated_at,old.files,old.bytes,old.spa)}));
+        };
+        ensure!(
+            confirm == digest,
+            "Destination or release changed. Review again."
+        );
+        let result: Published = service
+            .call(
+                Method::Post,
+                &format!("/v1/pages/{}/versions/{version}/restore", page.id),
+                Some(json!({"generation":page.generation})),
+            )
+            .await?;
+        ensure!(
+            result.page.id == page.id && result.page.url == page.url && result.page.state == "live",
+            "Refresh your pages to verify restoration"
+        );
+        return Ok(serde_json::to_value(result)?);
+    }
+    let (target, slug, root, files, spa) = match action {
+        Action::History { .. } | Action::Restore { .. } => unreachable!(),
         Action::List => return Ok(serde_json::to_value(pages)?),
         Action::Publish {
             path,
             slug,
             replace,
+            spa,
         } => {
             ensure!(pages.publishing, "Publishing is by invitation");
             ensure!(
@@ -474,23 +452,27 @@ async fn release(
             let (root, files) =
                 tokio::task::spawn_blocking(move || snapshot(&path, workspace.as_deref()))
                     .await??;
-            (target, slug, Some(root), files)
+            (target, slug, Some(root), files, spa)
         }
         Action::Remove { address } => {
             let page = pages.find(&address)?;
             ensure!(page.state == "live", "Choose a live page");
-            (Some(page), None, None, vec![])
+            (Some(page), None, None, vec![], false)
         }
     };
-    let checked = review(
+    let mut checked = review(
         &pages,
         origin,
         target,
         slug.as_deref(),
         root.as_deref(),
         &files,
+        spa,
     )?;
     let Some(confirm) = confirm else {
+        if root.is_some() {
+            checked["preview"] = json!(preview::start(files, spa).await?);
+        }
         return Ok(checked);
     };
     ensure!(
@@ -521,6 +503,7 @@ async fn release(
         ("/v1/pages".into(), json!({"files":files,"slug":slug}))
     };
     body["account"] = json!(account);
+    body["spa"] = json!(spa);
     let plan: Plan = service.call(Method::Post, &route, Some(body)).await?;
     check_address(&plan.page, &pages.domain)?;
     ensure!(
@@ -557,11 +540,30 @@ async fn release(
 
 pub(crate) async fn handle(req: RequestPacket) -> Result<Value> {
     let (action, confirm) = match req {
+        RequestPacket::PagePreview { path, spa, .. } => {
+            let (_, files) =
+                tokio::task::spawn_blocking(move || snapshot(Path::new(&path), None)).await??;
+            return Ok(json!({"preview":preview::start(files,spa).await?}));
+        }
+        RequestPacket::PageHistory { address, .. } => (Action::History { address }, None),
+        RequestPacket::PageRestore {
+            address,
+            version,
+            confirm,
+            ..
+        } => (
+            Action::Restore {
+                address,
+                version: Uuid::parse_str(&version)?,
+            },
+            confirm,
+        ),
         RequestPacket::PageList { .. } => (Action::List, None),
         RequestPacket::PagePublish {
             path,
             slug,
             replace,
+            spa,
             confirm,
             ..
         } => (
@@ -569,6 +571,7 @@ pub(crate) async fn handle(req: RequestPacket) -> Result<Value> {
                 path: path.into(),
                 slug,
                 replace,
+                spa,
             },
             confirm,
         ),
@@ -644,6 +647,7 @@ mod tests {
             path: path.clone(),
             slug: Some("demo".into()),
             replace: None,
+            spa: false,
         };
         fs::write(&path, "ok").unwrap();
         let preview = release(&pilot, "hub", "a", publish(), None, None)
@@ -671,6 +675,88 @@ mod tests {
                 format!("/v1/pages/{}/versions/{}/commit", pilot.id, pilot.version)
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn restore_approval_requires_the_reviewed_generation_and_version() {
+        use std::cell::Cell;
+        const URL: &str = "https://demo-123.peko.page/";
+        struct Pilot {
+            generation: Cell<u64>,
+            writes: Cell<usize>,
+            id: Uuid,
+            version: Uuid,
+        }
+        impl Publisher for Pilot {
+            async fn call<T: DeserializeOwned>(
+                &self,
+                method: Method,
+                path: &str,
+                body: Option<Value>,
+            ) -> Result<T> {
+                let generation = self.generation.get();
+                let mut page = json!({"id":self.id,"url":URL,"bytes":2,"generation":generation,"state":"live"});
+                let versions = format!("/v1/pages/{}/versions", self.id);
+                let result = if matches!(method, Method::Get) && path == "/v1/pages" {
+                    json!({"account":"a","domain":"peko.page","publishing":true,"pages":[page]})
+                } else if matches!(method, Method::Get) && path == versions {
+                    json!({"versions":[{"id":self.version,"spa":true,"files":2,"bytes":42,"current":false,
+                        "activatedAt":"2026-12-20T00:00:00Z","expiresAt":"2026-12-28T00:00:00Z"}]})
+                } else {
+                    assert!(matches!(method, Method::Post));
+                    assert_eq!(path, format!("{versions}/{}/restore", self.version));
+                    assert_eq!(body, Some(json!({"generation":generation})));
+                    self.writes.set(self.writes.get() + 1);
+                    page["generation"] = json!(generation + 1);
+                    json!({"page":page})
+                };
+                Ok(serde_json::from_value(result)?)
+            }
+            async fn put(&self, _: Vec<File>, _: Vec<Upload>) -> Result<()> {
+                panic!("restores never upload files")
+            }
+        }
+        let pilot = Pilot {
+            generation: Cell::new(2),
+            writes: Cell::new(0),
+            id: Uuid::new_v4(),
+            version: Uuid::new_v4(),
+        };
+        let restore = |version| Action::Restore {
+            address: URL.into(),
+            version,
+        };
+        let review = release(&pilot, "hub", "a", restore(pilot.version), None, None)
+            .await
+            .unwrap();
+        let digest = review["digest"].as_str();
+        assert!(digest.is_some());
+        assert!(
+            release(&pilot, "hub", "a", restore(Uuid::new_v4()), None, digest)
+                .await
+                .is_err()
+        );
+        pilot.generation.set(3);
+        assert!(
+            release(&pilot, "hub", "a", restore(pilot.version), None, digest)
+                .await
+                .is_err()
+        );
+        assert_eq!(pilot.writes.get(), 0);
+        let fresh = release(&pilot, "hub", "a", restore(pilot.version), None, None)
+            .await
+            .unwrap();
+        release(
+            &pilot,
+            "hub",
+            "a",
+            restore(pilot.version),
+            None,
+            fresh["digest"].as_str(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(pilot.writes.get(), 1);
     }
 
     #[test]
@@ -701,10 +787,22 @@ mod tests {
                 None,
                 Some(&path),
                 files,
+                false,
             )
             .unwrap()
         };
         let before = prepare(&page, &files);
+        let spa = review(
+            &pages,
+            "https://hub",
+            Some(&page),
+            None,
+            Some(&path),
+            &files,
+            true,
+        )
+        .unwrap();
+        assert_ne!(before["digest"], spa["digest"]);
         assert!(!before.to_string().contains("secret"));
         assert!(before["review"].as_str().unwrap().contains("Chat buttons"));
         fs::write(&path, "edited data-peko-send").unwrap();
@@ -715,7 +813,7 @@ mod tests {
         assert_ne!(before["digest"], prepare(&page, &files)["digest"]);
         assert_ne!(
             before["digest"],
-            review(&pages, "https://hub", Some(&page), None, None, &[]).unwrap()["digest"]
+            review(&pages, "https://hub", Some(&page), None, None, &[], false).unwrap()["digest"]
         );
     }
 

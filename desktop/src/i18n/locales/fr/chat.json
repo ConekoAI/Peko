@@ -1,5 +1,11 @@
 {
   "pages": {
+    "preview": "Aperçu local",
+    "history": "Historique",
+    "current": "Actuelle",
+    "restore": "Restaurer",
+    "spa": "Utiliser index.html pour les routes des applications monopages",
+    "unavailable": "Aperçu indisponible",
     "report": "Signaler la page",
     "mine": "Mes pages",
     "publish": "Publier",

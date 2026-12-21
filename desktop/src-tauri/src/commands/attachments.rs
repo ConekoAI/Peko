@@ -281,8 +281,11 @@ fn page_result(
 
 fn publishable(path: &str, root: &Path) -> Result<String, String> {
     let file = confined(path, root)?;
-    if !is_page(&file) || Path::new(path).is_symlink() {
-        return Err("Choose an HTML attachment".into());
+    let zip = file
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+    if (!zip && !is_page(&file)) || Path::new(path).is_symlink() {
+        return Err("Choose an HTML or ZIP attachment".into());
     }
     file.to_str()
         .map(str::to_owned)
@@ -298,7 +301,37 @@ pub async fn page_list() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+pub async fn page_preview(path: String, spa: bool) -> Result<serde_json::Value, String> {
+    let path = publishable(&path, &peko_root()?)?;
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| e.to_string())?;
+    page_result(client.page_preview(path, spa).await)
+}
+
+#[tauri::command]
+pub async fn page_history(address: String) -> Result<serde_json::Value, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| e.to_string())?;
+    page_result(client.page_history(address).await)
+}
+
+#[tauri::command]
+pub async fn page_restore(
+    address: String,
+    version: String,
+    confirm: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| e.to_string())?;
+    page_result(client.page_restore(address, version, confirm).await)
+}
+
+#[tauri::command]
 pub async fn page_publish(
+    spa: Option<bool>,
     path: String,
     slug: Option<String>,
     replace: Option<String>,
@@ -308,7 +341,11 @@ pub async fn page_publish(
     let client = crate::ipc::IpcClient::new()
         .await
         .map_err(|e| e.to_string())?;
-    page_result(client.page_publish(path, slug, replace, confirm).await)
+    page_result(
+        client
+            .page_publish(path, slug, replace, spa.unwrap_or_default(), confirm)
+            .await,
+    )
 }
 
 #[tauri::command]
@@ -350,6 +387,9 @@ mod tests {
         assert!(read_page("/%2Fetc%2Fpasswd", root.path()).is_err());
         let allowed = |path: &Path| publishable(path.to_str().unwrap(), root.path()).is_ok();
         assert!(allowed(&page));
+        let archive = root.path().join("game.zip");
+        std::fs::write(&archive, b"validated by engine").unwrap();
+        assert!(allowed(&archive));
         assert!(!allowed(&text));
         assert!(!allowed(&elsewhere));
         assert!(!allowed(root.path()));

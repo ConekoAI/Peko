@@ -808,9 +808,28 @@ pub enum RequestPacket {
 
     /// Static pages (ADR-162). Local terminal only. Omit confirm for a
     /// review, then repeat with its digest to authorize that exact release.
+    #[serde(rename = "page_preview")]
+    PagePreview {
+        request_id: u64,
+        path: String,
+        #[serde(default)]
+        spa: bool,
+    },
+    #[serde(rename = "page_history")]
+    PageHistory { request_id: u64, address: String },
+    #[serde(rename = "page_restore")]
+    PageRestore {
+        request_id: u64,
+        address: String,
+        version: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm: Option<String>,
+    },
     #[serde(rename = "page_publish")]
     PagePublish {
         request_id: u64,
+        #[serde(default)]
+        spa: bool,
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slug: Option<String>,
@@ -2291,6 +2310,9 @@ impl RequestPacket {
             | Self::PersonNameSet { request_id, .. }
             | Self::PersonProfileSet { request_id, .. }
             | Self::PersonAvatarSet { request_id, .. }
+            | Self::PagePreview { request_id, .. }
+            | Self::PageHistory { request_id, .. }
+            | Self::PageRestore { request_id, .. }
             | Self::PagePublish { request_id, .. }
             | Self::PageList { request_id }
             | Self::PageRemove { request_id, .. }

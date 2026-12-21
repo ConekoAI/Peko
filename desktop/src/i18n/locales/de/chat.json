@@ -1,5 +1,11 @@
 {
   "pages": {
+    "preview": "Lokal ansehen",
+    "history": "Verlauf",
+    "current": "Aktuell",
+    "restore": "Wiederherstellen",
+    "spa": "index.html für Single-Page-Apps verwenden",
+    "unavailable": "Vorschau nicht verfügbar",
     "report": "Seite melden",
     "mine": "Meine Seiten",
     "publish": "Veröffentlichen",

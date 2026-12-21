@@ -2194,6 +2194,86 @@
         {
           "description": "Static pages (ADR-162). Local terminal only. Omit confirm for a\nreview, then repeat with its digest to authorize that exact release.",
           "properties": {
+            "path": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "spa": {
+              "default": false,
+              "type": "boolean"
+            },
+            "type": {
+              "const": "page_preview",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "page_history",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "confirm": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "page_restore",
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "address",
+            "version"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "confirm": {
               "type": [
                 "string",
@@ -2219,6 +2299,10 @@
                 "string",
                 "null"
               ]
+            },
+            "spa": {
+              "default": false,
+              "type": "boolean"
             },
             "type": {
               "const": "page_publish",
@@ -10587,6 +10671,89 @@
         {
           "description": "Static pages (ADR-162). Local terminal only. Omit confirm for a\nreview, then repeat with its digest to authorize that exact release.",
           "properties": {
+            "path": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "spa": {
+              "default": false,
+              "type": "boolean"
+            },
+            "type": {
+              "const": "page_preview",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "path"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "page_history",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "address"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "confirm": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "page_restore",
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "address",
+            "version"
+          ],
+          "type": "object",
+          "x-stability": "stable"
+        },
+        {
+          "properties": {
             "confirm": {
               "type": [
                 "string",
@@ -10612,6 +10779,10 @@
                 "string",
                 "null"
               ]
+            },
+            "spa": {
+              "default": false,
+              "type": "boolean"
             },
             "type": {
               "const": "page_publish",

@@ -640,8 +640,11 @@ Returns `{url, status, content_type, text, total_chars, truncated}`, plus `final
 An owner turn can list the account's static pages or request a change
 (ADR-162). Use `action: list` to check the invitation and current URLs.
 Use `action: publish` with a workspace-relative `path` to one HTML file
-or a finished folder with index.html, plus `slug` for a new prefix or
-`replace` for the existing URL. Use `action: remove` with `address` to
+or a ZIP or finished folder with index.html, plus `slug` for a new prefix or
+`replace` for the existing URL. Set `spa: true` for client-side routing.
+Use `action: history` with `address` to find a retained release, then
+`action: restore` with that address and `version` to republish it.
+Use `action: remove` with `address` to
 take one offline. Changes require an individual approval. Replacement
 publishes the entire snapshot at the same address. The result includes
 the URL and state. Sharing requires a separate action. See the owner

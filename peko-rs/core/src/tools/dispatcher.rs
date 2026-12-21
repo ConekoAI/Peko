@@ -1414,7 +1414,7 @@ impl ToolDispatcher {
 
         // ADR-162. Even an owner turn needs a fresh decision on these bytes.
         // Only the gate can authenticate a replay of the saved call.
-        if tool_name == "Page" && params["action"] != "list" {
+        if tool_name == "Page" && !matches!(params["action"].as_str(), Some("list" | "history")) {
             let Some(gate) = self.policy_gate().filter(|_| stamp.is_owner()) else {
                 return Ok(Dispatched::refused(
                     "Error: Page needs owner approval".into(),
@@ -1443,7 +1443,7 @@ impl ToolDispatcher {
                     .map(str::to_owned);
                 return Ok(awaiting_owner(
                     gate.ask_owner(&pending, &reason).await,
-                    &reason,
+                    "the owner must review this page change",
                 ));
             }
         }

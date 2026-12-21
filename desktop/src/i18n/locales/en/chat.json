@@ -1,5 +1,11 @@
 {
   "pages": {
+    "preview": "Preview locally",
+    "history": "History",
+    "current": "Current",
+    "restore": "Restore",
+    "spa": "Use index.html for single-page app routes",
+    "unavailable": "Preview unavailable",
     "report": "Report page",
     "mine": "My pages",
     "publish": "Put online",

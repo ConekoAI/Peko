@@ -1268,24 +1268,28 @@ write-only, cross-principal record with plaintext params) and
 
 ## Static page releases (ADR-162)
 
-All three requests carry a request ID. Only the local terminal may call
+All six requests carry a request ID. Only the local terminal may call
 them. The engine signs Hub calls as the registered computer.
 
 | Request | Inputs | Result inside `page_result.result` |
 |---|---|---|
 | `page_list` | none | `{account, domain, publishing, pages}` |
-| `page_publish` | absolute `path`, one of `slug` or `replace`, optional `confirm` | review or `{page}` |
+| `page_preview` | absolute `path`, optional `spa` | `{preview}` |
+| `page_history` | `address` | `{versions}` with ID, activation, expiry, current flag, file and byte counts and SPA flag |
+| `page_restore` | `address`, `version`, optional `confirm` | review or `{page}` |
+| `page_publish` | absolute `path`, optional `spa`, one of `slug` or `replace`, optional `confirm` | review or `{page}` |
 | `page_remove` | `address`, optional `confirm` | review or `{page}` |
 
 A page carries `id`, `generation`, `url`, `state` and `bytes`. The states are
 `live`, `offline`, `pending` and `hidden`. An existing address can be given
-as a URL or page ID. A review is `{review, digest}`. Show the full review
+as a URL or page ID. A review is `{review, digest}` with an additional
+`preview` URL for new files. Show the full review
 and return its digest in `confirm` with unchanged inputs after consent.
 A mismatch requires a new review. Errors use the usual IPC error packet.
 
 For the Page tool the engine saves `_page_digest` in the approval record
-of kind `page`. It is internal to the replay. The engine keeps file bytes
-in memory only during a request. No upload URL travels over IPC.
+of kind `page`. It is internal to the replay. The engine keeps at most eight local preview
+snapshots for up to ten minutes each. No upload URL travels over IPC.
 
 ## Built-in tool names and availability
 

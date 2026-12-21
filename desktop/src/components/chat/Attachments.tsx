@@ -18,7 +18,7 @@ import {
 
 import { attachmentOpen, attachmentPendingPreview, attachmentPreview } from "../../lib/api";
 import type { ChatLogAttachment } from "../../types";
-import PageManager from "../PageManager";
+import PageManager, { LocalPreview } from "../PageManager";
 import ImageViewer from "./ImageViewer";
 import {
   PAGE_PORT_MESSAGE,
@@ -492,8 +492,24 @@ function ThemeAttachment({ attachment }: { attachment: ChatLogAttachment }) {
   );
 }
 
+function ProjectAttachment({ attachment }: { attachment: ChatLogAttachment }) {
+  const { t } = useTranslation();
+  const [publishing, setPublishing] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <FileChip attachment={attachment} />
+      <LocalPreview path={attachment.path} />
+      <button type="button" className="btn-secondary btn-sm" onClick={() => setPublishing(true)}>{t("chat.pages.publish")}</button>
+      {publishing && <PageManager path={attachment.path} close={() => setPublishing(false)} />}
+    </div>
+  );
+}
+
 export function AttachmentView({ attachment }: { attachment: ChatLogAttachment }) {
   if (!attachment.path) return <MissingChip attachment={attachment} />;
+  if (/\.zip$/i.test(attachment.name) && attachment.size <= 12 * 1024 * 1024) {
+    return <ProjectAttachment attachment={attachment} />;
+  }
   if (attachment.name === "mod.toml" && attachment.size <= 1024) {
     return <ThemeAttachment attachment={attachment} />;
   }
