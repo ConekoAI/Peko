@@ -133,17 +133,19 @@ pub fn encrypt_with_params(
 
     // Derive key
     let key_bytes = derive_key(passphrase, &salt, memory_cost, time_cost, parallelism)?;
-    let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
+    let key = Key::<Aes256Gcm>::try_from(key_bytes.as_slice())
+        .map_err(|_| anyhow::anyhow!("derived key has the wrong length"))?;
 
     // Generate random nonce
     let mut nonce_bytes = vec![0u8; NONCE_LENGTH];
     rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::try_from(nonce_bytes.as_slice())
+        .map_err(|_| anyhow::anyhow!("nonce has the wrong length"))?;
 
     // Encrypt
-    let cipher = Aes256Gcm::new(key);
+    let cipher = Aes256Gcm::new(&key);
     let ciphertext = cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(&nonce, plaintext)
         .map_err(|e| anyhow::anyhow!("Encryption failed: {e:?}"))?;
 
     Ok(EncryptedData {
@@ -169,14 +171,16 @@ pub fn decrypt_with_passphrase(
         encrypted.time_cost,
         encrypted.parallelism,
     )?;
-    let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
+    let key = Key::<Aes256Gcm>::try_from(key_bytes.as_slice())
+        .map_err(|_| anyhow::anyhow!("derived key has the wrong length"))?;
 
     // Decrypt
-    let cipher = Aes256Gcm::new(key);
-    let nonce = Nonce::from_slice(&encrypted.nonce);
+    let cipher = Aes256Gcm::new(&key);
+    let nonce = Nonce::try_from(encrypted.nonce.as_slice())
+        .map_err(|_| anyhow::anyhow!("stored nonce has the wrong length"))?;
 
     let plaintext = cipher
-        .decrypt(nonce, encrypted.ciphertext.as_ref())
+        .decrypt(&nonce, encrypted.ciphertext.as_ref())
         .map_err(|e| anyhow::anyhow!("Decryption failed (wrong passphrase?): {e:?}"))?;
 
     Ok(plaintext)

@@ -2147,11 +2147,13 @@ impl Vault {
         let mut nonce = vec![0u8; NONCE_LENGTH];
         rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut nonce);
 
-        let key = Key::<Aes256Gcm>::from_slice(dek);
-        let cipher = Aes256Gcm::new(key);
-        let nonce_slice = Nonce::from_slice(&nonce);
+        let key = Key::<Aes256Gcm>::try_from(dek)
+            .map_err(|_| anyhow::anyhow!("vault key has the wrong length"))?;
+        let cipher = Aes256Gcm::new(&key);
+        let nonce_array = Nonce::try_from(nonce.as_slice())
+            .map_err(|_| anyhow::anyhow!("vault nonce has the wrong length"))?;
         let ciphertext = cipher
-            .encrypt(nonce_slice, plaintext.as_ref())
+            .encrypt(&nonce_array, plaintext.as_ref())
             .map_err(|e| anyhow::anyhow!("failed to encrypt vault: {e:?}"))?;
 
         let envelope = VaultEnvelope {
@@ -2183,11 +2185,13 @@ impl Vault {
     }
 
     fn decrypt(envelope: &VaultEnvelope, dek: &[u8]) -> Result<Vec<u8>> {
-        let key = Key::<Aes256Gcm>::from_slice(dek);
-        let cipher = Aes256Gcm::new(key);
-        let nonce = Nonce::from_slice(&envelope.nonce);
+        let key = Key::<Aes256Gcm>::try_from(dek)
+            .map_err(|_| anyhow::anyhow!("vault key has the wrong length"))?;
+        let cipher = Aes256Gcm::new(&key);
+        let nonce = Nonce::try_from(envelope.nonce.as_slice())
+            .map_err(|_| anyhow::anyhow!("vault nonce has the wrong length"))?;
         cipher
-            .decrypt(nonce, envelope.ciphertext.as_ref())
+            .decrypt(&nonce, envelope.ciphertext.as_ref())
             .map_err(|e| anyhow::anyhow!("failed to decrypt vault (wrong key?): {e:?}").into())
     }
 
@@ -3191,11 +3195,11 @@ mod tests {
         argon2
             .hash_password_into(passphrase.as_bytes(), &salt, &mut dek)
             .unwrap();
-        let key = Key::<Aes256Gcm>::from_slice(&dek);
-        let cipher = Aes256Gcm::new(key);
+        let key = Key::<Aes256Gcm>::from(dek);
+        let cipher = Aes256Gcm::new(&key);
         let nonce_bytes = [7u8; 12];
-        let nonce = Nonce::from_slice(&nonce_bytes);
-        let ciphertext = cipher.encrypt(nonce, plaintext.as_ref()).unwrap();
+        let nonce = Nonce::from(nonce_bytes);
+        let ciphertext = cipher.encrypt(&nonce, plaintext.as_ref()).unwrap();
 
         let envelope = VaultEnvelope {
             version: 1,
@@ -3268,11 +3272,11 @@ mod tests {
         argon2
             .hash_password_into(passphrase.as_bytes(), &salt, &mut dek)
             .unwrap();
-        let key = Key::<Aes256Gcm>::from_slice(&dek);
-        let cipher = Aes256Gcm::new(key);
+        let key = Key::<Aes256Gcm>::from(dek);
+        let cipher = Aes256Gcm::new(&key);
         let nonce_bytes = [8u8; 12];
-        let nonce = Nonce::from_slice(&nonce_bytes);
-        let ciphertext = cipher.encrypt(nonce, plaintext.as_ref()).unwrap();
+        let nonce = Nonce::from(nonce_bytes);
+        let ciphertext = cipher.encrypt(&nonce, plaintext.as_ref()).unwrap();
 
         let envelope = VaultEnvelope {
             version: 1,

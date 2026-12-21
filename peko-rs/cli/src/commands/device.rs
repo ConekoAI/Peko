@@ -99,7 +99,8 @@ pub enum DeviceCommands {
 
 /// The code as text a terminal can show: two modules per character row.
 fn render_qr(text: &str) -> anyhow::Result<String> {
-    let code = qrcode::QrCode::new(text.as_bytes())?;
+    let code = qrcode::QrCode::new(text.as_bytes())
+        .map_err(|e| anyhow::anyhow!("cannot make a QR code: {e}"))?;
     Ok(code
         .render::<qrcode::render::unicode::Dense1x2>()
         .quiet_zone(true)
