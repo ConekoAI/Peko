@@ -250,7 +250,7 @@ which = "8.0"
 # Portable agent dependencies
 tar = "0.4"
 flate2 = "1.0"
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 argon2 = "0.6"
 hex = "0.4"
 

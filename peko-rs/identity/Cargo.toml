@@ -18,7 +18,7 @@ bs58 = "0.5"
 secrecy = { version = "0.10", features = ["serde"] }
 
 # Encrypted-file key storage fallback
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 argon2 = "0.6"
 
 # OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service)
