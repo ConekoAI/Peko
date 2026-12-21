@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-21
+
 ### Changed
 
 - Peko moved to the peko-labs organization on GitHub:
@@ -11,6 +13,10 @@ All notable changes to Peko.
   install commands and the app's update check still reach it. The server
   image is now `ghcr.io/peko-labs/peko`; releases are copied to
   `ghcr.io/conekoai/peko` too, so existing servers keep updating.
+- Dependencies brought up to date: `aes-gcm` 0.11, `qrcode` 0.15, `nix`
+  0.32, `rand` 0.10.5, `rmcp` 3.16, and in the app `rustls` 0.23.49 and
+  TypeScript 7.1. The vault and key encryption now return an error for a
+  key or nonce of the wrong length instead of stopping the program.
 
 ## [0.19.0] - 2026-12-21
 
