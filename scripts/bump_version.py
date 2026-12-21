@@ -202,7 +202,7 @@ def check() -> int:
             print(f"error: the desktop app says {version}, behind core's {truth}")
             problems += 1
         elif version != truth:
-            # Only after a release from ConekoAI/peko-desktop (0.7.3, the
+            # Only after a release from peko-labs/peko-desktop (0.7.3, the
             # last one there); the next bump brings them together.
             print(f"note: the desktop app is at {version}, ahead of core's {truth}; the next bump passes both")
     runtime_names = {read_name(m) for m in manifests()}

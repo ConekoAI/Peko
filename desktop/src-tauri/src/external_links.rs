@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn web_links_go_to_the_browser() {
-        assert!(!app("https://github.com/ConekoAI/Peko/issues/775"));
+        assert!(!app("https://github.com/peko-labs/peko/issues/775"));
         assert!(!app("http://example.com/"));
         assert!(!app("https://localhost.example.com/"));
         assert!(!app("http://127.0.0.1:8080/"));

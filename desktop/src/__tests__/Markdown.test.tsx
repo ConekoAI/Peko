@@ -122,12 +122,12 @@ describe("Markdown", () => {
   });
 
   it("opens web links in the browser, not in the app's window", () => {
-    md("See [the issue](https://github.com/ConekoAI/Peko/issues/775) or ![logo](https://example.com/x.png)");
+    md("See [the issue](https://github.com/peko-labs/peko/issues/775) or ![logo](https://example.com/x.png)");
     const link = screen.getByRole("link", { name: "the issue" });
     expect(link).toHaveAttribute("target", "_blank");
     // A click the app didn't stop would load the page in place of the chat.
     expect(fireEvent.click(link)).toBe(false);
-    expect(openUrlMock).toHaveBeenCalledWith("https://github.com/ConekoAI/Peko/issues/775");
+    expect(openUrlMock).toHaveBeenCalledWith("https://github.com/peko-labs/peko/issues/775");
     expect(fireEvent.click(screen.getByRole("link", { name: /logo/ }))).toBe(false);
     expect(openUrlMock).toHaveBeenCalledWith("https://example.com/x.png");
   });

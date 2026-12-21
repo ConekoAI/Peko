@@ -42,7 +42,7 @@ format, hosted or local.
 ## Installation
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ConekoAI/Peko/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/peko-labs/peko/master/install.sh | bash
 ```
 
 Supported platforms are macOS (Apple silicon or Intel), Linux (x86_64
@@ -51,7 +51,7 @@ or 11 (x64; Windows on Arm runs it emulated). On Windows, install from
 PowerShell instead, per user and without administrator rights:
 
 ```powershell
-irm https://raw.githubusercontent.com/ConekoAI/Peko/master/install.ps1 | iex
+irm https://raw.githubusercontent.com/peko-labs/peko/master/install.ps1 | iex
 ```
 
 It puts `peko.exe` and `peko-daemon.exe` in `%LOCALAPPDATA%\Programs\peko\bin`

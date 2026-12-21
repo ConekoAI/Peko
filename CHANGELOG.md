@@ -4,6 +4,14 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- Peko moved to the peko-labs organization on GitHub:
+  `github.com/peko-labs/peko` (was `ConekoAI/Peko`). Old links, the
+  install commands and the app's update check still reach it. The server
+  image is now `ghcr.io/peko-labs/peko`; releases are copied to
+  `ghcr.io/conekoai/peko` too, so existing servers keep updating.
+
 ## [0.19.0] - 2026-12-21
 
 ### Added

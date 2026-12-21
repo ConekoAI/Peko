@@ -5,7 +5,7 @@ edition = "2021"
 authors = ["Peko <peko@coneko.ai>"]
 description = "Canonical actor type and identifier newtypes (ADR-041) — pure value layer"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/ConekoAI/Peko"
+repository = "https://github.com/peko-labs/peko"
 
 [dependencies]
 # ADR-121 D6: the IPC JSON Schema, only with `--features schema`.

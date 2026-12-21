@@ -13,7 +13,7 @@
 # See docs/getting-started/RUN_ON_A_SERVER.md, "On your website".
 services:
   peko:
-    image: ghcr.io/conekoai/peko:${PEKO_VERSION:-latest}
+    image: ghcr.io/peko-labs/peko:${PEKO_VERSION:-latest}
     restart: unless-stopped
     environment:
       PEKO_MASTER_PASSPHRASE: ${PEKO_MASTER_PASSPHRASE:?set PEKO_MASTER_PASSPHRASE in .env}
@@ -22,7 +22,7 @@ services:
       - peko-data:/data
 
   setup:
-    image: ghcr.io/conekoai/peko:${PEKO_VERSION:-latest}
+    image: ghcr.io/peko-labs/peko:${PEKO_VERSION:-latest}
     depends_on:
       - peko
     restart: "no"

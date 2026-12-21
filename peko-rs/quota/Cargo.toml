@@ -5,7 +5,7 @@ edition = "2021"
 authors = ["Peko <peko@coneko.ai>"]
 description = "Per-principal token quota meter (F18) — owns QuotaMeter, QuotaScope, QuotaState, QuotaConfig, QuotaError"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/ConekoAI/Peko"
+repository = "https://github.com/peko-labs/peko"
 
 [dependencies]
 # ADR-121 D6: the IPC JSON Schema, only with `--features schema`.

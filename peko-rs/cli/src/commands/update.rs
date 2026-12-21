@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const GITHUB_REPO: &str = "ConekoAI/Peko";
+const GITHUB_REPO: &str = "peko-labs/peko";
 
 /// Handle update command
 pub async fn handle_update(check_only: bool, force: bool) -> Result<()> {

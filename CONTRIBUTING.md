@@ -15,7 +15,7 @@ welcome.
 Peko is written in Rust (stable).
 
 ```bash
-git clone https://github.com/ConekoAI/Peko
+git clone https://github.com/peko-labs/peko
 cd Peko
 cargo build --release -p peko-cli -p peko-daemon   # target/release/peko and peko-daemon
 ```

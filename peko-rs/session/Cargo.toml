@@ -5,7 +5,7 @@ edition = "2021"
 authors = ["Peko <peko@peko.ai>"]
 description = "Session JSONL persistence, ownership, inbox contracts, and compaction storage"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/ConekoAI/Peko"
+repository = "https://github.com/peko-labs/peko"
 
 [dependencies]
 # Contract and persistence dependencies; no host/root dependency.

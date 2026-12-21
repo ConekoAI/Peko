@@ -7,12 +7,12 @@
 <p align="center">
   <b>Intelligence of your own.</b><br>
   It keeps working when you're away.<br>
-  The chat app for <a href="https://github.com/ConekoAI/Peko">Peko</a>, on your computer.
+  The chat app for <a href="https://github.com/peko-labs/peko">Peko</a>, on your computer.
 </p>
 
 <p align="center">
-  <a href="https://github.com/ConekoAI/Peko/releases/latest"><img src="https://img.shields.io/github/v/release/ConekoAI/Peko?label=download" alt="Download"></a>
-  <a href="https://github.com/ConekoAI/Peko/actions/workflows/desktop.yml"><img src="https://github.com/ConekoAI/Peko/actions/workflows/desktop.yml/badge.svg?branch=master" alt="CI"></a>
+  <a href="https://github.com/peko-labs/peko/releases/latest"><img src="https://img.shields.io/github/v/release/peko-labs/peko?label=download" alt="Download"></a>
+  <a href="https://github.com/peko-labs/peko/actions/workflows/desktop.yml"><img src="https://github.com/peko-labs/peko/actions/workflows/desktop.yml/badge.svg?branch=master" alt="CI"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="MIT or Apache 2.0 license"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows, Linux">
 </p>
@@ -29,7 +29,7 @@ up or move them.
 
 ## Download
 
-**[Get the latest release](https://github.com/ConekoAI/Peko/releases/latest)**
+**[Get the latest release](https://github.com/peko-labs/peko/releases/latest)**
 
 | System | File |
 |---|---|
@@ -45,7 +45,7 @@ API, hosted or local. Your keys stay on your computer.
 The app comes in English, Simplified and Traditional Chinese, Japanese,
 Korean, Spanish, French, German, Brazilian Portuguese, Russian and Italian.
 
-New to Peko? The [main repository](https://github.com/ConekoAI/Peko) says
+New to Peko? The [main repository](https://github.com/peko-labs/peko) says
 what a peko is and what makes it different.
 
 ## It keeps running
@@ -100,7 +100,7 @@ remote scripts, and Markdown in messages is sanitized before it is shown.
 Signing in to [PekoHub](https://pekohub.ai) uses OAuth2 with PKCE. The
 tokens, like your model keys, are kept in the engine's encrypted vault, not
 in the app. What Peko protects beyond the app itself is in the
-[security model](https://github.com/ConekoAI/Peko/blob/master/docs/SECURITY_MODEL.md).
+[security model](https://github.com/peko-labs/peko/blob/master/docs/SECURITY_MODEL.md).
 
 ## Contributing
 
@@ -109,7 +109,7 @@ project layout, and how to add a language.
 
 ## Related projects
 
-- [Peko](https://github.com/ConekoAI/Peko): the engine and the `peko` command
+- [Peko](https://github.com/peko-labs/peko): the engine and the `peko` command
 - [PekoHub](https://pekohub.ai): find public pekos and reach people on other computers
 
 ## License

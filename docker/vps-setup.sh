@@ -3,7 +3,7 @@
 # Docker Compose: a swapfile, Docker, and this folder's compose files.
 # docs/getting-started/RUN_ON_A_SERVER.md, "On a small server".
 #
-#   curl -fsSL https://raw.githubusercontent.com/ConekoAI/Peko/master/docker/vps-setup.sh | sudo sh
+#   curl -fsSL https://raw.githubusercontent.com/peko-labs/peko/master/docker/vps-setup.sh | sudo sh
 #
 # Safe to run again: each step is skipped when it is already done.
 # SWAP_MB sets the swapfile's size (default 1024; 0 for none).
@@ -11,7 +11,7 @@ set -eu
 
 SWAP_MB="${SWAP_MB:-1024}"
 DIR="${PEKO_DIR:-/opt/peko}"
-RAW="https://raw.githubusercontent.com/ConekoAI/Peko/${PEKO_REF:-master}/docker"
+RAW="https://raw.githubusercontent.com/peko-labs/peko/${PEKO_REF:-master}/docker"
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "run this as root (sudo sh vps-setup.sh)" >&2

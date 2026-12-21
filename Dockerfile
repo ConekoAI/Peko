@@ -1,6 +1,6 @@
 # Peko runtime: the engine and the CLI, for running pekos on a server.
 #
-#   docker build -t peko .     (or: docker pull ghcr.io/conekoai/peko:0.3)
+#   docker build -t peko .     (or: docker pull ghcr.io/peko-labs/peko:0.3)
 #   docker run -d --name peko -v peko-data:/data \
 #     -e PEKO_MASTER_PASSPHRASE=... peko
 #   docker exec peko peko create my-peko --model <id> --seed /seeds/my.seed.toml --yes
@@ -10,7 +10,7 @@
 # The container is the sandbox: a peko's owner turns run shell commands as
 # the container's user and reach only what the container reaches.
 #
-# Released images (ghcr.io/conekoai/peko) are not compiled here: the
+# Released images (ghcr.io/peko-labs/peko) are not compiled here: the
 # release workflow puts each release's Linux binaries in
 # dist/<amd64|arm64>/ and builds with --build-arg BINARIES=prebuilt.
 
@@ -61,7 +61,7 @@ WORKDIR /home/peko
 # /data. There is no OS keychain in a container, so the vault is locked
 # with a passphrase: PEKO_MASTER_PASSPHRASE, or a file named by
 # PEKO_MASTER_PASSPHRASE_FILE (a Docker or Kubernetes secret).
-LABEL org.opencontainers.image.source="https://github.com/ConekoAI/Peko" \
+LABEL org.opencontainers.image.source="https://github.com/peko-labs/peko" \
       org.opencontainers.image.description="The Peko runtime: pekos on a server, managed from the command line" \
       org.opencontainers.image.licenses="MIT"
 ENV PEKO_HOME=/data \

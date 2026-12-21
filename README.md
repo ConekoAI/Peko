@@ -18,8 +18,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ConekoAI/Peko/releases/latest"><img src="https://img.shields.io/github/v/release/ConekoAI/Peko?label=release" alt="Latest release"></a>
-  <a href="https://github.com/ConekoAI/Peko/actions/workflows/integration.yml"><img src="https://github.com/ConekoAI/Peko/actions/workflows/integration.yml/badge.svg?branch=master" alt="CI"></a>
+  <a href="https://github.com/peko-labs/peko/releases/latest"><img src="https://img.shields.io/github/v/release/peko-labs/peko?label=release" alt="Latest release"></a>
+  <a href="https://github.com/peko-labs/peko/actions/workflows/integration.yml"><img src="https://github.com/peko-labs/peko/actions/workflows/integration.yml/badge.svg?branch=master" alt="CI"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="MIT or Apache 2.0 license"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows, Linux">
 </p>
@@ -38,7 +38,7 @@ your computer.**
 
 [See Chat and the engine](https://pekohub.ai/chat) · [Browse themes](https://pekohub.ai/search?kinds=mod) · [Make a theme](mods/)
 
-**[Download Peko Chat](https://github.com/ConekoAI/Peko/releases/latest)**
+**[Download Peko Chat](https://github.com/peko-labs/peko/releases/latest)**
 for macOS, Windows or Linux. It includes everything: create pekos, chat with
 them, approve what they ask, and decide who may talk to them, without a
 terminal.
@@ -52,13 +52,13 @@ terminal.
 macOS and Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ConekoAI/Peko/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/peko-labs/peko/master/install.sh | bash
 ```
 
 Windows, in PowerShell (per user, no administrator rights):
 
 ```powershell
-irm https://raw.githubusercontent.com/ConekoAI/Peko/master/install.ps1 | iex
+irm https://raw.githubusercontent.com/peko-labs/peko/master/install.ps1 | iex
 ```
 
 `peko update` moves to a newer release later. To run a peko on a server, see

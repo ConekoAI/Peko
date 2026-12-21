@@ -16,13 +16,13 @@ Peko runs persistent AI agents ("pekos") on the person's computer. You drive it 
 macOS and Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ConekoAI/Peko/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/peko-labs/peko/master/install.sh | bash
 ```
 
 Windows (PowerShell, per user, no administrator rights):
 
 ```powershell
-irm https://raw.githubusercontent.com/ConekoAI/Peko/master/install.ps1 | iex
+irm https://raw.githubusercontent.com/peko-labs/peko/master/install.ps1 | iex
 ```
 
 Check with `peko --version`. If the person has Peko Chat installed, the daemon is already running under it; do not start a second one.
@@ -90,8 +90,8 @@ It prints a code. Show it to the person to approve on pekohub.ai. Afterwards pek
 
 Fetch these as raw Markdown:
 
-- Getting started, with troubleshooting: `https://raw.githubusercontent.com/ConekoAI/Peko/master/docs/getting-started/GETTING_STARTED.md`
-- User's guide (roles, skills, MCP servers, memory, limits): `https://raw.githubusercontent.com/ConekoAI/Peko/master/docs/user-guide/USERS_GUIDE.md`
-- Every command: `https://raw.githubusercontent.com/ConekoAI/Peko/master/docs/user-guide/CLI_REFERENCE.md`
+- Getting started, with troubleshooting: `https://raw.githubusercontent.com/peko-labs/peko/master/docs/getting-started/GETTING_STARTED.md`
+- User's guide (roles, skills, MCP servers, memory, limits): `https://raw.githubusercontent.com/peko-labs/peko/master/docs/user-guide/USERS_GUIDE.md`
+- Every command: `https://raw.githubusercontent.com/peko-labs/peko/master/docs/user-guide/CLI_REFERENCE.md`
 
 `peko --help` and `peko <command> --help` describe the installed version and win over anything written here.

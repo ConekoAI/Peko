@@ -650,7 +650,7 @@ jobs:
     with:
       version: ${{ needs.prepare.outputs.tag }}
 
-  # Publish ghcr.io/conekoai/peko from the release's Linux binaries
+  # Publish ghcr.io/peko-labs/peko from the release's Linux binaries
   # (docker-image.yml).
   image:
     needs: [prepare, publish]

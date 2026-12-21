@@ -42,4 +42,4 @@ Peko はオープンソースで無料です。PekoHub はベータ期間中は�
 
 ## それでも解決しない
 
-[GitHub](https://github.com/ConekoAI/Peko/issues) で問題を報告してください。何をしたか、何を期待したか、実際に何が起きたかを書いてください。
+[GitHub](https://github.com/peko-labs/peko/issues) で問題を報告してください。何をしたか、何を期待したか、実際に何が起きたかを書いてください。
