@@ -160,6 +160,7 @@ const exportMock = vi.fn(async (_name: string, _content: unknown): Promise<strin
 vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
   messagesExport: (name: string, content: unknown) => exportMock(name, content),
+  attachmentStage: async (file: File) => `/tmp/peko-pasted/${file.name}`,
   // The forward dialog lists groups and people too; this person has none.
   channelList: async () => [],
   personGroups: async () => [],
@@ -354,6 +355,23 @@ describe("Chat ToS gate", () => {
     await waitFor(() => expect(logWatch.flush).toHaveBeenCalled());
     expect(logWatch.pausedRef.current).toBe(false);
     expect(screen.queryByTestId("peko-status")).toBeNull();
+  });
+
+  it("only names a page you just sent, which the app cannot read yet", async () => {
+    sendMut.mutateAsync.mockReturnValue(new Promise<string>(() => {}));
+    render(<Chat />);
+    fireEvent.paste(screen.getByRole("textbox", { name: "Message" }), {
+      clipboardData: { files: [new File(["<p>hi</p>"], "plan.html", { type: "text/html" })] },
+    });
+    await screen.findByRole("button", { name: /remove plan\.html/i });
+    sendMessage("look at this");
+
+    expect(await screen.findByText("look at this")).toBeInTheDocument();
+    expect(sendMut.mutateAsync.mock.calls[0][0]).toMatchObject({
+      attachments: ["/tmp/peko-pasted/plan.html"],
+    });
+    expect(screen.getByText("plan.html")).toBeInTheDocument();
+    expect(screen.queryByTestId("page-frame")).toBeNull();
   });
 
   it("sends a message while the peko is working, shown as a plain message", async () => {

@@ -475,6 +475,20 @@ function MissingChip({ attachment }: { attachment: ChatLogAttachment }) {
   );
 }
 
+/**
+ * A file of a message just sent: its name, with nothing to open or play
+ * until the engine has its copy, the only one the app reads.
+ */
+function SentChip({ attachment }: { attachment: ChatLogAttachment }) {
+  const Icon = ICONS[attachmentKind(attachment.name, attachment.mime)];
+  return (
+    <span className="inline-flex max-w-full items-center gap-2.5 rounded-lg border border-line bg-surface-card px-3 py-2">
+      <Icon className="size-5 shrink-0 text-brand-text" />
+      <span className="max-w-64 truncate text-[13px] font-medium text-fg">{attachment.name}</span>
+    </span>
+  );
+}
+
 /** One file: an image as a thumbnail (opening in the viewer), audio or video playable, else a chip. */
 function ThemeAttachment({ attachment }: { attachment: ChatLogAttachment }) {
   const { t } = useTranslation();
@@ -507,6 +521,7 @@ function ProjectAttachment({ attachment }: { attachment: ChatLogAttachment }) {
 
 export function AttachmentView({ attachment }: { attachment: ChatLogAttachment }) {
   if (!attachment.path) return <MissingChip attachment={attachment} />;
+  if (attachment.pending) return <SentChip attachment={attachment} />;
   if (/\.zip$/i.test(attachment.name) && attachment.size <= 12 * 1024 * 1024) {
     return <ProjectAttachment attachment={attachment} />;
   }

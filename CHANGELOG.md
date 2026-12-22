@@ -18,6 +18,12 @@ All notable changes to Peko.
   WebAssembly and dedicated workers. Use **History** to restore a retained
   version at the same address.
 
+### Fixed
+
+- A file you just sent shows its name until Peko has its copy. Before, a
+  page showed "only files a peko keeps can be opened here" while the peko
+  answered, and the buttons to open or play a file did not work.
+
 ## [0.19.1] - 2026-12-21
 
 ### Changed

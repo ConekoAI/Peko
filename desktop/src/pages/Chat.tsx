@@ -893,7 +893,7 @@ export default function Chat() {
       event: { type: "chunk", content: message, timestamp: Date.now().toString() },
       isUser: true,
       ...(replyTo && { replyTo }),
-      // Shown from the original paths until the thread has the
+      // Only named, by the original paths, until the thread has the
       // engine's copies.
       ...(files.length > 0 && {
         attachments: files.map((path) => ({
@@ -901,6 +901,7 @@ export default function Chat() {
           path,
           mime: "",
           size: 0,
+          pending: true,
         })),
       }),
     };
