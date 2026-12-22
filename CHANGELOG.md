@@ -11,7 +11,8 @@ All notable changes to Peko.
   finished folder with `peko page`. The owner-only `Page` tool asks once
   for each change and checks the reviewed files and destination again
   before uploading. Chat opens published links in the browser and offers
-  a report link for peko.page (ADR-162).
+  a report link for peko.page (ADR-162). ZIPs made in Finder work: what
+  macOS adds to them (`__MACOSX`, `.DS_Store`) is left out.
 - Preview projects locally before publishing. Pages support clean URLs,
   directory indexes, a custom 404 page, opt-in single-page app routing,
   WebAssembly and dedicated workers. Use **History** to restore a retained

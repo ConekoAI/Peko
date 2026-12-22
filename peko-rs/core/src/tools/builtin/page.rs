@@ -6,6 +6,10 @@ use peko_tools_core::{Origin, Tool, ToolContext};
 use serde_json::{json, Value};
 use std::path::Path;
 
+/// The reviewed snapshot's digest, on the call saved for approval. Never
+/// part of the public schema: only an approved replay carries it.
+pub(crate) const DIGEST_PARAM: &str = "_page_digest";
+
 pub struct PageTool;
 
 impl PageTool {
@@ -15,7 +19,7 @@ impl PageTool {
             serde_json::from_value(params.clone()).context("Invalid Page action or arguments")?;
         let root = workspace.context("Page needs the peko's workspace")?;
         let review = run(action, Some(root.into()), None).await?;
-        params["_page_digest"] = review["digest"].clone();
+        params[DIGEST_PARAM] = review["digest"].clone();
         let mut reason = review["review"]
             .as_str()
             .context("Missing page review")?
@@ -59,9 +63,7 @@ impl Tool for PageTool {
             ctx.acting_for().is_owner(),
             "Only an owner run can manage pages"
         );
-        let digest = params
-            .as_object_mut()
-            .and_then(|o| o.remove("_page_digest"));
+        let digest = params.as_object_mut().and_then(|o| o.remove(DIGEST_PARAM));
         let action: Action = serde_json::from_value(params)?;
         if matches!(action, Action::List | Action::History { .. }) {
             return run(action, None, None).await;

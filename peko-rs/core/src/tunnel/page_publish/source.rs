@@ -41,6 +41,13 @@ fn validate(path: &str) -> Result<()> {
     Ok(())
 }
 
+/// What macOS adds to folders and to ZIPs made in Finder. Left out, not
+/// refused: the author never chose it and cannot see it.
+fn macos_metadata(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path.split('/').next() == Some("__MACOSX") || name == ".DS_Store" || name.starts_with("._")
+}
+
 #[derive(Default)]
 struct Project {
     files: Vec<File>,
@@ -93,6 +100,9 @@ impl Project {
                     && matches!(kind, 0 | 0o100_000 | 0o040_000),
                 "Only ordinary files and directories are supported in a ZIP"
             );
+            if macos_metadata(name.trim_end_matches('/')) {
+                continue;
+            }
             if let Some(dir) = name.strip_suffix('/') {
                 validate(dir)?;
                 ensure!(entry.size() == 0, "Invalid directory");
@@ -149,6 +159,9 @@ pub(super) fn collect(root: &Path, confined: bool) -> Result<Vec<File>> {
                 .to_str()
                 .context("Use ASCII file names")?
                 .replace(std::path::MAIN_SEPARATOR, "/");
+            if macos_metadata(&path) {
+                continue;
+            }
             if entry.file_type().is_dir() {
                 validate(&path)?;
                 continue;
@@ -207,5 +220,31 @@ mod tests {
         }
         assert!(zip(&[("index.html", &vec![0; 2 * MIB + 1])]).is_err());
         assert!(zip(&[("site/index.html", b"ok"), ("other/a.js", b"bad")]).is_err());
+    }
+
+    /// Every ZIP made with Finder's Compress carries `__MACOSX/`, and any
+    /// folder opened in Finder may hold a `.DS_Store`.
+    #[test]
+    fn what_macos_adds_is_left_out_and_other_hidden_files_still_refused() {
+        let files = zip(&[
+            ("site/index.html", b"ok"),
+            ("__MACOSX/site/._index.html", b"xattr"),
+            ("site/.DS_Store", b"finder"),
+            ("site/js/app.js", b"js"),
+            ("__MACOSX/site/js/._app.js", b"xattr"),
+        ])
+        .unwrap();
+        let paths = |files: &[File]| files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(&files), ["index.html", "js/app.js"]);
+        assert!(zip(&[("index.html", b"ok"), (".env", b"key")]).is_err());
+
+        let dir = tempfile::Builder::new().prefix("site").tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("js")).unwrap();
+        for name in ["index.html", ".DS_Store", "._index.html", "js/.DS_Store"] {
+            fs::write(dir.path().join(name), "x").unwrap();
+        }
+        assert_eq!(paths(&collect(dir.path(), false).unwrap()), ["index.html"]);
+        fs::write(dir.path().join(".env"), "key").unwrap();
+        assert!(collect(dir.path(), false).is_err());
     }
 }

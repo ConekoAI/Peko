@@ -10,7 +10,7 @@ pub mod computer;
 pub mod fetch;
 pub mod fs;
 pub mod hub;
-mod page;
+pub(crate) mod page;
 pub use page::PageTool;
 pub mod messaging;
 pub mod paths;

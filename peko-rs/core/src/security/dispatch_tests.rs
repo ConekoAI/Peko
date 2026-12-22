@@ -1881,3 +1881,46 @@ async fn an_allow_cell_skips_the_reviewer() {
         "not reviewed again"
     );
 }
+
+/// ADR-162: the digest the gate saves with a Page request is not in the
+/// tool's schema. An approved replay carries it past validation to the
+/// tool; nobody else can send one.
+#[tokio::test]
+async fn an_approved_page_change_reaches_the_tool_with_its_digest() {
+    let h = ToolHarness::new().await;
+    let gate = |approved_replay| {
+        Arc::new(FakeGate {
+            verdict: Verdict::Allow,
+            approved_replay,
+            asked: Mutex::default(),
+            grants: Mutex::default(),
+            reviewed: Mutex::default(),
+        })
+    };
+    let change = json!({"action": "publish", "path": "demo.html", "slug": "demo",
+        "_page_digest": "reviewed"});
+    let owner = guest(Trust::Owner);
+
+    h.tooling.dispatcher().set_policy_gate(gate(false));
+    let out = h
+        .call_as(&Caller::acting_for(owner.clone()), "Page", change.clone())
+        .await;
+    assert!(
+        !out.success && out.display.contains("_page_digest"),
+        "{}",
+        out.display
+    );
+
+    h.tooling.dispatcher().set_policy_gate(gate(true));
+    let approved = ActingFor {
+        origin: Origin::Approval {
+            request_id: "apr_test".into(),
+        },
+        ..owner
+    };
+    let out = h
+        .call_as(&Caller::acting_for(approved), "Page", change)
+        .await;
+    // The tool itself ran: it got as far as looking for this computer's Hub.
+    assert!(out.display.contains("PekoHub"), "{}", out.display);
+}
