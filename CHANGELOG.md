@@ -41,9 +41,9 @@ All notable changes to Peko.
   something it had to put off. Before, it stayed unanswered until you wrote
   again. A message you send while the peko's work elsewhere writes in your
   conversation is no longer refused ("has an active run in flight").
-- A peko that answers someone through PekoHub finishes when the connection
-  is lost or too slow, and its answer is in the conversation. Before, the
-  answer was dropped and the next message could be refused.
+- A message someone sends a peko through PekoHub while it is still answering
+  their last one is answered too, also when the connection is lost
+  meanwhile. Before, it stayed unanswered until they wrote again.
 
 ## [0.19.1] - 2026-12-21
 
