@@ -25,6 +25,9 @@ pub enum MockResponse {
     /// Return a stream that sends these events and then says nothing
     /// more, without ending: a model that is still answering.
     Silent(Vec<StreamEvent>),
+    /// Return this stream once the notify fires: a model that is thinking
+    /// until the test lets it answer.
+    Held(Vec<StreamEvent>, Arc<tokio::sync::Notify>),
 }
 
 /// Mock adapter for unit testing
@@ -146,6 +149,25 @@ impl MockAdapter {
                 delta: text.into(),
             },
         ]));
+    }
+
+    /// Hold back the last queued stream response until the returned notify
+    /// fires (`notify_one`), so a test can act while the model answers.
+    ///
+    /// # Panics
+    ///
+    /// When the last queued stream response is not a plain stream.
+    #[must_use]
+    pub fn hold_last(&self) -> Arc<tokio::sync::Notify> {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let mut queue = self.stream_responses.lock().expect("mock lock poisoned");
+        match queue.pop_back() {
+            Some(MockResponse::Stream(events)) => {
+                queue.push_back(MockResponse::Held(events, Arc::clone(&release)));
+            }
+            other => panic!("no plain stream response to hold, found {other:?}"),
+        }
+        release
     }
 
     /// Queue a tool call response
@@ -295,7 +317,7 @@ impl MockAdapter {
                 Ok(response)
             }
             Some(MockResponse::Error(msg)) => Err(anyhow::anyhow!(msg)),
-            Some(MockResponse::Silent(_)) => {
+            Some(MockResponse::Silent(_) | MockResponse::Held(..)) => {
                 Err(anyhow::anyhow!("a stream that stays open has no chat form"))
             }
             Some(MockResponse::Stream(events)) => {
@@ -403,6 +425,14 @@ impl MockAdapter {
                 return Ok(Box::pin(
                     futures::stream::iter(events.into_iter().map(Ok))
                         .chain(futures::stream::pending()),
+                ));
+            }
+            Some(MockResponse::Held(events, release)) => {
+                use futures::StreamExt;
+                return Ok(Box::pin(
+                    futures::stream::once(async move { release.notified().await }).flat_map(
+                        move |()| futures::stream::iter(events.clone().into_iter().map(Ok)),
+                    ),
                 ));
             }
             Some(MockResponse::Error(msg)) => {
