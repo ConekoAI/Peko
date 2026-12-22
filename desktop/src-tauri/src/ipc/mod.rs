@@ -1338,7 +1338,7 @@ impl IpcClient {
             "version": version,
             "confirm": confirm,
         });
-        self.request_response_with_timeout(req, Duration::from_secs(100))
+        self.request_response_with_timeout(req, Duration::from_secs(160))
             .await
     }
 
@@ -1361,7 +1361,7 @@ impl IpcClient {
             "spa": spa,
             "confirm": confirm,
         });
-        self.request_response_with_timeout(req, Duration::from_secs(160))
+        self.request_response_with_timeout(req, Duration::from_secs(250))
             .await
     }
 

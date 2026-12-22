@@ -23,6 +23,18 @@ use crate::tunnel::registration::linked_account;
 /// How long one call may take.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long the call to `path` may take. PekoHub reads and checks every file
+/// of a page release before it answers a commit or a restore (ADR-162).
+fn time_limit(path: &str) -> Duration {
+    let release =
+        path.starts_with("/v1/pages/") && (path.ends_with("/commit") || path.ends_with("/restore"));
+    if release {
+        Duration::from_secs(90)
+    } else {
+        TIMEOUT
+    }
+}
+
 /// The most bytes of an answer that are read at all.
 const MAX_READ_BYTES: usize = 4 * 1024 * 1024;
 
@@ -183,7 +195,7 @@ pub(crate) async fn send(
     let proof = HubAgentDirectoryClient::directory_proof(runtime_did, key, url.path())
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let client = reqwest::Client::builder()
-        .timeout(TIMEOUT)
+        .timeout(time_limit(path))
         .build()
         .context("could not make an HTTP client")?;
     let mut request = client
@@ -308,6 +320,19 @@ pub(crate) mod tests {
                 .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn only_the_calls_that_check_a_whole_release_wait_longer() {
+        for path in ["/v1/posts", "/v1/pages", "/v1/pages/a/versions"] {
+            assert_eq!(time_limit(path), TIMEOUT, "{path}");
+        }
+        for path in [
+            "/v1/pages/a/versions/b/commit",
+            "/v1/pages/a/versions/b/restore",
+        ] {
+            assert!(time_limit(path) > TIMEOUT, "{path}");
+        }
     }
 
     /// A call is signed as this runtime for the path it is sent to (not
