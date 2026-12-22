@@ -1096,6 +1096,34 @@ export async function attachmentOpen(path: string): Promise<void> {
   await invoke("attachment_open", { path });
 }
 
+/** Where the page wants the Mac's video player, in CSS pixels. */
+export interface VideoPlace {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pageWidth: number;
+  pageHeight: number;
+}
+
+/** A copy of an attached sound that the window can play (Mac only). */
+export async function soundConvert(path: string): Promise<string> {
+  return invoke("sound_convert", { path });
+}
+
+/** Play an attached video in the Mac's own player, over the window. */
+export async function videoOpen(id: number, path: string, place: VideoPlace): Promise<void> {
+  await invoke("video_open", { id, path, place });
+}
+
+export async function videoPlace(id: number, place: VideoPlace): Promise<void> {
+  await invoke("video_place", { id, place });
+}
+
+export async function videoClose(id: number): Promise<void> {
+  await invoke("video_close", { id });
+}
+
 /**
  * Follow the caller's thread with `name` live. `onMessage` receives
  * each new DM row (raw `principal_log` message shape). Returns a

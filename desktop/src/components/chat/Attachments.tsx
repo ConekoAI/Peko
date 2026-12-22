@@ -16,10 +16,12 @@ import {
   X,
 } from "lucide-react";
 
-import { attachmentOpen, attachmentPendingPreview, attachmentPreview } from "../../lib/api";
+import { attachmentOpen, attachmentPendingPreview, attachmentPreview, soundConvert } from "../../lib/api";
+import { needsSystemDecoder } from "../../lib/media";
 import type { ChatLogAttachment } from "../../types";
 import PageManager, { LocalPreview } from "../PageManager";
 import ImageViewer from "./ImageViewer";
+import VideoViewer from "./VideoViewer";
 import {
   PAGE_PORT_MESSAGE,
   PageSendContext,
@@ -259,16 +261,37 @@ function FileChip({ attachment }: { attachment: ChatLogAttachment }) {
 
 /**
  * Audio or video: its chip, and a play button that loads the file into
- * an inline player (loaded only on demand; files can be large).
+ * an inline player (loaded only on demand; files can be large). What this
+ * window has no decoder for goes through the Mac's: a sound is converted
+ * and plays inline all the same, a video opens over the window.
  */
 function Playable({ attachment, kind }: { attachment: ChatLogAttachment; kind: "audio" | "video" }) {
   const { t } = useTranslation();
-  const [playing, setPlaying] = useState(false);
+  // The file the inline player shows, once there is one.
+  const [playing, setPlaying] = useState<string | null>(null);
+  const [viewing, setViewing] = useState(false);
+  const [converting, setConverting] = useState(false);
   const [failed, setFailed] = useState(false);
+
+  function play() {
+    if (!needsSystemDecoder(attachment.name, attachment.mime)) {
+      setPlaying(attachment.path);
+    } else if (kind === "video") {
+      setViewing(true);
+    } else {
+      setConverting(true);
+      // If the system can't convert it, the window's own player has the
+      // last word.
+      void soundConvert(attachment.path)
+        .then(setPlaying, () => setPlaying(attachment.path))
+        .finally(() => setConverting(false));
+    }
+  }
+
   if (playing && !failed) {
     // The asset protocol streams the engine's copy (WebKit plays neither
     // data: nor blob: media here).
-    const src = convertFileSrc(attachment.path);
+    const src = convertFileSrc(playing);
     return kind === "audio" ? (
       <audio controls autoPlay src={src} aria-label={attachment.name} onError={() => setFailed(true)} className="h-9 max-w-[18rem]" />
     ) : (
@@ -279,8 +302,8 @@ function Playable({ attachment, kind }: { attachment: ChatLogAttachment; kind: "
     <span className="inline-flex items-center gap-1">
       <button
         type="button"
-        onClick={() => setPlaying(true)}
-        disabled={failed}
+        onClick={play}
+        disabled={failed || converting}
         aria-label={t("chat.attachments.play", { name: attachment.name })}
         title={failed ? t("chat.attachments.cantPlay") : t("chat.attachments.play", { name: attachment.name })}
         className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-40"
@@ -288,6 +311,17 @@ function Playable({ attachment, kind }: { attachment: ChatLogAttachment; kind: "
         <Play className="h-3.5 w-3.5" />
       </button>
       <FileChip attachment={attachment} />
+      {viewing && (
+        <VideoViewer
+          path={attachment.path}
+          name={attachment.name}
+          onClose={() => setViewing(false)}
+          onCantPlay={() => {
+            setViewing(false);
+            setPlaying(attachment.path);
+          }}
+        />
+      )}
     </span>
   );
 }

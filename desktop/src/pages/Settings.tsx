@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemsInDir } from "@tauri-apps/plugin-opener";
 import {
   useGenericCredentialList,
   useSetGenericCredential,
@@ -498,7 +498,7 @@ function PekoFolder() {
         <button
           type="button"
           disabled={!dir}
-          onClick={() => dir && void revealItemInDir(dir)}
+          onClick={() => dir && void revealItemsInDir([dir])}
           className="btn-secondary btn-sm shrink-0"
         >
           <FolderOpen className="h-3.5 w-3.5" />

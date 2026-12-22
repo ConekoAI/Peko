@@ -12,6 +12,7 @@ pub mod hub_http;
 pub mod hub_links;
 pub mod hub_listing;
 pub mod lending;
+pub mod media;
 pub mod model_admin;
 pub mod mods;
 pub mod network;
@@ -24,8 +25,8 @@ pub mod settings;
 pub mod system;
 pub mod update;
 
-pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
-{
+pub fn register_commands(
+) -> impl Fn(tauri::ipc::Invoke<tauri::DynRuntime>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         daemon::daemon_status,
         mods::mods_list,
@@ -185,6 +186,10 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         attachments::page_publish,
         attachments::page_remove,
         attachments::attachment_open,
+        media::sound_convert,
+        media::video_open,
+        media::video_place,
+        media::video_close,
         attachments::attachment_stage,
         export::messages_export,
         scheduled::scheduled_add,

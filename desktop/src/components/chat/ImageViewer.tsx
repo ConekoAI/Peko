@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ExternalLink, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { attachmentOpen } from "../../lib/api";
+import { IS_MAC } from "../TitleBar";
 
 /**
  * An image shown over the whole window, as chat apps do, instead of in
@@ -83,7 +84,7 @@ export default function ImageViewer({
       className="fixed inset-0 z-[60] flex animate-fade-in flex-col bg-black/85"
       data-testid="image-viewer"
     >
-      <div className="flex shrink-0 items-center gap-2 px-4 py-3 text-white/90">
+      <div className={`flex shrink-0 items-center gap-2 py-3 pr-4 text-white/90 ${IS_MAC ? "pl-20" : "pl-4"}`}>
         <span className="min-w-0 flex-1 truncate text-sm font-medium" title={name}>
           {name}
         </span>
@@ -129,7 +130,7 @@ export default function ImageViewer({
   );
 }
 
-function ViewerButton({
+export function ViewerButton({
   label,
   onClick,
   buttonRef,

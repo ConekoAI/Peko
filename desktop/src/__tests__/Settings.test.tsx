@@ -115,7 +115,7 @@ vi.mock("../lib/api", async (importOriginal) => ({
 const revealMock = vi.fn();
 const openUrlMock = vi.fn();
 vi.mock("@tauri-apps/plugin-opener", () => ({
-  revealItemInDir: (p: string) => revealMock(p),
+  revealItemsInDir: ([p]: string[]) => revealMock(p),
   openUrl: (u: string) => openUrlMock(u),
 }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.3.1" }));

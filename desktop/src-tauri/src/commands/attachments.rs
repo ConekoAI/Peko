@@ -20,9 +20,13 @@ pub const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// What a page may do: run its own inline scripts and styles, show
 /// `data:` images, fonts and media, and nothing else — no network, no
-/// frames, no forms, in an opaque origin (runtime ADR-118 D2).
+/// frames, no forms, in an opaque origin (runtime ADR-118 D2). Script tags
+/// and handlers have their own entries because Tauri's Chromium runtime adds
+/// the hash of its own script to `script-src`, and a hash there cancels
+/// `'unsafe-inline'`.
 pub const PAGE_POLICY: &str = "sandbox allow-scripts; default-src 'none'; \
-    script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; \
+    script-src 'unsafe-inline'; script-src-elem 'unsafe-inline'; \
+    script-src-attr 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; \
     font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'";
 
 /// The script that lets a page's marked buttons send a message its reader
@@ -134,6 +138,12 @@ fn confined(path: &str, root: &Path) -> Result<PathBuf, String> {
     } else {
         Err("only files a peko keeps can be opened here".to_string())
     }
+}
+
+/// `path`, resolved, when it is a file a peko keeps.
+#[cfg(target_os = "macos")]
+pub(super) fn kept_file(path: &str) -> Result<PathBuf, String> {
+    confined(path, &peko_root()?)
 }
 
 /// Only return a normalized theme. Even a mislabelled attachment cannot

@@ -107,10 +107,10 @@ describe("Markdown", () => {
   });
 
   it("plays audio and video named by an image or an HTML tag", () => {
-    md('![memo](/p/memo.mp3)\n\n<video src="file:///p/clip%20one.mp4" controls></video>');
+    md('![memo](/p/memo.mp3)\n\n<video src="file:///p/clip%20one.webm" controls></video>');
     expect(screen.getByRole("button", { name: "Play memo.mp3" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Play clip one.mp4" }));
-    expect(screen.getByLabelText("clip one.mp4").tagName).toBe("VIDEO");
+    fireEvent.click(screen.getByRole("button", { name: "Play clip one.webm" }));
+    expect(screen.getByLabelText("clip one.webm").tagName).toBe("VIDEO");
   });
 
   it("leaves remote images as links and opens local files from links", () => {

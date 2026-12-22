@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const api = vi.hoisted(() => ({
   attachmentPreview: vi.fn(),
   attachmentPendingPreview: vi.fn(),
   attachmentOpen: vi.fn(),
+  soundConvert: vi.fn(),
+  videoOpen: vi.fn(),
+  videoPlace: vi.fn(async () => {}),
+  videoClose: vi.fn(async () => {}),
 }));
 vi.mock("../hooks/useRemotePrincipals", () => ({
   useRemotePrincipals: () => ({ data: [] }),
@@ -25,6 +29,13 @@ vi.mock("../hooks/useScheduled", () => {
     useScheduled: () => ({ messages: [], add: idle, update: idle, cancel: idle, sendNow: idle }),
   };
 });
+const events = vi.hoisted(() => ({ escape: null as null | ((e: { payload: number }) => void) }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (_name: string, heard: (e: { payload: number }) => void) => {
+    events.escape = heard;
+    return () => {};
+  },
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string, protocol = "asset") => `${protocol}://localhost${path}`,
 }));
@@ -217,6 +228,51 @@ describe("attachments", () => {
     const player = await screen.findByLabelText("memo.wav");
     expect(player.tagName).toBe("AUDIO");
     expect(player.getAttribute("src")).toContain("memo.wav");
+  });
+
+  // jsdom, like the Mac app's Chromium, says it can't play AAC.
+  it("converts a sound the window can't play, and plays it inline", async () => {
+    api.soundConvert.mockResolvedValueOnce("/tmp/1.flac");
+    wrap(
+      <MessageAttachments
+        attachments={[{ name: "memo.m4a", path: "/p/memo.m4a", mime: "audio/mp4", size: 2048 }]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Play memo.m4a" }));
+    const player = await screen.findByLabelText("memo.m4a");
+    expect(api.soundConvert).toHaveBeenCalledWith("/p/memo.m4a");
+    expect(player.getAttribute("src")).toContain("/tmp/1.flac");
+  });
+
+  it("plays an MP4 in the system's player, closed again by its Escape", async () => {
+    api.videoOpen.mockResolvedValueOnce(undefined);
+    wrap(
+      <MessageAttachments
+        attachments={[{ name: "clip.mp4", path: "/p/clip.mp4", mime: "video/mp4", size: 2048 }]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Play clip.mp4" }));
+    await screen.findByTestId("video-viewer");
+    const [id, path] = api.videoOpen.mock.calls[0];
+    expect(path).toBe("/p/clip.mp4");
+    await vi.waitFor(() => expect(events.escape).toBeTruthy());
+    act(() => events.escape?.({ payload: id - 1 }));
+    expect(screen.getByTestId("video-viewer")).toBeTruthy();
+    act(() => events.escape?.({ payload: id }));
+    expect(screen.queryByTestId("video-viewer")).toBeNull();
+    expect(api.videoClose).toHaveBeenCalledWith(id);
+  });
+
+  it("falls back to the window's player when the system can't play a video", async () => {
+    api.videoOpen.mockRejectedValueOnce("this Mac can't play this video");
+    wrap(
+      <MessageAttachments
+        attachments={[{ name: "clip.mp4", path: "/p/clip.mp4", mime: "video/mp4", size: 2048 }]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Play clip.mp4" }));
+    await vi.waitFor(() => expect(screen.getByLabelText("clip.mp4").tagName).toBe("VIDEO"));
+    expect(screen.queryByTestId("video-viewer")).toBeNull();
   });
 
   it("shows a file from another computer that has not arrived, without opening it", () => {

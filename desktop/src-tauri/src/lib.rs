@@ -27,7 +27,9 @@ fn expected_engine_version() -> String {
     include_str!("../runtime-version").trim().to_string()
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+// Chromium starts this same program again for its helper processes; this
+// sends them on their way before anything of the app runs.
+#[cfg_attr(target_os = "macos", tauri_runtime_cef::cef_entry_point)]
 pub fn run() {
     // Crash reports (pekohub ADR-014). Held until the app ends, so what is
     // still queued is sent. `None` in a build without a Sentry address.
@@ -41,6 +43,7 @@ pub fn run() {
         }
     }
     tauri::Builder::default()
+        .runtime(web_engine(&context.config().identifier))
         // One copy of the app. Its window can be hidden while the engine
         // keeps running (see the close handling in `run` below), so opening
         // the app again must bring that window back, not start a second
@@ -262,6 +265,36 @@ pub fn run() {
                 }
             }
         });
+}
+
+/// The browser the window and its tabs run in: Chromium, shipped with the
+/// app, on a Mac, because a peko can drive a tab only over the DevTools
+/// protocol and the Mac's own webview has none. Its profile is this app's
+/// alone, beside the app's other files.
+#[cfg(target_os = "macos")]
+fn web_engine(identifier: &str) -> tauri_runtime_cef::Cef {
+    use tauri_runtime_cef::{Cef, SandboxPolicy, SecretStorage};
+    let engine = Cef::default()
+        .sandbox(SandboxPolicy::Required)
+        .secret_storage(SecretStorage::Auto);
+    // A test build asks nothing of the Keychain and can be inspected.
+    #[cfg(feature = "test-build")]
+    let engine = engine.secret_storage(SecretStorage::Mock).remote_debugging(
+        tauri_runtime_cef::RemoteDebugging::Port {
+            port: 9333,
+            allowed_origins: Vec::new(),
+        },
+    );
+    match dirs::data_local_dir() {
+        Some(dir) => engine.root_cache_path(dir.join(identifier).join("browser")),
+        None => engine,
+    }
+}
+
+/// Elsewhere, the system's: on Windows that is WebView2, which is Chromium.
+#[cfg(not(target_os = "macos"))]
+fn web_engine(_identifier: &str) -> tauri_runtime_wry::Wry {
+    tauri_runtime_wry::Wry::default()
 }
 
 /// Attached audio and video play from the engine's copies through the

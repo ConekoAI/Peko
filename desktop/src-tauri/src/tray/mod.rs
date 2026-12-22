@@ -23,8 +23,8 @@ const TRAY_ICON: &[u8] = include_bytes!("../../icons/tray-template.png");
 
 /// The menu's items, kept so their labels can follow the app's language.
 pub struct TrayItems {
-    open: MenuItem<tauri::Wry>,
-    quit: MenuItem<tauri::Wry>,
+    open: MenuItem<tauri::DynRuntime>,
+    quit: MenuItem<tauri::DynRuntime>,
 }
 
 /// The menu's labels in the language the app is shown in.
