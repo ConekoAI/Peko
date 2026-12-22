@@ -26,6 +26,11 @@ All notable changes to Peko.
 - On Windows, recording a voice message starts at once. Before, the first
   recording asked whether "http://tauri.localhost" may use your
   microphones.
+- A message you send while a peko says its first hello is answered. Before,
+  it was refused ("has an active run in flight") and stayed unanswered. The
+  same goes for a message sent while a peko writes a reminder or another
+  scheduled message in your conversation, and a reminder that comes due
+  while the peko is answering you now waits its turn instead of failing.
 
 ## [0.19.1] - 2026-12-21
 

@@ -15,6 +15,7 @@ pub(crate) mod cron_engine;
 pub(crate) mod cron_runtime;
 pub(crate) mod lending;
 pub(crate) mod scheduled;
+pub(crate) mod session_leftovers;
 pub(crate) mod sit_in;
 pub(crate) mod state;
 pub(crate) mod typing;
