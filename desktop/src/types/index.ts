@@ -240,6 +240,11 @@ export interface ChatLogAttachment {
   path: string;
   mime: string;
   size: number;
+  /**
+   * Set by the app on a message just sent: `path` is still the file the
+   * person chose, which the app may not read, not the engine's copy.
+   */
+  pending?: boolean;
 }
 
 /**

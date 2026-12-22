@@ -378,6 +378,26 @@ describe("pages", () => {
     expect(api.attachmentOpen).toHaveBeenCalledWith("/p/attachments/chart.html");
   });
 
+  // The app reads only the engine's copy, which a message just sent has
+  // not got yet: a frame there would show the app's refusal.
+  it("are only named until the engine has its copy", () => {
+    const sent = { name: "chart.html", path: "/Users/me/chart.html", mime: "", size: 0 };
+    const { rerender } = render(<MessageAttachments attachments={[{ ...sent, pending: true }]} />);
+    expect(screen.getByText("chart.html")).toBeInTheDocument();
+    expect(screen.queryByTestId("page-frame")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+
+    rerender(
+      <MessageAttachments
+        attachments={[{ ...sent, path: "/p/attachments/chart.html", mime: "text/html", size: 900 }]}
+      />,
+    );
+    expect(screen.getByTestId("page-frame")).toHaveAttribute(
+      "src",
+      "pekopage://localhost/p/attachments/chart.html",
+    );
+  });
+
   it("stay a file when too large to show", () => {
     const client = new QueryClient();
     render(
