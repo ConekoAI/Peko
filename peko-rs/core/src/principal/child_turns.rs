@@ -871,7 +871,7 @@ impl PeerChildTurns {
     /// Whether `channel` is a group: its turns default to the `group`
     /// role. `false` without a channel or a port, and when the kind
     /// cannot be read.
-    async fn in_group(&self, channel: Option<&str>) -> bool {
+    pub(crate) async fn in_group(&self, channel: Option<&str>) -> bool {
         let Some(channel) = channel.and_then(peko_channel::ChannelId::parse) else {
             return false;
         };

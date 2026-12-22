@@ -30,6 +30,11 @@ All notable changes to Peko.
   Dock, reach your own Chrome while a peko uses its browser. Before, both
   went to the peko's hidden browser, so nothing opened and the page landed
   there. Pekos now run a copy of your browser, kept in Peko's folder.
+- A message you send while a peko says its first hello is answered. Before,
+  it was refused ("has an active run in flight") and stayed unanswered. The
+  same goes for a message sent while a peko writes a reminder or another
+  scheduled message in your conversation, and a reminder that comes due
+  while the peko is answering you now waits its turn instead of failing.
 
 ## [0.19.1] - 2026-12-21
 

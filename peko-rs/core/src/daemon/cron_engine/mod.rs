@@ -1255,6 +1255,13 @@ impl CronEngine {
         } else {
             origin
         };
+        // Someone may be talking with the peko there: the fire waits for
+        // that turn to end, and what is written meanwhile waits for it.
+        let mut claim = if origin == trunk_key {
+            None
+        } else {
+            Some(claim_session(pm, &principal, &origin).await)
+        };
         let model = match &job.action {
             CronJobAction::Send { model, .. } => model.clone(),
             _ => None,
@@ -1328,7 +1335,7 @@ impl CronEngine {
                 .run_keepalive(pm, &principal, job, message, model, acting_for)
                 .await);
         }
-        if origin != trunk_key {
+        while let Some(held) = claim.take() {
             // In a conversation, the reply is what the people there
             // read, so the turn has to know that.
             let conversation_message = conversation_fire_message(job, &message);
@@ -1337,6 +1344,7 @@ impl CronEngine {
                     pm,
                     &principal,
                     &origin,
+                    held,
                     message.clone(),
                     conversation_message,
                     model.clone(),
@@ -1344,6 +1352,12 @@ impl CronEngine {
                 )
                 .await
             {
+                // A run that takes no permit (a group's turn) started
+                // between the claim and the turn: wait for that one too.
+                Ok(Err(e)) if crate::session::ownership::is_run_active_message(&e) => {
+                    tokio::time::sleep(SESSION_BUSY_POLL).await;
+                    claim = Some(claim_session(pm, &principal, &origin).await);
+                }
                 Ok(Ok(final_text)) => return Ok(("success".to_string(), Some(final_text))),
                 Ok(Err(e)) => {
                     return Ok((
@@ -1414,12 +1428,18 @@ impl CronEngine {
     /// its reply to the session's conversation channel, if it has one.
     /// `conversation_message` is what the turn is told when it does,
     /// else `message`. The outer `Err` means no driver could be built.
+    ///
+    /// `claim` is held until the turn is done, so a message sent meanwhile
+    /// is queued for it instead of starting a turn of its own, which would
+    /// be refused. What the turn did not take in is answered right after
+    /// it, in the background, before the claim is let go.
     #[allow(clippy::too_many_arguments)]
     async fn drive_session_turn(
         &self,
         pm: &Arc<PrincipalManager>,
         principal: &Arc<crate::principal::Principal>,
         session: &str,
+        claim: SessionClaim,
         message: String,
         conversation_message: String,
         model: Option<String>,
@@ -1472,7 +1492,7 @@ impl CronEngine {
         let watched = port.as_ref().zip(id.as_ref());
         let sink: crate::agents::subagent_executor::AgenticEventSink = Arc::new(|_| {});
         let reply_owner = acting_for.is_owner() && acting_for.origin_actor.is_none();
-        let reply = match turns
+        let outcome = turns
             .drive_conversation_turn(
                 watched,
                 session,
@@ -1483,19 +1503,48 @@ impl CronEngine {
                 model,
                 acting_for,
             )
-            .await
-        {
-            Ok(outcome) => outcome.final_text,
-            Err(e) => return Ok(Err(e.to_string())),
-        };
-        if let (Some(surface), Some(channel)) = (&surface, &channel) {
+            .await;
+        if let (Ok(outcome), Some(surface), Some(channel)) = (&outcome, &surface, &channel) {
             // ADR-134 D9: the reply says whom this turn acted for.
             let acted_for = Some(if reply_owner { "owner" } else { "visitor" }.to_string());
             crate::principal::peer_dm::REPLY_ACTED_FOR
-                .scope(acted_for, surface.post_reply(channel, &reply))
+                .scope(acted_for, surface.post_reply(channel, &outcome.final_text))
                 .await;
         }
-        Ok(Ok(reply))
+        // What was written meanwhile. In a group (no permit) the channel's
+        // responder answers it; a parked session (ADR-089 D2) does when its
+        // run continues. In the background: a long answer is not part of
+        // this fire, and must not keep a one-shot open, to be run again if
+        // the engine restarts meanwhile.
+        if let (SessionClaim::Permit(permit), Some(port)) = (claim, port) {
+            if principal.parking.get(session).is_none() {
+                let inboxes = pm.shared_inbox_registry();
+                let (principal, session) = (principal.id.clone(), session.to_string());
+                tokio::spawn(async move {
+                    let mut held = Some(permit);
+                    while let Some(permit) = held.take() {
+                        super::session_leftovers::answer(
+                            &turns, &inboxes, &port, &principal, &session,
+                        )
+                        .await;
+                        drop(permit);
+                        // Written between the last look and letting go. Not
+                        // a completion still queued: its turn failed, and
+                        // the session's next run takes it in.
+                        let written = match inboxes.peek_inbox(&session).await {
+                            Some(inbox) => inbox.peer_messages_waiting().await > 0,
+                            None => false,
+                        };
+                        if written {
+                            held = inboxes.try_acquire_run(&session).await;
+                        }
+                    }
+                });
+            }
+        }
+        Ok(outcome
+            .map(|outcome| outcome.final_text)
+            .map_err(|e| e.to_string()))
     }
 
     /// ADR-096: a keepalive fire. Other pekos' posts are answered where
@@ -1637,6 +1686,11 @@ impl CronEngine {
             .tooling
             .upgrade()
             .and_then(|core| core.services().channel_port());
+        // A keepalive has other conversations to get to: a busy one keeps
+        // its posts waiting for the next fire.
+        let claim = try_claim_session(pm, principal, &session)
+            .await
+            .ok_or_else(|| crate::session::ownership::err_run_active(&session).to_string())?;
         let mut stamp =
             crate::principal::trust::cron_job_stamp(principal, channels.clone(), job, &session)
                 .await?;
@@ -1685,6 +1739,7 @@ impl CronEngine {
             pm,
             principal,
             &session,
+            claim,
             message.clone(),
             message,
             model,
@@ -2053,6 +2108,83 @@ impl CronEngine {
             }
         }
     }
+}
+
+/// How often a fire that waits for a busy session looks again.
+const SESSION_BUSY_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// A cron turn's hold on the session it runs in.
+enum SessionClaim {
+    /// The session's run permit, as every message's own turn holds it:
+    /// whoever writes meanwhile sees a running turn and is queued for it.
+    Permit(peko_session::RunPermitGuard),
+    /// A group's session. Its turns take no permit: the channel's responder
+    /// watches the run itself (`daemon::channel_binding`).
+    Group,
+}
+
+/// Hold `session` for a cron turn, or `None` while a run is going there.
+async fn try_claim_session(
+    pm: &Arc<PrincipalManager>,
+    principal: &Arc<crate::principal::Principal>,
+    session: &str,
+) -> Option<SessionClaim> {
+    let turns = pm.peer_child_turns_for(principal).await.ok();
+    try_claim(
+        pm,
+        turns.as_deref(),
+        in_group(turns.as_deref(), session).await,
+        session,
+    )
+    .await
+}
+
+/// Hold `session` for a cron turn once no run is going there. No deadline:
+/// runs have no time limit, and stopping the run ends the wait.
+async fn claim_session(
+    pm: &Arc<PrincipalManager>,
+    principal: &Arc<crate::principal::Principal>,
+    session: &str,
+) -> SessionClaim {
+    let turns = pm.peer_child_turns_for(principal).await.ok();
+    let in_group = in_group(turns.as_deref(), session).await;
+    loop {
+        if let Some(claim) = try_claim(pm, turns.as_deref(), in_group, session).await {
+            return claim;
+        }
+        tokio::time::sleep(SESSION_BUSY_POLL).await;
+    }
+}
+
+async fn in_group(
+    turns: Option<&crate::principal::child_turns::PeerChildTurns>,
+    session: &str,
+) -> bool {
+    let Some(turns) = turns else {
+        return false;
+    };
+    let channel = turns.session_channel(session).await;
+    turns.in_group(channel.as_ref().map(|c| c.0.as_str())).await
+}
+
+async fn try_claim(
+    pm: &Arc<PrincipalManager>,
+    turns: Option<&crate::principal::child_turns::PeerChildTurns>,
+    in_group: bool,
+    session: &str,
+) -> Option<SessionClaim> {
+    // Runs that take no permit: a group's turns, and `Agent` runs. Looked
+    // at first, so waiting for one never holds the permit.
+    if let Some(turns) = turns {
+        if turns.executor().has_active_run_for_child(session).await {
+            return None;
+        }
+    }
+    if in_group {
+        return Some(SessionClaim::Group);
+    }
+    let permit = pm.shared_inbox_registry().try_acquire_run(session).await?;
+    Some(SessionClaim::Permit(permit))
 }
 
 /// Send turns and SpawnTool runs without an attached async task id belong to
@@ -3215,6 +3347,295 @@ mod tests {
         let config = principal.config.read().await.clone();
         engine.seed_welcome("ada", &config);
         assert!(scheduler.get_job(WELCOME_JOB_ID).unwrap().is_none());
+    }
+
+    /// A peko with conversations and a scripted model, for turns that meet
+    /// in one conversation.
+    struct Talking {
+        _tmp: TempDir,
+        manager: Arc<PrincipalManager>,
+        engine: CronEngine,
+        scheduler: CronScheduler,
+        adapter: MockAdapter,
+        store: Arc<peko_channel::ChannelStore>,
+        principal: Arc<crate::principal::Principal>,
+        owner: ActorRef,
+    }
+
+    impl Talking {
+        async fn new() -> Self {
+            peko_identity::init_test_env();
+            let tmp = TempDir::new().unwrap();
+            let paths = PathResolver::with_dirs(
+                tmp.path().join("config"),
+                tmp.path().join("data"),
+                tmp.path().join("cache"),
+            );
+            let tool_runtime = ToolRuntime::with_workspace(paths.clone(), tmp.path())
+                .await
+                .expect("tool runtime should initialize");
+            let (llm, adapter) =
+                LlmResolver::mock(MockAdapter::new(), tmp.path().join("models.toml")).await;
+            let store = Arc::new(peko_channel::ChannelStore::new(
+                peko_channel::ChannelConfig {
+                    runtime_dir: tmp.path().join("channels"),
+                    shared_dir: None,
+                },
+            ));
+            let port = Arc::clone(&store) as Arc<dyn peko_channel::ChannelPort>;
+            let manager = Arc::new(
+                PrincipalManager::with_path_resolver(
+                    paths.clone(),
+                    Arc::new(DefaultPrincipalMemoryFactory),
+                    Arc::new(DefaultPrincipalRouterFactory),
+                    crate::async_exec::executor::standalone_inbox_registry(),
+                )
+                .with_tooling(tool_runtime.tooling().clone())
+                .with_resolver(llm)
+                .with_channel_port(Arc::clone(&port)),
+            );
+            let tooling = manager.tooling();
+            tooling.services().set_channel_port(port);
+            let engine = CronEngine::new(
+                paths.clone(),
+                Arc::new(IdleDetector::new()),
+                Arc::new(Observability::new("daemon")),
+                Some(manager.clone()),
+                Arc::downgrade(&tooling),
+            );
+            let principal = manager.create(test_config("ada")).await.unwrap();
+            let owner = principal.config.read().await.owner.clone();
+            Self {
+                scheduler: CronScheduler::new(paths.cron_schedule("ada")).unwrap(),
+                _tmp: tmp,
+                manager,
+                engine,
+                adapter,
+                store,
+                principal,
+                owner,
+            }
+        }
+
+        /// The owner writes to the peko, as `peko send` and Peko Chat do.
+        fn write(&self, text: &str) -> tokio::task::JoinHandle<Result<String, String>> {
+            let (manager, id) = (Arc::clone(&self.manager), self.principal.id.clone());
+            let (owner, text) = (self.owner.clone(), text.to_string());
+            tokio::spawn(async move {
+                let channel = ChannelContext {
+                    kind: ChannelKind::Cli,
+                    streaming: true,
+                };
+                manager
+                    .receive_streaming(id, owner, text, channel, Box::new(|_| {}), None)
+                    .await
+                    .map(|r| r.content)
+                    .map_err(|e| e.to_string())
+            })
+        }
+
+        fn fire(&self, job: CronJob) -> tokio::task::JoinHandle<()> {
+            let engine = self.engine.clone();
+            tokio::spawn(async move { engine.execute_job(job).await.unwrap() })
+        }
+
+        /// A job made in the owner's conversation with the peko.
+        async fn reminder(&self) -> CronJob {
+            let ingress = self
+                .manager
+                .ensure_peer_child_ingress(&self.principal, &self.owner)
+                .await
+                .unwrap();
+            let mut job = recovery_job(self.principal.id.clone());
+            job.action = CronJobAction::Send {
+                message: "remind them of the dentist".into(),
+                target: None,
+                model: None,
+                when: None,
+            };
+            job.origin_session = Some(ingress.child_id);
+            self.scheduler.add_job(&job).unwrap();
+            job
+        }
+
+        async fn until_asked(&self, calls: usize) {
+            tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                while self.adapter.recorded_requests().len() < calls {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the model was not called");
+        }
+
+        fn asked(&self, call: usize) -> String {
+            format!("{:?}", self.adapter.recorded_requests()[call].messages)
+        }
+
+        async fn until_posted(&self, posts: usize) {
+            tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                while self.posts().await.len() < posts {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("a message was not answered");
+        }
+
+        /// What the conversation reads, in order.
+        async fn posts(&self) -> Vec<String> {
+            use peko_channel::ChannelPort as _;
+            let me = self
+                .store
+                .actor_info(&ActorRef::from(&self.principal.id))
+                .await;
+            let them = self.store.actor_info(&self.owner).await;
+            let dm = peko_channel::dm_channel_id(&me.dm_key(), &them.dm_key());
+            self.store
+                .peek_with_ids(&dm, &peko_channel::Checkpoint::default())
+                .await
+                .unwrap()
+                .into_iter()
+                .filter_map(|(_, event)| match event {
+                    peko_channel::ChannelEvent::Posted { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    async fn done<T>(task: tokio::task::JoinHandle<T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(20), task)
+            .await
+            .expect("still waiting")
+            .unwrap()
+    }
+
+    /// The owner writes while the peko says hello. The message used to be
+    /// refused ("has an active run in flight") and never answered: the
+    /// welcome turn held no permit, so the message started a turn of its
+    /// own. The turn had asked its model already, so the message is
+    /// answered right after it, in a turn for the owner.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_message_sent_during_the_welcome_is_answered_after_it() {
+        use crate::principal::genesis::WELCOME_JOB_ID;
+        let t = Talking::new().await;
+        let config = t.principal.config.read().await.clone();
+        t.engine.seed_welcome("ada", &config);
+        let welcome = t.scheduler.get_job(WELCOME_JOB_ID).unwrap().unwrap();
+
+        t.adapter.queue_text("Hi! I'm ada.");
+        let release = t.adapter.hold_last();
+        t.adapter.queue_text("Yes, I can read PDFs.");
+        t.adapter.queue_text("And spreadsheets.");
+        let welcoming = t.fire(welcome);
+        t.until_asked(1).await;
+        assert!(t.asked(0).contains("[welcome]"));
+
+        for message in ["Can you read PDFs?", "And spreadsheets?"] {
+            let taken = done(t.write(message)).await;
+            assert!(
+                taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+                "{taken:?}"
+            );
+        }
+        release.notify_one();
+        done(welcoming).await;
+        t.until_posted(5).await;
+
+        assert_eq!(
+            t.posts().await,
+            [
+                "Can you read PDFs?",
+                "And spreadsheets?",
+                "Hi! I'm ada.",
+                "Yes, I can read PDFs.",
+                "And spreadsheets."
+            ]
+        );
+        assert!(t.asked(1).contains("Can you read PDFs?"));
+        assert!(!t.asked(1).contains("And spreadsheets?"));
+        let runs = t.scheduler.get_run_history(WELCOME_JOB_ID, 1).unwrap();
+        assert_eq!(runs[0].status, "success", "{runs:?}");
+        assert_eq!(runs[0].output.as_deref(), Some("Hi! I'm ada."));
+
+        // The conversation goes on, whether the last turn is just ending
+        // or has ended.
+        t.adapter.queue_text("Good night.");
+        done(t.write("Good night!")).await.unwrap();
+        t.until_posted(7).await;
+        assert_eq!(t.posts().await.last().unwrap(), "Good night.");
+    }
+
+    /// A message sent while any cron turn in the conversation still works
+    /// (here it goes on after a tool call) is steered into that turn.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_message_sent_during_a_reminder_is_steered_into_it() {
+        let t = Talking::new().await;
+        let job = t.reminder().await;
+        t.adapter
+            .queue_tool_call("t1", "Nothing", serde_json::json!({}));
+        let release = t.adapter.hold_last();
+        t.adapter
+            .queue_text("Dentist at five, and yes, it is cold out.");
+        let reminding = t.fire(job.clone());
+        t.until_asked(1).await;
+
+        let taken = done(t.write("Is it cold out?")).await;
+        assert!(
+            taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+            "{taken:?}"
+        );
+        release.notify_one();
+        done(reminding).await;
+
+        assert!(t.asked(1).contains("Is it cold out?"));
+        assert_eq!(
+            t.adapter.recorded_requests().len(),
+            2,
+            "no turn of its own for a message the running turn took in"
+        );
+        assert_eq!(
+            t.posts().await,
+            [
+                "Is it cold out?",
+                "Dentist at five, and yes, it is cold out."
+            ]
+        );
+        let runs = t.scheduler.get_run_history(&job.id, 1).unwrap();
+        assert_eq!(runs[0].status, "success", "{runs:?}");
+    }
+
+    /// The other way round: a reminder that comes due while the peko is
+    /// answering waits for that turn. It used to be refused the same way,
+    /// and a one-shot was lost.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_reminder_due_during_a_turn_fires_after_it() {
+        let t = Talking::new().await;
+        let job = t.reminder().await;
+        t.adapter.queue_text("It is cold out.");
+        let release = t.adapter.hold_last();
+        t.adapter.queue_text("Dentist at five.");
+        let answering = t.write("Is it cold out?");
+        t.until_asked(1).await;
+
+        let reminding = t.fire(job.clone());
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!reminding.is_finished(), "the reminder waits");
+        assert_eq!(t.adapter.recorded_requests().len(), 1);
+        release.notify_one();
+        assert_eq!(done(answering).await.unwrap(), "It is cold out.");
+        done(reminding).await;
+
+        assert_eq!(
+            t.posts().await,
+            ["Is it cold out?", "It is cold out.", "Dentist at five."]
+        );
+        let runs = t.scheduler.get_run_history(&job.id, 1).unwrap();
+        assert_eq!(runs[0].status, "success", "{runs:?}");
     }
 
     /// ADR-104 D5: the owner stops a first turn. The fire is recorded as

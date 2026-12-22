@@ -23,7 +23,8 @@
 //!    completion is injected by the loop's existing synthesis, the
 //!    marker text only explains the turn in the transcript. Chain while
 //!    items remain (a wake turn can itself complete more tasks),
-//!    bounded so a self-perpetuating chain cannot spin forever.
+//!    bounded so a self-perpetuating chain cannot spin forever
+//!    (`daemon::session_leftovers::wake_turns`).
 //! 4. If the session is peer-bound, post the reply to the peer's DM
 //!    channel — the same projection the cron Send driver performs.
 
@@ -31,17 +32,8 @@ use std::sync::Arc;
 
 use tracing::{debug, warn};
 
-use crate::agents::subagent_executor::{AgenticEventSink, PeerTurnSurface};
-use crate::async_exec::executor::wake::{
-    install_completion_wake_handler, CompletionWakeNotice, WAKE_TURN_MARKER,
-};
+use crate::async_exec::executor::wake::{install_completion_wake_handler, CompletionWakeNotice};
 use crate::principal::manager::PrincipalManager;
-
-/// Bound on chained wake turns driven per notice. Each turn drains the
-/// inbox at its first iteration, so a chain longer than this means the
-/// turns themselves keep producing completions — stop and let the next
-/// push's wake notice re-enter here instead of spinning.
-const MAX_WAKE_CHAIN: u8 = 4;
 
 /// The daemon-side context the wake handler needs, as `Arc` clones of
 /// the `AppState` components (the daemon's `AppState` is not itself
@@ -156,61 +148,13 @@ async fn handle_completion_wake(ctx: Arc<WakeContext>, notice: CompletionWakeNot
         }
     };
 
-    let mut chained = 0u8;
-    loop {
-        let pending = match ctx.inbox_registry.peek_inbox(&inbox_key).await {
-            Some(inbox) => !inbox.is_empty().await,
-            None => false,
-        };
-        if !pending || chained >= MAX_WAKE_CHAIN {
-            break;
-        }
-        chained += 1;
-        let sink: AgenticEventSink = Arc::new(|_| {});
-        // ADR-078: a wake continues the session's own work, under the
-        // session's natural stamp.
-        let acting_for = turns
-            .root_stamp(None, &session_key, peko_tools_core::Origin::Wake)
-            .await;
-        let channel = turns.session_channel(&session_key).await;
-        match turns
-            .drive_conversation_turn(
-                channel.as_ref().map(|id| (&ctx.channel_port, id)),
-                &session_key,
-                WAKE_TURN_MARKER,
-                Vec::new(),
-                sink,
-                None,
-                None,
-                acting_for,
-            )
-            .await
-        {
-            Ok(outcome) => {
-                // Peer-bound sessions (e.g. `/local-user`) get the reply
-                // posted to the DM channel — the same projection cron's
-                // origin-session driver performs (`PeerChildTurns`' own
-                // executor deliberately carries no peer surface).
-                let surface = crate::principal::child_turns::PeerTurnSurfaceImpl::new(
-                    Arc::clone(turns.session_manager()),
-                    Arc::clone(&ctx.channel_port),
-                    principal.id.clone(),
-                );
-                if let Some(channel) = surface.conversation_channel(&session_key).await {
-                    surface.post_reply(&channel, &outcome.final_text).await;
-                }
-            }
-            Err(e) => {
-                // e.g. the session was deleted underneath us, or the
-                // trunk refused a resume. The items stay queued for the
-                // next ingress — log and stop chaining.
-                warn!(
-                    session = %session_key,
-                    task = %notice.task_id,
-                    "completion wake: wake turn failed ({e:#}); leaving the inbox queued"
-                );
-                break;
-            }
-        }
-    }
+    super::session_leftovers::wake_turns(
+        &turns,
+        &ctx.inbox_registry,
+        &inbox_key,
+        &ctx.channel_port,
+        &principal.id,
+        &session_key,
+    )
+    .await;
 }
