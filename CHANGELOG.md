@@ -26,6 +26,10 @@ All notable changes to Peko.
 - On Windows, recording a voice message starts at once. Before, the first
   recording asked whether "http://tauri.localhost" may use your
   microphones.
+- On a Mac, links you open in other apps, and a click on Chrome in the
+  Dock, reach your own Chrome while a peko uses its browser. Before, both
+  went to the peko's hidden browser, so nothing opened and the page landed
+  there. Pekos now run a copy of your browser, kept in Peko's folder.
 
 ## [0.19.1] - 2026-12-21
 
