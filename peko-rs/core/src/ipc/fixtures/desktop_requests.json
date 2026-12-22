@@ -1,4 +1,10 @@
 [
+  {"type": "page_preview", "protocol_version": 1, "request_id": 1, "path": "/demo.zip", "spa": false},
+  {"type": "page_history", "protocol_version": 1, "request_id": 1, "address": "https://demo-test.peko.page/"},
+  {"type": "page_restore", "protocol_version": 1, "request_id": 1, "address": "https://demo-test.peko.page/", "version": "416278cc-799d-45a7-b8c2-345253781234", "confirm": null},
+  {"type": "page_list", "protocol_version": 1, "request_id": 1},
+  {"type": "page_publish", "protocol_version": 1, "request_id": 1, "path": "/demo.html", "slug": "demo", "spa": false, "replace": null, "confirm": null},
+  {"type": "page_remove", "protocol_version": 1, "request_id": 1, "address": "https://demo-test.peko.page/", "confirm": null},
   {"type": "status", "protocol_version": 1, "request_id": 0},
   {"type": "ping", "protocol_version": 1, "request_id": 1},
   {"type": "tunnel_status", "protocol_version": 1, "request_id": 1},

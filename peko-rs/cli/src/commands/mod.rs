@@ -24,6 +24,7 @@ pub mod device;
 pub mod log;
 pub mod model;
 pub mod network;
+pub mod page;
 pub mod principal;
 pub mod quota;
 pub mod runtime;
@@ -307,6 +308,10 @@ pub enum Commands {
     ///   peko usage --by day --by model --since 7d
     ///   peko usage --by who --month 2026-11
     Usage(usage::UsageArgs),
+
+    /// Publish static files at a public link, list pages or take one offline
+    #[command(subcommand)]
+    Page(page::PageCommands),
 
     /// Update Peko to the latest version
     Update {

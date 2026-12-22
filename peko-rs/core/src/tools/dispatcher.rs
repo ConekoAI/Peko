@@ -908,22 +908,31 @@ impl ToolDispatcher {
 
         // 2. F32b — validate LLM-emitted args against the tool's
         //    declared JSON Schema before any preprocessing.
-        // Workflow depth is injected by the trusted IPC run-token path,
-        // not part of the public schema. Validate only its public args;
-        // retain the injected value for the runner's recursion guard.
+        // Workflow depth is injected by the trusted IPC run-token path, and
+        // a Page snapshot digest by the gate below when it files a request
+        // (ADR-162), so only an approved replay may carry one. Neither is
+        // part of the public schema. Validate only the public args; retain
+        // the injected value for the tool.
         let builtin = metadata.source == crate::tools::metadata::ToolSource::BuiltIn;
-        let public_params = if builtin
-            && tool_name == crate::tools::builtin::WORKFLOW_TOOL_NAME
-            && call.params.get("_workflow_depth").is_some()
-        {
+        let injected = match tool_name.as_str() {
+            crate::tools::builtin::WORKFLOW_TOOL_NAME => Some("_workflow_depth"),
+            "Page"
+                if call.acting_for.as_ref().is_some_and(|stamp| {
+                    matches!(stamp.origin, peko_tools_core::Origin::Approval { .. })
+                }) =>
+            {
+                Some(crate::tools::builtin::page::DIGEST_PARAM)
+            }
+            _ => None,
+        }
+        .filter(|key| builtin && call.params.get(key).is_some());
+        let public_params = injected.map(|key| {
             let mut params = call.params.clone();
             if let Some(object) = params.as_object_mut() {
-                object.remove("_workflow_depth");
+                object.remove(key);
             }
-            Some(params)
-        } else {
-            None
-        };
+            params
+        });
         if let Err(msg) = AsyncExecutionRouter::validate_tool_args(
             &metadata.parameters,
             public_params.as_ref().unwrap_or(&call.params),
@@ -1409,6 +1418,42 @@ impl ToolDispatcher {
                         MemoryScreen::Done(dispatched) => return Ok(dispatched),
                     }
                 }
+            }
+        }
+
+        // ADR-162. Even an owner turn needs a fresh decision on these bytes.
+        // Only the gate can authenticate a replay of the saved call.
+        if tool_name == "Page" && !matches!(params["action"].as_str(), Some("list" | "history")) {
+            let Some(gate) = self.policy_gate().filter(|_| stamp.is_owner()) else {
+                return Ok(Dispatched::refused(
+                    "Error: Page needs owner approval".into(),
+                    Outcome::FloorDenied,
+                ));
+            };
+            if !gate.is_approved_replay(&gated).await {
+                let mut pending = gated.clone();
+                let reason = match crate::tools::builtin::PageTool::prepare(
+                    &mut pending.params,
+                    workspace.as_deref(),
+                )
+                .await
+                {
+                    Ok(reason) => reason,
+                    Err(err) => {
+                        return Ok(Dispatched::refused(
+                            format!("Error: {err:#}"),
+                            Outcome::Error,
+                        ))
+                    }
+                };
+                pending.workspace = workspace
+                    .as_deref()
+                    .and_then(|p| p.to_str())
+                    .map(str::to_owned);
+                return Ok(awaiting_owner(
+                    gate.ask_owner(&pending, &reason).await,
+                    "the owner must review this page change",
+                ));
             }
         }
 

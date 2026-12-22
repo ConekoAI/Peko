@@ -19,6 +19,7 @@ import { useStickToBottom } from "../hooks/useStickToBottom";
 import { useDraft } from "../hooks/useDraft";
 import { useTypeToFocus } from "../hooks/useTypeToFocus";
 import JumpToLatest from "../components/chat/JumpToLatest";
+import { PageApproval } from "../components/PageManager";
 import { attachmentStage, pickAttachments } from "../lib/api";
 import { usePeople } from "../components/PeopleSection";
 import { useModels } from "../hooks/useModels";
@@ -147,7 +148,7 @@ function askerName(request: ApprovalRequest): string {
 }
 
 /** Requests approved once, never *always*: a task run as you. */
-const ONCE_ONLY_KINDS = new Set(["owner_task", "access_change", "access_request", "visitor_budget"]);
+const ONCE_ONLY_KINDS = new Set(["page", "owner_task", "access_change", "access_request", "visitor_budget"]);
 
 /**
  * What is about your account rather than this peko's runs (runtime
@@ -232,6 +233,8 @@ function ApprovalCards({
                 {r.summary}
               </p>
             </>
+          ) : r.kind === "page" ? (
+            <PageApproval reason={r.reason ?? r.summary} />
           ) : r.kind === "owner_task" ? (
             <>
               <p className="text-fg">

@@ -134,6 +134,27 @@ then through two separate doors:
   key can name any visitor as any customer, so adding one waits for your
   confirmation like a new website.
 
+## Public pages
+
+Publishing exposes all selected files to anyone who gets the link.
+The Page tool is available to owner turns. Each publish, replacement,
+restore and withdrawal requires its own approval. The engine checks the source,
+file hashes, Hub, account, address and generation again before a change.
+The local terminal is trusted to obtain consent. As with other terminal
+commands, a program already running as your OS user can use local IPC.
+
+A project preview runs scripts in a separate browser origin. Only open
+projects you trust. The engine reads ZIP members into bounded memory
+without extracting them. A random localhost name selects a loopback
+snapshot for up to ten minutes. Keep this URL private. Ordinary inline
+HTML attachments retain their separate Chat sandbox.
+
+The Hub keeps superseded and withdrawn versions for seven days for
+recovery. Restoring makes the files public at the same link again. The hosted copy gets
+no conversation, sign-in or message bridge. Visiting a public link
+starts no turn. Replacement changes what old links show. Withdrawal
+cannot retrieve copies visitors saved.
+
 ## Where it stops
 
 - **Work done for you is not reviewed.** That includes the peko's scheduled

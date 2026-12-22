@@ -1,12 +1,12 @@
 # Built-in Tools Catalog
 
-Peko exposes **35 built-in tool names**, all in PascalCase. Task, Plan, Cron, Async, Contacts, and Channel each require an explicit `action`; no former per-action tool names are aliases. Session also rejects fields irrelevant to the selected action. This reference
+Peko exposes **36 built-in tool names**, all in PascalCase. Task, Plan, Cron, Async, Contacts, and Channel each require an explicit `action`; no former per-action tool names are aliases. Session also rejects fields irrelevant to the selected action. This reference
 describes the compiled Tool implementations; the emitted descriptions and
 JSON Schemas in source are the executable contract. MCP and workspace tools
 have their own names and schemas and are outside this inventory.
 
 Every registered tool appears in the native wire catalog (ADR-066), except the
-ones the ADR-078 trust floor refuses the run (`Plan`, `Bash`, `Secret`, `Changes`, `Browser`, `Computer`, `Machines` and `Hub` below owner)
+ones the ADR-078 trust floor refuses the run (`Plan`, `Bash`, `Secret`, `Changes`, `Browser`, `Computer`, `Machines`, `Hub` and `Page` below owner)
 and, for an untrusted run, the ones the owner's `ACCESS.toml` does not list
 (ADR-113). ToolCatalog
 owns registration/lookup; ToolDispatcher validates arguments, writes each call
@@ -35,11 +35,11 @@ values, and parameter names retain their existing spelling.
 ## Registration and lifetimes
 
 [installation.rs](../../peko-rs/core/src/tools/installation.rs) owns the factories,
-installation phases, and the 35-name inventory. The complete inventory derives from its manifest.
+installation phases, and the 36-name inventory. The complete inventory derives from its manifest.
 
 | Lifetime | Tools | Installation |
 |---|---|---|
-| Runtime defaults | Read/Write/Edit/Glob/Grep/Bash, Cron, ChannelRead, Attach, Suggest, Ask, Annotate, Fetch, Secret, Browser, Computer, Machines, Hub | Runtime startup; fill missing defaults without replacing configured instances |
+| Runtime defaults | Read/Write/Edit/Glob/Grep/Bash, Cron, ChannelRead, Attach, Suggest, Ask, Annotate, Fetch, Secret, Browser, Computer, Machines, Hub, Page | Runtime startup; fill missing defaults without replacing configured instances |
 | Daemon services | ModelCall, Workflow, caller-aware Session and Agent | After PrincipalManager and daemon services exist |
 | Principal workspace | Skill, RoleCatalog | Once per principal; RoleCatalog scans current role files on invocation |
 | Principal services | Task, Plan, ChannelSend, Contacts, ModelList, Async, MCP, ToolLog | When their session storage, plan, caller identity/channel, or inbox bindings become available |
@@ -634,6 +634,21 @@ Returns `{url, status, content_type, text, total_chars, truncated}`, plus `final
 **Addresses.** Every hop, redirects included, must resolve to public addresses only, and the request is pinned to the address that was checked. Loopback, private, link-local, carrier-NAT and reserved ranges are refused for every run, owner runs included (an owner run has `Bash` for local services).
 
 **Trust.** Every run gets it. A non-owner run's call goes to the policy reviewer first, as `Read` does. Returned text has runtime tags defused and is to be treated as data. Calls may run in parallel.
+
+### Page
+
+An owner turn can list the account's static pages or request a change
+(ADR-162). Use `action: list` to check the invitation and current URLs.
+Use `action: publish` with a workspace-relative `path` to one HTML file
+or a ZIP or finished folder with index.html, plus `slug` for a new prefix or
+`replace` for the existing URL. Set `spa: true` for client-side routing.
+Use `action: history` with `address` to find a retained release, then
+`action: restore` with that address and `version` to republish it.
+Use `action: remove` with `address` to
+take one offline. Changes require an individual approval. Replacement
+publishes the entire snapshot at the same address. The result includes
+the URL and state. Sharing requires a separate action. See the owner
+manual's `publishing` page for examples.
 
 ### Hub
 

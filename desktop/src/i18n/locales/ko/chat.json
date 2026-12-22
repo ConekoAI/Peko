@@ -1,4 +1,27 @@
 {
+  "pages": {
+    "preview": "로컬 미리보기",
+    "history": "기록",
+    "current": "현재",
+    "restore": "복원",
+    "spa": "단일 페이지 앱 경로에 index.html 사용",
+    "unavailable": "미리 볼 수 없음",
+    "report": "페이지 신고",
+    "mine": "내 페이지",
+    "publish": "공개하기",
+    "remove": "공개 중지",
+    "create": "새 주소",
+    "replace": "교체",
+    "prefix": "주소 접두어",
+    "destination": "게시 위치",
+    "review": "파일 검토",
+    "invite": "초대받은 사용자만 게시할 수 있습니다.",
+    "empty": "아직 페이지가 없습니다.",
+    "live": "공개 중",
+    "offline": "오프라인",
+    "pending": "처리 중",
+    "hidden": "숨김"
+  },
   "attachments": {
     "listLabel": "첨부한 파일",
     "remove": "{{name}} 제거",

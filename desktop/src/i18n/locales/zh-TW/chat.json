@@ -1,4 +1,27 @@
 {
+  "pages": {
+    "preview": "本機預覽",
+    "history": "版本記錄",
+    "current": "目前版本",
+    "restore": "還原",
+    "spa": "單頁應用程式路由使用 index.html",
+    "unavailable": "無法預覽",
+    "report": "檢舉網頁",
+    "mine": "我的網頁",
+    "publish": "發佈到網路",
+    "remove": "下架",
+    "create": "新網址",
+    "replace": "取代",
+    "prefix": "網址前綴",
+    "destination": "發佈位置",
+    "review": "檢查檔案",
+    "invite": "僅受邀者可發佈。",
+    "empty": "還沒有網頁。",
+    "live": "上線中",
+    "offline": "已下架",
+    "pending": "處理中",
+    "hidden": "已隱藏"
+  },
   "attachments": {
     "listLabel": "已附加的檔案",
     "remove": "移除 {{name}}",

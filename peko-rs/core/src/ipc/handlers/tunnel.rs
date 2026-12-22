@@ -237,6 +237,12 @@ impl RequestHandler for TunnelHandler {
                 | RequestPacket::PersonNameSet { .. }
                 | RequestPacket::PersonProfileSet { .. }
                 | RequestPacket::PersonAvatarSet { .. }
+                | RequestPacket::PageList { .. }
+                | RequestPacket::PagePreview { .. }
+                | RequestPacket::PageHistory { .. }
+                | RequestPacket::PageRestore { .. }
+                | RequestPacket::PagePublish { .. }
+                | RequestPacket::PageRemove { .. }
                 | RequestPacket::SeedPublish { .. }
         )
     }
@@ -317,6 +323,30 @@ impl RequestHandler for TunnelHandler {
                     message: "[permission_denied] only the local user sets their name".to_string(),
                 };
                 send_response(sink, response).await?;
+            }
+
+            req @ (RequestPacket::PageList { .. }
+            | RequestPacket::PagePreview { .. }
+            | RequestPacket::PageHistory { .. }
+            | RequestPacket::PageRestore { .. }
+            | RequestPacket::PagePublish { .. }
+            | RequestPacket::PageRemove { .. }) => {
+                let request_id = req.request_id();
+                let result = if caller.is_terminal() {
+                    crate::tunnel::page_publish::handle(req).await
+                } else {
+                    Err(anyhow::anyhow!(
+                        "[permission_denied] pages require the local terminal"
+                    ))
+                };
+                let packet = match result {
+                    Ok(result) => ResponsePacket::PageResult { request_id, result },
+                    Err(err) => ResponsePacket::Error {
+                        request_id,
+                        message: format!("{err:#}"),
+                    },
+                };
+                send_response(sink, packet).await?;
             }
 
             // ADR-127 D10: a seed is published as this computer's person,
@@ -765,6 +795,52 @@ mod tests {
             "{response:?}"
         );
         assert!(host.registered.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn remote_callers_cannot_manage_pages_even_with_a_confirmation() {
+        let host = Arc::new(Host::default());
+        for request in [
+            RequestPacket::PageList { request_id: 1 },
+            RequestPacket::PagePreview {
+                request_id: 4,
+                path: "/demo.zip".into(),
+                spa: false,
+            },
+            RequestPacket::PageHistory {
+                request_id: 5,
+                address: "demo".into(),
+            },
+            RequestPacket::PageRestore {
+                request_id: 6,
+                address: "demo".into(),
+                version: "abc".into(),
+                confirm: None,
+            },
+            RequestPacket::PagePublish {
+                request_id: 2,
+                spa: false,
+                path: "/demo.html".into(),
+                slug: Some("demo".into()),
+                replace: None,
+                confirm: Some("digest".into()),
+            },
+            RequestPacket::PageRemove {
+                request_id: 3,
+                address: "https://demo-123.peko.page/".into(),
+                confirm: Some("digest".into()),
+            },
+        ] {
+            let response = send(
+                host.clone(),
+                CallerContext::from_jwt("someone".into()),
+                request,
+            )
+            .await;
+            assert!(
+                matches!(response, ResponsePacket::Error { message, .. } if message.contains("permission_denied"))
+            );
+        }
     }
 
     /// The desktop learns which Hub account is the local user, so it can

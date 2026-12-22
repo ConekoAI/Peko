@@ -215,6 +215,7 @@ pub(crate) fn builtin_tools(backends: &Backends, fakes: &Fakes) -> Vec<Arc<dyn T
         Arc::new(crate::tools::builtin::ComputerTool::new()),
         Arc::new(crate::tools::builtin::MachinesTool::new()),
         Arc::new(crate::tools::builtin::HubTool::new()),
+        Arc::new(crate::tools::builtin::PageTool),
         Arc::new(channel::contacts::ContactsTool::new(
             backends.channels.clone(),
             Weak::new(),
@@ -692,6 +693,11 @@ mod tests {
                 "Machines",
                 json!({"action":"list"}),
                 "cannot be used from here",
+            ),
+            (
+                "Page",
+                json!({"action":"publish","path":"test.html","slug":"test"}),
+                "owner approval",
             ),
             // Refused before anything is sent (calls through a listener
             // are covered in `hub`).

@@ -602,6 +602,7 @@ mod tests {
                 "mods",
                 "operating-peko",
                 "owners-conversations",
+                "publishing",
                 "schedules",
                 "seeds",
                 "serving-visitors",

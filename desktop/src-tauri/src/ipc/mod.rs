@@ -1287,6 +1287,101 @@ impl IpcClient {
         self.request_response(req).await
     }
 
+    pub async fn page_list(&self) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "page_list",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(160))
+            .await
+    }
+
+    pub async fn page_preview(&self, path: String, spa: bool) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "page_preview",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "path": path,
+            "spa": spa,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(100))
+            .await
+    }
+
+    pub async fn page_history(&self, address: String) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "page_history",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "address": address,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(100))
+            .await
+    }
+
+    pub async fn page_restore(
+        &self,
+        address: String,
+        version: String,
+        confirm: Option<String>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "page_restore",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "address": address,
+            "version": version,
+            "confirm": confirm,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(160))
+            .await
+    }
+
+    pub async fn page_publish(
+        &self,
+        path: String,
+        slug: Option<String>,
+        replace: Option<String>,
+        spa: bool,
+        confirm: Option<String>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "page_publish",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "path": path,
+            "slug": slug,
+            "replace": replace,
+            "spa": spa,
+            "confirm": confirm,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(250))
+            .await
+    }
+
+    pub async fn page_remove(
+        &self,
+        address: String,
+        confirm: Option<String>,
+    ) -> Result<serde_json::Value> {
+        ensure_daemon().await?;
+        let req = serde_json::json!({
+            "type": "page_remove",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "address": address,
+            "confirm": confirm,
+        });
+        self.request_response_with_timeout(req, Duration::from_secs(160))
+            .await
+    }
+
     /// Set what this computer's person is called (runtime ADR-124).
     /// Answered with `done` or `error`.
     pub async fn person_name_set(&self, name: &str) -> Result<serde_json::Value> {

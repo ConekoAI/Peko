@@ -18,6 +18,7 @@ import {
 
 import { attachmentOpen, attachmentPendingPreview, attachmentPreview } from "../../lib/api";
 import type { ChatLogAttachment } from "../../types";
+import PageManager, { LocalPreview } from "../PageManager";
 import ImageViewer from "./ImageViewer";
 import {
   PAGE_PORT_MESSAGE,
@@ -299,12 +300,17 @@ function Playable({ attachment, kind }: { attachment: ChatLogAttachment; kind: "
 function PageView({ attachment }: { attachment: ChatLogAttachment }) {
   const { t } = useTranslation();
   const [full, setFull] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const src = convertFileSrc(attachment.path, "pekopage");
   return (
     <div className="w-full max-w-[40rem] overflow-hidden rounded-xl border border-line bg-surface-card" data-testid="page-view">
       <div className="flex items-center gap-1.5 border-b border-line px-2.5 py-1.5 text-xs text-fg-soft">
         <AppWindow className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
         <span className="min-w-0 flex-1 truncate">{attachment.name}</span>
+        <button type="button" className="btn-secondary btn-sm shrink-0" onClick={() => setPublishing(true)}>
+          {t("chat.pages.publish")}
+        </button>
+        {publishing && <PageManager path={attachment.path} close={() => setPublishing(false)} />}
         <button
           type="button"
           onClick={() => setFull(true)}
@@ -486,8 +492,24 @@ function ThemeAttachment({ attachment }: { attachment: ChatLogAttachment }) {
   );
 }
 
+function ProjectAttachment({ attachment }: { attachment: ChatLogAttachment }) {
+  const { t } = useTranslation();
+  const [publishing, setPublishing] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <FileChip attachment={attachment} />
+      <LocalPreview path={attachment.path} />
+      <button type="button" className="btn-secondary btn-sm" onClick={() => setPublishing(true)}>{t("chat.pages.publish")}</button>
+      {publishing && <PageManager path={attachment.path} close={() => setPublishing(false)} />}
+    </div>
+  );
+}
+
 export function AttachmentView({ attachment }: { attachment: ChatLogAttachment }) {
   if (!attachment.path) return <MissingChip attachment={attachment} />;
+  if (/\.zip$/i.test(attachment.name) && attachment.size <= 12 * 1024 * 1024) {
+    return <ProjectAttachment attachment={attachment} />;
+  }
   if (attachment.name === "mod.toml" && attachment.size <= 1024) {
     return <ThemeAttachment attachment={attachment} />;
   }

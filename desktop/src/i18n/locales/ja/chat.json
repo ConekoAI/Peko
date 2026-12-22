@@ -1,4 +1,27 @@
 {
+  "pages": {
+    "preview": "この端末でプレビュー",
+    "history": "履歴",
+    "current": "現在",
+    "restore": "復元",
+    "spa": "単一ページアプリのルートには index.html を使う",
+    "unavailable": "プレビューできません",
+    "report": "ページを報告",
+    "mine": "マイページ一覧",
+    "publish": "公開する",
+    "remove": "公開を停止",
+    "create": "新しいアドレス",
+    "replace": "置き換え",
+    "prefix": "アドレスの先頭部分",
+    "destination": "公開先",
+    "review": "ファイルを確認",
+    "invite": "公開するには招待が必要です。",
+    "empty": "まだページがありません。",
+    "live": "公開中",
+    "offline": "公開停止中",
+    "pending": "処理中",
+    "hidden": "非表示"
+  },
   "attachments": {
     "listLabel": "添付ファイル",
     "remove": "{{name}} を削除",

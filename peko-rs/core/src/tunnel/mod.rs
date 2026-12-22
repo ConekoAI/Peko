@@ -23,6 +23,7 @@ pub mod hub_directory;
 pub mod invite_token;
 pub mod link;
 pub mod local_directory;
+pub(crate) mod page_publish;
 pub mod people;
 pub mod protocol;
 pub(crate) mod proxy;

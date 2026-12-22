@@ -1,4 +1,27 @@
 {
+  "pages": {
+    "preview": "本地预览",
+    "history": "版本历史",
+    "current": "当前版本",
+    "restore": "恢复",
+    "spa": "单页应用路由使用 index.html",
+    "unavailable": "无法预览",
+    "report": "举报网页",
+    "mine": "我的网页",
+    "publish": "发布到网上",
+    "remove": "下线",
+    "create": "新网址",
+    "replace": "替换",
+    "prefix": "网址前缀",
+    "destination": "发布位置",
+    "review": "检查文件",
+    "invite": "仅受邀用户可发布。",
+    "empty": "还没有网页。",
+    "live": "在线",
+    "offline": "已下线",
+    "pending": "处理中",
+    "hidden": "已隐藏"
+  },
   "attachments": {
     "listLabel": "已添加的附件",
     "remove": "移除 {{name}}",

@@ -1,4 +1,27 @@
 {
+  "pages": {
+    "preview": "Aperçu local",
+    "history": "Historique",
+    "current": "Actuelle",
+    "restore": "Restaurer",
+    "spa": "Utiliser index.html pour les routes des applications monopages",
+    "unavailable": "Aperçu indisponible",
+    "report": "Signaler la page",
+    "mine": "Mes pages",
+    "publish": "Publier",
+    "remove": "Mettre hors ligne",
+    "create": "Nouvelle adresse",
+    "replace": "Remplacer",
+    "prefix": "Préfixe de l’adresse",
+    "destination": "Destination",
+    "review": "Vérifier les fichiers",
+    "invite": "Publication sur invitation.",
+    "empty": "Aucune page pour le moment.",
+    "live": "En ligne",
+    "offline": "Hors ligne",
+    "pending": "En attente",
+    "hidden": "Masquée"
+  },
   "attachments": {
     "listLabel": "Fichiers joints",
     "remove": "Retirer {{name}}",
