@@ -59,6 +59,9 @@ pub fn run() {
         // A link to a web page opens in the browser; the window stays on
         // the app (issue #775).
         .plugin(external_links::plugin())
+        // Recording a voice message starts at once, without WebView2's own
+        // "http://tauri.localhost wants to…" question (Windows).
+        .on_permission_request(|webview, kind| answer_permission(webview.label(), kind))
         // The shortcut that stops a peko using the screen (runtime ADR-123).
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
@@ -291,6 +294,25 @@ pub(crate) fn allow_attachment_dirs(app: &AppHandle) {
     }
 }
 
+/// Answers the web engine's permission questions on Windows, where WebView2
+/// would name an address the person has never seen. The microphone is used
+/// only after a press on the record button, so that press is the answer.
+/// Pages a peko sends cannot use this: their frames are not given the
+/// microphone, so the engine refuses them before it asks here. Everything
+/// else, and other systems, keep the engine's own way.
+fn answer_permission(
+    webview: &str,
+    kind: tauri::webview::PermissionKind,
+) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    match kind {
+        PermissionKind::Microphone if cfg!(windows) && webview == "main" => {
+            PermissionResponse::Allow
+        }
+        _ => PermissionResponse::Default,
+    }
+}
+
 /// Map a supervisor `EngineState` to the AppState's `RuntimeStatus`.
 ///
 /// The supervisor is the canonical owner of the engine lifecycle;
@@ -330,5 +352,30 @@ mod runtime_version_tests {
             crate::sidecar::parse_release(&v).is_some() && !v.contains(['-', '+']),
             "src-tauri/runtime-version must be X.Y.Z, got {v:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::answer_permission;
+    use tauri::webview::{PermissionKind, PermissionResponse};
+
+    #[test]
+    fn only_the_main_windows_microphone_is_answered_and_only_on_windows() {
+        let allowed = matches!(
+            answer_permission("main", PermissionKind::Microphone),
+            PermissionResponse::Allow
+        );
+        assert_eq!(allowed, cfg!(windows));
+        for (webview, kind) in [
+            ("main", PermissionKind::Camera),
+            ("main", PermissionKind::Geolocation),
+            ("other", PermissionKind::Microphone),
+        ] {
+            assert!(matches!(
+                answer_permission(webview, kind),
+                PermissionResponse::Default
+            ));
+        }
     }
 }

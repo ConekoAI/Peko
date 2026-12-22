@@ -23,6 +23,9 @@ All notable changes to Peko.
 - A file you just sent shows its name until Peko has its copy. Before, a
   page showed "only files a peko keeps can be opened here" while the peko
   answered, and the buttons to open or play a file did not work.
+- On Windows, recording a voice message starts at once. Before, the first
+  recording asked whether "http://tauri.localhost" may use your
+  microphones.
 
 ## [0.19.1] - 2026-12-21
 
