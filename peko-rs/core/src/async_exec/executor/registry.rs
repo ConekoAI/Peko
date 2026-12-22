@@ -400,7 +400,8 @@ impl AsyncTaskRegistry {
     /// Whether a non-terminal subagent run is currently registered for
     /// the given child session (id or overlay key). The unified
     /// registry is the active-run source of truth for subagent runs —
-    /// `InboxRegistry` run permits are only held for root sessions.
+    /// `InboxRegistry` run permits are only held for conversations and
+    /// the trunk.
     #[must_use]
     pub fn has_active_subagent_run_for_child(&self, child: &str) -> bool {
         self.tasks.values().any(|e| {

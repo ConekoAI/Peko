@@ -19,13 +19,16 @@
 //! 2. Resolve the owning principal from the task's stamped
 //!    `principal_id`; build the shared `PeerChildTurns` bundle (the
 //!    same recipe cron's origin-session driver uses).
-//! 3. Drive a wake turn whose first iteration drains the inbox — the
+//! 3. What a person wrote and an `Agent` run in their conversation did
+//!    not take in is answered first, each in a turn of its own
+//!    (`daemon::session_leftovers::settle`).
+//! 4. Drive a wake turn whose first iteration drains the inbox — the
 //!    completion is injected by the loop's existing synthesis, the
 //!    marker text only explains the turn in the transcript. Chain while
 //!    items remain (a wake turn can itself complete more tasks),
 //!    bounded so a self-perpetuating chain cannot spin forever
 //!    (`daemon::session_leftovers::wake_turns`).
-//! 4. If the session is peer-bound, post the reply to the peer's DM
+//! 5. If the session is peer-bound, post the reply to the peer's DM
 //!    channel — the same projection the cron Send driver performs.
 
 use std::sync::Arc;
@@ -92,7 +95,7 @@ async fn handle_completion_wake(ctx: Arc<WakeContext>, notice: CompletionWakeNot
     // the inbox at its next iteration — no wake needed. The permit is
     // also the mutual-exclusion token against concurrent wake handlers
     // and post-run successor chains for this session.
-    let Some(_permit) = ctx.inbox_registry.try_acquire_run(&inbox_key).await else {
+    let Some(permit) = ctx.inbox_registry.try_acquire_run(&inbox_key).await else {
         debug!(
             session = %session_key,
             task = %notice.task_id,
@@ -122,6 +125,28 @@ async fn handle_completion_wake(ctx: Arc<WakeContext>, notice: CompletionWakeNot
         );
         return;
     };
+    if written_by_a_person(&ctx, &principal, &session_key).await {
+        match pm.peer_child_turns_for(&principal).await {
+            Ok(turns) => {
+                super::session_leftovers::settle(
+                    &turns,
+                    &ctx.inbox_registry,
+                    &ctx.channel_port,
+                    &principal.id,
+                    &session_key,
+                    permit,
+                    false,
+                    None,
+                )
+                .await;
+            }
+            Err(e) => warn!(
+                session = %session_key,
+                "completion wake: cannot build turn driver ({e}); leaving the message queued"
+            ),
+        }
+        return;
+    }
     let Some(resolver) = pm.llm_resolver() else {
         warn!(
             session = %session_key,
@@ -157,4 +182,38 @@ async fn handle_completion_wake(ctx: Arc<WakeContext>, notice: CompletionWakeNot
         &session_key,
     )
     .await;
+    drop(permit);
+    // What someone wrote during the last of these turns, or one that failed.
+    if written_by_a_person(&ctx, &principal, &session_key).await {
+        if let Ok(turns) = pm.peer_child_turns_for(&principal).await {
+            super::session_leftovers::settle_late(
+                turns,
+                Arc::clone(&ctx.inbox_registry),
+                Arc::clone(&ctx.channel_port),
+                principal.id.clone(),
+                session_key,
+            )
+            .await;
+        }
+    }
+}
+
+/// Whether a message waits in `session` that someone wrote there. Not in a
+/// group: the channel's responder answers those, with their authors.
+async fn written_by_a_person(
+    ctx: &WakeContext,
+    principal: &Arc<crate::principal::Principal>,
+    session: &str,
+) -> bool {
+    let Some(inbox) = ctx.inbox_registry.peek_inbox(session).await else {
+        return false;
+    };
+    if inbox.peer_messages_waiting().await == 0 {
+        return false;
+    }
+    let Ok(turns) = ctx.principal_manager.peer_child_turns_for(principal).await else {
+        return false;
+    };
+    let channel = turns.session_channel(session).await;
+    channel.is_some() && !turns.in_group(channel.as_ref().map(|c| c.0.as_str())).await
 }

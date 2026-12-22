@@ -1512,35 +1512,19 @@ impl CronEngine {
                 .await;
         }
         // What was written meanwhile. In a group (no permit) the channel's
-        // responder answers it; a parked session (ADR-089 D2) does when its
-        // run continues. In the background: a long answer is not part of
-        // this fire, and must not keep a one-shot open, to be run again if
-        // the engine restarts meanwhile.
+        // responder answers it. In the background: a long answer is not
+        // part of this fire, and must not keep a one-shot open, to be run
+        // again if the engine restarts meanwhile.
         if let (SessionClaim::Permit(permit), Some(port)) = (claim, port) {
-            if principal.parking.get(session).is_none() {
-                let inboxes = pm.shared_inbox_registry();
-                let (principal, session) = (principal.id.clone(), session.to_string());
-                tokio::spawn(async move {
-                    let mut held = Some(permit);
-                    while let Some(permit) = held.take() {
-                        super::session_leftovers::answer(
-                            &turns, &inboxes, &port, &principal, &session,
-                        )
-                        .await;
-                        drop(permit);
-                        // Written between the last look and letting go. Not
-                        // a completion still queued: its turn failed, and
-                        // the session's next run takes it in.
-                        let written = match inboxes.peek_inbox(&session).await {
-                            Some(inbox) => inbox.peer_messages_waiting().await > 0,
-                            None => false,
-                        };
-                        if written {
-                            held = inboxes.try_acquire_run(&session).await;
-                        }
-                    }
-                });
-            }
+            super::session_leftovers::settle_in_background(
+                Arc::new(turns),
+                pm.shared_inbox_registry(),
+                port,
+                principal.id.clone(),
+                session.to_string(),
+                permit,
+            )
+            .await;
         }
         Ok(outcome
             .map(|outcome| outcome.final_text)
@@ -2173,8 +2157,9 @@ async fn try_claim(
     in_group: bool,
     session: &str,
 ) -> Option<SessionClaim> {
-    // Runs that take no permit: a group's turns, and `Agent` runs. Looked
-    // at first, so waiting for one never holds the permit.
+    // Runs that take no permit: a group's turns, and `Agent` runs outside
+    // a person's conversation. Looked at first, so waiting for one never
+    // holds the permit.
     if let Some(turns) = turns {
         if turns.executor().has_active_run_for_child(session).await {
             return None;
@@ -2387,7 +2372,7 @@ async fn waiting_origin(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// A message job that fires in a conversation is told that its reply
     /// is what the people there read, so it neither sends the reminder a
     /// second time nor reports on the job.
@@ -3351,19 +3336,23 @@ mod tests {
 
     /// A peko with conversations and a scripted model, for turns that meet
     /// in one conversation.
-    struct Talking {
+    pub(crate) struct Talking {
         _tmp: TempDir,
-        manager: Arc<PrincipalManager>,
-        engine: CronEngine,
+        pub(crate) manager: Arc<PrincipalManager>,
+        pub(crate) engine: CronEngine,
         scheduler: CronScheduler,
-        adapter: MockAdapter,
+        pub(crate) adapter: MockAdapter,
         store: Arc<peko_channel::ChannelStore>,
-        principal: Arc<crate::principal::Principal>,
-        owner: ActorRef,
+        pub(crate) principal: Arc<crate::principal::Principal>,
+        pub(crate) owner: ActorRef,
     }
 
     impl Talking {
-        async fn new() -> Self {
+        pub(crate) async fn new() -> Self {
+            Self::with_inboxes(crate::async_exec::executor::standalone_inbox_registry()).await
+        }
+
+        pub(crate) async fn with_inboxes(inboxes: Arc<peko_session::InboxRegistry>) -> Self {
             peko_identity::init_test_env();
             let tmp = TempDir::new().unwrap();
             let paths = PathResolver::with_dirs(
@@ -3388,7 +3377,7 @@ mod tests {
                     paths.clone(),
                     Arc::new(DefaultPrincipalMemoryFactory),
                     Arc::new(DefaultPrincipalRouterFactory),
-                    crate::async_exec::executor::standalone_inbox_registry(),
+                    inboxes,
                 )
                 .with_tooling(tool_runtime.tooling().clone())
                 .with_resolver(llm)
@@ -3418,7 +3407,7 @@ mod tests {
         }
 
         /// The owner writes to the peko, as `peko send` and Peko Chat do.
-        fn write(&self, text: &str) -> tokio::task::JoinHandle<Result<String, String>> {
+        pub(crate) fn write(&self, text: &str) -> tokio::task::JoinHandle<Result<String, String>> {
             let (manager, id) = (Arc::clone(&self.manager), self.principal.id.clone());
             let (owner, text) = (self.owner.clone(), text.to_string());
             tokio::spawn(async move {
@@ -3458,7 +3447,7 @@ mod tests {
             job
         }
 
-        async fn until_asked(&self, calls: usize) {
+        pub(crate) async fn until_asked(&self, calls: usize) {
             tokio::time::timeout(std::time::Duration::from_secs(20), async {
                 while self.adapter.recorded_requests().len() < calls {
                     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -3468,11 +3457,11 @@ mod tests {
             .expect("the model was not called");
         }
 
-        fn asked(&self, call: usize) -> String {
+        pub(crate) fn asked(&self, call: usize) -> String {
             format!("{:?}", self.adapter.recorded_requests()[call].messages)
         }
 
-        async fn until_posted(&self, posts: usize) {
+        pub(crate) async fn until_posted(&self, posts: usize) {
             tokio::time::timeout(std::time::Duration::from_secs(20), async {
                 while self.posts().await.len() < posts {
                     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -3483,7 +3472,7 @@ mod tests {
         }
 
         /// What the conversation reads, in order.
-        async fn posts(&self) -> Vec<String> {
+        pub(crate) async fn posts(&self) -> Vec<String> {
             use peko_channel::ChannelPort as _;
             let me = self
                 .store
@@ -3504,7 +3493,7 @@ mod tests {
         }
     }
 
-    async fn done<T>(task: tokio::task::JoinHandle<T>) -> T {
+    pub(crate) async fn done<T>(task: tokio::task::JoinHandle<T>) -> T {
         tokio::time::timeout(std::time::Duration::from_secs(20), task)
             .await
             .expect("still waiting")

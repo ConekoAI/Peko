@@ -35,6 +35,15 @@ All notable changes to Peko.
   same goes for a message sent while a peko writes a reminder or another
   scheduled message in your conversation, and a reminder that comes due
   while the peko is answering you now waits its turn instead of failing.
+- A message you send just as a peko finishes an answer is answered too when
+  that answer went to your phone or another computer, when it failed, when
+  the terminal that asked was closed, or when the peko was going on with
+  something it had to put off. Before, it stayed unanswered until you wrote
+  again. A message you send while the peko's work elsewhere writes in your
+  conversation is no longer refused ("has an active run in flight").
+- A message someone sends a peko through PekoHub while it is still answering
+  their last one is answered too, also when the connection is lost
+  meanwhile. Before, it stayed unanswered until they wrote again.
 
 ## [0.19.1] - 2026-12-21
 

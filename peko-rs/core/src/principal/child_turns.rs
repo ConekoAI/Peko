@@ -1188,6 +1188,14 @@ impl PeerChildTurns {
             .and_then(peko_channel::ChannelId::parse)
     }
 
+    /// Whether `session_id` waits on a disruption (ADR-089 D2).
+    pub(crate) fn is_parked(&self, session_id: &str) -> bool {
+        self.live
+            .as_ref()
+            .and_then(|live| live.principal.upgrade())
+            .is_some_and(|principal| principal.parking.get(session_id).is_some())
+    }
+
     /// The lane a turn runs on (ADR-089 D4): the model it uses — the
     /// per-message override, else the principal's preferred model.
     pub(crate) async fn lane(&self, override_model: Option<&str>) -> String {
@@ -1824,6 +1832,16 @@ impl crate::agents::subagent_executor::PeerTurnSurface for PeerTurnSurfaceImpl {
                 tracing::warn!("peer turn delivery: unparseable channel id '{channel_id}'");
             }
         }
+    }
+
+    async fn in_group(&self, channel_id: &str) -> bool {
+        let Some(channel) = peko_channel::ChannelId::parse(channel_id) else {
+            return false;
+        };
+        matches!(
+            self.channel_port.conversation_kind(&channel).await,
+            Ok(peko_channel::ConversationKind::Group)
+        )
     }
 }
 

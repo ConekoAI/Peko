@@ -232,6 +232,9 @@ struct SubagentRunSpec {
     child_base: Arc<RwLock<peko_session::Session>>,
     child_depth: u32,
     run_permit: crate::agents::run_limits::AgentRunPermit,
+    /// Held for the run when the session is a conversation this executor
+    /// delivers to ([`SubagentExecutor::hold_conversation`]).
+    hold: Option<ConversationHold>,
     config: ExecutionConfig,
     parent_cancel: Option<tokio_util::sync::CancellationToken>,
     /// Streaming event sink (sprint 2 Phase 6). `Some` runs the child
@@ -249,6 +252,7 @@ struct SubagentRunSpec {
 /// re-attach paths.
 struct ResumePreflight {
     run_permit: crate::agents::run_limits::AgentRunPermit,
+    hold: Option<ConversationHold>,
     run_id: String,
     /// The path-resolved canonical target session id.
     session_id: String,
@@ -291,6 +295,53 @@ pub trait PeerTurnSurface: Send + Sync {
     /// Post a completed turn's reply text to the peer's DM channel.
     /// Warn-only on failure (the reply is also returned to the caller).
     async fn post_reply(&self, channel_id: &str, text: &str);
+    /// Whether the channel is a group.
+    async fn in_group(&self, channel_id: &str) -> bool;
+}
+
+/// A run's hold on the conversation it goes into: the session's inbox run
+/// permit, as a message's own turn holds it, so what a person writes
+/// meanwhile is queued for the run instead of starting a turn, which would
+/// be refused. Dropped with the run, however it ends; what it did not take
+/// in then wakes the session, which answers it
+/// (`daemon::completion_wake`).
+struct ConversationHold {
+    permit: Option<peko_session::RunPermitGuard>,
+    inboxes: Arc<peko_session::InboxRegistry>,
+    principal_id: PrincipalId,
+    session_id: String,
+}
+
+impl Drop for ConversationHold {
+    fn drop(&mut self) {
+        // Without a runtime the process is ending; the permit goes with it.
+        let (Some(permit), Ok(runtime)) =
+            (self.permit.take(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        let inboxes = Arc::clone(&self.inboxes);
+        let (principal_id, session_id) = (self.principal_id.0.clone(), self.session_id.clone());
+        runtime.spawn(async move {
+            // Let go first: whoever writes from here on finds the session
+            // free, and their turn takes in what is queued.
+            drop(permit);
+            let left = match inboxes.peek_inbox(&session_id).await {
+                Some(inbox) => !inbox.is_empty().await,
+                None => false,
+            };
+            if left {
+                use crate::async_exec::executor::wake;
+                wake::notify_completion_wake(wake::CompletionWakeNotice {
+                    task_id: format!("left in {session_id}"),
+                    session_key: session_id,
+                    tool_name: "Agent".to_string(),
+                    principal_id: Some(principal_id),
+                    via_steering: true,
+                });
+            }
+        });
+    }
 }
 
 /// ADR-078 D4: the sessions a caller acting for `stamp` may see — the
@@ -1111,6 +1162,7 @@ impl SubagentExecutor {
             child_base,
             child_depth,
             run_permit,
+            hold: None,
             config,
             parent_cancel,
             stream_events: None,
@@ -1204,6 +1256,7 @@ impl SubagentExecutor {
             child_base: pre.child_base,
             child_depth: pre.child_depth,
             run_permit: pre.run_permit,
+            hold: pre.hold,
             config,
             parent_cancel,
             stream_events: None,
@@ -1274,6 +1327,7 @@ impl SubagentExecutor {
                 child_base: pre.child_base,
                 child_depth: pre.child_depth,
                 run_permit: pre.run_permit,
+                hold: pre.hold,
                 config,
                 parent_cancel,
                 stream_events: Some(on_event),
@@ -1403,18 +1457,18 @@ impl SubagentExecutor {
         // admission, and the cost pre-flight. (The archived-session guard
         // was removed with the archive flag itself, 2026-09-26.)
         // Guard: refuse while a run is in flight for the target.
-        // Mechanism: subagent runs do NOT hold `InboxRegistry` run
-        // permits (those are only acquired for root sessions by the
-        // IPC/principal-manager paths); the unified AsyncTaskRegistry
-        // is the source of truth for subagent runs, keyed by
-        // `child_session_key` / `child_session_id` in the task
-        // metadata.
+        // Mechanism: the unified AsyncTaskRegistry is the source of truth
+        // for subagent runs, keyed by `child_session_key` /
+        // `child_session_id` in the task metadata. `InboxRegistry` run
+        // permits are held for conversations only: by the caller for a
+        // message's own turn, by `hold_conversation` for an `Agent` run.
         {
             let registry = self.registry().read().await;
             if registry.has_active_subagent_run_for_child(&resume_session_id) {
                 return Err(err_run_active(&resume_session_id));
             }
         }
+        let hold = self.hold_conversation(&target_meta).await?;
 
         // Re-attaching preserves diagnostic depth from the target's lineage.
         let child_depth = crate::session::ownership::subagent_depth_of(&resume_session_id, &metas);
@@ -1443,11 +1497,45 @@ impl SubagentExecutor {
 
         Ok(ResumePreflight {
             run_permit,
+            hold,
             run_id,
             session_id: resume_session_id.clone(),
             child_base,
             child_depth,
         })
+    }
+
+    /// Hold the conversation `target` for a run this executor sends into
+    /// it. `None` for a session nobody writes in, for a group (the
+    /// channel's responder watches the run itself,
+    /// `daemon::channel_binding`), and without a delivery surface: a
+    /// message's own turn, whose driver holds the permit. Refused while
+    /// that permit is taken.
+    async fn hold_conversation(
+        &self,
+        target: &peko_session::SessionMetadata,
+    ) -> Result<Option<ConversationHold>> {
+        let (Some(surface), Some(inboxes), Some(channel)) = (
+            self.peer_turn_surface.as_ref(),
+            self.inbox_registry.as_ref(),
+            target.channel_id.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        if surface.in_group(channel).await {
+            return Ok(None);
+        }
+        let session_id = target.session_id.to_string();
+        let permit = inboxes
+            .try_acquire_run(&session_id)
+            .await
+            .ok_or_else(|| crate::session::ownership::err_run_active(&session_id))?;
+        Ok(Some(ConversationHold {
+            permit: Some(permit),
+            inboxes: Arc::clone(inboxes),
+            principal_id: self.principal_id.clone(),
+            session_id,
+        }))
     }
 
     /// Compact a session NOW and continue it with `task` in one run
@@ -1507,6 +1595,7 @@ impl SubagentExecutor {
                 child_base: pre.child_base,
                 child_depth: pre.child_depth,
                 run_permit: pre.run_permit,
+                hold: pre.hold,
                 config: config.clone(),
                 parent_cancel,
                 stream_events: None,
@@ -1752,14 +1841,16 @@ impl SubagentExecutor {
         // Overwrite guards (D3/D4): the reused target must not have a
         // run in flight. The caller/ancestor refusal above already
         // covers self-lineage overwrites.
-        if let Some(ref found) = overwrite_target {
-            let registry = self.registry().read().await;
-            if registry.has_active_subagent_run_for_child(&found.session_id.to_string()) {
-                return Err(crate::session::ownership::err_run_active(
-                    &found.session_id.to_string(),
-                ));
+        let hold = match &overwrite_target {
+            Some(found) => {
+                let id = found.session_id.to_string();
+                if self.has_active_run_for_child(&id).await {
+                    return Err(crate::session::ownership::err_run_active(&id));
+                }
+                self.hold_conversation(found).await?
             }
-        }
+            None => None,
+        };
 
         // Depth: identical computation to the spawn path — the branch
         // child is a fresh spawn under `effective_parent_key` (D4).
@@ -2042,6 +2133,7 @@ impl SubagentExecutor {
                 child_base,
                 child_depth,
                 run_permit,
+                hold,
                 config: config.clone(),
                 parent_cancel,
                 stream_events: None,
@@ -2112,6 +2204,7 @@ impl SubagentExecutor {
             child_base,
             child_depth,
             run_permit,
+            hold,
             config,
             parent_cancel,
             stream_events,
@@ -2315,6 +2408,7 @@ impl SubagentExecutor {
                 metadata,
                 move || async move {
                     let _run_permit = run_permit;
+                    let _hold = hold;
                     info!(
                         "Starting subagent execution: run_id={} session={}",
                         run_id_clone, child_session_key_clone
@@ -2946,7 +3040,10 @@ async fn execute_subagent_task(
     // meter attribution falls open to `QuotaMeter::unlimited()`
     // inside the nested `execute_subagent_task`, matching pre-F39
     // behavior.
-    .with_quota_meter(parent_quota_meter.clone());
+    .with_quota_meter(parent_quota_meter.clone())
+    // A run this one starts in a conversation holds that conversation's
+    // permit (`hold_conversation`), which lives in the shared registry.
+    .with_inbox_registry(inbox_registry.clone());
     // The reconstructed executor also owns recursive spawns. Keep the
     // principal's display-name context alongside its stable id so tools
     // such as Workflow can resolve the caller on every child turn.

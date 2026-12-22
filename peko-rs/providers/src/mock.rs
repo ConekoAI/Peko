@@ -25,9 +25,9 @@ pub enum MockResponse {
     /// Return a stream that sends these events and then says nothing
     /// more, without ending: a model that is still answering.
     Silent(Vec<StreamEvent>),
-    /// Return this stream once the notify fires: a model that is thinking
-    /// until the test lets it answer.
-    Held(Vec<StreamEvent>, Arc<tokio::sync::Notify>),
+    /// Return this stream, or this error, once the notify fires: a model
+    /// that is thinking until the test lets it answer.
+    Held(Result<Vec<StreamEvent>, String>, Arc<tokio::sync::Notify>),
 }
 
 /// Mock adapter for unit testing
@@ -156,16 +156,20 @@ impl MockAdapter {
     ///
     /// # Panics
     ///
-    /// When the last queued stream response is not a plain stream.
+    /// When the last queued stream response is not a plain stream or an
+    /// error.
     #[must_use]
     pub fn hold_last(&self) -> Arc<tokio::sync::Notify> {
         let release = Arc::new(tokio::sync::Notify::new());
         let mut queue = self.stream_responses.lock().expect("mock lock poisoned");
         match queue.pop_back() {
             Some(MockResponse::Stream(events)) => {
-                queue.push_back(MockResponse::Held(events, Arc::clone(&release)));
+                queue.push_back(MockResponse::Held(Ok(events), Arc::clone(&release)));
             }
-            other => panic!("no plain stream response to hold, found {other:?}"),
+            Some(MockResponse::Error(msg)) => {
+                queue.push_back(MockResponse::Held(Err(msg), Arc::clone(&release)));
+            }
+            other => panic!("no stream response to hold, found {other:?}"),
         }
         release
     }
@@ -427,12 +431,18 @@ impl MockAdapter {
                         .chain(futures::stream::pending()),
                 ));
             }
-            Some(MockResponse::Held(events, release)) => {
+            Some(MockResponse::Held(answer, release)) => {
                 use futures::StreamExt;
+                let answer: Vec<Result<StreamEvent>> = match answer {
+                    Ok(events) => events.into_iter().map(Ok).collect(),
+                    Err(msg) => vec![Err(anyhow::anyhow!(msg))],
+                };
                 return Ok(Box::pin(
-                    futures::stream::once(async move { release.notified().await }).flat_map(
-                        move |()| futures::stream::iter(events.clone().into_iter().map(Ok)),
-                    ),
+                    futures::stream::once(async move {
+                        release.notified().await;
+                        futures::stream::iter(answer)
+                    })
+                    .flatten(),
                 ));
             }
             Some(MockResponse::Error(msg)) => {

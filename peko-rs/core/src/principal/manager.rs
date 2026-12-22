@@ -1817,11 +1817,34 @@ impl PrincipalManager {
                         if let Some(detector) = &self.idle_detector {
                             detector.record_activity(&principal.id.0).await;
                         }
+                        self.settle_queued(turns, principal, &child_id).await;
                         Ok(IngressOutcome::Queued { child_id })
                     }
                 }
             }
         }
+    }
+
+    /// A message was just queued for the run going in `session`. That run
+    /// may have ended before it got there, with nobody left to look: then
+    /// it is answered now.
+    async fn settle_queued(
+        &self,
+        turns: Arc<super::child_turns::PeerChildTurns>,
+        principal: &Principal,
+        session: &str,
+    ) {
+        let Some(port) = self.channel_port.clone() else {
+            return;
+        };
+        crate::daemon::session_leftovers::settle_late(
+            turns,
+            Arc::clone(&self.inbox_registry),
+            port,
+            principal.id.clone(),
+            session.to_string(),
+        )
+        .await;
     }
 
     /// ADR-133 D3: when the peko stopped `author`, count their post and
@@ -2164,7 +2187,7 @@ impl PrincipalManager {
             Ok(IngressOutcome::Ready {
                 child_id,
                 dm_channel,
-                permit: _permit,
+                permit,
                 hook_note,
             }) => {
                 // Same serial-queue discipline as `receive`: only one
@@ -2195,19 +2218,33 @@ impl PrincipalManager {
                         override_model,
                         acting_for,
                     )
-                    .await
-                    .map_err(|e| {
-                        PrincipalManagerError::RouterError(RouterError::AgentFailed(format!(
-                            "{e:?}"
-                        )))
-                    })?;
-                let response = outcome.final_text;
-                if let (Some(port), Some(dm)) = (&self.channel_port, &dm_channel) {
-                    post_peer_dm_reply(port, &principal.id, dm, &response).await;
-                }
-                self.record_peer_recall(&principal, &peer, &child_id, &response)
                     .await;
-                Ok(PrincipalResponse::text(response))
+                if let Ok(outcome) = &outcome {
+                    let response = &outcome.final_text;
+                    if let (Some(port), Some(dm)) = (&self.channel_port, &dm_channel) {
+                        post_peer_dm_reply(port, &principal.id, dm, response).await;
+                    }
+                    self.record_peer_recall(&principal, &peer, &child_id, response)
+                        .await;
+                }
+                // What was written meanwhile and the turn did not take in,
+                // also when it failed. The caller waits for this turn's
+                // answer only.
+                if let Some(port) = self.channel_port.clone() {
+                    crate::daemon::session_leftovers::settle_in_background(
+                        turns,
+                        Arc::clone(&self.inbox_registry),
+                        port,
+                        principal.id.clone(),
+                        child_id,
+                        permit,
+                    )
+                    .await;
+                }
+                let outcome = outcome.map_err(|e| {
+                    PrincipalManagerError::RouterError(RouterError::AgentFailed(format!("{e:?}")))
+                })?;
+                Ok(PrincipalResponse::text(outcome.final_text))
             }
             Ok(IngressOutcome::Queued { child_id }) => {
                 // Phase 11: the "Queued…" notice is transport UX, not
@@ -2235,7 +2272,8 @@ impl PrincipalManager {
     /// bound there, acting for `author`, and posts the answer to the
     /// channel (it fans back to the person's runtime). A run already
     /// active takes the message as steering; a parked session keeps it
-    /// (ADR-089 D2).
+    /// (ADR-089 D2). Returns once what was written meanwhile, and the
+    /// turn did not take in, is answered too.
     pub(crate) async fn receive_channel_dm_post(
         &self,
         principal_id: &PrincipalId,
@@ -2336,7 +2374,7 @@ impl PrincipalManager {
             ),
         )
         .await?;
-        let Some(_permit) = self.inbox_registry.try_acquire_run(&child_id).await else {
+        let Some(permit) = self.inbox_registry.try_acquire_run(&child_id).await else {
             // ADR-088 D5: a busy peko gets the notes only.
             let text = crate::principal::attachments::turn_text(
                 message,
@@ -2351,6 +2389,8 @@ impl PrincipalManager {
             if let Some(detector) = &self.idle_detector {
                 detector.record_activity(&principal.id.0).await;
             }
+            let turns = self.peer_child_turns_for(&principal).await?;
+            self.settle_queued(turns, &principal, &child_id).await;
             return Ok(());
         };
         let turns = self.peer_child_turns_for(&principal).await?;
@@ -2384,14 +2424,14 @@ impl PrincipalManager {
         );
         let media = crate::principal::attachments::media(&principal.workspace_path, &attachments);
         // The person can stop this turn like one they started here.
-        let (cancel, _registration) = match stoppable {
+        let (cancel, registration) = match stoppable {
             Some(register) => {
                 let (cancel, registration) = register(&child_id);
                 (Some(cancel), Some(registration))
             }
             None => (None, None),
         };
-        let outcome = match turns
+        let outcome = turns
             .drive_conversation_turn(
                 Some((&port, channel)),
                 &child_id,
@@ -2402,16 +2442,31 @@ impl PrincipalManager {
                 model,
                 acting_for,
             )
-            .await
-        {
-            Ok(outcome) => outcome,
-            Err(_) if cancel.as_ref().is_some_and(|c| c.is_cancelled()) => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        post_peer_dm_reply(&port, &principal.id, channel, &outcome.final_text).await;
-        self.record_peer_recall(&principal, author, &child_id, &outcome.final_text)
             .await;
-        Ok(())
+        let stopped = cancel.is_some_and(|c| c.is_cancelled());
+        let answered = match outcome {
+            Ok(outcome) => {
+                post_peer_dm_reply(&port, &principal.id, channel, &outcome.final_text).await;
+                self.record_peer_recall(&principal, author, &child_id, &outcome.final_text)
+                    .await;
+                Ok(())
+            }
+            Err(_) if stopped => Ok(()),
+            Err(e) => Err(e),
+        };
+        drop(registration);
+        crate::daemon::session_leftovers::settle(
+            &turns,
+            &self.inbox_registry,
+            &port,
+            &principal.id,
+            &child_id,
+            permit,
+            stopped,
+            stoppable,
+        )
+        .await;
+        answered
     }
 
     /// The model a remote post asked for, when its turn may use it
