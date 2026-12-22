@@ -2085,6 +2085,13 @@ On disk:
 - `<runtime>/browser/current.json` (`{version, executable}`) and
   `<runtime>/browser/<version>/`: the Chrome for Testing build `peko
   browser install` downloaded, when the computer has no Chromium browser.
+- `<runtime>/browser/copy-<hash>/<Name>.app` (macOS): the copy of the
+  installed browser that pekos run, an APFS clone where the volume allows
+  it. The hash is of the app's path and `Info.plist`, so an updated browser
+  gets a new copy when a peko's browser next starts; older copies are
+  removed then, if no other peko's browser is running. macOS sends a link
+  or a Dock click to the running instance of an app, so running the
+  owner's own Chrome hidden would take both.
 - `<runtime>/browser/view/<id>.jpg`: the picture last handed to a viewer
   on this computer (mode 0600), removed when the viewer hands back or
   stops asking.

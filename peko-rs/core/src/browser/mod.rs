@@ -10,6 +10,8 @@
 pub mod cdp;
 pub mod engine;
 pub mod install;
+#[cfg(target_os = "macos")]
+mod own_copy;
 pub mod verbs;
 
 use std::collections::HashMap;
@@ -163,6 +165,9 @@ pub struct BrowserDesk {
     manager: Weak<PrincipalManager>,
     pekos: Mutex<HashMap<String, Arc<PekoBrowser>>>,
     installing: Mutex<InstallState>,
+    /// Held while the installed browser is copied (macOS).
+    #[cfg(target_os = "macos")]
+    copying: tokio::sync::Mutex<()>,
     audit: Option<Arc<peko_observability::Observability>>,
 }
 
@@ -281,6 +286,8 @@ impl BrowserDesk {
             manager,
             pekos: Mutex::default(),
             installing: Mutex::default(),
+            #[cfg(target_os = "macos")]
+            copying: tokio::sync::Mutex::default(),
             audit: None,
         }
     }
@@ -398,6 +405,8 @@ impl BrowserDesk {
                  own (about 190 MB)."
             )
         })?;
+        #[cfg(target_os = "macos")]
+        let found = self.own_copy(peko, found).await;
         let browser = Browser::launch(
             &found.executable,
             &peko.profile,
@@ -407,6 +416,40 @@ impl BrowserDesk {
         *slot = Some(Arc::clone(&browser));
         peko.touch();
         Ok(browser)
+    }
+
+    /// macOS: run an installed browser from a copy, so links the owner
+    /// opens in other apps reach their own (see [`own_copy`]). `peko` is
+    /// the one starting; its browser slot is held by the caller.
+    #[cfg(target_os = "macos")]
+    async fn own_copy(&self, peko: &PekoBrowser, found: install::Found) -> install::Found {
+        if found.source != "installed" {
+            return found;
+        }
+        let _one_at_a_time = self.copying.lock().await;
+        match own_copy::of(&found.executable, &self.browser_dir).await {
+            Ok(executable) => {
+                // A held slot is a browser starting or stopping.
+                let others_idle = self
+                    .pekos
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .values()
+                    .filter(|other| other.principal_id != peko.principal_id)
+                    .all(|other| other.browser.try_lock().is_ok_and(|slot| slot.is_none()));
+                if others_idle {
+                    own_copy::sweep(&self.browser_dir, &executable);
+                }
+                install::Found {
+                    executable,
+                    ..found
+                }
+            }
+            Err(e) => {
+                tracing::warn!("could not copy the installed browser, so it runs from its own place; links opened in other apps may go to it: {e:#}");
+                found
+            }
+        }
     }
 
     /// ADR-142: the peko's folder moved (it was renamed): stop its

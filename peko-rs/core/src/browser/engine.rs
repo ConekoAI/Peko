@@ -155,6 +155,9 @@ impl Browser {
                 "--password-store=basic",
                 "--disable-sync",
                 "--disable-component-update",
+                // On macOS it runs from a copy, which must not register
+                // with the updater in place of the owner's own browser.
+                "--disable-updater-scheduler",
                 "--disable-features=Translate,MediaRouter",
             ])
             .stdout(std::process::Stdio::null())
