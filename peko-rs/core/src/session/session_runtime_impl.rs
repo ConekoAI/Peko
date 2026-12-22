@@ -1081,8 +1081,8 @@ impl SessionRuntime for SessionManagerRuntime {
             }
         }
 
-        // Subagent runs are NOT tracked by `InboxRegistry` (those are
-        // root-only); they live in the global `AsyncTaskRegistry`
+        // Subagent runs are NOT all tracked by `InboxRegistry` (only those
+        // in a conversation hold a permit); they live in the global `AsyncTaskRegistry`
         // index. A recursive delete on a parent whose child is mid-
         // iteration in `Agent::run_subagent` must be refused for the
         // same reason as the InboxRegistry check above — otherwise the

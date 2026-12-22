@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::agents::subagent_executor::StreamingResumeOutcome;
 use crate::common::paths::PathResolver;
+use crate::daemon::session_leftovers::{take_written, STOP_NOTE};
 use crate::daemon::state::StreamingRunHandle;
 use crate::ipc::handlers::RequestHandler;
 use crate::ipc::packet::{
@@ -2972,10 +2973,6 @@ async fn handle_principal_stop(
     Ok(())
 }
 
-/// The note a stop leaves in the session's inbox for the next run.
-const STOP_NOTE: &str = "The user stopped your previous turn. When you next respond, briefly \
-     acknowledge what was interrupted and any partial state worth keeping.";
-
 /// Take what someone wrote after the stop out of the inbox.
 ///
 /// A stopped run does not end the instant Stop is pressed: a running
@@ -2988,32 +2985,291 @@ async fn drain_written_after_stop(
     inboxes: &peko_session::InboxRegistry,
     session_id: &str,
 ) -> Vec<SteeringMessage> {
-    let Some(inbox) = inboxes.peek_inbox(session_id).await else {
-        return Vec::new();
-    };
-    let mut queued: Vec<SteeringMessage> = inbox
-        .drain_steering()
-        .await
-        .into_iter()
-        .map(|env| SteeringMessage {
-            id: env.id,
-            content: env.content,
-            queued_at: env.queued_at,
-            from_peer: env.from_peer,
-        })
-        .collect();
-    let after_stop = queued
-        .iter()
-        .rposition(|m| !m.from_peer && m.content == STOP_NOTE)
-        .map_or(queued.len(), |at| at + 1);
-    let (written, notes): (Vec<_>, Vec<_>) = queued
-        .split_off(after_stop)
-        .into_iter()
-        .partition(|m| m.from_peer);
-    for kept in queued.into_iter().chain(notes) {
-        inbox.push(kept.into()).await;
+    match inboxes.peek_inbox(session_id).await {
+        Some(inbox) => take_written(inbox.as_ref(), true).await.messages,
+        None => Vec::new(),
     }
-    written
+}
+
+/// The client of a send, which may leave at any time. ADR-089 D7: a run
+/// outlives the client that started it, and so does answering what was
+/// written meanwhile. Once a packet does not go out, the rest are dropped
+/// without a word.
+struct MayLeave<'a> {
+    client: &'a dyn ResponseSink,
+    gone: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl ResponseSink for MayLeave<'_> {
+    async fn send_bytes(&self, bytes: &[u8]) -> std::io::Result<()> {
+        use std::sync::atomic::Ordering;
+        if !self.gone.load(Ordering::Relaxed) {
+            if let Err(e) = self.client.send_bytes(bytes).await {
+                tracing::info!("client left ({e}); the peko goes on without it");
+                self.gone.store(true, Ordering::Relaxed);
+            }
+        }
+        Ok(())
+    }
+
+    fn max_packet(&self) -> usize {
+        self.client.max_packet()
+    }
+}
+
+#[cfg(test)]
+mod left_in_the_inbox_tests {
+    use super::*;
+    use crate::daemon::cron_engine::tests::{done, Talking};
+
+    struct Host {
+        manager: Arc<PrincipalManager>,
+        runs: Arc<Mutex<HashMap<String, StreamingRunHandle>>>,
+        inboxes: Arc<peko_session::InboxRegistry>,
+    }
+
+    #[async_trait]
+    impl PrincipalHost for Host {
+        fn principal_manager(&self) -> &Arc<PrincipalManager> {
+            &self.manager
+        }
+        fn streaming_runs(&self) -> Arc<Mutex<HashMap<String, StreamingRunHandle>>> {
+            Arc::clone(&self.runs)
+        }
+        fn inbox_registry(&self) -> &Arc<peko_session::InboxRegistry> {
+            &self.inboxes
+        }
+        fn config_dir(&self) -> std::path::PathBuf {
+            unimplemented!()
+        }
+        fn path_resolver(&self) -> PathResolver {
+            unimplemented!()
+        }
+        fn data_dir(&self) -> std::path::PathBuf {
+            unimplemented!()
+        }
+        fn cache_dir(&self) -> std::path::PathBuf {
+            unimplemented!()
+        }
+        async fn tunnel_dispatcher(&self) -> Option<TunnelDispatcher> {
+            None
+        }
+        fn runtime_signing_key(&self) -> Arc<ed25519_dalek::SigningKey> {
+            unimplemented!()
+        }
+        fn invite_revocation_set(&self) -> Arc<crate::tunnel::InviteRevocationSet> {
+            unimplemented!()
+        }
+        fn pekohub_base_url(&self) -> String {
+            unimplemented!()
+        }
+    }
+
+    /// A client that leaves when it is sent a packet naming `leaves_at`
+    /// (any packet for `""`), or stays.
+    struct Client {
+        leaves_at: Option<&'static str>,
+        gone: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait]
+    impl ResponseSink for Client {
+        async fn send_bytes(&self, bytes: &[u8]) -> std::io::Result<()> {
+            use std::sync::atomic::Ordering;
+            let packet = String::from_utf8_lossy(bytes);
+            if self.leaves_at.is_some_and(|at| packet.contains(at)) {
+                self.gone.store(true, Ordering::SeqCst);
+            }
+            if self.gone.load(Ordering::SeqCst) {
+                return Err(std::io::ErrorKind::NotConnected.into());
+            }
+            Ok(())
+        }
+    }
+
+    fn send(
+        t: &Talking,
+        text: &'static str,
+        leaves_at: Option<&'static str>,
+    ) -> tokio::task::JoinHandle<()> {
+        let host = Host {
+            manager: Arc::clone(&t.manager),
+            runs: Arc::default(),
+            inboxes: t.manager.shared_inbox_registry(),
+        };
+        let client = Client {
+            leaves_at,
+            gone: false.into(),
+        };
+        tokio::spawn(async move {
+            let _ = run_principal_send(
+                1,
+                &CallerContext::local(),
+                "ada",
+                text.into(),
+                Vec::new(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                &host,
+                &client,
+                PrincipalSendResponseKind::Streaming,
+            )
+            .await;
+        })
+    }
+
+    /// "Is it cold out?" is asked, and two messages are written while its
+    /// model call goes; what the conversation reads in the end.
+    async fn two_more_written_meanwhile(
+        t: &Talking,
+        leaves_at: Option<&'static str>,
+        posts: usize,
+    ) -> Vec<String> {
+        let release = t.adapter.hold_last();
+        t.adapter.queue_text("No, no rain.");
+        t.adapter.queue_text("Nor snow.");
+        let first = send(t, "Is it cold out?", leaves_at);
+        t.until_asked(1).await;
+        for text in ["Any rain?", "Snow?"] {
+            let taken = done(t.write(text)).await;
+            assert!(
+                taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+                "{taken:?}"
+            );
+        }
+        release.notify_one();
+        done(first).await;
+        t.until_posted(posts).await;
+        t.posts().await
+    }
+
+    /// The client leaves (a terminal closed) at any point: while the turn
+    /// runs, as its answer is sent, or as the first later answer is. What
+    /// was written meanwhile is answered all the same.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_message_sent_during_a_turn_whose_client_left_is_answered() {
+        for leaves_at in ["", "PrincipalSentDone", "PrincipalSentSuccessor"] {
+            let mut t = Talking::new().await;
+            // Whom `CallerContext::local` speaks as.
+            t.owner = ActorRef::User("local".into());
+            t.adapter.queue_text("It is cold out.");
+            assert_eq!(
+                two_more_written_meanwhile(&t, Some(leaves_at), 6).await,
+                [
+                    "Is it cold out?",
+                    "Any rain?",
+                    "Snow?",
+                    "It is cold out.",
+                    "No, no rain.",
+                    "Nor snow."
+                ],
+                "the client left at {leaves_at:?}"
+            );
+        }
+    }
+
+    /// So is one written while the message before it gets its answer.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_message_sent_during_a_later_answer_is_answered() {
+        let mut t = Talking::new().await;
+        t.owner = ActorRef::User("local".into());
+        t.adapter.queue_error("HTTP error 401: invalid api key");
+        let failed = t.adapter.hold_last();
+        t.adapter.queue_text("No, no rain.");
+        let answered = t.adapter.hold_last();
+        t.adapter.queue_text("Nor snow.");
+        let first = send(&t, "Is it cold out?", None);
+        t.until_asked(1).await;
+        done(t.write("Any rain?")).await.unwrap();
+        failed.notify_one();
+        t.until_asked(2).await;
+        done(t.write("Snow?")).await.unwrap();
+        answered.notify_one();
+        done(first).await;
+        t.until_posted(5).await;
+        assert_eq!(
+            t.posts().await,
+            [
+                "Is it cold out?",
+                "Any rain?",
+                "Snow?",
+                "No, no rain.",
+                "Nor snow."
+            ]
+        );
+    }
+
+    /// A new message may start its turn before a queued one gets its own:
+    /// the queued one goes back to the inbox, for that turn.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_queued_message_another_turn_got_ahead_of_is_kept() {
+        let t = Talking::new().await;
+        let ingress = t
+            .manager
+            .ensure_peer_child_ingress(&t.principal, &t.owner)
+            .await
+            .unwrap();
+        let host = Host {
+            manager: Arc::clone(&t.manager),
+            runs: Arc::default(),
+            inboxes: t.manager.shared_inbox_registry(),
+        };
+        let client = Client {
+            leaves_at: None,
+            gone: false.into(),
+        };
+        let turns = t.manager.peer_child_turns_for(&t.principal).await.unwrap();
+        let session = ingress.child_id;
+        let _ahead = host.inboxes.try_acquire_run(&session).await.unwrap();
+        run_steering_successor(
+            &host,
+            &client,
+            1,
+            &t.principal,
+            turns,
+            &session,
+            t.owner.clone(),
+            t.owner.clone(),
+            SteeringMessage::from_peer("Any rain?"),
+            None,
+            t.manager.channel_port(),
+            ingress.dm_channel,
+        )
+        .await
+        .unwrap();
+        let inbox = host.inboxes.peek_inbox(&session).await.unwrap();
+        assert_eq!(inbox.peer_messages_waiting().await, 1);
+    }
+
+    /// A turn that fails leaves what was written meanwhile to be answered.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_message_sent_during_a_turn_that_fails_is_answered() {
+        for leaves_at in [None, Some("")] {
+            let mut t = Talking::new().await;
+            // Whom `CallerContext::local` speaks as.
+            t.owner = ActorRef::User("local".into());
+            t.adapter.queue_error("HTTP error 401: invalid api key");
+            assert_eq!(
+                two_more_written_meanwhile(&t, leaves_at, 5).await,
+                [
+                    "Is it cold out?",
+                    "Any rain?",
+                    "Snow?",
+                    "No, no rain.",
+                    "Nor snow."
+                ],
+                "the client left at {leaves_at:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4044,6 +4300,14 @@ async fn run_principal_send(
     };
     let _ = child_turn_handle.await;
 
+    // From here on a client that left is no reason to stop: the reply goes
+    // to the DM channel, and what was written meanwhile is answered.
+    let client = MayLeave {
+        client: sink,
+        gone: client_gone.into(),
+    };
+    let sink: &dyn ResponseSink = &client;
+
     // Rescue swallowed failures: when the engine signalled
     // `Lifecycle{Error}` but the turn outcome still came back `Ok`
     // with empty final text, the real `Err` was lost upstream.
@@ -4081,11 +4345,6 @@ async fn run_principal_send(
             host.principal_manager()
                 .record_peer_recall(&principal, &peer, &session_id, &content)
                 .await;
-            // The client left: the reply is in the DM channel, and any
-            // queued messages stay queued for the session's next run.
-            if client_gone {
-                return Ok(());
-            }
             // The client is sent the reply as it was posted: without the
             // quiet marker, and empty for a turn that posted nothing.
             let content = crate::principal::quiet_reply::postable(&content, false)
@@ -4226,9 +4485,6 @@ async fn run_principal_send(
                     crate::principal::run_failure::RunFailure::new(&e),
                 );
             }
-            if client_gone {
-                return Ok(());
-            }
             // ADR-089 D2: the run parked — the message will be answered
             // when it continues. Say so instead of the raw error.
             let parked = principal.parking.get(&session_id).filter(|_| !user_stopped);
@@ -4265,28 +4521,46 @@ async fn run_principal_send(
             };
             send_response(sink, done).await?;
 
-            // What was written after the stop was queued for the run
-            // that was ending; answer it now that it has ended.
-            if user_stopped {
-                for msg in drain_written_after_stop(host.inbox_registry(), &session_id).await {
-                    run_steering_successor(
-                        host,
-                        sink,
-                        request_id,
-                        &principal,
-                        Arc::clone(&turns),
-                        &session_id,
-                        peer.clone(),
-                        permission_subject.clone(),
-                        msg,
-                        override_model.clone(),
-                        channel_port.clone(),
-                        dm_channel.clone(),
-                    )
-                    .await?;
-                }
+            // What was written meanwhile was queued for the run that was
+            // ending; answer it now that it has ended. After a stop, only
+            // what was written after it. A parked run takes it in when it
+            // continues.
+            let written = if user_stopped {
+                drain_written_after_stop(host.inbox_registry(), &session_id).await
+            } else if parked.is_none() {
+                drain_pending_steering(host, &session_id).await
+            } else {
+                Vec::new()
+            };
+            for msg in written {
+                run_steering_successor(
+                    host,
+                    sink,
+                    request_id,
+                    &principal,
+                    Arc::clone(&turns),
+                    &session_id,
+                    peer.clone(),
+                    permission_subject.clone(),
+                    msg,
+                    override_model.clone(),
+                    channel_port.clone(),
+                    dm_channel.clone(),
+                )
+                .await?;
             }
         }
+    }
+    // What was written during the last of these turns.
+    if let Some(port) = channel_port {
+        crate::daemon::session_leftovers::settle_late(
+            turns,
+            Arc::clone(host.inbox_registry()),
+            port,
+            principal.id.clone(),
+            session_id,
+        )
+        .await;
     }
     Ok(())
 }
@@ -4528,13 +4802,13 @@ async fn run_steering_successor(
     let _permit_guard = match host.inbox_registry().try_acquire_run(session_id).await {
         Some(g) => g,
         None => {
-            // Should not happen — the predecessor's permit is
-            // released. Surfacing a soft error is safer than a panic.
-            let error = ResponsePacket::Error {
-                request_id: predecessor_request_id,
-                message: format!("could not re-acquire run permit for successor of {session_id}"),
-            };
-            send_response(sink, error).await?;
+            // Another message got in between and its turn is going: this
+            // one waits in the inbox, for that turn to take in or for
+            // whoever started it to answer.
+            if steering.from_peer {
+                let inbox = host.inbox_registry().get_or_create(session_id).await;
+                inbox.push(steering.into()).await;
+            }
             return Ok(());
         }
     };

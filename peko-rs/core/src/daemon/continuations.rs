@@ -192,7 +192,7 @@ async fn continue_run(
     run: &ParkedRun,
 ) -> Option<bool> {
     let session = run.session_id.as_str();
-    let Some(_permit) = inbox.try_acquire_run(session).await else {
+    let Some(permit) = inbox.try_acquire_run(session).await else {
         debug!(
             session,
             "continuation: a run is going in the session; it settles the park"
@@ -224,7 +224,7 @@ async fn continue_run(
     let sink: AgenticEventSink = Arc::new(|_| {});
     // An empty message continues from the saved history (ADR-089 D3).
     let channel = turns.session_channel(session).await;
-    match turns
+    let outcome = turns
         .drive_conversation_turn(
             channel.as_ref().map(|id| (channel_port, id)),
             session,
@@ -235,8 +235,8 @@ async fn continue_run(
             None,
             acting_for,
         )
-        .await
-    {
+        .await;
+    let went_through = match outcome {
         Ok(outcome) => {
             let surface = crate::principal::child_turns::PeerTurnSurfaceImpl::new(
                 Arc::clone(turns.session_manager()),
@@ -253,5 +253,68 @@ async fn continue_run(
             debug!(session, "continuation did not go through: {e:#}");
             Some(false)
         }
+    };
+    super::session_leftovers::settle_in_background(
+        turns,
+        Arc::clone(inbox),
+        Arc::clone(channel_port),
+        principal.id.clone(),
+        session.to_string(),
+        permit,
+    )
+    .await;
+    went_through
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::disruption::Disrupted;
+    use crate::daemon::cron_engine::tests::{done, Talking};
+
+    /// A message sent while a parked run writes its last answer is
+    /// answered after it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_message_sent_as_a_continuation_ends_is_answered() {
+        let t = Talking::new().await;
+        let session = t
+            .manager
+            .ensure_peer_child_ingress(&t.principal, &t.owner)
+            .await
+            .unwrap()
+            .child_id;
+        let run = t.principal.parking.park(
+            &session,
+            None,
+            "mock",
+            Disrupted {
+                kind: crate::common::disruption::PROVIDER_QUOTA,
+                message: "no quota".into(),
+                resets_at: None,
+            },
+            Utc::now(),
+        );
+        t.adapter.queue_text("It is cold out.");
+        let release = t.adapter.hold_last();
+        t.adapter.queue_text("No, no rain.");
+        let (pm, principal) = (Arc::clone(&t.manager), Arc::clone(&t.principal));
+        let continued = tokio::spawn(async move {
+            let (inbox, port) = (pm.shared_inbox_registry(), pm.channel_port().unwrap());
+            continue_run(&pm, &inbox, &port, &principal, &run).await
+        });
+        t.until_asked(1).await;
+        let taken = done(t.write("Any rain?")).await;
+        assert!(
+            taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+            "{taken:?}"
+        );
+        release.notify_one();
+        assert_eq!(done(continued).await, Some(true));
+        t.until_posted(3).await;
+        assert_eq!(
+            t.posts().await,
+            ["Any rain?", "It is cold out.", "No, no rain."]
+        );
     }
 }

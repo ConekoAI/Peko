@@ -2592,92 +2592,20 @@ impl TunnelDispatcher {
             }
         };
 
-        // Real end-to-end streaming. We drive the principal through
-        // `receive_streaming`, which preserves the same permission
-        // checks, session recall, and per-peer serial queue as the
-        // one-shot `receive` path, but emits `AgenticEvent`s as token
-        // deltas are produced.
-        //
-        // The wire contract with PekoHub is intentionally simple: each
-        // `StreamChunk` payload is a **raw UTF-8 text fragment** of the
-        // assistant's answer (NOT JSON). The hub re-frames each fragment
-        // into its own SSE `data:` envelope. A terminating `StreamEnd`
-        // marks completion. This avoids the previous double-encoding bug
-        // where the runtime JSON-wrapped chunks that the hub then wrapped
-        // again.
-        let channel = crate::principal::router::ChannelContext {
-            kind: crate::principal::router::ChannelKind::Hub,
-            streaming: true,
+        let Some((result, seq)) = stream_turn(
+            Arc::clone(&principal_manager),
+            principal.id.clone(),
+            caller_principal,
+            message,
+            &handle,
+            &request_id,
+        )
+        .await
+        else {
+            return Ok(());
         };
-
-        // Bounded channel: a slow tunnel back-pressures the root agent
-        // (events drop on `try_send` failure rather than growing memory).
-        let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<peko_engine::AgenticEvent>(256);
-        let on_event: Box<dyn Fn(peko_engine::AgenticEvent) + Send + Sync> =
-            Box::new(move |event| {
-                let _ = event_tx.try_send(event);
-            });
-
-        // Run the principal in a background task. When it finishes, the
-        // `event_tx` clone it holds is dropped, closing the channel and
-        // signalling the drain loop below to stop.
-        let pm = principal_manager.clone();
-        let principal_id = principal.id.clone();
-        let recv_handle = tokio::spawn(async move {
-            pm.receive_streaming(
-                principal_id,
-                caller_principal,
-                message,
-                channel,
-                on_event,
-                None,
-            )
-            .await
-        });
-
-        // Forward each token delta as a raw-text `StreamChunk`.
-        // Forward each per-iteration boundary as a typed
-        // `StreamIteration` so pekohub can project it into an SSE
-        // `event: iteration` for web-chat iteration bubbles.
-        let mut seq: u32 = 0;
-        let mut streamed_any = false;
-        while let Some(event) = event_rx.recv().await {
-            // Iteration boundary is a content-free marker — emit it
-            // BEFORE the chunk but don't break the chunk loop; the
-            // hub re-projects to an SSE event line.
-            if let peko_engine::AgenticEvent::IterationBoundary { iteration, .. } = event {
-                if let Err(e) = handle.send_stream_iteration(request_id.clone(), iteration) {
-                    warn!(
-                        "Failed to send stream iteration marker; aborting stream: {}",
-                        e
-                    );
-                    recv_handle.abort();
-                    let _ = handle.send_stream_end(request_id);
-                    return Ok(());
-                }
-                continue;
-            }
-            let delta = match event {
-                peko_engine::AgenticEvent::AssistantDelta { text, .. } => text,
-                peko_engine::AgenticEvent::AssistantText { text, .. } => text,
-                _ => continue,
-            };
-            if delta.is_empty() {
-                continue;
-            }
-            if let Err(e) = handle.send_stream_chunk(request_id.clone(), seq, delta.into_bytes()) {
-                warn!("Failed to send stream chunk; aborting stream: {}", e);
-                recv_handle.abort();
-                let _ = handle.send_stream_end(request_id);
-                return Ok(());
-            }
-            seq += 1;
-            streamed_any = true;
-        }
-
-        // Channel closed → the principal task finished. Recover the
-        // authoritative final answer.
-        let result = match recv_handle.await {
+        let streamed_any = seq > 0;
+        let result = match result {
             Ok(r) => r,
             Err(e) => {
                 warn!(
@@ -4737,6 +4665,83 @@ fn is_human_dm_invite(
                 && human.canonical_address() == creator
         )
 }
+/// Drive the turn for a proxied `message` and forward its text to PekoHub
+/// as it comes: the turn's outcome, and how many chunks went out. `None`
+/// when the connection stopped taking them; the turn goes on without it
+/// (ADR-089 D7), and its answer is in the conversation.
+async fn stream_turn(
+    pm: Arc<crate::principal::PrincipalManager>,
+    principal_id: peko_subject::PrincipalId,
+    caller: ActorRef,
+    message: String,
+    handle: &TunnelHandle,
+    request_id: &str,
+) -> Option<(
+    Result<
+        Result<
+            crate::principal::manager::PrincipalResponse,
+            crate::principal::manager::PrincipalManagerError,
+        >,
+        tokio::task::JoinError,
+    >,
+    u32,
+)> {
+    // `receive_streaming` preserves the same permission checks, session
+    // recall, and per-peer serial queue as the one-shot `receive` path,
+    // but emits `AgenticEvent`s as token deltas are produced.
+    //
+    // The wire contract with PekoHub is intentionally simple: each
+    // `StreamChunk` payload is a **raw UTF-8 text fragment** of the
+    // assistant's answer (NOT JSON). The hub re-frames each fragment into
+    // its own SSE `data:` envelope. A terminating `StreamEnd` marks
+    // completion.
+    let channel = crate::principal::router::ChannelContext {
+        kind: crate::principal::router::ChannelKind::Hub,
+        streaming: true,
+    };
+
+    // Bounded channel: a slow tunnel back-pressures the root agent
+    // (events drop on `try_send` failure rather than growing memory).
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<peko_engine::AgenticEvent>(256);
+    let on_event: Box<dyn Fn(peko_engine::AgenticEvent) + Send + Sync> = Box::new(move |event| {
+        let _ = event_tx.try_send(event);
+    });
+
+    // Run the principal in a background task. When it finishes, the
+    // `event_tx` clone it holds is dropped, closing the channel and
+    // signalling the drain loop below to stop.
+    let turn = tokio::spawn(async move {
+        pm.receive_streaming(principal_id, caller, message, channel, on_event, None)
+            .await
+    });
+
+    // Each token delta goes out as a raw-text `StreamChunk`, each
+    // iteration boundary as a typed `StreamIteration`, which pekohub
+    // projects into an SSE `event: iteration` for web-chat bubbles.
+    let mut seq: u32 = 0;
+    while let Some(event) = event_rx.recv().await {
+        let sent = match event {
+            peko_engine::AgenticEvent::IterationBoundary { iteration, .. } => {
+                handle.send_stream_iteration(request_id.to_string(), iteration)
+            }
+            peko_engine::AgenticEvent::AssistantDelta { text, .. }
+            | peko_engine::AgenticEvent::AssistantText { text, .. }
+                if !text.is_empty() =>
+            {
+                seq += 1;
+                handle.send_stream_chunk(request_id.to_string(), seq - 1, text.into_bytes())
+            }
+            _ => continue,
+        };
+        if let Err(e) = sent {
+            warn!("Failed to stream a reply; the peko goes on without the stream: {e}");
+            let _ = handle.send_stream_end(request_id.to_string());
+            return None;
+        }
+    }
+    // Channel closed: the turn finished.
+    Some((turn.await, seq))
+}
 /// The status and message a failed principal turn goes back with. A
 /// caller without the permission gets a 403 that says so in words a
 /// chat user can read; the detailed reason, with actor ids, stays in
@@ -6728,6 +6733,53 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("Forbidden: "));
+    }
+
+    /// The connection to PekoHub is lost, or too slow, while a peko
+    /// answers a message that came over it. The peko goes on: its answer is
+    /// in the conversation, and so is the answer to a message sent
+    /// meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_turn_goes_on_when_its_stream_cannot() {
+        use crate::daemon::cron_engine::tests::{done, Talking};
+        let t = Talking::new().await;
+        t.adapter.queue_text("It is cold out.");
+        let release = t.adapter.hold_last();
+        t.adapter.queue_text("No, no rain.");
+        let (handle, rx) = mock_tunnel_handle();
+        drop(rx);
+        let streamed = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            stream_turn(
+                Arc::clone(&t.manager),
+                t.principal.id.clone(),
+                t.owner.clone(),
+                "Is it cold out?".into(),
+                &handle,
+                "req",
+            ),
+        )
+        .await
+        .expect("the stream did not end");
+        assert!(streamed.is_none());
+        t.until_asked(1).await;
+        let taken = done(t.write("Any rain?")).await;
+        release.notify_one();
+        assert!(
+            taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+            "{taken:?}"
+        );
+        t.until_posted(4).await;
+        assert_eq!(
+            t.posts().await,
+            [
+                "Is it cold out?",
+                "Any rain?",
+                "It is cold out.",
+                "No, no rain."
+            ]
+        );
     }
 
     #[test]

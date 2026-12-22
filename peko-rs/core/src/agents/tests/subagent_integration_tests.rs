@@ -2772,6 +2772,10 @@ async fn peer_bound_run_delivers_reply_via_surface() {
                 .unwrap()
                 .push((channel_id.to_string(), text.to_string()));
         }
+
+        async fn in_group(&self, _channel_id: &str) -> bool {
+            false
+        }
     }
 
     let (session_manager, registry, agent_name) = create_test_components().await;
