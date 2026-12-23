@@ -65,6 +65,13 @@ fails when it isn't set. The release workflow signs with the key from the
 repository's secrets; see the notes at the top of
 `.github/workflows/release.yml`.
 
+Mac releases use the `macos-release` GitHub environment. The workflow
+requires a Developer ID Application certificate and an App Store Connect
+API key. Keep those credentials out of the repository. Before publishing,
+each Mac runner downloads its DMG and updater archive from the draft and
+runs `scripts/verify-macos-release.sh`. A missing signature or notarization
+ticket leaves the release in draft.
+
 To test community streaming (ADR-160), set `VITE_COMMUNITY_LIVE=1`
 when starting Vite or building Chat. Use a pilot Hub running with
 `COMMUNITY_STREAM=true`. The default build keeps HTTP polling. The pilot
@@ -78,14 +85,14 @@ need to install anything else.
 
 ## Versions
 
-The app and the Peko engine are released separately.
+The app and the Peko engine share one version and release (ADR-102).
 [`src-tauri/runtime-version`](src-tauri/runtime-version) holds one runtime
 version: the one a release bundles, and the oldest one the app accepts
 from an engine it didn't start. A later runtime in the same minor line
 (`0.1.x`) is fine; an older one, or one from a later line, shows a
-warning. Move the file forward when the app needs a newer runtime. The
-release workflow builds the bundled engine from that runtime release, so
-it has to exist first.
+warning. Use `python3 scripts/bump_version.py patch` or
+`minor` from the repository root to update the manifests, lockfiles and
+runtime version together. The release workflow builds both from the same tag.
 
 ## Project layout
 

@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-23
+
 ### Added
 
 - **You and your pekos share a browser window** (ADR-163). It is one
@@ -35,6 +37,10 @@ All notable changes to Peko.
 
 ### Changed
 
+- Both Mac builds of Peko Chat now use Developer ID signing and Apple
+  notarization. Before publishing, the release workflow verifies the app
+  and its bundled engine in the installer and the in-app update on both
+  Apple silicon and Intel.
 - On Windows a peko's browser is driven over a private pipe. Before, it was
   a local port, which any program on the computer could reach.
 - When a peko's click opens a new tab, the peko gets that tab too, behind
