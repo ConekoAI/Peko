@@ -101,17 +101,6 @@ impl AsyncExecutionRouter {
         }
     }
 
-    /// Create with a custom default tool timeout (local transport).
-    #[must_use]
-    pub fn with_default_tool_timeout(secs: u64) -> Self {
-        use crate::async_exec::executor::AsyncExecutor;
-        let executor = AsyncExecutor::new(crate::async_exec::executor::standalone_inbox_registry());
-        Self {
-            default_tool_timeout: Duration::from_secs(secs),
-            transport: std::sync::Arc::new(LocalAsyncTransport::from_executor(executor)),
-        }
-    }
-
     /// Create with a custom transport
     #[must_use]
     pub fn with_transport(transport: std::sync::Arc<dyn AsyncTaskTransport>) -> Self {
@@ -682,7 +671,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_timeout_returns_receipt_with_tool_name() {
-        let router = AsyncExecutionRouter::with_default_tool_timeout(1);
+        let router = AsyncExecutionRouter::new().tool_timeout(1);
         let tool_context = ToolExecutionContext::new("agent1", "session1", "run1");
 
         let mut params = json!({"query": "slow"});
@@ -704,14 +693,14 @@ mod tests {
     }
 
     /// A transport whose `get_status` always returns `None` (no status
-    /// channel): `spawn_task` succeeds (returns a receipt) but the router
+    /// channel): `spawn_task_boxed` succeeds (returns a receipt) but the router
     /// can never observe completion.
     #[derive(Debug)]
     struct NullStatusTransport;
 
     #[async_trait::async_trait]
     impl AsyncTaskTransport for NullStatusTransport {
-        async fn spawn_task(
+        async fn spawn_task_boxed(
             &self,
             task_id: crate::async_exec::executor::AsyncTaskId,
             _tool_name: String,
@@ -719,6 +708,7 @@ mod tests {
             _session_key: String,
             _workspace: std::path::PathBuf,
             _config: crate::async_exec::executor::AsyncToolConfig,
+            _execution_fn: crate::extensions::framework::transport::async_transport::BoxedExecutionFn,
         ) -> Result<crate::async_exec::executor::AsyncTaskReceipt> {
             Ok(crate::async_exec::executor::AsyncTaskReceipt {
                 task_id,

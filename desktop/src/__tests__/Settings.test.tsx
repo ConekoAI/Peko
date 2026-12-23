@@ -90,20 +90,6 @@ vi.mock("../hooks/useModels", () => ({
     isPending: false,
     data: undefined,
   }),
-  useReloadModels: () => ({
-    mutate: vi.fn(),
-    isPending: false,
-  }),
-}));
-
-vi.mock("../hooks/useRuntimes", () => ({
-  useRuntimes: () => ({ data: [], isLoading: false }),
-  useAddRuntime: () => ({ mutate: vi.fn(), isPending: false }),
-  useRemoveRuntime: () => ({ mutate: vi.fn(), isPending: false }),
-  useReconnectRuntime: () => ({ mutate: vi.fn(), isPending: false }),
-  useRenameRuntime: () => ({ mutate: vi.fn(), isPending: false }),
-  useOAuthConnect: () => ({ mutate: vi.fn(), isPending: false }),
-  startOAuthConnect: () => Promise.resolve("https://pekohub.org/auth"),
 }));
 
 const pekoHomeMock = vi.fn(async () => "/Users/me/.peko");

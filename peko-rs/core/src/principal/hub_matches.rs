@@ -114,11 +114,23 @@ impl MatchBook {
         }
     }
 
-    fn load(&self) -> File {
-        std::fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    /// The book, and whether it may be saved back: not when the file is
+    /// there but cannot be opened. Called under [`LOCK`].
+    fn load(&self) -> (File, bool) {
+        match peko_fs_persistence::read_json_or_set_aside(&self.path) {
+            Ok(file) => (file, true),
+            Err(e) => {
+                tracing::warn!(path = %self.path.display(), "hub matches: cannot be read: {e}");
+                (File::default(), false)
+            }
+        }
+    }
+
+    fn read(&self) -> File {
+        let _guard = LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.load().0
     }
 
     fn save(&self, file: &File) {
@@ -139,9 +151,11 @@ impl MatchBook {
         let _guard = LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut file = self.load();
+        let (mut file, readable) = self.load();
         let out = change(&mut file);
-        self.save(&file);
+        if readable {
+            self.save(&file);
+        }
         out
     }
 
@@ -167,7 +181,7 @@ impl MatchBook {
     /// The saved searches this peko made.
     #[must_use]
     pub fn saved(&self) -> Vec<String> {
-        self.load().saved
+        self.read().saved
     }
 
     /// Keep the matches of one frame: each id once, and only for a saved
@@ -200,7 +214,7 @@ impl MatchBook {
     /// How many matches wait for a turn.
     #[must_use]
     pub fn waiting(&self) -> usize {
-        self.load().held.len()
+        self.read().held.len()
     }
 
     /// Hand a turn everything that waits, and keep none of it.
@@ -223,7 +237,7 @@ impl MatchBook {
     /// Was a turn handed matches at or after `since`?
     #[must_use]
     pub fn handed_since(&self, since: chrono::DateTime<chrono::Utc>) -> bool {
-        self.load().handed_at.is_some_and(|at| at >= since)
+        self.read().handed_at.is_some_and(|at| at >= since)
     }
 }
 
@@ -454,5 +468,12 @@ mod tests {
             dropped: 0,
         });
         assert!(section.contains(&format!("\"{}…\"", "x".repeat(MAX_LINE_TEXT))));
+    }
+
+    #[test]
+    fn a_broken_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = MatchBook::in_dir(dir.path());
+        crate::security::assert_a_broken_file_is_kept(&book.path, || book.remember_saved("s1"));
     }
 }

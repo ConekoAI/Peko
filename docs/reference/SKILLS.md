@@ -67,7 +67,7 @@ the daemon log), and invoking it by name fails with a
 Skills are not listed in the system prompt. Once per turn, the runtime
 scans `<workspace>/skills/` and renders a one-line catalog into the
 tail `<runtime-context>` user message
-(`extensions/skill/prompt.rs` → `engine/prompt/renderer.rs`):
+(`extensions/skill/prompt.rs` → `peko-rs/engine/src/prompt/renderer.rs`):
 
 ```
 ## Skills
@@ -218,7 +218,7 @@ offline, and are listed in the catalog as `(ships with the runtime)`.
 
 | Skill | Listed for | What it is |
 |---|---|---|
-| `peko` | every run | The peko's own manual (ADR-127): how it works, its standing, changing itself, operating Peko, improving Peko, seeds. Six pages, each `all` or `owner` |
+| `peko` | every run | The peko's own manual (ADR-127): how it works, its standing, changing itself, operating Peko, groups, hooks, schedules, seeds, PekoHub and more. One page a subject, each `all` or `owner` |
 | `coding-agents` | owner runs | Handing coding work to a coding agent CLI |
 | `computer-use` | owner runs | Using the owner's computer (`Computer`) |
 | `triage` | owner runs | Diagnosing Peko itself and drafting an issue |
@@ -237,7 +237,7 @@ The manual's pages are kept true by tests (ADR-127 D9): every `peko …`
 command a page names is in the parser (`peko-rs/cli`) and in
 [`CLI_REFERENCE.md`](../user-guide/CLI_REFERENCE.md), every tool it names
 is a built-in, each page declares its audience and fits in 8 KB, and the
-map fits in 2 KB.
+map fits in 5 KB.
 
 ---
 
@@ -287,8 +287,7 @@ has never seen it before.
 ## Trust model
 
 - **Skills are plain files.** No validation, no install step, no
-  lifecycle commands — the retired `peko ext *` CLI is not coming back
-  (ADR-050). Creating, editing, and deleting files *is* the management
+  lifecycle commands (ADR-050). Creating, editing, and deleting files *is* the management
   surface.
 - **Malformed = invisible, not fatal.** A broken `SKILL.md` drops out
   of the catalog with a log warning; nothing else is affected.
@@ -324,10 +323,9 @@ dependencies. On Windows, use an explicit interpreter for bundled scripts.
 
 ## See also
 
-- PRINCIPAL_WORKSPACE.md — the full workspace
-  layout (`tools/`, `mcp/`, `hooks/`, `plugins/` follow the same
-  files-are-the-truth rule).
+- [Data model](DATA_MODEL.md) — the peko's whole folder (`roles/`, `mcp/`,
+  `hooks/` and `workflows/` follow the same files-are-the-truth rule).
 - [Built-in tools](BUILTIN_TOOLS.md) — where the `Skill` tool sits in
   the built-in catalog.
-- adr/ — ADR-047 (workspace trust boundary), ADR-050
+- ADR-047 (workspace trust boundary), ADR-050
   (capabilities as files), ADR-052 (tiered system prompt).

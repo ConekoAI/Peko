@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
-use tracing::{debug, info};
+use tracing::debug;
 
 use crate::did::DIDDocument;
 use crate::storage::KeyStorage;
@@ -39,16 +39,6 @@ impl DidResolver {
             local_storage: Some(storage),
             cache: Arc::new(RwLock::new(HashMap::new())),
             cache_ttl: Duration::from_hours(1), // 1 hour
-        }
-    }
-
-    /// Create a read-only resolver (for verifying others' DIDs)
-    #[must_use]
-    pub fn readonly() -> Self {
-        Self {
-            local_storage: None,
-            cache: Arc::new(RwLock::new(HashMap::new())),
-            cache_ttl: Duration::from_hours(1),
         }
     }
 
@@ -124,30 +114,6 @@ impl DidResolver {
 
         Ok(key_bytes)
     }
-
-    /// Clear the cache
-    pub async fn clear_cache(&self) {
-        let mut cache = self.cache.write().await;
-        cache.clear();
-        info!("DID resolver cache cleared");
-    }
-
-    /// Get cache stats
-    pub async fn cache_stats(&self) -> (usize, usize) {
-        let cache = self.cache.read().await;
-        let total = cache.len();
-        let valid = cache
-            .values()
-            .filter(|entry| entry.expires_at > Instant::now())
-            .count();
-        (valid, total)
-    }
-}
-
-/// Quick synchronous resolution for local identities
-pub fn resolve_local_sync(did: &str, storage: &KeyStorage) -> Result<DIDDocument> {
-    let identity = storage.load(did)?;
-    Ok(identity.document)
 }
 
 /// Verify a signature using DID resolution
@@ -212,9 +178,8 @@ mod tests {
 
         assert_eq!(doc1.id, doc2.id);
 
-        let (valid, total) = resolver.cache_stats().await;
-        assert_eq!(valid, 1);
-        assert_eq!(total, 1);
+        assert_eq!(resolver.cache.read().await.len(), 1);
+        assert!(resolver.get_cached(&identity.did).await.is_some());
     }
 
     #[tokio::test]

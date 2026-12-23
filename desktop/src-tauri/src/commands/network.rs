@@ -116,9 +116,7 @@ fn status_from(value: &serde_json::Value) -> Result<NetworkStatus, String> {
 }
 
 async fn client() -> Result<crate::ipc::IpcClient, String> {
-    crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))
+    crate::ipc::engine().await
 }
 
 /// How this computer connects, and how each computer is reached.
@@ -147,20 +145,6 @@ pub async fn network_settings_set(change: NetworkChange) -> Result<NetworkStatus
         .await
         .map_err(|e| format!("network_settings_set failed: {e}"))?;
     status_from(&value)
-}
-
-/// Dial the computers this one knows addresses for, now.
-#[tauri::command]
-pub async fn network_link_retry(runtime_id: Option<String>) -> Result<(), String> {
-    let value = client()
-        .await?
-        .network_link_retry(runtime_id.as_deref())
-        .await
-        .map_err(|e| format!("network_link_retry failed: {e}"))?;
-    match refusal_of(&value) {
-        Some(message) => Err(message),
-        None => Ok(()),
-    }
 }
 
 #[cfg(test)]

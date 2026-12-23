@@ -15,5 +15,5 @@ pub mod types;
 pub use client::{ClientError, McpClient};
 pub use config::McpAuthConfig;
 pub use sampling::SamplingRequestHandler;
-pub use transport::{InMemoryTransport, McpTransport, SseTransport, TransportError};
+pub use transport::{McpTransport, SseTransport, TransportError};
 pub use types::*;

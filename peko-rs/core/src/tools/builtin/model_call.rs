@@ -1449,7 +1449,7 @@ mod tests {
 
     /// End-to-end through the F37 funnel: system-scope registration,
     /// F32b schema validation, and the
-    /// `principal_name` hop from `HookInput::ToolCall` into the tool's
+    /// `principal_name` hop from `ToolCallSpec` into the tool's
     /// `ToolContext` — the exact path the agentic loop and the
     /// `ExecuteTool` IPC handler drive.
     #[tokio::test(flavor = "multi_thread")]
@@ -1485,7 +1485,7 @@ mod tests {
             )
             .await;
 
-        let (_text, json, success) = peko_engine::funnel::execute_tool_via_core_with_context(
+        let (_text, json, success) = peko_engine::funnel::execute_tool_via_core_with_invocation(
             &*core,
             MODEL_CALL_TOOL_NAME,
             json!({"prompt": "hi"}),
@@ -1495,6 +1495,7 @@ mod tests {
             Some(peko_tools_core::ActingFor::runtime()),
             Some(principal_id),
             Some("caller".to_string()),
+            None,
             None,
         )
         .await
@@ -1546,7 +1547,7 @@ mod tests {
             )
             .await;
 
-        let (text, _json, success) = peko_engine::funnel::execute_tool_via_core_with_context(
+        let (text, _json, success) = peko_engine::funnel::execute_tool_via_core_with_invocation(
             &*core,
             MODEL_CALL_TOOL_NAME,
             json!({"prompt": "hi"}),
@@ -1556,6 +1557,7 @@ mod tests {
             Some(peko_tools_core::ActingFor::runtime()),
             Some(principal_id),
             Some("caller".to_string()),
+            None,
             None,
         )
         .await

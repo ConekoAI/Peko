@@ -290,16 +290,6 @@ Returns `{entries, total_matched, returned, truncated}` in path order; each entr
         )
         .await
     }
-
-    fn estimated_duration_ms(&self, params: &serde_json::Value) -> u64 {
-        // Estimate based on whether pattern includes recursion
-        if let Some(pattern) = params.get("pattern").and_then(|p| p.as_str()) {
-            if pattern.contains("**") {
-                return 500; // Recursive search
-            }
-        }
-        100 // Simple pattern
-    }
 }
 
 #[cfg(test)]

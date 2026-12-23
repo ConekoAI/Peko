@@ -60,8 +60,7 @@
     "downloadingPercent": "Wird heruntergeladen… {{percent}} %",
     "installing": "Wird installiert…",
     "failed": "Die Aktualisierung wurde nicht abgeschlossen. Hol dir die neue Version von der Download-Seite.",
-    "downloadPage": "Download-Seite öffnen",
-    "label": "Peko Chat {{version}} ist verfügbar"
+    "downloadPage": "Download-Seite öffnen"
   },
   "whatsNew": {
     "button": "Neuigkeiten",

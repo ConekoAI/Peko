@@ -624,7 +624,8 @@ async fn cancelling_one_request_keeps_the_shared_connection_usable() {
     fixture.runtime.prepare_catalog().await.unwrap();
     let tool = fixture.runtime.tools().await.pop().unwrap().2;
     let (abort, receiver) = tokio::sync::watch::channel(false);
-    let context = ToolContext::for_hook_run_with_abort("run", "call", "echo", receiver)
+    let context = ToolContext::for_hook_run("run", "call", "echo")
+        .with_abort_signal(receiver)
         .with_principal_id("owner")
         .with_session_id("first");
     let first = tool.clone();

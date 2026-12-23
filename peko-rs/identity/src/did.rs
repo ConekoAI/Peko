@@ -183,11 +183,6 @@ impl Identity {
         &self.did
     }
 
-    /// Serialize DID document to JSON
-    pub fn document_to_json(&self) -> anyhow::Result<String> {
-        Ok(serde_json::to_string_pretty(&self.document)?)
-    }
-
     /// Create an identity from a DID document and keypair (for import)
     pub fn from_did_document_and_key(
         document: DIDDocument,
@@ -256,9 +251,9 @@ mod tests {
     }
 
     #[test]
-    fn test_document_to_json() {
+    fn a_document_serializes_with_its_context_and_did() {
         let identity = Identity::generate(DIDScope::Public, None).unwrap();
-        let json = identity.document_to_json().unwrap();
+        let json = serde_json::to_string(&identity.document).unwrap();
 
         assert!(json.contains("@context"));
         assert!(json.contains(&identity.did));

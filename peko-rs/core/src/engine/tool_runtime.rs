@@ -1,10 +1,8 @@
 //! ToolRuntime - Standalone tool execution environment
 //!
-//! Phase 9b.N.2 trimmed this file: the F37 `execute_tool_via_core` and
-//! `execute_tool_via_core_with_context` helpers have no `BashTool`
-//! coupling, so they lifted cleanly into [`peko_engine::funnel`]
-//! (re-exported from `peko_engine::funnel`) — see PR #266. The
-//! surrounding `ToolRuntime` struct + `register_builtins` stay in root
+//! The F37 `execute_tool_via_core_with_invocation` helper has no
+//! `BashTool` coupling and lives in [`peko_engine::funnel`]. The
+//! `ToolRuntime` struct + `register_builtins` stay in root
 //! because the concrete `BashTool` registration still references
 //! `src/tools/builtin/bash.rs` (Phase 10 didn't move BashTool);
 //! lifting the whole file would require lifting BashTool into
@@ -54,9 +52,8 @@ impl ToolRuntime {
 
     /// Create with a specific workspace. Channel port defaults to
     /// [`NoopChannelPort`] (calls into `ChannelRead` from this runtime
-    /// will surface `Adapter` errors). Production callers should use
-    /// [`Self::with_workspace_and_core`] (which takes the port) or
-    /// [`Self::with_workspace_channel_port`].
+    /// will surface `Adapter` errors). Production callers use
+    /// [`Self::with_workspace_and_core_and_channel_port`].
     pub async fn with_workspace(
         path_resolver: PathResolver,
         workspace: impl Into<PathBuf>,
@@ -66,31 +63,10 @@ impl ToolRuntime {
         Self::with_workspace_channel_port(path_resolver, workspace, channel_port).await
     }
 
-    /// Create with a specific workspace and an existing tooling runtime.
-    /// Channel port defaults to [`NoopChannelPort`]; production daemon
-    /// code uses [`Self::with_workspace_and_core_and_channel_port`]
-    /// (the three-arg shape) to wire the real adapter in.
-    ///
-    /// Used by the daemon to register tools with the shared
+    /// Create with an existing tooling runtime and a real `ChannelPort`
+    /// adapter, so `ChannelRead` works through this runtime. The daemon
+    /// uses this (`daemon/state.rs`) to register tools with the shared
     /// `ToolingRuntime` so that agents created later can find them.
-    pub async fn with_workspace_and_core(
-        path_resolver: PathResolver,
-        workspace: impl Into<PathBuf>,
-        tooling: Arc<ToolingRuntime>,
-    ) -> Result<Self> {
-        let channel_port: Arc<dyn ChannelPort> = Arc::new(NoopChannelPort);
-        Self::with_workspace_and_core_and_channel_port(
-            path_resolver,
-            workspace,
-            tooling,
-            channel_port,
-        )
-        .await
-    }
-
-    /// Three-arg variant that wires a real `ChannelPort` adapter in
-    /// so `ChannelRead` works through this runtime. Production daemon
-    /// start path uses this (`daemon/state.rs`).
     ///
     /// # Errors
     /// Returns an error if built-in tool registration fails.
@@ -250,6 +226,7 @@ impl ToolRuntime {
     /// (built-ins, MCP). The daemon has a single shared
     /// The runtime is shared across the daemon, so
     /// `PrincipalId::system()` is the right scope here.
+    #[cfg(test)]
     #[must_use]
     pub async fn list_tools(&self) -> Vec<crate::tools::metadata::ToolMetadata> {
         self.tooling
@@ -259,6 +236,7 @@ impl ToolRuntime {
     }
 
     /// Check if a tool is registered under the system scope.
+    #[cfg(test)]
     #[must_use]
     pub async fn has_tool(&self, tool_name: &str) -> bool {
         self.tooling

@@ -268,15 +268,15 @@ fn parse_since(s: &str) -> Result<DateTime<Utc>> {
     let n: i64 = num
         .parse()
         .map_err(|_| anyhow::anyhow!("invalid --since duration: {s}"))?;
-    let now = Utc::now();
-    let dt = match unit {
-        "s" | "sec" | "secs" => now - Duration::seconds(n),
-        "m" | "min" | "mins" => now - Duration::minutes(n),
-        "h" | "hr" | "hrs" => now - Duration::hours(n),
-        "d" | "day" | "days" => now - Duration::days(n),
+    let age = match unit {
+        "s" | "sec" | "secs" => Duration::try_seconds(n),
+        "m" | "min" | "mins" => Duration::try_minutes(n),
+        "h" | "hr" | "hrs" => Duration::try_hours(n),
+        "d" | "day" | "days" => Duration::try_days(n),
         other => anyhow::bail!("unknown --since unit '{other}' (use s/m/h/d or RFC3339)"),
     };
-    Ok(dt)
+    age.and_then(|age| Utc::now().checked_sub_signed(age))
+        .ok_or_else(|| anyhow::anyhow!("invalid --since duration: {s}"))
 }
 
 /// Read every `audit-YYYY-MM-DD.jsonl` in `dir` and concatenate the
@@ -541,6 +541,10 @@ mod tests {
         assert!(parse_since("nope").is_err());
         assert!(parse_since("5x").is_err());
         assert!(parse_since("abc 30m").is_err());
+        assert!(parse_since("").is_err());
+        assert!(parse_since("5天").is_err());
+        assert!(parse_since("99999999999999d").is_err());
+        assert!(parse_since("999999999999d").is_err());
     }
 
     #[test]

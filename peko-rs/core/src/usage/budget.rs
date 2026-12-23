@@ -83,11 +83,9 @@ struct Allowance {
 /// The file the owner's allowances are kept in.
 pub const ALLOWANCES_FILE: &str = "allowances.json";
 
-fn load_allowances(dir: &std::path::Path) -> Vec<Allowance> {
-    std::fs::read(dir.join(ALLOWANCES_FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// Called under the log's `write` lock.
+fn load_allowances(dir: &std::path::Path) -> std::io::Result<Vec<Allowance>> {
+    peko_fs_persistence::read_json_or_set_aside(&dir.join(ALLOWANCES_FILE))
 }
 
 fn save_allowances(dir: &std::path::Path, allowances: &[Allowance]) -> std::io::Result<()> {
@@ -196,7 +194,18 @@ impl super::UsageLog {
                 tokens += line.usage.total;
             }
         }
-        let allowance = load_allowances(&self.dir)
+        let allowances = {
+            let _guard = self
+                .write
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            load_allowances(&self.dir)
+        };
+        let allowance = allowances
+            .unwrap_or_else(|e| {
+                tracing::warn!("visitor budget: the owner's allowances can't be read: {e}");
+                Vec::new()
+            })
             .into_iter()
             .find(|a| a.peko == peko && a.actor == actor && a.per == per && a.start == start);
         let spent = Spent {
@@ -235,11 +244,16 @@ impl super::UsageLog {
             .write
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut allowances: Vec<Allowance> = load_allowances(&self.dir)
-            .into_iter()
-            .filter(|a| a.end > now)
-            .filter(|a| !(a.peko == peko && a.actor == actor && a.per == budget.per))
-            .collect();
+        let mut allowances = match load_allowances(&self.dir) {
+            Ok(allowances) => allowances,
+            Err(e) => {
+                tracing::warn!("visitor budget: the owner's allowance wasn't saved: {e}");
+                return;
+            }
+        };
+        allowances.retain(|a| {
+            a.end > now && !(a.peko == peko && a.actor == actor && a.per == budget.per)
+        });
         allowances.push(Allowance {
             peko: peko.to_string(),
             actor: actor.to_string(),
@@ -678,5 +692,15 @@ mod tests {
         assert!(log
             .check_budget("p1", "visitor:local:a", tokens, now)
             .is_err());
+    }
+
+    #[test]
+    fn a_broken_allowances_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = UsageLog::new(dir.path().to_path_buf()).with_timezone(Tz::UTC);
+        let budget = Budget::parse("1.00/day").unwrap();
+        crate::security::assert_a_broken_file_is_kept(&dir.path().join(ALLOWANCES_FILE), || {
+            log.allow_more("p1", "visitor:local:a", budget, at("2026-12-04T10:00:00Z"));
+        });
     }
 }

@@ -75,22 +75,6 @@ impl SessionInbox {
         self.lock().drain(..).collect()
     }
 
-    /// Drain only completion events, leaving any pending steering
-    /// messages in place.
-    pub async fn drain_completions(&self) -> Vec<CompletionEvent> {
-        let mut guard = self.lock();
-        let mut out = Vec::new();
-        let mut keep: VecDeque<InboxItem> = VecDeque::with_capacity(guard.len());
-        for item in guard.drain(..) {
-            match item {
-                InboxItem::Completion(e) => out.push(e),
-                InboxItem::Steering(m) => keep.push_back(InboxItem::Steering(m)),
-            }
-        }
-        *guard = keep;
-        out
-    }
-
     /// Drain only steering messages, leaving completion events queued —
     /// the atomic counterpart of the default
     /// `AsyncInboxLike::drain_steering`. The post-run steering drains use
@@ -109,29 +93,12 @@ impl SessionInbox {
         out
     }
 
-    /// Number of pending steering messages (for client UX / metrics).
-    pub async fn steering_len(&self) -> usize {
-        self.lock()
-            .iter()
-            .filter(|i| matches!(i, InboxItem::Steering(_)))
-            .count()
-    }
-
     /// Number of pending messages someone in the conversation wrote.
     pub async fn peer_messages_waiting(&self) -> usize {
         self.lock()
             .iter()
             .filter(|i| matches!(i, InboxItem::Steering(m) if m.from_peer))
             .count()
-    }
-
-    /// Remove a single pending steering message by id. Returns `true`
-    /// if it was present.
-    pub async fn cancel_steering(&self, id: uuid::Uuid) -> bool {
-        let mut guard = self.lock();
-        let before = guard.len();
-        guard.retain(|i| !matches!(i, InboxItem::Steering(m) if m.id == id));
-        guard.len() < before
     }
 
     /// Total number of items in the inbox (for testing/metrics).
@@ -235,17 +202,6 @@ mod tests {
         assert!(inbox.is_empty().await);
     }
 
-    #[tokio::test]
-    async fn drain_completions_keeps_steering() {
-        let inbox = SessionInbox::new();
-        inbox.push(SteeringMessage::new("hello"));
-        inbox.push(make_event("t1", "s"));
-        inbox.push(make_event("t2", "s"));
-        let completions = inbox.drain_completions().await;
-        assert_eq!(completions.len(), 2);
-        assert_eq!(inbox.steering_len().await, 1);
-    }
-
     /// P0-2: the steering drains must not destroy queued completions.
     #[tokio::test]
     async fn drain_steering_keeps_completions() {
@@ -259,20 +215,16 @@ mod tests {
         assert_eq!(steering[0].content, "steer-1");
         assert_eq!(steering[1].content, "steer-2");
         // Completions survive, in order.
-        let completions = inbox.drain_completions().await;
-        assert_eq!(completions.len(), 2);
-        assert_eq!(completions[0].task_id, "t1");
-        assert_eq!(completions[1].task_id, "t2");
+        let completions: Vec<String> = inbox
+            .drain_all()
+            .await
+            .into_iter()
+            .map(|item| match item {
+                InboxItem::Completion(e) => e.task_id,
+                InboxItem::Steering(m) => panic!("steering left behind: {}", m.content),
+            })
+            .collect();
+        assert_eq!(completions, ["t1", "t2"]);
         assert!(inbox.is_empty().await);
-    }
-
-    #[tokio::test]
-    async fn cancel_steering() {
-        let inbox = SessionInbox::new();
-        let s = SteeringMessage::new("hi");
-        let id = s.id;
-        inbox.push(s);
-        assert!(inbox.cancel_steering(id).await);
-        assert!(!inbox.cancel_steering(id).await);
     }
 }

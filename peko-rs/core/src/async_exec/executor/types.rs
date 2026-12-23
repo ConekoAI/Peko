@@ -7,7 +7,7 @@ use peko_tools_core::ToolResult;
 use serde::{Deserialize, Serialize};
 
 // Shared background task status contracts
-pub use peko_tools_core::async_status::{AsyncTaskId, AsyncTaskResult, AsyncTaskStatus};
+pub use peko_tools_core::async_status::{AsyncTaskId, AsyncTaskStatus};
 
 /// Receipt returned to agent when spawning an async task
 #[derive(Debug, Clone)]

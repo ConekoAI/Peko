@@ -72,8 +72,8 @@ impl AnthropicAdapter {
     }
 
     /// Add an extra header
-    #[must_use]
-    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+    #[cfg(test)]
+    fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.extra_headers.push((name.into(), value.into()));
         self
     }
@@ -683,6 +683,11 @@ impl super::ApiAdapter for AnthropicAdapter {
         let event: AnthropicSseEvent =
             serde_json::from_str(data).context("Failed to parse Anthropic SSE event")?;
 
+        if event.error.is_some() || event.event_type.as_deref() == Some("error") {
+            let error = event.error.unwrap_or_else(|| json!(data));
+            return Err(super::stream_error(&error));
+        }
+
         match event.event_type.as_deref() {
             Some("message_start") => {
                 // Clear accumulator at start of new stream
@@ -1126,6 +1131,8 @@ struct AnthropicSseEvent {
     // New fields for usage tracking:
     message: Option<AnthropicMessageStartInfo>,
     usage: Option<AnthropicDeltaUsage>,
+    /// What an `error` event reports: the answer ends there, unfinished.
+    error: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1261,6 +1268,58 @@ mod tests {
                     matches!(done, Some(StreamEvent::Done { stop_reason }) if stop_reason == expected)
                 );
             }
+        }
+    }
+
+    /// Anthropic reports a failure after the answer began as an `error`
+    /// event in the stream.
+    #[test]
+    fn an_error_event_fails_the_stream() {
+        use peko_provider_api::{BodyStringClassifier, RetryClassifier};
+        let adapter = AnthropicAdapter::new();
+        let error = adapter
+            .parse_sse_event(
+                "test",
+                r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#,
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "HTTP error 529: overloaded_error: Overloaded"
+        );
+        assert!(BodyStringClassifier.classify(&error).is_retryable());
+    }
+
+    /// A call the output limit cut off is dropped, and the reply still says
+    /// why it ended.
+    #[test]
+    fn a_cut_off_call_is_dropped_and_a_call_without_arguments_is_kept() {
+        for (partial, calls) in [
+            (r#"{\"file_path\":\"a.txt\",\"content\":\"hal"#, 0),
+            ("", 1),
+        ] {
+            let adapter = AnthropicAdapter::new();
+            let events: Vec<StreamEvent> = [
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"Write","input":{}}}"#.to_string(),
+                format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"input_json_delta","partial_json":"{partial}"}}}}"#),
+                r#"{"type":"content_block_stop","index":0}"#.to_string(),
+                r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#.to_string(),
+                r#"{"type":"message_stop"}"#.to_string(),
+            ]
+            .iter()
+            .filter_map(|e| adapter.parse_sse_event("test", e).unwrap())
+            .collect();
+            let ended = events
+                .iter()
+                .filter(|e| matches!(e, StreamEvent::ToolCallEnd { .. }))
+                .count();
+            assert_eq!(ended, calls, "{events:?}");
+            assert!(matches!(
+                events.last(),
+                Some(StreamEvent::Done {
+                    stop_reason: StopReason::Length
+                })
+            ));
         }
     }
 

@@ -24,12 +24,11 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use peko_channel::port::{CreateOpts, PostMsg};
 use peko_channel::{ChannelCliRouter, ChannelConfig, ChannelStore};
 use peko_core::ipc::packet::{RequestPacket, ResponsePacket};
 use peko_core::ipc::DaemonClient;
-use peko_protocol::channel::{ChannelEvent, ChannelId, ChannelMembership};
-use peko_subject::{ActorRef, PrincipalId};
+use peko_protocol::channel::ChannelId;
+use peko_subject::ActorRef;
 use std::str::FromStr;
 
 use crate::commands::GlobalPaths;
@@ -1781,14 +1780,10 @@ fn print_channel_id(ch: ChannelId, json: bool) -> Result<()> {
     Ok(())
 }
 
-// Silence unused-import lints for types referenced only in patterns we
-// may exercise in future subcommands (e.g. `PinToShared`).
-#[allow(dead_code)]
-fn _unused(_: ChannelEvent, _: PostMsg, _: CreateOpts, _: ChannelMembership, _: PrincipalId) {}
-
 #[cfg(test)]
 mod response_tests {
     use super::*;
+    use peko_subject::PrincipalId;
 
     #[test]
     fn members_read_by_name_with_where_they_are() {

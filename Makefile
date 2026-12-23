@@ -15,7 +15,7 @@
         docker-build docker-up docker-down \
         test-lib test-subagent \
         test-tunnel test-tunnel-e2e test-packaging \
-        test-cli-send test-cli-session test-cli-basics \
+        test-cli-send test-cli-session test-cli-log test-cli-basics \
         test-cli-subagent test-cli-tools \
         test-cli-providers test-tiered-prompt \
         test-scenarios-s4 test-scenarios-s6 \
@@ -58,7 +58,7 @@ export MOCK_LLM_URL
 help:
 	@echo "Peko Test Targets (see docs/development/CI.md)"
 	@echo ""
-	@echo "  test                      Fast unit tests (cargo test --lib, no Docker, no LLM)"
+	@echo "  test                      Fast unit and channel tests (no Docker, no LLM)"
 	@echo "  test-native               Offline integration tests (no Docker)"
 	@echo "  test-integration-mock     Docker mock-LLM integration only"
 	@echo "  test-integration          Native coverage + Docker mock-LLM integration"
@@ -75,16 +75,21 @@ help:
 	@echo "  Granular slices of test-integration (one file at a time):"
 	@echo "    test-tunnel / test-tunnel-e2e"
 	@echo "    test-packaging / test-subagent"
-	@echo "    test-cli-send / test-cli-session / test-cli-basics"
+	@echo "    test-cli-send / test-cli-basics"
 	@echo "    test-cli-subagent / test-cli-tools"
 	@echo "    test-cli-providers (real-LLM tier — needs LLM_API_KEY/LLM_BASE_URL/LLM_MODEL)"
-	@echo "    test-scenarios-s4 (Phase D — publish running agent behind tunnel, mock-LLM)"
+	@echo "    test-scenarios-s4 / test-scenarios-s6"
 	@echo "    test-mock-llm-sequence"
+	@echo ""
+	@echo "  Suites CI does not run (Docker mock stack):"
+	@echo "    test-tiered-prompt / test-cli-session / test-cli-log"
 
 # ── Tier 0: Fast unit tests ──────────────────────────────────────────────
 
 test:
 	cargo test --lib
+	cargo test -p peko-cli --bins
+	cargo test -p peko-channel --test integration --test addressing
 
 test-lib: test   ## deprecated alias for `test`
 
@@ -171,11 +176,11 @@ test-all: test test-integration test-integration-llm
 
 test-tunnel: docker-up
 	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
-	    cargo test --test tunnel_integration -- --ignored
+	    cargo test -p peko --test tunnel_integration -- --include-ignored
 
 test-tunnel-e2e: docker-up
 	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
-	    cargo test --lib --features test-utils daemon::e2e_tests::tunnel_e2e -- --ignored
+	    cargo test -p peko --lib --features test-utils daemon::e2e_tests::tunnel_e2e -- --include-ignored
 
 test-packaging:
 	cargo test -p peko --test packaging_integration
@@ -184,7 +189,7 @@ test-packaging:
 
 test-cli-send: docker-up test-binaries
 	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
-	    cargo test --test cli_send -- --ignored
+	    cargo test -p peko --test cli_send -- --include-ignored
 
 test-cli-basics: test-binaries
 	@env -u LLM_API_KEY -u MOCK_LLM_URL -u PEKOHUB_URL \
@@ -196,24 +201,34 @@ test-cli-basics: test-binaries
 # per-substring counter (see .github/docker/mock-llm/mock_llm_server.py).
 test-cli-subagent: docker-up test-binaries
 	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
-	    cargo test --test cli_subagent -- --include-ignored
+	    cargo test -p peko --test cli_subagent -- --include-ignored
 
-# ADR-052 tiered system prompt slice (D2/D3/D4/D5/D6). All `#[serial]`:
+# ADR-052 tiered system prompt slice (D2/D3/D4/D5). All `#[serial]`:
 # the tests share the mock's per-substring counter, and the two
 # wire-recording tests (D3 spawn + peer_agent) briefly override the
 # process-wide MOCK_LLM_URL to route the daemon through an in-process
 # recording proxy.
 test-tiered-prompt: docker-up test-binaries
 	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
-	    cargo test --test tiered_prompt -- --include-ignored --test-threads=1
+	    cargo test -p peko --test tiered_prompt -- --include-ignored --test-threads=1
+
+# Session management (`Session`, `Agent` resume) and `peko log`, by hand
+# like test-tiered-prompt.
+test-cli-session: docker-up test-binaries
+	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
+	    cargo test -p peko --test cli_session_manage -- --include-ignored
+
+test-cli-log: docker-up test-binaries
+	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
+	    cargo test -p peko --test cli_log -- --include-ignored
 
 # Built-in tools daemon path: one scripted turn drives Read/Glob/Grep/
 # Write/Edit/Bash through `peko send` and checks files + the persisted
-# transcript. In-process coverage of all 19 tools lives in `make test`
+# transcript. In-process coverage of every built-in lives in `make test`
 # (tools::builtin::test_harness).
 test-cli-tools: docker-up test-binaries
 	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
-	    cargo test --test cli_tools -- --include-ignored
+	    cargo test -p peko --test cli_tools -- --include-ignored
 
 # Mock LLM sequence feature (Phase C, see .github/docker/mock-llm/mock_llm_server.py).
 # Exercises the per-substring counter in the list-value branch of
@@ -222,14 +237,14 @@ test-cli-tools: docker-up test-binaries
 # deterministic regardless of test order.
 test-mock-llm-sequence: docker-up
 	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
-	    cargo test --test mock_llm_sequence -- --include-ignored
+	    cargo test -p peko --test mock_llm_sequence -- --include-ignored
 
 # `peko send` against the env-described real LLM (common::real_llm).
 # Local, opt-in: CI does not run the real-LLM tier.
 test-cli-providers: docker-up test-binaries
 	@$(MAKE) --no-print-directory require-real-llm
 	@env -u MOCK_LLM_URL PEKOHUB_URL=$(PEKOHUB_URL) \
-	    cargo test --test cli_providers -- --include-ignored
+	    cargo test -p peko --test cli_providers -- --include-ignored
 
 require-real-llm:
 	@for var in LLM_API_KEY LLM_BASE_URL LLM_MODEL; do \
@@ -255,7 +270,7 @@ require-real-llm:
 # Lands in D4's PR.
 test-scenarios-s4: docker-up test-binaries
 	@env -u LLM_API_KEY PEKOHUB_URL=$(PEKOHUB_URL) MOCK_LLM_URL=$(MOCK_LLM_URL) \
-	    cargo test --test s4_publish_running_agent_with_permission -- --include-ignored
+	    cargo test -p peko --test s4_publish_running_agent_with_permission -- --include-ignored
 
 # D6: Inline `Principal` grant/revoke round-trips via IPC (ADR-039,
 # post issue #30). Replaces the removed s6_revoke_principal_collapse_e2e.

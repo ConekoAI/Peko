@@ -508,72 +508,6 @@ impl peko_provider_api::credentials::CredentialProvider for NoopCredentialProvid
     > {
         Ok(None)
     }
-
-    fn load_rotation_credentials(
-        &self,
-        _namespace: &str,
-        _name: &str,
-    ) -> std::result::Result<
-        Vec<peko_provider_api::credentials::RotationEntry>,
-        peko_provider_api::credentials::CredentialError,
-    > {
-        Ok(Vec::new())
-    }
-
-    fn record_test(&self, _credential_id: &str, _ok: bool) {}
-}
-
-/// Single-credential `CredentialProvider` for tests that need
-/// `resolve_api_key` to return a known material without depending on
-/// root's `Vault` type. Holds the material in a `SecretString` so the
-/// resolver sees it through the trait just like a vault-backed impl.
-#[allow(dead_code)]
-struct StaticCredentialProvider {
-    credential_id: String,
-    material: secrecy::SecretString,
-}
-
-#[allow(dead_code)]
-impl StaticCredentialProvider {
-    fn new(credential_id: String, material: secrecy::SecretString) -> Self {
-        Self {
-            credential_id,
-            material,
-        }
-    }
-}
-
-impl peko_provider_api::credentials::CredentialProvider for StaticCredentialProvider {
-    fn get_credential(
-        &self,
-        id: &str,
-    ) -> std::result::Result<
-        Option<std::sync::Arc<peko_provider_api::credentials::CredentialMaterial>>,
-        peko_provider_api::credentials::CredentialError,
-    > {
-        if id == self.credential_id {
-            Ok(Some(std::sync::Arc::new(
-                peko_provider_api::credentials::CredentialMaterial {
-                    material: self.material.clone(),
-                },
-            )))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn load_rotation_credentials(
-        &self,
-        _namespace: &str,
-        _name: &str,
-    ) -> std::result::Result<
-        Vec<peko_provider_api::credentials::RotationEntry>,
-        peko_provider_api::credentials::CredentialError,
-    > {
-        Ok(Vec::new())
-    }
-
-    fn record_test(&self, _credential_id: &str, _ok: bool) {}
 }
 
 #[cfg(test)]
@@ -582,6 +516,44 @@ mod tests {
     use crate::secret_store::InMemorySecretStore;
     use secrecy::SecretString;
     use tempfile::tempdir;
+
+    /// Single-credential `CredentialProvider` for tests that need
+    /// `resolve_api_key` to return a known material without depending on
+    /// root's `Vault` type. Holds the material in a `SecretString` so the
+    /// resolver sees it through the trait just like a vault-backed impl.
+    struct StaticCredentialProvider {
+        credential_id: String,
+        material: secrecy::SecretString,
+    }
+
+    impl StaticCredentialProvider {
+        fn new(credential_id: String, material: secrecy::SecretString) -> Self {
+            Self {
+                credential_id,
+                material,
+            }
+        }
+    }
+
+    impl peko_provider_api::credentials::CredentialProvider for StaticCredentialProvider {
+        fn get_credential(
+            &self,
+            id: &str,
+        ) -> std::result::Result<
+            Option<std::sync::Arc<peko_provider_api::credentials::CredentialMaterial>>,
+            peko_provider_api::credentials::CredentialError,
+        > {
+            if id == self.credential_id {
+                Ok(Some(std::sync::Arc::new(
+                    peko_provider_api::credentials::CredentialMaterial {
+                        material: self.material.clone(),
+                    },
+                )))
+            } else {
+                Ok(None)
+            }
+        }
+    }
 
     async fn tempdir_catalog() -> (tempfile::TempDir, Arc<ModelCatalog>) {
         let dir = tempdir().unwrap();

@@ -21,18 +21,7 @@
 //! include cache and reasoning tokens (adapters normalize them), so
 //! the input limit counts every input token the model read. The cache
 //! split is kept beside it for the hit rate.
-//!
-//! ## Aggregation (B5f)
-//!
-//! [`aggregate::sum_meters`] / [`aggregate::sum_states`] are the
-//! summation primitive used for per-principal audit reports: each
-//! spawned agent holds its own `Arc<QuotaMeter>`, and the
-//! principal's per-cycle consumption is the sum of every spawned
-//! agent's snapshot. Peer billing was removed (B5) because a single
-//! agent may serve many peers simultaneously, making peer
-//! attribution ambiguous.
 
-pub mod aggregate;
 pub mod config;
 pub mod error;
 pub mod meter;

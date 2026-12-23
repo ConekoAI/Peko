@@ -67,5 +67,50 @@ pub fn shared_actor_keys(
     }
 }
 
+/// The state file a store that lives in memory is opened from, and where
+/// it is saved. When the file is there but cannot be opened, the store
+/// starts empty and is saved nowhere (`None`) until the engine starts
+/// again, so the file is not replaced by less than it holds.
+pub(crate) fn open_state<T: serde::de::DeserializeOwned + Default>(
+    path: Option<std::path::PathBuf>,
+) -> (Option<std::path::PathBuf>, T) {
+    let Some(path) = path else {
+        return (None, T::default());
+    };
+    match peko_fs_persistence::read_json_or_set_aside(&path) {
+        Ok(state) => (Some(path), state),
+        Err(e) => {
+            tracing::error!(
+                path = %path.display(),
+                "cannot be opened ({e}); starting empty, and saving nothing to it until Peko restarts"
+            );
+            (None, T::default())
+        }
+    }
+}
+
+/// `save` opens the store at `path` and changes it. A file there that does
+/// not parse is kept beside the new one; one that cannot be opened is not
+/// replaced.
+#[cfg(test)]
+pub(crate) fn assert_a_broken_file_is_kept(path: &std::path::Path, mut save: impl FnMut()) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "{broken").unwrap();
+    save();
+    let mut aside = path.as_os_str().to_os_string();
+    aside.push(".unreadable");
+    assert_eq!(std::fs::read_to_string(aside).unwrap(), "{broken");
+    let saved = std::fs::read(path).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&saved).unwrap();
+    // A link to itself: it cannot be opened, but could be replaced.
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(path).unwrap();
+        std::os::unix::fs::symlink(path, path).unwrap();
+        save();
+        assert!(path.is_symlink(), "{} was replaced", path.display());
+    }
+}
+
 #[cfg(test)]
 mod dispatch_tests;

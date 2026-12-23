@@ -88,13 +88,9 @@ pub struct JsonRpcError {
 
 impl JsonRpcError {
     /// Standard error codes from JSON-RPC 2.0 spec
-    pub const PARSE_ERROR: i32 = -32700;
-    pub const INVALID_REQUEST: i32 = -32600;
     pub const METHOD_NOT_FOUND: i32 = -32601;
     pub const INVALID_PARAMS: i32 = -32602;
     pub const INTERNAL_ERROR: i32 = -32603;
-    pub const SERVER_ERROR_START: i32 = -32000;
-    pub const SERVER_ERROR_END: i32 = -32099;
 }
 
 /// JSON-RPC response message (error)
@@ -176,17 +172,6 @@ pub struct ClientCapabilities {
     pub experimental: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sampling: Option<Value>,
-}
-
-impl ClientCapabilities {
-    /// Capabilities advertised by Peko's MCP client.
-    #[must_use]
-    pub fn for_peko() -> Self {
-        Self {
-            experimental: None,
-            sampling: Some(serde_json::json!({})),
-        }
-    }
 }
 
 /// Server capabilities during initialization
@@ -283,205 +268,6 @@ pub struct Tool {
     pub input_schema: Value,
 }
 
-/// List tools request parameters
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ListToolsRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-
-/// List tools response result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListToolsResult {
-    pub tools: Vec<Tool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-}
-
-/// Call tool request parameters
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CallToolRequest {
-    pub name: String,
-    pub arguments: Value,
-}
-
-/// Text content in tool result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TextContent {
-    pub text: String,
-}
-
-/// Image content in tool result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ImageContent {
-    pub data: String,
-    #[serde(rename = "mimeType")]
-    pub mime_type: String,
-}
-
-/// Embedded resource in tool result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EmbeddedResource {
-    pub resource: ResourceContents,
-}
-
-/// Tool result content (can be text, image, or resource)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum ToolResultContent {
-    #[serde(rename = "text")]
-    Text(TextContent),
-    #[serde(rename = "image")]
-    Image(ImageContent),
-    #[serde(rename = "resource")]
-    Resource(EmbeddedResource),
-}
-
-/// Call tool response result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CallToolResult {
-    pub content: Vec<ToolResultContent>,
-    #[serde(rename = "isError", default)]
-    pub is_error: bool,
-}
-
-// =============================================================================
-// Resource Types
-// =============================================================================
-
-/// A resource definition
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Resource {
-    pub uri: String,
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(rename = "mimeType", skip_serializing_if = "Option::is_none")]
-    pub mime_type: Option<String>,
-}
-
-/// Resource contents (text)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TextResourceContents {
-    pub uri: String,
-    #[serde(rename = "mimeType", skip_serializing_if = "Option::is_none")]
-    pub mime_type: Option<String>,
-    pub text: String,
-}
-
-/// Resource contents (binary)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BlobResourceContents {
-    pub uri: String,
-    #[serde(rename = "mimeType", skip_serializing_if = "Option::is_none")]
-    pub mime_type: Option<String>,
-    pub blob: String,
-}
-
-/// Resource contents (either text or blob)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum ResourceContents {
-    Text(TextResourceContents),
-    Blob(BlobResourceContents),
-}
-
-/// List resources request parameters
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ListResourcesRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-
-/// List resources response result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListResourcesResult {
-    pub resources: Vec<Resource>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-}
-
-/// Read resource request parameters
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReadResourceRequest {
-    pub uri: String,
-}
-
-/// Read resource response result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReadResourceResult {
-    pub contents: Vec<ResourceContents>,
-}
-
-// =============================================================================
-// Prompt Types
-// =============================================================================
-
-/// A prompt definition
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Prompt {
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub arguments: Option<Vec<PromptArgument>>,
-}
-
-/// Prompt argument definition
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PromptArgument {
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub required: bool,
-}
-
-/// List prompts request parameters
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ListPromptsRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-
-/// List prompts response result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListPromptsResult {
-    pub prompts: Vec<Prompt>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-}
-
-/// Get prompt request parameters
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GetPromptRequest {
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub arguments: Option<Value>,
-}
-
-/// Text content in prompt message
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PromptMessageTextContent {
-    #[serde(rename = "type")]
-    pub content_type: String,
-    pub text: String,
-}
-
-/// Prompt message
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PromptMessage {
-    pub role: String,
-    pub content: PromptMessageTextContent,
-}
-
-/// Get prompt response result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GetPromptResult {
-    pub description: String,
-    pub messages: Vec<PromptMessage>,
-}
-
 // =============================================================================
 // Sampling (server-to-client completion requests)
 // =============================================================================
@@ -565,39 +351,6 @@ pub struct CreateMessageResult {
     pub stop_reason: Option<String>,
 }
 
-// =============================================================================
-// Progress & Cancellation
-// =============================================================================
-
-/// Progress notification parameters
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProgressNotification {
-    #[serde(rename = "progressToken")]
-    pub progress_token: Value,
-    pub progress: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub total: Option<f64>,
-}
-
-/// Cancelled notification parameters
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CancelledNotification {
-    #[serde(rename = "requestId")]
-    pub request_id: RequestId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-// =============================================================================
-// Ping
-// =============================================================================
-
-/// Ping request (for health checks)
-pub type PingRequest = Value;
-
-/// Ping response
-pub type PingResult = Value;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -677,18 +430,5 @@ mod tests {
         // Field names should be camelCase in JSON
         assert!(json.contains("\"protocolVersion\":\"2024-11-05\""));
         assert!(json.contains("\"clientInfo\""));
-    }
-
-    #[test]
-    fn test_call_tool_result_parsing() {
-        let json = r#"{
-            "content": [
-                {"type": "text", "text": "Hello, world!"}
-            ],
-            "isError": false
-        }"#;
-        let result: CallToolResult = serde_json::from_str(json).unwrap();
-        assert_eq!(result.content.len(), 1);
-        assert!(!result.is_error);
     }
 }

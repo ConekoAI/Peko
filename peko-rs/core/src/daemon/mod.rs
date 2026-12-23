@@ -192,9 +192,7 @@ impl Daemon {
             "127.0.0.1", // host placeholder (HTTP API removed)
             0,           // port placeholder (HTTP API removed)
             crate::daemon::state::DaemonConfigSnapshot {
-                data_dir: self.config.data_dir.clone(),
                 config_dir: self.config.config_dir.clone(),
-                log_level: "info".to_string(),
                 launch_mode: self.config.launch_mode,
             },
         )
@@ -664,14 +662,14 @@ async fn wait_for_shutdown_signal() -> std::io::Result<()> {
 /// `ChannelHost::channel_created` / `ensure_invitee_subscriber` hooks.
 ///
 /// `app_state` must already be constructed (drift check ran, principals
-/// are loaded). The function returns the `JoinHandle`s so a future
+/// are loaded). The function returns the `AbortHandle`s so a future
 /// shutdown hook can abort them; today's shutdown is a process kill,
 /// so callers are free to drop them.
 ///
 /// [`ChannelBindingSupervisor`]: crate::daemon::channel_binding::ChannelBindingSupervisor
 async fn spawn_channel_subscribers(
     app_state: &crate::daemon::state::AppState,
-) -> Vec<tokio::task::JoinHandle<()>> {
+) -> Vec<tokio::task::AbortHandle> {
     // ADR-155 D4: the conversations a peko sits in on get their watchers.
     app_state.principal_manager().sit_in_changed(None);
     app_state.channel_binding_supervisor().spawn_all().await

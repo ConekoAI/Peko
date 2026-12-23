@@ -233,9 +233,7 @@ fn code_from(value: &serde_json::Value) -> Result<JoinCodeShown, String> {
 }
 
 async fn client() -> Result<crate::ipc::IpcClient, String> {
-    crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))
+    crate::ipc::engine().await
 }
 
 /// Your account's devices, and what waits about it.
@@ -259,25 +257,6 @@ pub async fn device_add() -> Result<JoinCodeShown, String> {
         .await
         .map_err(|e| format!("device_add failed: {e}"))?;
     code_from(&value)
-}
-
-/// Join this computer to your account's devices with a code shown on one
-/// of them; returns the devices once it is on them.
-#[tauri::command]
-pub async fn device_join(code: String) -> Result<AccountDevices, String> {
-    let c = client().await?;
-    let value = c
-        .device_join(code.trim())
-        .await
-        .map_err(|e| format!("device_join failed: {e}"))?;
-    if let Some(message) = refusal_of(&value) {
-        return Err(message);
-    }
-    let value = c
-        .device_list()
-        .await
-        .map_err(|e| format!("device_list failed: {e}"))?;
-    devices_from(&value)
 }
 
 /// Remove a device from your account; returns the devices left.
@@ -482,9 +461,7 @@ fn typing_from(value: &serde_json::Value) -> Option<Vec<Typing>> {
 /// Who is answering and typing in your conversations right now.
 #[tauri::command]
 pub async fn activity() -> Result<Activity, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     Ok(match client.channel_activity().await {
         Ok(value) => Activity {
             answering: answering_from(&value),
@@ -507,9 +484,7 @@ pub async fn channel_typing(
     seq: u64,
     typing: bool,
 ) -> Result<bool, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_typing(channel.trim(), source.trim(), seq, typing)
         .await
@@ -546,9 +521,7 @@ fn typing_settings_from(value: &serde_json::Value) -> Result<TypingSettings, Str
 /// Read *Show when I'm typing*, or change it with `enabled`.
 #[tauri::command]
 pub async fn typing_settings(enabled: Option<bool>) -> Result<TypingSettings, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = match enabled {
         Some(enabled) => client.typing_settings_set(enabled).await,
         None => client.typing_settings().await,
@@ -561,9 +534,7 @@ pub async fn typing_settings(enabled: Option<bool>) -> Result<TypingSettings, St
 /// does not know the request (older than this app) answers no one.
 #[tauri::command]
 pub async fn answering() -> Result<Vec<Answering>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     Ok(client
         .channel_activity()
         .await
@@ -574,9 +545,7 @@ pub async fn answering() -> Result<Vec<Answering>, String> {
 /// Where you have read up to in each of your conversations.
 #[tauri::command]
 pub async fn read_state() -> Result<Vec<ReadState>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_read_state()
         .await
@@ -588,9 +557,7 @@ pub async fn read_state() -> Result<Vec<ReadState>, String> {
 /// other computers are told. Returns whether the mark moved.
 #[tauri::command]
 pub async fn mark_read(channel: String, at: String) -> Result<bool, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_mark_read(channel.trim(), at.trim())
         .await

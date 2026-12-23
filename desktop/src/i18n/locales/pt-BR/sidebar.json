@@ -28,8 +28,7 @@
     "blockTitle": "Bloquear {{name}}?",
     "blockBody": "{{name}} não poderá mais enviar mensagens a você. Você pode desbloquear nas Configurações.",
     "invite": "Convidar pessoas",
-    "groupProfile": "Perfil do grupo",
-    "copyGroupId": "Copiar ID do grupo"
+    "groupProfile": "Perfil do grupo"
   },
   "menu": {
     "create": "Criar um peko",

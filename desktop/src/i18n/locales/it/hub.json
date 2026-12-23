@@ -9,11 +9,8 @@
     "notSignedIn": "PekoHub · accesso non effettuato",
     "signInAgain": "Ricomincia l'accesso",
     "signInWith": "Accedi con PekoHub",
-    "signOut": "Esci",
     "logOut": "Esci",
     "waiting": "In attesa che PekoHub ti riporti qui… completa l'accesso nel browser per continuare. Se la pagina non si è aperta, ricomincia.",
-    "connectFailed": "Accesso effettuato, ma questo computer non è riuscito a collegarsi a PekoHub: {{error}}",
-    "unknownError": "errore sconosciuto",
     "signInFailed": "Accesso non riuscito. Controlla il browser e riprova.",
     "useSignInPicture": "Usa la mia immagine di accesso",
     "editProfile": "Modifica profilo"

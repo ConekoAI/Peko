@@ -9,11 +9,6 @@
 //! ## Config Directory (`{config_dir}`, e.g., `~/.peko`)
 //! ```text
 //! ~/.peko/                          # Config root
-//! ├── agents/                       # Top-level agent storage
-//! │   └── {agent}/
-//! │       ├── config.toml           # Agent configuration
-//! │       ├── tools/                # Agent-specific tools
-//! │       └── skills/               # Agent-specific skills
 //! └── principals/                   # Principal container configs
 //!     └── {principal}/
 //!         └── peko.toml        # Principal metadata
@@ -33,8 +28,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-use peko_session::safe_filename_component;
 
 /// File name of a peko's definition inside its directory.
 pub const PEKO_CONFIG_FILE: &str = "peko.toml";
@@ -254,8 +247,6 @@ pub struct RuntimeLayout {
     pub data_dir: PathBuf,
     /// `{data_dir}/runtime` — bucket root.
     pub runtime_dir: PathBuf,
-    /// `{data_dir}/runtime/registry` — OCI layers + manifests cache.
-    pub registry_root: PathBuf,
     /// `{data_dir}/runtime/locks` — runtime-wide lock files.
     pub locks_dir: PathBuf,
     /// `{data_dir}/runtime/audit` — durable JSONL audit log sink.
@@ -532,30 +523,6 @@ impl PathResolver {
     // Config Directory Paths (configuration, metadata)
     // ====================================================================================
 
-    /// Get the top-level agents directory (legacy global agent-config layout)
-    ///
-    /// Path: `{config_dir}/agents`
-    #[must_use]
-    pub fn agents_root_dir(&self) -> PathBuf {
-        self.config_dir.join("agents")
-    }
-
-    /// Get the path to an agent's config file
-    ///
-    /// Path: `{config_dir}/agents/{agent}/config.toml`
-    #[must_use]
-    pub fn agent_config(&self, agent: &str) -> PathBuf {
-        self.agents_root_dir().join(agent).join("config.toml")
-    }
-
-    /// Get the MCP configuration file path
-    ///
-    /// Path: `{config_dir}/mcp.toml`
-    #[must_use]
-    pub fn mcp_config(&self) -> PathBuf {
-        self.config_dir.join("mcp.toml")
-    }
-
     /// The folder of pekos in the config directory.
     ///
     /// Path: `{config_dir}/pekos` (see [`pekos_root`] for the legacy
@@ -588,14 +555,6 @@ impl PathResolver {
                 (base, result)
             })
             .collect()
-    }
-
-    /// Get a specific principal's configuration directory
-    ///
-    /// Path: `{config_dir}/pekos/{principal}`
-    #[must_use]
-    pub fn principal_dir(&self, principal: &str) -> PathBuf {
-        self.principals_root_dir().join(principal)
     }
 
     /// F20: Get the peers configuration root directory.
@@ -661,7 +620,7 @@ impl PathResolver {
     /// Resolve the typed layout for runtime-global state.
     ///
     /// Use this anywhere you need to compute a path under `{data_dir}/runtime/`
-    /// (OCI registry cache, runtime locks, audit log) so the layout is centralized.
+    /// (runtime locks, audit log) so the layout is centralized.
     #[must_use]
     pub fn runtime_layout(&self) -> RuntimeLayout {
         let runtime_dir = self.data_dir.join("runtime");
@@ -669,19 +628,10 @@ impl PathResolver {
             config_dir: self.config_dir.clone(),
             data_dir: self.data_dir.clone(),
             runtime_dir: runtime_dir.clone(),
-            registry_root: runtime_dir.join("registry"),
             locks_dir: runtime_dir.join("locks"),
             audit_dir: runtime_dir.join("audit"),
             principals_root: self.principals_root_dir(),
         }
-    }
-
-    /// OCI registry cache root.
-    ///
-    /// Path: `{data_dir}/runtime/registry`
-    #[must_use]
-    pub fn registry_root(&self) -> PathBuf {
-        self.runtime_layout().registry_root
     }
 
     /// Runtime-wide lock directory.
@@ -839,14 +789,6 @@ impl PathResolver {
         None
     }
 
-    /// Per-principal cron directory (Local tier).
-    ///
-    /// Path: `{data_dir}/principals/{principal}/local/cron`
-    #[must_use]
-    pub fn principal_cron_dir(&self, principal: &str) -> PathBuf {
-        self.principal_layout(principal).local.cron_dir
-    }
-
     /// Get the runtime directory
     ///
     /// Path: `{config_dir}/runtime`
@@ -863,30 +805,6 @@ impl PathResolver {
         self.runtime_dir().join("identity.toml")
     }
 
-    /// Get the runtime metadata file path
-    ///
-    /// Path: `{config_dir}/runtime/runtime.toml`
-    #[must_use]
-    pub fn runtime_metadata(&self) -> PathBuf {
-        self.runtime_dir().join("runtime.toml")
-    }
-
-    /// Get the auth config file path
-    ///
-    /// Path: `{config_dir}/runtime/auth_config.toml`
-    #[must_use]
-    pub fn auth_config(&self) -> PathBuf {
-        self.runtime_dir().join("auth_config.toml")
-    }
-
-    /// Get the API keys file path
-    ///
-    /// Path: `{config_dir}/runtime/api_keys.toml`
-    #[must_use]
-    pub fn api_keys(&self) -> PathBuf {
-        self.runtime_dir().join("api_keys.toml")
-    }
-
     /// Get the pekohub config file path
     ///
     /// Path: `{config_dir}/runtime/pekohub.toml`
@@ -901,14 +819,6 @@ impl PathResolver {
     #[must_use]
     pub fn vault(&self) -> PathBuf {
         self.config_dir.join("vault.enc")
-    }
-
-    /// Get the Agents directory
-    ///
-    /// Path: `{data_dir}/agents`
-    #[must_use]
-    pub fn roles_dir(&self) -> PathBuf {
-        self.data_dir.join("roles")
     }
 
     // ====================================================================================
@@ -939,15 +849,6 @@ impl PathResolver {
         self.agent_sessions_root(agent).join("personal")
     }
 
-    /// Get the path to an agent's session file
-    ///
-    /// Path: `{data_dir}/sessions/{agent}/personal/{session_id}.jsonl`
-    #[must_use]
-    pub fn agent_session_file(&self, agent: &str, session_id: &str) -> PathBuf {
-        self.agent_sessions_dir(agent)
-            .join(format!("{}.jsonl", safe_filename_component(session_id)))
-    }
-
     /// Get the workspaces root directory
     ///
     /// Path: `{data_dir}/workspaces`
@@ -976,29 +877,6 @@ impl PathResolver {
     // Utility Methods
     // ====================================================================================
 
-    /// Ensure all base directories exist
-    ///
-    /// Creates directories if they don't exist. Returns Ok(()) if successful
-    /// or if directories already exist.
-    ///
-    /// **Phase A.** Also creates the runtime-global bucket at
-    /// `{data_dir}/runtime/{registry,locks,audit}` so daemon
-    /// startup is a no-op when the bucket is fresh.
-    pub fn ensure_dirs(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.config_dir)?;
-        std::fs::create_dir_all(&self.data_dir)?;
-        std::fs::create_dir_all(&self.cache_dir)?;
-        // Phase A: runtime-global bucket.
-        let runtime = self.runtime_layout();
-        std::fs::create_dir_all(&runtime.registry_root)?;
-        std::fs::create_dir_all(&runtime.locks_dir)?;
-        // Phase 2 (ADR-046 trust + audit): pre-create the audit dir
-        // so `peko audit tail` and other read paths don't need to
-        // distinguish "missing" from "empty" on first boot.
-        std::fs::create_dir_all(&runtime.audit_dir)?;
-        Ok(())
-    }
-
     /// Ensure a principal's tier directories exist (Shared + Local).
     ///
     /// Idempotent. Called from `PrincipalManager::create` so each new
@@ -1017,19 +895,6 @@ impl PathResolver {
         std::fs::create_dir_all(&layout.local.locks_dir)?;
         std::fs::create_dir_all(&layout.local.plans_dir)?;
         Ok(())
-    }
-}
-
-// =============================================================================
-// `PathResolver` impl — narrow cross-boundary view for any host
-// crate that needs the data-directory layout. The trait ships in the
-// `peko-extension-host` crate (Phase 8 commit 2); root's concrete
-// `PathResolver` impls it via single-method delegation.
-// =============================================================================
-
-impl crate::extensions::framework::paths::PathResolver for PathResolver {
-    fn roles_dir(&self) -> PathBuf {
-        PathResolver::roles_dir(self)
     }
 }
 
@@ -1234,22 +1099,6 @@ mod tests {
     // ====================================================================================
 
     #[test]
-    fn test_new_layout_role_paths() {
-        let resolver = PathResolver::with_dirs(
-            PathBuf::from("/config"),
-            PathBuf::from("/data"),
-            PathBuf::from("/cache"),
-        );
-
-        assert_eq!(resolver.agents_root_dir(), PathBuf::from("/config/agents"));
-
-        assert_eq!(
-            resolver.agent_config("alice"),
-            PathBuf::from("/config/agents/alice/config.toml")
-        );
-    }
-
-    #[test]
     fn test_new_layout_session_paths() {
         let resolver = PathResolver::with_dirs(
             PathBuf::from("/config"),
@@ -1260,11 +1109,6 @@ mod tests {
         assert_eq!(
             resolver.agent_sessions_dir("alice"),
             PathBuf::from("/data/sessions/alice/personal")
-        );
-
-        assert_eq!(
-            resolver.agent_session_file("alice", "sess-1"),
-            PathBuf::from("/data/sessions/alice/personal/sess-1.jsonl")
         );
     }
 
@@ -1285,12 +1129,9 @@ mod tests {
     // ====================================================================================
     // Phase A three-tier storage layout tests
     //
-    // PR 3: previously the only paths.rs tests covered the legacy
-    // `agents/`, `sessions/`, and `workspaces/` accessors. The
-    // principal-scoped `Local`/`Shared`/`Runtime` layouts had no
-    // coverage. These tests pin the field presence and root splits
-    // so a future refactor can't silently move a subdirectory
-    // between tiers.
+    // These tests pin the field presence and root splits of the
+    // `Local`/`Shared`/`Runtime` layouts so a refactor can't silently
+    // move a subdirectory between tiers.
     // ====================================================================================
 
     #[test]
@@ -1362,7 +1203,6 @@ mod tests {
         let runtime = resolver.runtime_layout();
         // Runtime root lives under `<data_dir>/runtime/`.
         assert!(runtime.runtime_dir.ends_with("/data/runtime"));
-        assert!(runtime.registry_root.ends_with("/data/runtime/registry"));
         assert!(runtime.locks_dir.ends_with("/data/runtime/locks"));
         assert!(runtime.audit_dir.ends_with("/data/runtime/audit"));
         assert!(runtime.principals_root.ends_with("/config/pekos"));
@@ -1388,19 +1228,14 @@ mod tests {
 
 /// CLI-side global paths helper.
 ///
-/// Wraps `PathResolver` with a service container + user identifier so
-/// CLI commands can resolve paths and reach into the shared service
-/// graph with one struct. Lives in `common` (not `commands`) because
-/// the core `credentials_service` takes `GlobalPaths` as a parameter,
-/// and after Phase 0.Z-B the CLI binary lives in `peko-rs/cli/` —
-/// keeping this type in core prevents a circular dep.
+/// Wraps `PathResolver` with the user identifier and the caller's
+/// authority, so CLI commands can resolve paths with one struct.
 #[derive(Clone, Debug)]
 pub struct GlobalPaths {
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
     resolver: PathResolver,
-    services: crate::common::services::ServiceContainer,
     user: String,
     /// **Phase B.** Tier-typed authority that hands out
     /// `LocalPath`/`SharedPath`/`RuntimePath` newtypes. Mirrors
@@ -1413,9 +1248,8 @@ pub struct GlobalPaths {
 impl GlobalPaths {
     /// Build a `GlobalPaths` from already-resolved directory paths + user.
     ///
-    /// Callers (CLI `commands/mod.rs::from_cli`, daemon entry point,
-    /// `credentials_service` tests) supply the four fields directly. This
-    /// keeps `GlobalPaths` free of any reference to the clap `Cli` struct,
+    /// The caller (CLI `commands/mod.rs::from_cli`) supplies the four fields
+    /// directly. This keeps `GlobalPaths` free of any reference to the clap `Cli` struct,
     /// which after Phase 0.Z-B lives in the `peko-cli` satellite rather than
     /// the `peko_core` lib. The CLI crate owns a thin `from_cli(&Cli)`
     /// wrapper that resolves defaults via `default_config_dir` /
@@ -1448,8 +1282,6 @@ impl GlobalPaths {
         let resolver =
             PathResolver::with_dirs(config_dir.clone(), data_dir.clone(), cache_dir.clone());
 
-        let services = crate::common::services::ServiceContainer::new(resolver.clone());
-
         let authority = Arc::new(crate::common::authority::RuntimeAuthority::for_caller(
             resolver.clone(),
             peko_subject::ActorRef::User(user.clone().into()),
@@ -1460,7 +1292,6 @@ impl GlobalPaths {
             data_dir,
             cache_dir,
             resolver,
-            services,
             user,
             authority,
         }
@@ -1480,49 +1311,10 @@ impl GlobalPaths {
         &self.authority
     }
 
-    /// Get the service container.
-    #[must_use]
-    pub fn services(&self) -> &crate::common::services::ServiceContainer {
-        &self.services
-    }
-
-    /// Get the top-level agents root directory.
-    #[must_use]
-    pub fn agents_root_dir(&self) -> PathBuf {
-        self.resolver.agents_root_dir()
-    }
-
     /// Get the principals configuration directory.
     #[must_use]
     pub fn principals_root_dir(&self) -> PathBuf {
         self.resolver.principals_root_dir()
-    }
-
-    /// Get agent config file path.
-    #[must_use]
-    pub fn agent_config(&self, name: &str) -> PathBuf {
-        self.resolver.agent_config(name)
-    }
-
-    /// Get agent sessions directory.
-    #[must_use]
-    pub fn agent_sessions_dir(&self, name: &str) -> PathBuf {
-        self.resolver.agent_sessions_dir(name)
-    }
-
-    /// Get MCP configuration file path.
-    #[must_use]
-    pub fn mcp_config(&self) -> PathBuf {
-        self.resolver.mcp_config()
-    }
-
-    /// Get agent workspace directory.
-    ///
-    /// Returns the path to an agent's workspace directory.
-    /// Format: `<data_dir>/workspaces/<agent>/personal`
-    #[must_use]
-    pub fn agent_workspace(&self, agent: &str) -> PathBuf {
-        self.resolver.agent_workspace(agent)
     }
 
     /// Get the user identifier for session isolation.
@@ -1537,18 +1329,6 @@ impl GlobalPaths {
         self.resolver.runtime_dir()
     }
 
-    /// Get the runtime identity file path.
-    #[must_use]
-    pub fn runtime_identity(&self) -> PathBuf {
-        self.resolver.runtime_identity()
-    }
-
-    /// Get the runtime metadata file path.
-    #[must_use]
-    pub fn runtime_metadata(&self) -> PathBuf {
-        self.resolver.runtime_metadata()
-    }
-
     // ========================================================================
     // Phase A: Three-Tier Storage Layout — typed accessors (mirror)
     // ========================================================================
@@ -1557,24 +1337,6 @@ impl GlobalPaths {
     #[must_use]
     pub fn principal_layout(&self, principal: &str) -> PrincipalLayout {
         self.resolver.principal_layout(principal)
-    }
-
-    /// Resolve the typed layout for runtime-global state.
-    #[must_use]
-    pub fn runtime_layout(&self) -> RuntimeLayout {
-        self.resolver.runtime_layout()
-    }
-
-    /// OCI registry cache root.
-    #[must_use]
-    pub fn registry_root(&self) -> PathBuf {
-        self.resolver.registry_root()
-    }
-
-    /// Runtime-wide lock directory.
-    #[must_use]
-    pub fn runtime_locks_dir(&self) -> PathBuf {
-        self.resolver.runtime_locks_dir()
     }
 
     /// Runtime-wide audit log directory.
@@ -1595,18 +1357,6 @@ impl GlobalPaths {
     #[must_use]
     pub fn principal_hashes_file(&self) -> PathBuf {
         self.resolver.principal_hashes_file()
-    }
-
-    /// Per-principal cron schedule file (Local tier).
-    #[must_use]
-    pub fn cron_schedule(&self, principal: &str) -> PathBuf {
-        self.resolver.cron_schedule(principal)
-    }
-
-    /// Per-principal cron directory (Local tier).
-    #[must_use]
-    pub fn principal_cron_dir(&self, principal: &str) -> PathBuf {
-        self.resolver.principal_cron_dir(principal)
     }
 
     /// Resolve a principal's `PrincipalId` (DID) from its on-disk

@@ -14,7 +14,7 @@ pub use did::{DIDDocument, DIDScope, Identity, ParsedDID, Service, VerificationM
 pub use host::{identities_dir, IdentityCredential, IdentityDataDir, IdentityVault, RuntimePaths};
 pub use keychain::{EncryptedKeyStorage, KeyStorageRef, KeychainStorage};
 pub use keys::{KeyPair, KeyPairExport, PublicKey};
-pub use resolver::{resolve_local_sync, verify_signature, DidResolver};
+pub use resolver::{verify_signature, DidResolver};
 pub use storage::KeyStorage;
 
 /// Test-only environment setup: force the encrypted-file identity fallback

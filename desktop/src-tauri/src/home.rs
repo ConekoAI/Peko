@@ -549,21 +549,20 @@ fn check_folder_with(path: &Path, default: Option<&Path>, app_dir: Option<&Path>
 
 // ─── Using a folder ──────────────────────────────────────────────────
 
-/// Write the pointer: the Peko folder as `home`, its one key.
 fn write_pointer(home: &Path) -> std::io::Result<()> {
     let path = pointer_path().ok_or_else(|| std::io::Error::other("no config folder"))?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    write_pointer_file(&path, home)
+}
+
+/// Write a pointer file: the Peko folder as `home`, its one key.
+fn write_pointer_file(path: &Path, home: &Path) -> std::io::Result<()> {
     let quoted = toml::Value::String(home.display().to_string());
     let text = format!(
         "# Where Peko keeps its pekos, models and keys. Written by Peko Chat's\n\
          # setup; `peko` and the engine read it when PEKO_HOME is not set.\n\
          home = {quoted}\n"
     );
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &path)
+    crate::storage::replace_file(path, text.as_bytes())
 }
 
 /// The `folders` a pointer file lists (runtime ADR-151 D6 before §7):
@@ -717,10 +716,10 @@ fn upgrade_at_boot() {
     }
 }
 
-/// Like `open_place_named`, for a sign-in that goes on talking to the
-/// engine: the old engine is gone before the new one starts, so nothing
-/// sent next reaches one that is shutting down.
-async fn open_place_settled(
+/// Stop the engine, open the place `name` in the Peko folder, and start
+/// the engine there. The old engine is gone before the new one starts, so
+/// nothing sent next reaches one that is shutting down.
+async fn open_place_named(
     app: &tauri::AppHandle,
     folder: &Path,
     name: &str,
@@ -728,22 +727,14 @@ async fn open_place_settled(
     if env_names_home() {
         return Err("PEKO_HOME names the folder this app uses; people can't log in here.".into());
     }
-    crate::sidecar::get(app)
-        .stop_and_wait(std::time::Duration::from_secs(15))
-        .await;
-    open_place_named(app, folder, name)
-}
-
-/// Stop the engine, open the place `name` in the Peko folder, and start
-/// the engine there.
-fn open_place_named(app: &tauri::AppHandle, folder: &Path, name: &str) -> Result<PathBuf, String> {
-    if env_names_home() {
-        return Err("PEKO_HOME names the folder this app uses; people can't log in here.".into());
-    }
     let sup = crate::sidecar::get(app);
-    let _ = sup.stop();
-    crate::people::write_open(folder, name, false)
-        .map_err(|e| format!("could not save the place: {e}"))?;
+    // Nothing starts an engine until the other place is open.
+    let held = HELD.swap(true, Ordering::SeqCst);
+    sup.stop_and_wait(std::time::Duration::from_secs(15)).await;
+    crate::people::write_open(folder, name, false).map_err(|e| {
+        HELD.store(held, Ordering::SeqCst);
+        format!("could not save the place: {e}")
+    })?;
     LOGGED_OUT.store(false, Ordering::SeqCst);
     HELD.store(false, Ordering::SeqCst);
     crate::allow_attachment_dirs(app);
@@ -824,7 +815,7 @@ pub async fn person_place_for(
     let home = if running {
         folder.join(crate::people::PEOPLE).join(&name)
     } else {
-        open_place_settled(&app, &folder, &name).await?
+        open_place_named(&app, &folder, &name).await?
     };
     Ok(PlaceOpened {
         home: home.display().to_string(),
@@ -859,7 +850,7 @@ pub async fn person_place_new(
     let open = crate::people::read_open(&folder);
     let place = crate::people::new_place(&folder, &account)
         .map_err(|e| format!("could not make a place: {e}"))?;
-    let home = open_place_settled(&app, &folder, &place.name).await?;
+    let home = open_place_named(&app, &folder, &place.name).await?;
     Ok(PlaceOpened {
         home: home.display().to_string(),
         switched: true,
@@ -883,12 +874,16 @@ pub async fn person_place_back(
     }
     let folder = peko_folder().ok_or("could not find the Peko folder")?;
     let sup = crate::sidecar::get(&app);
+    // Nothing starts an engine until the other place is open.
+    let held = HELD.swap(true, Ordering::SeqCst);
     sup.stop_and_wait(std::time::Duration::from_secs(15)).await;
     for name in created.iter().filter(|n| **n != before.name) {
         crate::people::discard_if_empty(&folder, name);
     }
-    crate::people::write_open(&folder, &before.name, before.logged_out)
-        .map_err(|e| format!("could not save the place: {e}"))?;
+    crate::people::write_open(&folder, &before.name, before.logged_out).map_err(|e| {
+        HELD.store(held, Ordering::SeqCst);
+        format!("could not save the place: {e}")
+    })?;
     LOGGED_OUT.store(before.logged_out, Ordering::SeqCst);
     HELD.store(before.logged_out, Ordering::SeqCst);
     if before.logged_out {
@@ -901,7 +896,7 @@ pub async fn person_place_back(
 /// A3: *Use without an account* opens the no-account place, made if
 /// there is none.
 #[tauri::command]
-pub fn person_use_local(app: tauri::AppHandle) -> Result<String, String> {
+pub async fn person_use_local(app: tauri::AppHandle) -> Result<String, String> {
     let folder = peko_folder().ok_or("could not find the Peko folder")?;
     let place = crate::people::local_place(&folder)
         .map_or_else(
@@ -909,7 +904,7 @@ pub fn person_use_local(app: tauri::AppHandle) -> Result<String, String> {
             Ok,
         )
         .map_err(|e| format!("could not make a place: {e}"))?;
-    let home = open_place_named(&app, &folder, &place.name)?;
+    let home = open_place_named(&app, &folder, &place.name).await?;
     Ok(home.display().to_string())
 }
 
@@ -917,7 +912,7 @@ pub fn person_use_local(app: tauri::AppHandle) -> Result<String, String> {
 /// The engine signs out first (the app asks it), so the place's pekos
 /// stay paused.
 #[tauri::command]
-pub fn person_log_out(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn person_log_out(app: tauri::AppHandle) -> Result<(), String> {
     if env_names_home() {
         return Err("PEKO_HOME names the folder this app uses; people can't log out here.".into());
     }
@@ -930,7 +925,9 @@ pub fn person_log_out(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| format!("could not save the log-out: {e}"))?;
     LOGGED_OUT.store(true, Ordering::SeqCst);
     HELD.store(true, Ordering::SeqCst);
-    let _ = crate::sidecar::get(&app).stop();
+    crate::sidecar::get(&app)
+        .stop_and_wait(std::time::Duration::from_secs(15))
+        .await;
     Ok(())
 }
 
@@ -1047,8 +1044,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("home.toml");
         let home = tmp.path().join("My \"Peko\" folder");
-        let quoted = toml::Value::String(home.display().to_string());
-        std::fs::write(&file, format!("home = {quoted}\n")).unwrap();
+        // Another write's temporary file, left behind, is not in the way.
+        std::fs::create_dir(tmp.path().join("home.toml.tmp")).unwrap();
+        write_pointer_file(&file, tmp.path()).unwrap();
+        write_pointer_file(&file, &home).unwrap();
         assert_eq!(read_pointer_file(&file), Some(home));
         std::fs::write(&file, "home = \"relative\"\n").unwrap();
         assert_eq!(read_pointer_file(&file), None);

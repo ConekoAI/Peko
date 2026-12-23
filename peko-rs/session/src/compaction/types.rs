@@ -3,7 +3,7 @@
 //! Phase 7 promotes these into the `peko-session` crate. The
 //! persistence layer owns the data layout (`CompactionEntry`,
 //! `CompactionState`, `ContextUsageEstimate`, `CompactionResult`,
-//! `CompactionRequest`, `CompactionResponse`, `CompactionQuota`,
+//! `CompactionRequest`, `CompactionResponse`,
 //! `CompactionConfig`), so they live alongside the persistence impl
 //! that produces and consumes them. `peko-engine` re-exports them
 //! at its crate root (`peko_engine::{CompactionConfig, ...}`).
@@ -14,7 +14,6 @@
 //! step further — into the crate that owns the persistence impl
 //! itself.
 
-use anyhow::Result;
 use peko_message::{LlmMessage, TokenUsage};
 use serde::{Deserialize, Serialize};
 
@@ -189,7 +188,6 @@ pub struct CompactionState {
 
 /// Detailed token usage estimate with breakdown (F21 hybrid estimator).
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct ContextUsageEstimate {
     /// Total estimated tokens
     pub tokens: usize,
@@ -251,23 +249,6 @@ pub struct CompactionLimitsState {
     pub consecutive_failures: u32,
 }
 
-/// Compaction quota tracking — owned by `BackgroundCompactor`.
-///
-/// `BackgroundCompactor` reads/writes one of these; the orchestrator
-/// consults the dual-threshold check separately so the quota state is
-/// internal to the worker.
-///
-/// `Copy` matches the original in `background.rs` (no heap state).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CompactionQuota {
-    /// Minimum time between compactions (seconds).
-    pub cooldown_seconds: u64,
-    /// Maximum compactions per session.
-    pub max_compactions_per_session: usize,
-    /// Maximum consecutive auto-compactions before forcing a manual trigger.
-    pub max_consecutive_auto: usize,
-}
-
 /// Request envelope passed to the [`super::CompactorBackend`].
 ///
 /// This is the **public** shape — the orchestrator constructs one of
@@ -315,9 +296,3 @@ pub enum CompactionResponse {
     Skipped(String),
     Failed(String),
 }
-
-impl CompactionResponse {}
-
-// Re-export the result type alias so callers can name
-// `Result<CompactionResponse>` if they want without the anyhow path.
-pub type CompactionResponseResult = Result<CompactionResponse>;

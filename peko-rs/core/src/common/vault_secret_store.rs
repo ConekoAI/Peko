@@ -11,14 +11,13 @@
 //!
 //! Phase 6 of the post-migration cleanup. Pairs with
 //! [`crate::common::vault_credential_provider`], which adapts the
-//! same vault to the read-by-id `CredentialProvider` trait used by
-//! `RotationState`.
+//! same vault to the read-by-id `CredentialProvider` trait.
 
 use std::sync::Arc;
 
 use anyhow::Result;
 use peko_providers::secret_store::{SecretStore, SecretStoreError};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 
 /// `peko_providers::secret_store::SecretStore` implementation backed
 /// by the in-memory [`crate::common::vault::Vault`].
@@ -75,26 +74,5 @@ impl SecretStore for VaultSecretStore {
              use Vault::delete_credential directly"
                 .to_string(),
         ))
-    }
-
-    fn list_accounts(&self) -> Result<Vec<String>, SecretStoreError> {
-        // No general-purpose enumeration API on Vault that maps
-        // cleanly to "account ids". The LlmResolver code path that
-        // historically used this surface now uses
-        // `KeyProbeReport`/vault.list_credentials instead.
-        Ok(Vec::new())
-    }
-
-    fn test_format(&self, account: &str) -> Result<Option<bool>, SecretStoreError> {
-        let Some(secret) = self.get(account)? else {
-            return Ok(None);
-        };
-        let s = secret.expose_secret();
-        let ok = match account {
-            "openai" => s.starts_with("sk-"),
-            "anthropic" => s.starts_with("sk-ant-"),
-            _ => s.len() > 4 && !s.trim().is_empty(),
-        };
-        Ok(Some(ok))
     }
 }

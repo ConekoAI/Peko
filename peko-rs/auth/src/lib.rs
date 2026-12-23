@@ -22,8 +22,8 @@ pub mod types;
 
 pub use api_key::{ApiKeyStore, ApiKeyVerifier};
 pub use caller::{AuthMethod, CallerContext, Identity};
-pub use config::{enforce_auth_for_public_bind, is_loopback, AuthConfig, RateLimitConfig};
-pub use host::{principal_resource_from_view, Exposure, PrincipalResourceView, RuntimePaths};
+pub use config::{AuthConfig, RateLimitConfig};
+pub use host::{Exposure, PrincipalResourceView, RuntimePaths};
 pub use jwt::{JwkEntry, JwksResponse, JwtError, JwtValidator, ValidatedJwt};
 pub use ownership::{
     check_permission as check_ownership_permission, Permission, PermissionDenied, PermissionGrant,

@@ -3,7 +3,7 @@ name = "peko-daemon"
 version = "0.19.2"
 edition = "2021"
 authors = ["Peko <peko@coneko.ai>"]
-description = "Peko long-running background daemon binary (Phase 12 — extracted from root `peko` crate). Depends only on the root `peko` lib for the `Daemon`/`DaemonConfig`/`LaunchMode` entry surface; no daemon internals are reachable from this crate."
+description = "The Peko engine: a long-running background process"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/peko-labs/peko"
 
@@ -12,15 +12,8 @@ name = "peko-daemon"
 path = "src/main.rs"
 
 [dependencies]
-# Phase 12: the `peko-daemon` binary depends on the root lib for
-# the daemon entry surface (`Daemon`, `DaemonConfig`, `LaunchMode`).
-# Phase 0.Z-A: root lib was renamed `peko` → `peko_core` (only
-# `[lib].name` flipped; `[package].name` and `[[bin]].name` stay
-# `peko`). The lib's daemon internals (`cron_engine`, `state`,
-# `DaemonStatus`) stay `pub(crate)` — only
-# the entry surface is reachable.
-# Phase 0.Z-D: root moved to peko-rs/core/. `package = "peko"` is still
-# required because Cargo matches dep names to `[lib].name` by default.
+# Only the entry surface (`Daemon`, `DaemonConfig`, `LaunchMode`) is public.
+# `package = "peko"`: core's package is named `peko`, its library `peko_core`.
 peko_core = { package = "peko", path = "../core" }
 anyhow = "1.0"
 tokio = { version = "1.35", features = ["full", "net", "macros", "rt-multi-thread"] }

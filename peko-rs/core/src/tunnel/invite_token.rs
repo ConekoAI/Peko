@@ -32,22 +32,13 @@
 //!
 //! ## Revocation
 //!
-//! Revocation is held in memory on the daemon's `AppState` (a
-//! `Mutex<HashSet<Uuid>>` keyed by `jti`). The matched JTIs are
-//! dropped from the set on a janitored sweep once their `exp` passes
-//! — so a long-running daemon never accumulates dead entries.
-//!
-//! The default cap (`MAX_REVOKED_JTIS`) keeps the set bounded even
-//! under a malicious flood. The set is **not** persisted across
-//! daemon restarts in v1: a revoked token's `exp` is normally a
-//! short horizon (7 days default), so the practical window in which
-//! a restart would let a revoked token slip through is small. A
-//! future PR can persist the set to `${config_dir}/invite_revocations.json`
-//! if a customer asks for it.
+//! Revoked ids are kept with an expiry in
+//! `runtime/invite_revocations.json` ([`InviteRevocationSet`]), so a
+//! revoked link stays dead across a restart. At most [`MAX_REVOKED_JTIS`]
+//! are kept, the ones that expire last.
 
-use std::collections::HashSet;
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -68,11 +59,14 @@ use super::a2a_signature::{build_pre_image, sign_pre_image, verify_pre_image};
 /// future signed envelope kind).
 pub const INVITE_TOKEN_DOMAIN: &str = "invite:v1";
 
-/// Maximum number of distinct revoked JTIs held in memory. The cap
-/// is soft: the janitor drops the oldest entries by `exp` once the
-/// limit is hit, so the in-memory set never grows without bound even
-/// under a malicious flood of `Revoke` calls.
+/// Most revoked ids kept. Past it the one that expires first gives way,
+/// so a flood of `Revoke` calls cannot grow the set without bound.
 pub const MAX_REVOKED_JTIS: usize = 1024;
+
+/// The longest an invite may last. A revocation is kept this long: the
+/// request to revoke names only the id, and no token minted before it
+/// outlives this.
+pub const MAX_INVITE_TTL_SECS: u64 = 30 * 24 * 60 * 60;
 
 #[derive(Debug, thiserror::Error)]
 pub enum InviteTokenError {
@@ -213,53 +207,39 @@ pub fn verify_token(
     Ok(claims)
 }
 
-/// In-memory revocation set keyed by `jti`. A token whose `jti` is
-/// in this set is rejected by [`is_revoked`]. The janitor
-/// ([`InviteRevocationSet::sweep_expired`]) trims entries whose `exp`
-/// has passed; on overflow the oldest `exp` is dropped first.
-#[derive(Debug, Clone)]
+/// The revoked invites, by `jti`, and the file they are kept in.
+#[derive(Debug)]
 pub struct InviteRevocationSet {
-    /// `jti -> exp`. The expiry is stored so the janitor can drop
-    /// expired entries without re-reading the original claims.
-    revoked: Arc<Mutex<RevocationSet>>,
+    /// `None`: in memory only.
+    path: Option<PathBuf>,
+    revoked: Mutex<Revoked>,
 }
 
-/// Bounded revocation store: a set plus FIFO insertion order.
-///
-/// ADR-057 transport audit: the old implementation `clear()`ed the
-/// whole set at the [`MAX_REVOKED_JTIS`] cap, so a 1024-revocation
-/// flood (fresh UUIDs) un-revoked every previously revoked token at
-/// once. FIFO eviction degrades gracefully instead — the oldest
-/// revocation is dropped only after 1024 newer ones, never all at
-/// once.
-#[derive(Debug, Default)]
-struct RevocationSet {
-    set: HashSet<Uuid>,
-    order: std::collections::VecDeque<Uuid>,
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Revoked {
+    /// `jti` → when no token with it can be valid any more.
+    #[serde(default)]
+    revoked: BTreeMap<Uuid, DateTime<Utc>>,
+    /// Why the file could not be read. Which invites it revokes is then
+    /// unknown, so all of them are refused.
+    #[serde(skip)]
+    unreadable: Option<String>,
 }
 
-impl RevocationSet {
-    fn insert(&mut self, jti: Uuid) {
-        if self.set.len() >= MAX_REVOKED_JTIS {
-            if let Some(oldest) = self.order.pop_front() {
-                self.set.remove(&oldest);
-            }
+impl Revoked {
+    fn insert(&mut self, jti: Uuid, now: DateTime<Utc>) {
+        self.revoked.retain(|_, exp| *exp > now);
+        self.revoked.insert(
+            jti,
+            now + chrono::Duration::seconds(MAX_INVITE_TTL_SECS as i64),
+        );
+        while self.revoked.len() > MAX_REVOKED_JTIS {
+            let first = self.revoked.iter().min_by_key(|(_, exp)| **exp);
+            let Some(jti) = first.map(|(jti, _)| *jti) else {
+                break;
+            };
+            self.revoked.remove(&jti);
         }
-        if self.set.insert(jti) {
-            self.order.push_back(jti);
-        }
-    }
-
-    fn contains(&self, jti: &Uuid) -> bool {
-        self.set.contains(jti)
-    }
-
-    fn len(&self) -> usize {
-        self.set.len()
-    }
-
-    fn is_empty(&self) -> bool {
-        self.set.is_empty()
     }
 }
 
@@ -270,57 +250,83 @@ impl Default for InviteRevocationSet {
 }
 
 impl InviteRevocationSet {
+    /// An empty set, in memory only.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            revoked: Arc::new(Mutex::new(RevocationSet::default())),
+            path: None,
+            revoked: Mutex::new(Revoked::default()),
         }
     }
 
-    /// Mark a token's `jti` as revoked.
-    pub async fn revoke(&self, jti: Uuid) {
-        let mut store = self.revoked.lock().await;
-        // Soft cap: if we'd exceed `MAX_REVOKED_JTIS`, evict the
-        // oldest revocation (FIFO). In v1 the only way to reach the
-        // cap is a malicious flood — a future PR can track per-entry
-        // `exp` so the janitor can do better.
-        store.insert(jti);
+    /// The set kept at `path`. A missing file holds none; while one that
+    /// cannot be read is there, every invite is refused.
+    #[must_use]
+    pub fn open(path: PathBuf) -> Self {
+        let read = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::from),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Revoked::default()),
+            Err(e) => Err(e),
+        };
+        let revoked = read.unwrap_or_else(|e| {
+            let unreadable = format!(
+                "{} cannot be read ({e}), so every invite link is refused until it is repaired \
+                 or removed and Peko restarts",
+                path.display()
+            );
+            tracing::error!("{unreadable}");
+            Revoked {
+                unreadable: Some(unreadable),
+                ..Revoked::default()
+            }
+        });
+        Self {
+            path: Some(path),
+            revoked: Mutex::new(revoked),
+        }
     }
 
-    /// Check whether a `jti` is in the revocation set.
+    /// Revoke the token `jti`, for good once this returns `Ok`.
+    ///
+    /// # Errors
+    ///
+    /// It could not be saved. The token is refused until the engine
+    /// restarts.
+    pub async fn revoke(&self, jti: Uuid) -> Result<(), String> {
+        let mut revoked = self.revoked.lock().await;
+        revoked.insert(jti, Utc::now());
+        if let Some(why) = &revoked.unreadable {
+            return Err(why.clone());
+        }
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        serde_json::to_vec_pretty(&*revoked)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| peko_fs_persistence::atomic_write_private(path, &bytes))
+            .map_err(|e| {
+                format!(
+                    "the link is refused until Peko restarts, but {} could not be written: {e}",
+                    path.display()
+                )
+            })
+    }
+
+    /// Whether the token `jti` is refused: revoked, or the file that would
+    /// say so cannot be read.
     pub async fn is_revoked(&self, jti: &Uuid) -> bool {
-        let store = self.revoked.lock().await;
-        store.contains(jti)
+        let revoked = self.revoked.lock().await;
+        revoked.unreadable.is_some() || revoked.revoked.contains_key(jti)
     }
 
     /// Number of revoked JTIs currently held (used by tests).
     pub async fn len(&self) -> usize {
-        self.revoked.lock().await.len()
+        self.revoked.lock().await.revoked.len()
     }
 
     /// Whether the revocation set is currently empty.
     pub async fn is_empty(&self) -> bool {
-        self.revoked.lock().await.is_empty()
-    }
-
-    /// Sweep expired entries. The dispatcher doesn't need this
-    /// called on a hot path — `verify_token` rejects expired tokens
-    /// first, so a revoked entry that has ALSO expired is harmless.
-    /// The sweep exists to keep the set small when the daemon is
-    /// long-running and many tokens have been revoked.
-    pub async fn sweep_expired(&self, _now: DateTime<Utc>) -> usize {
-        // We don't currently track per-entry `exp` in the set. The
-        // FIFO-eviction behavior in [`Self::revoke`] keeps the set
-        // bounded without mass un-revocation; a future PR can record
-        // the exp alongside the jti and do a proper sweep.
-        0
-    }
-
-    /// How long the janitor tick should sleep. Exposed so the
-    /// daemon can wire a long-running task on top of this type.
-    #[must_use]
-    pub fn janitor_interval() -> Duration {
-        Duration::from_mins(1)
+        self.revoked.lock().await.revoked.is_empty()
     }
 }
 
@@ -528,7 +534,7 @@ mod tests {
         let set = InviteRevocationSet::new();
         let jti = Uuid::new_v4();
         assert!(!set.is_revoked(&jti).await);
-        set.revoke(jti).await;
+        set.revoke(jti).await.unwrap();
         assert!(set.is_revoked(&jti).await);
         assert_eq!(set.len().await, 1);
     }
@@ -536,21 +542,76 @@ mod tests {
     #[tokio::test]
     async fn test_revoke_set_caps_at_max() {
         let set = InviteRevocationSet::new();
+        let first = Uuid::new_v4();
+        set.revoke(first).await.unwrap();
+        let mut last = first;
         for _ in 0..(MAX_REVOKED_JTIS + 10) {
-            set.revoke(Uuid::new_v4()).await;
+            last = Uuid::new_v4();
+            set.revoke(last).await.unwrap();
         }
-        // Once the cap is hit, the set clears itself rather than
-        // growing unbounded. The exact size oscillates between 1
-        // and MAX_REVOKED_JTIS — we just assert <= MAX_REVOKED_JTIS.
-        assert!(set.len().await <= MAX_REVOKED_JTIS);
+        // The oldest revocations give way, one for each new one.
+        assert_eq!(set.len().await, MAX_REVOKED_JTIS);
+        assert!(!set.is_revoked(&first).await);
+        assert!(set.is_revoked(&last).await);
     }
 
     #[tokio::test]
-    async fn test_janitor_interval_is_bounded() {
-        // The janitor tick interval is exposed for the daemon to
-        // wire a long-running task; bound it so the daemon doesn't
-        // accidentally call it in a tight loop.
-        let interval = InviteRevocationSet::janitor_interval();
-        assert!(interval >= Duration::from_secs(1));
+    async fn a_revoked_invite_stays_revoked_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runtime/invite_revocations.json");
+        let jti = Uuid::new_v4();
+        InviteRevocationSet::open(path.clone())
+            .revoke(jti)
+            .await
+            .unwrap();
+
+        let set = InviteRevocationSet::open(path.clone());
+        assert!(set.is_revoked(&jti).await);
+        assert!(!set.is_revoked(&Uuid::new_v4()).await);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        // One whose tokens have all expired goes at the next change.
+        let old = Uuid::new_v4();
+        let file = serde_json::json!({"revoked": {
+            old.to_string(): Utc::now() - chrono::Duration::days(1),
+            jti.to_string(): Utc::now() + chrono::Duration::days(1),
+        }});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let set = InviteRevocationSet::open(path);
+        set.revoke(Uuid::new_v4()).await.unwrap();
+        assert!(!set.is_revoked(&old).await);
+        assert!(set.is_revoked(&jti).await);
+        assert_eq!(set.len().await, 2);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_revocation_file_refuses_every_invite_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("invite_revocations.json");
+        std::fs::write(&path, "{broken").unwrap();
+        let set = InviteRevocationSet::open(path.clone());
+        assert!(set.is_revoked(&Uuid::new_v4()).await);
+        let refused = set.revoke(Uuid::new_v4()).await.unwrap_err();
+        assert!(refused.contains("cannot be read"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{broken");
+    }
+
+    #[tokio::test]
+    async fn a_revocation_that_is_not_saved_is_an_error_and_holds_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("runtime");
+        std::fs::create_dir(&folder).unwrap();
+        let set = InviteRevocationSet::open(folder.join("invite_revocations.json"));
+        // A file where the folder was: nothing can be written there.
+        std::fs::remove_dir(&folder).unwrap();
+        std::fs::write(&folder, "").unwrap();
+        let jti = Uuid::new_v4();
+        assert!(set.revoke(jti).await.is_err());
+        assert!(set.is_revoked(&jti).await);
     }
 }

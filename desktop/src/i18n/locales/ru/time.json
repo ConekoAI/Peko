@@ -24,11 +24,5 @@
   "inDays_one": "через {{count}} день",
   "inDays_few": "через {{count}} дня",
   "inDays_many": "через {{count}} дней",
-  "inDays_other": "через {{count}} дня",
-  "duration": {
-    "seconds": "{{s}} с",
-    "minutes": "{{m}} мин {{s}} с",
-    "hours": "{{h}} ч {{m}} мин",
-    "days": "{{d}} дн. {{h}} ч"
-  }
+  "inDays_other": "через {{count}} дня"
 }

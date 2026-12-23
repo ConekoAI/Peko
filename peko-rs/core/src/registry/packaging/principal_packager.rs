@@ -143,22 +143,6 @@ impl PrincipalPackager {
         self.create_archive(&files, &manifest, &options).await
     }
 
-    /// The stripped seed TOML (ADR-056): a `peko.toml` whose
-    /// identity, boot state, owner, and grants are removed, so
-    /// `peko create -s` mints a fresh identity owned by whoever grows it
-    /// (ADR-081 D4).
-    pub fn seed_toml(&self) -> anyhow::Result<String> {
-        let mut seed_config = self.config.clone();
-        seed_config.id = None;
-        seed_config.did = None;
-        seed_config.actor_key = None;
-        seed_config.boot_state = None;
-        seed_config.owner = peko_auth::ActorRef::default();
-        seed_config.permissions.clear();
-        toml::to_string_pretty(&seed_config)
-            .map_err(|e| anyhow::anyhow!("Failed to serialize template config: {e}"))
-    }
-
     /// Collect all files for a full-existence snapshot package without
     /// creating the archive (ADR-056).
     pub async fn collect_files(
@@ -703,37 +687,6 @@ mod tests {
             !files.contains_key("memory_index.json"),
             "memory index is derived state — not packaged"
         );
-    }
-
-    /// ADR-056: the seed artifact is a plain TOML template — a
-    /// `peko.toml` stripped of `id`/`did`/`boot_state`. It is
-    /// not a package at all: inspectable with `cat`, groundable via
-    /// `peko create -s`, and incapable of carrying keys or lived
-    /// state.
-    #[tokio::test]
-    async fn seed_is_plain_toml() {
-        use crate::principal::config::BootState;
-
-        let identity = Identity::new("template", DIDScope::Local).await.unwrap();
-        let mut config = sample_config("template", &identity.did);
-        config.id = Some(peko_subject::PrincipalId("prin_template_src".into()));
-        config.set_boot_state(BootState::Organized);
-        config.owner = peko_auth::ActorRef::User("hub:seed-author".into());
-        config.permissions.push(peko_auth::PermissionGrant {
-            subject: peko_auth::ActorRef::User("hub:friend".into()),
-            permission: peko_auth::Permission::Trusted,
-            granted_at: String::new(),
-            granted_by: config.owner.clone(),
-        });
-
-        let packager = PrincipalPackager::new(config, identity);
-        let artifact = packager.seed_toml().unwrap();
-        assert!(!artifact.contains("prin_template_src"), "{artifact}");
-        // ADR-081 D4: a seed carries no owner, grants, or Hub identity.
-        assert!(!artifact.contains("seed-author"), "{artifact}");
-        assert!(!artifact.contains("friend"), "{artifact}");
-        assert!(!artifact.contains("boot_state"), "{artifact}");
-        assert!(!artifact.contains("keys"), "{artifact}");
     }
 
     #[cfg(unix)]

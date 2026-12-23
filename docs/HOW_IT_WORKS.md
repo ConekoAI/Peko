@@ -15,8 +15,8 @@ and for contributors finding their way around the code.
 
 - **The engine** is one background process (`peko-daemon`). It runs every
   peko on this computer: it holds their conversations, calls the model,
-  runs tools, and fires schedules. It has no web server. `peko engine
-  start` runs it; Peko Chat bundles and runs its own.
+  runs tools, and fires schedules. Its HTTP doors are off by
+  default. `peko engine start` runs it; Peko Chat bundles and runs its own.
 - **The CLI** (`peko`) and **Peko Chat** are clients. They send requests
   to the engine over a Unix socket (a named pipe on Windows) that only your
   user can open.

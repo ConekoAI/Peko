@@ -83,8 +83,8 @@ pub struct ExecutionConfig {
     /// from the built-in's `ExecutionConfig::model_override`. When
     /// `Some`, `execute_subagent_task` clones the inherited
     /// provider and overrides `default_model_id` before handing it
-    /// to `Agent::new_with_shared_executor`. `None` means
-    /// "inherit the parent's model verbatim" (pre-Phase-1
+    /// to `Agent::new_with_shared_executor_with_model_override`.
+    /// `None` means "inherit the parent's model verbatim" (pre-Phase-1
     /// behavior).
     pub model_override: Option<String>,
     /// Slug for the child's session metadata (Agent tool `name`
@@ -141,8 +141,8 @@ pub struct ExecutionConfig {
     /// `None` leaves the run unattributed (fail-closed).
     pub acting_for: Option<peko_tools_core::ActingFor>,
     /// ADR-052 D3: the spawned role's Markdown body, resolved by the
-    /// `Agent` tool from `<workspace>/agents/<name>.md` (or
-    /// `<name>/AGENT.md`) and threaded by the runtime adapter from
+    /// `Agent` tool from `<workspace>/roles/<name>.md` (or
+    /// `<name>/ROLE.md`) and threaded by the runtime adapter from
     /// `SpawnRequest.subagent_config.body`. When `Some`,
     /// `execute_subagent_task` replaces the child `AgentConfig`'s
     /// `prompt` with this body so the named subagent runs its own
@@ -404,7 +404,7 @@ pub struct SubagentExecutor {
     session_manager: Arc<RwLock<SessionManager>>,
     /// Optional principal workspace. When set, spawned subagents are scoped to
     /// this workspace so their own `Agent` tool resolves nested subagents from
-    /// `<workspace>/agents/<name>/AGENT.md`. Propagated down the spawn tree so
+    /// `<workspace>/roles/<name>/ROLE.md`. Propagated down the spawn tree so
     /// delegation works at every depth, not just the first level.
     principal_workspace: Option<std::path::PathBuf>,
     /// The spawning principal's runtime id. Carried so per-principal tool
@@ -756,7 +756,7 @@ impl SubagentExecutor {
     }
 
     /// Scope spawned subagents to a Principal workspace so nested delegation
-    /// resolves subagents from `<workspace>/agents/<name>/AGENT.md`.
+    /// resolves subagents from `<workspace>/roles/<name>/ROLE.md`.
     #[must_use]
     pub fn with_principal_workspace(mut self, workspace: std::path::PathBuf) -> Self {
         self.principal_workspace = Some(workspace);
@@ -766,7 +766,7 @@ impl SubagentExecutor {
     /// Snapshot of the spawning principal's workspace, if bound.
     /// Used by `SubagentExecutorRuntime::workspace()` so the
     /// built-in `AgentTool` resolves subagent configs from the
-    /// principal's `<workspace>/agents/` directory before falling
+    /// principal's `<workspace>/roles/` directory before falling
     /// back to the global layout.
     #[must_use]
     pub fn principal_workspace(&self) -> Option<&std::path::Path> {
@@ -2856,7 +2856,7 @@ async fn execute_subagent_task(
     // (pre-Phase-1 behavior). Inside the function we clone the
     // inherited provider, stamp `default_model_id`, and pre-flight
     // `SpecGate::check` against the new spec before handing the
-    // provider to `Agent::new_with_shared_executor`.
+    // provider to `Agent::new_with_shared_executor_with_model_override`.
     model_override: Option<String>,
     // ADR-052 D3: the spawned role's Markdown body (from the resolved
     // `AgentPrompt`). When `Some`, it replaces the child
@@ -3000,11 +3000,12 @@ async fn execute_subagent_task(
         }
         (None, _) => provider,
     };
-    // Capture the resolved model id so `Agent::new_with_shared_executor`
-    // sees a non-`None` `resolved_model_id` when a parent picked a
-    // model (the inherited-provider branch currently returns `None`,
-    // which would make the renderer fall back to the parent's
-    // `default_model_id` instead of the chosen override).
+    // Capture the resolved model id so
+    // `Agent::new_with_shared_executor_with_model_override` sees a
+    // non-`None` `resolved_model_id` when a parent picked a model (the
+    // inherited-provider branch currently returns `None`, which would
+    // make the renderer fall back to the parent's `default_model_id`
+    // instead of the chosen override).
     let resolved_model_id_override: Option<String> = model_override.clone();
 
     // Build agent config for the subagent
@@ -3063,9 +3064,9 @@ async fn execute_subagent_task(
 
     // Create a subagent that shares the parent's session manager and executor registry.
     // Pass the parent's provider through so the child can run its own LLM calls —
-    // `new_with_shared_executor` no longer re-resolves a provider (the v1
-    // `[provider]` fallback was removed in PR #44) and would otherwise fail
-    // `execute_with_session` with "No provider configured".
+    // `new_with_shared_executor_with_model_override` does not resolve
+    // one, and `execute_with_session` would otherwise fail with "No
+    // provider configured".
     //
     // Phase 1: when the parent picked a model for this spawn, the
     // provider above already carries the new `default_model_id` (we
@@ -3946,75 +3947,6 @@ mod tests {
                 .active(),
             0
         );
-    }
-
-    #[tokio::test]
-    async fn test_session_cleanup_delete_policy() {
-        use peko_auth::ActorRef;
-
-        // Create a session manager with path resolver, in a temp folder
-        let temp = tempfile::tempdir().unwrap();
-        let path_resolver: Arc<dyn peko_subject::PathResolverLike> = Arc::new(
-            peko_session::DefaultPathResolver::with_data_dir(temp.path().join("data")),
-        );
-        let manager = SessionManager::new()
-            .with_path_resolver(path_resolver, "test_agent")
-            .await
-            .unwrap();
-        let manager = Arc::new(RwLock::new(manager));
-
-        // Create a parent session
-        let parent_peer = ActorRef::User("parent".into());
-        {
-            let mut mgr = manager.write().await;
-            let parent_handle = mgr
-                .get_or_create_base("test_agent", &parent_peer)
-                .await
-                .unwrap();
-            let parent_key = {
-                let base = parent_handle.read().await;
-                base.session_key.clone()
-            };
-            assert!(parent_key.contains("peer:user:parent"));
-        }
-
-        // Create a spawn overlay (simulating what spawn_and_execute does)
-        let child_session_key = {
-            let mut mgr = manager.write().await;
-            let handle = mgr
-                .create_spawn_overlay(
-                    "test_agent",
-                    &ActorRef::Principal("child".into()),
-                    "test task",
-                    false,
-                    "agent:test_agent:peer:user:parent",
-                )
-                .await
-                .unwrap();
-            handle.full_session_key().await
-        };
-        assert!(child_session_key.contains("overlay:spawn:"));
-
-        // Verify overlay exists
-        {
-            let mgr = manager.read().await;
-            assert!(mgr.get_spawn_overlay(&child_session_key).is_some());
-            assert_eq!(mgr.spawn_overlay_count(), 1);
-        }
-
-        // Simulate cleanup using cleanup_spawn
-        {
-            let mut mgr = manager.write().await;
-            let cleaned = mgr.cleanup_spawn(&child_session_key).await;
-            assert!(cleaned.is_ok(), "cleanup_spawn should succeed");
-            assert!(cleaned.unwrap(), "cleanup_spawn should return true");
-        }
-
-        // Verify cleanup
-        {
-            let mgr = manager.read().await;
-            assert_eq!(mgr.spawn_overlay_count(), 0);
-        }
     }
 
     /// ADR-052 D3 + ADR-087 D5: the role override replaces the child

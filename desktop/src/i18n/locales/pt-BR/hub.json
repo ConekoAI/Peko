@@ -9,11 +9,8 @@
     "notSignedIn": "PekoHub · não conectado",
     "signInAgain": "Recomeçar o login",
     "signInWith": "Entrar com o PekoHub",
-    "signOut": "Sair",
     "logOut": "Sair",
     "waiting": "Aguardando o PekoHub redirecionar você de volta… conclua o login no navegador para continuar. Se a página não abriu, recomece.",
-    "connectFailed": "Login feito, mas este computador não conseguiu se conectar ao PekoHub: {{error}}",
-    "unknownError": "erro desconhecido",
     "signInFailed": "Falha no login. Verifique o navegador e tente novamente.",
     "useSignInPicture": "Usar minha imagem de login",
     "editProfile": "Editar perfil"

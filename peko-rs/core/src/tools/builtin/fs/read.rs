@@ -342,10 +342,6 @@ A read returns at most `limit` lines (default 2000) and 256 KiB, cut at a line b
         )
         .await
     }
-
-    fn estimated_duration_ms(&self, _params: &serde_json::Value) -> u64 {
-        50 // Fast operation
-    }
 }
 
 #[cfg(test)]

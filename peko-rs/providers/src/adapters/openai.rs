@@ -64,6 +64,12 @@ impl OpenAiAdapter {
 
         let chunk: OpenAiStreamChunk =
             serde_json::from_str(data).context("Failed to parse OpenAI SSE chunk")?;
+        if let Some(error) = chunk.error {
+            return Err(super::stream_error(&error));
+        }
+        let choices = chunk
+            .choices
+            .context("Failed to parse OpenAI SSE chunk: no choices")?;
         let mut events = Vec::new();
 
         // The final chunk may carry usage, with or without a choice.
@@ -83,7 +89,7 @@ impl OpenAiAdapter {
         }
 
         let has_usage = !events.is_empty();
-        let Some(choice) = chunk.choices.into_iter().next() else {
+        let Some(choice) = choices.into_iter().next() else {
             // The usage chunk after a finish ends the response.
             if has_usage {
                 if let Some(stop_reason) = self.held_finish.take() {
@@ -510,15 +516,7 @@ impl super::ApiAdapter for OpenAiAdapter {
             .tool_calls
             .into_iter()
             .flatten()
-            .map(|tc| {
-                let arguments =
-                    serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| json!({}));
-                ContentBlock::ToolCall {
-                    id: tc.id,
-                    name: tc.function.name,
-                    arguments,
-                }
-            })
+            .filter_map(|tc| super::tool_call(tc.id, tc.function.name, &tc.function.arguments))
             .collect();
 
         Ok(ChatResponse {
@@ -703,7 +701,12 @@ struct OpenAiCompletionTokensDetails {
 
 #[derive(Debug, Deserialize)]
 struct OpenAiStreamChunk {
-    choices: Vec<OpenAiStreamChoice>,
+    /// Missing only beside an `error`.
+    #[serde(default)]
+    choices: Option<Vec<OpenAiStreamChoice>>,
+    /// A failure after the answer began.
+    #[serde(default)]
+    error: Option<Value>,
     #[serde(default)]
     usage: Option<OpenAiUsage>, // Final chunk has usage + empty choices
 }
@@ -731,9 +734,6 @@ struct OpenAiStreamChoice {
 struct OpenAiReasoningDetail {
     #[serde(default)]
     text: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    r#type: Option<String>,
 }
 
 /// Probe a reasoning field (`reasoning_content`, `reasoning_details`,
@@ -1711,6 +1711,59 @@ mod tests {
             .position(|e| matches!(e, crate::StreamEvent::Done { .. }))
             .unwrap();
         assert!(end < done, "the call must reach the engine before Done");
+    }
+
+    /// A server that fails after the answer began sends a chunk with an
+    /// `error`, with or without `choices` beside it.
+    #[test]
+    fn an_error_chunk_fails_the_stream() {
+        use peko_provider_api::{BodyStringClassifier, RetryClassifier};
+        for (chunk, text) in [
+            (
+                r#"{"error":{"message":"The server had an error","type":"server_error","param":null,"code":null}}"#,
+                "HTTP error 500: server_error: The server had an error",
+            ),
+            (
+                r#"{"choices":[{"delta":{"content":""},"finish_reason":"error"}],"error":{"code":502,"message":"Provider disconnected"}}"#,
+                "HTTP error 502: Provider disconnected",
+            ),
+        ] {
+            let error = OpenAiAdapter::new()
+                .parse_sse_event("m", chunk)
+                .unwrap_err();
+            assert_eq!(error.to_string(), text);
+            assert!(BodyStringClassifier.classify(&error).is_retryable());
+        }
+        // A chunk that is neither an answer nor an error is still refused.
+        assert!(OpenAiAdapter::new()
+            .parse_sse_event("m", r#"{"detail":"?"}"#)
+            .is_err());
+    }
+
+    /// The whole-response form drops a call it cannot read too, and still
+    /// says the reply ended in a call.
+    #[test]
+    fn a_response_keeps_only_the_calls_it_can_read() {
+        let call = |id: &str, arguments: &str| json!({"id":id,"type":"function","function":{"name":"Read","arguments":arguments}});
+        let response = OpenAiAdapter::new()
+            .parse_response(
+                "m",
+                json!({"choices":[{"message":{"content":"","tool_calls":[
+                    call("cut", "{\"path\":\"a"), call("whole", "{\"path\":\"b\"}"), call("bare", "")]},
+                    "finish_reason":"tool_calls"}],
+                    "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}),
+            )
+            .unwrap();
+        let kept: Vec<_> = response
+            .tool_calls
+            .iter()
+            .map(|call| match call {
+                ContentBlock::ToolCall { id, arguments, .. } => (id.as_str(), arguments.clone()),
+                other => panic!("expected a call, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(kept, [("whole", json!({"path":"b"})), ("bare", json!({}))]);
+        assert_eq!(response.stop_reason, StopReason::ToolUse);
     }
 
     /// Truncated arguments are not run as `{}`.

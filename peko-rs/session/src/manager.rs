@@ -2,7 +2,7 @@
 //!
 //! The `SessionManager` is responsible for SESSION LIFECYCLE only:
 //! - Managing base sessions (create, open, cache)
-//! - Creating and tracking overlays (channel, spawn)
+//! - Creating overlays (channel, spawn)
 //! - Providing `SessionHandle` views with overlay awareness
 //! - Cross-channel session sharing
 //! - Session branching, switching, and deletion
@@ -49,7 +49,7 @@ use crate::key::safe_filename_component;
 use crate::key::{derive_base_session_key, derive_overlay_key};
 use crate::metadata::SessionMetadata;
 use crate::metadata_controller::MetadataController;
-use crate::overlay::{ChannelOverlay, SessionOverlay};
+use crate::overlay::ChannelOverlay;
 use crate::spawn::SpawnOverlay;
 use crate::types::{ChannelType, SpawnCleanupPolicy};
 use crate::unified::Session;
@@ -258,12 +258,6 @@ impl SessionHandle {
         base.load_history().await
     }
 
-    /// Get context as text
-    pub async fn get_context_text(&self, limit: usize) -> String {
-        let base = self.base.read().await;
-        base.get_context_text(limit).await
-    }
-
     /// Get session metadata (via shared controller)
     pub async fn get_metadata(&self) -> Result<SessionMetadata> {
         let mut controller = self.metadata.write().await;
@@ -439,8 +433,6 @@ pub struct SessionManager {
     base_sessions: HashMap<(String, ActorRef), Arc<RwLock<Session>>>,
     /// Channel overlays: `overlay_key` -> `ChannelOverlay`
     channel_overlays: HashMap<String, Arc<RwLock<ChannelOverlay>>>,
-    /// Spawn overlays: `overlay_key` -> `SpawnOverlay`
-    spawn_overlays: HashMap<String, Arc<RwLock<SpawnOverlay>>>,
     /// Metadata controller (single point of truth for metadata)
     /// Wrapped in Arc<`RwLock`<>> for sharing with `SessionHandles`.
     ///
@@ -497,7 +489,6 @@ impl SessionManager {
         Self {
             base_sessions: HashMap::new(),
             channel_overlays: HashMap::new(),
-            spawn_overlays: HashMap::new(),
             metadata_controller,
             index: None,
             sessions_dir: None,
@@ -1779,66 +1770,6 @@ impl SessionManager {
         }
     }
 
-    /// Create a spawn overlay
-    ///
-    /// Creates a new spawn overlay for subagent task execution.
-    /// Always creates a new base session for the child. If `isolated=false`,
-    /// the parent's conversation history is copied to the child's session.
-    pub async fn create_spawn_overlay(
-        &mut self,
-        agent: &str,
-        _peer: &ActorRef,
-        task: &str,
-        isolated: bool,
-        parent_session_key: &str,
-    ) -> Result<SessionHandle> {
-        // Always create a new base session for the child
-        let spawn_id = format!("spawn_{}", uuid::Uuid::new_v4());
-        let spawn_peer = ActorRef::Principal(spawn_id.into());
-        let child_base = self
-            .get_or_create_base_with_trigger(
-                agent,
-                &spawn_peer,
-                crate::events::SessionTrigger::Spawn,
-            )
-            .await?;
-
-        // If not isolated, copy parent's context to child's session
-        if !isolated {
-            if let Some(parent_base) = self.get_parent_base_session(parent_session_key).await {
-                if let Err(e) = copy_session_context(&parent_base, &child_base).await {
-                    tracing::warn!("Failed to copy parent context to child session: {}", e);
-                }
-            }
-        }
-
-        let base_key = {
-            let base_read = child_base.read().await;
-            base_read.session_key.clone()
-        };
-
-        // Create spawn overlay
-        let overlay = SpawnOverlay::new(&base_key, spawn_peer, parent_session_key, task, isolated);
-        let spawn_id = overlay.spawn_id.clone();
-        let overlay_key = derive_overlay_key(&base_key, "spawn", &spawn_id);
-
-        let overlay_arc = Arc::new(RwLock::new(overlay));
-        self.spawn_overlays.insert(overlay_key, overlay_arc.clone());
-
-        let session_id = {
-            let base_read = child_base.read().await;
-            base_read.id.clone()
-        };
-        self.stamp_spawn_parent_linkage(&session_id, parent_session_key)
-            .await;
-        Ok(SessionHandle::new(
-            session_id,
-            child_base,
-            Some(OverlayRef::Spawn(overlay_arc)),
-            self.metadata_controller.clone(),
-        ))
-    }
-
     /// Create a spawn overlay with configuration
     ///
     /// Always creates a new base session for the child. If `isolated=false`,
@@ -1891,11 +1822,7 @@ impl SessionManager {
             overlay = overlay.with_timeout(timeout);
         }
 
-        let spawn_id = overlay.spawn_id.clone();
-        let overlay_key = derive_overlay_key(&base_key, "spawn", &spawn_id);
-
         let overlay_arc = Arc::new(RwLock::new(overlay));
-        self.spawn_overlays.insert(overlay_key, overlay_arc.clone());
 
         let session_id = {
             let base_read = child_base.read().await;
@@ -1940,12 +1867,6 @@ impl SessionManager {
         None
     }
 
-    /// Get an existing spawn overlay
-    #[must_use]
-    pub fn get_spawn_overlay(&self, overlay_key: &str) -> Option<Arc<RwLock<SpawnOverlay>>> {
-        self.spawn_overlays.get(overlay_key).cloned()
-    }
-
     /// Get or create a session for a channel (cross-channel sharing)
     ///
     /// This is the primary method for channel handlers. It ensures that
@@ -1961,11 +1882,6 @@ impl SessionManager {
             .await
     }
 
-    /// Remove a spawn overlay
-    pub fn remove_spawn_overlay(&mut self, overlay_key: &str) -> Option<Arc<RwLock<SpawnOverlay>>> {
-        self.spawn_overlays.remove(overlay_key)
-    }
-
     /// Remove a base session from cache
     pub fn remove_base_session(
         &mut self,
@@ -1976,113 +1892,10 @@ impl SessionManager {
         self.base_sessions.remove(&key)
     }
 
-    /// Get all overlays for a base session
-    #[must_use]
-    pub fn get_overlays_for_base(
-        &self,
-        base_key: &str,
-    ) -> Vec<(String, Arc<RwLock<dyn SessionOverlay>>)> {
-        let mut result: Vec<(String, Arc<RwLock<dyn SessionOverlay>>)> = Vec::new();
-
-        // Add channel overlays
-        for (key, overlay) in &self.channel_overlays {
-            if let Ok(ol) = overlay.try_read() {
-                if ol.base_session_key() == base_key {
-                    result.push((
-                        key.clone(),
-                        Arc::clone(overlay) as Arc<RwLock<dyn SessionOverlay>>,
-                    ));
-                }
-            }
-        }
-
-        // Add spawn overlays
-        for (key, overlay) in &self.spawn_overlays {
-            if let Ok(ol) = overlay.try_read() {
-                if ol.base_session_key() == base_key {
-                    result.push((
-                        key.clone(),
-                        Arc::clone(overlay) as Arc<RwLock<dyn SessionOverlay>>,
-                    ));
-                }
-            }
-        }
-
-        result
-    }
-
     /// Get all channel overlays
     #[must_use]
     pub fn channel_overlays(&self) -> &HashMap<String, Arc<RwLock<ChannelOverlay>>> {
         &self.channel_overlays
-    }
-
-    /// Get all spawn overlays
-    #[must_use]
-    pub fn spawn_overlays(&self) -> &HashMap<String, Arc<RwLock<SpawnOverlay>>> {
-        &self.spawn_overlays
-    }
-
-    /// Get mutable access to the session index (for cleanup operations)
-    pub fn index_mut(&mut self) -> Option<&mut SessionIndex> {
-        self.index.as_mut()
-    }
-
-    /// Clean up a spawn session (overlay + base session + index entry)
-    ///
-    /// This is the unified cleanup path for subagent spawn sessions.
-    /// It removes the spawn overlay, the underlying base session, and
-    /// clears the peer from the session index if available.
-    ///
-    /// # Arguments
-    /// * `child_session_key` - The full overlay session key (e.g. `agent:{agent}:peer:{type}:{id}:overlay:spawn:{spawn_id}`)
-    ///
-    /// # Returns
-    /// `Ok(true)` if cleanup occurred, `Ok(false)` if the overlay was not found
-    pub async fn cleanup_spawn(&mut self, child_session_key: &str) -> Result<bool> {
-        // Remove the spawn overlay
-        if self.remove_spawn_overlay(child_session_key).is_none() {
-            return Ok(false);
-        }
-
-        // Extract base key from overlay key
-        let base_key = crate::key::base_key_from_overlay(child_session_key)
-            .unwrap_or_else(|| child_session_key.to_string());
-
-        // Parse the base key to get agent and peer
-        if let Some(parsed) = crate::key::parse_session_key_v2(&base_key) {
-            // The wildcard arm aligns with the v1 defaults at
-            // `manager.rs:1046, 1049, 1052` (which default to
-            // `ActorRef::User("default")` for unknown peer types). This
-            // is the documented ADR-039 behavior change; see the
-            // regression test
-            // `test_wildcard_peer_type_resolves_to_user_peer` in
-            // `tests/principal_back_compat.rs`.
-            let peer = match parsed.peer_type.as_str() {
-                "agent" => ActorRef::Principal(parsed.peer_id.into()),
-                "user" => ActorRef::User(parsed.peer_id.into()),
-                _ => ActorRef::User(parsed.peer_id.into()),
-            };
-
-            // Remove the base session
-            self.remove_base_session(&parsed.agent, &peer);
-
-            // Scrub the peer's routing entry: drop the session id from
-            // `session_ids` and clear the active pointer if it pointed
-            // here. `clear_active_for_peer` would leave a stale id in
-            // `session_ids` so the peer's listing kept a tombstone.
-            if let Some(ref mut index) = self.index_mut() {
-                if let Err(e) = index.remove_session_from_peer(&base_key, &base_key).await {
-                    tracing::warn!("Failed to scrub peer from index: {}", e);
-                } else if let Err(e) = index.save_peers().await {
-                    tracing::warn!("Failed to save peers index: {}", e);
-                } else {
-                    tracing::info!("Scrubbed peer from session index: {}", base_key);
-                }
-            }
-        }
-
-        Ok(true)
     }
 
     /// Get base session count
@@ -2097,17 +1910,10 @@ impl SessionManager {
         self.channel_overlays.len()
     }
 
-    /// Get spawn overlay count
-    #[must_use]
-    pub fn spawn_overlay_count(&self) -> usize {
-        self.spawn_overlays.len()
-    }
-
     /// Clear all sessions (for testing)
     pub fn clear(&mut self) {
         self.base_sessions.clear();
         self.channel_overlays.clear();
-        self.spawn_overlays.clear();
     }
 
     // ============================================================
@@ -2142,7 +1948,8 @@ impl SessionManagerRotationSink {
 }
 
 /// Rename `<S>.jsonl` to `<S>.<n>.jsonl` (n = max existing page + 1)
-/// under the append `FileLock`, then drop the context cache for `S`.
+/// under the append `FileLock`, then remove any `.context.cache` an older
+/// version left for `S`.
 /// Returns the page number used.
 async fn page_session_file(sessions_dir: &Path, session_id: &str) -> Result<u32> {
     let storage = SessionStorage::new(sessions_dir.to_path_buf());
@@ -2161,8 +1968,6 @@ async fn page_session_file(sessions_dir: &Path, session_id: &str) -> Result<u32>
         tokio::fs::rename(&live, &page).await?;
     }
 
-    // The context cache's checksum covers the pre-page transcript;
-    // drop it so the next build re-derives from the stitched pages.
     storage.invalidate_context_cache(session_id).await?;
 
     info!("Auto-paged session {} -> page {}", session_id, n);
@@ -2385,7 +2190,6 @@ mod tests {
         let manager = SessionManager::new();
         assert_eq!(manager.base_session_count(), 0);
         assert_eq!(manager.channel_overlay_count(), 0);
-        assert_eq!(manager.spawn_overlay_count(), 0);
     }
 
     /// Issue #17 acceptance criterion: the literal `"default"` must not
@@ -2503,15 +2307,23 @@ mod tests {
         let peer = ActorRef::User("alice".into());
 
         let handle = manager
-            .create_spawn_overlay("test_agent", &peer, "Research task", false, "parent_key")
+            .create_spawn_overlay_with_config(
+                "test_agent",
+                &peer,
+                "Research task",
+                false,
+                "parent_key",
+                None,
+                SpawnCleanupPolicy::Keep,
+                1,
+            )
             .await
             .unwrap();
 
         assert!(handle.has_spawn_overlay());
         assert!(!handle.has_channel_overlay());
         assert!(!handle.is_isolated().await);
-
-        assert_eq!(manager.spawn_overlay_count(), 1);
+        assert!(handle.full_session_key().await.contains("overlay:spawn:"));
     }
 
     #[tokio::test]
@@ -2530,7 +2342,16 @@ mod tests {
 
         // Create isolated spawn
         let spawn = manager
-            .create_spawn_overlay("test_agent", &peer, "Secret task", true, "parent_key")
+            .create_spawn_overlay_with_config(
+                "test_agent",
+                &peer,
+                "Secret task",
+                true,
+                "parent_key",
+                None,
+                SpawnCleanupPolicy::Keep,
+                1,
+            )
             .await
             .unwrap();
 
@@ -2566,7 +2387,16 @@ mod tests {
         // Create non-isolated spawn — always gets a new base session,
         // but parent's conversation history is copied to the child
         let spawn = manager
-            .create_spawn_overlay("test_agent", &peer, "Shared task", false, &parent_key)
+            .create_spawn_overlay_with_config(
+                "test_agent",
+                &peer,
+                "Shared task",
+                false,
+                &parent_key,
+                None,
+                SpawnCleanupPolicy::Keep,
+                1,
+            )
             .await
             .unwrap();
 
@@ -2612,25 +2442,6 @@ mod tests {
         } else {
             panic!("Expected spawn overlay");
         }
-    }
-
-    #[tokio::test]
-    async fn test_get_overlays_for_base() {
-        use tempfile::TempDir;
-
-        let temp = TempDir::new().unwrap();
-        let mut manager = SessionManager::new().with_sessions_dir_internal(temp.path());
-        let peer = ActorRef::User("alice".into());
-
-        let handle = manager
-            .create_channel_overlay("test_agent", &peer, ChannelType::Cli, "guild123")
-            .await
-            .unwrap();
-
-        let base_key = handle.base_session_key().await;
-        let overlays = manager.get_overlays_for_base(&base_key);
-
-        assert_eq!(overlays.len(), 1);
     }
 
     #[tokio::test]

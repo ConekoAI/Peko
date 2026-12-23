@@ -69,8 +69,8 @@ mod tests {
     /// Bundle the constructed runtime + tools + core so a test can call
     /// each Async action against the same backing state.
     struct AsyncToolRig {
-        #[allow(dead_code)] // retained for diagnostic future tests
-        core: Arc<ToolingRuntime>,
+        /// Kept alive here: the runtime holds it weakly.
+        _core: Arc<ToolingRuntime>,
         tool: AsyncTool,
     }
 
@@ -109,7 +109,7 @@ mod tests {
         let handle = runtime.as_shared();
 
         AsyncToolRig {
-            core,
+            _core: core,
             tool: AsyncTool::new(handle),
         }
     }

@@ -156,14 +156,6 @@ impl JobObject {
     #[cfg(not(windows))]
     #[allow(clippy::unused_self)]
     pub fn release(self) {}
-
-    /// Close the job handle explicitly.
-    ///
-    /// This is a no-op on non-Windows platforms.
-    #[allow(clippy::unused_self)]
-    pub fn close(self) {
-        // Drop runs automatically, which closes the handle.
-    }
 }
 
 #[cfg(windows)]

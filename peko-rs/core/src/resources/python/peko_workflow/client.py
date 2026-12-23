@@ -10,8 +10,7 @@ Wire shape (one JSON datagram per message over a unix socket):
          or   {"type": "error", "request_id": N, "message": str}
 
 Attribution is server-side: the daemon resolves the principal from
-`session_key` and derives capability grants from it. The wire never
-carries grants, and the SDK holds no credentials and no policy —
+`session_key` and checks each call against whom the run acts for. The SDK holds no credentials and no policy —
 everything it can do, the calling peko can do.
 
 Phase 2b (ADR-061 D6): when the daemon spawns a workflow via the
@@ -27,17 +26,27 @@ import json
 import os
 import socket
 import tempfile
+import threading
+import time
 
 MAX_PACKET_SIZE = 60_000  # peko-protocol MAX_PACKET_SIZE; datagrams above this are refused
 _RECV_BUFFER = 65_536
 _PING_TIMEOUT_SECS = 2.0
-_DEFAULT_TIMEOUT_SECS = 60.0  # mirrors peko-protocol CLI_TIMEOUT_SECS
+_SEND_TIMEOUT_SECS = 60.0  # how long a busy engine may take to accept a request
+
+# A tool call may take as long as the tool does. While it is quiet the
+# client asks the engine every `_QUIET_SECS` whether it is still there, and
+# gives up after `_MAX_UNANSWERED` pings without a word.
+_QUIET_SECS = 10.0
+_MAX_UNANSWERED = 3
 
 _SOCK_ENV = "PEKO_DAEMON_SOCK"
 _HOME_ENV = "PEKO_HOME"
 _SESSION_KEY_ENV = "PEKO_SESSION_KEY"
 _WORKSPACE_ENV = "PEKO_WORKSPACE"
 _RUN_TOKEN_ENV = "PEKO_RUN_TOKEN"
+
+_ENGINE_GONE = "the engine stopped before it answered; the call may have finished or not"
 
 _bind_counter = itertools.count()
 
@@ -57,7 +66,7 @@ class DaemonError(RuntimeError):
 class ToolError(RuntimeError):
     """The daemon answered the tool call with `success: false`.
 
-    Covers both tool-level errors and capability-gate denials (the
+    Covers both tool-level errors and refused calls (the
     fail-closed path surfaces as data, not a transport error).
     """
 
@@ -105,8 +114,12 @@ class Client:
     Mirrors the Rust `DaemonClient` (`peko-rs/core/src/ipc/connection.rs`):
     the client binds its own temporary socket path — the daemon learns it
     from the request datagram and sends the reply there — then validates
-    the connection with a ping. Unix sockets (macOS/Linux) only for the
-    spike; the Windows named-pipe transport is a TODO.
+    the connection with a ping. macOS and Linux only: on Windows, where
+    the engine listens on a named pipe, `connect()` raises `DaemonError`.
+
+    `timeout` limits every tool call, in seconds; by default a call waits
+    until the tool is done or the engine is gone. Threads may share a
+    client; their calls run one after another.
     """
 
     def __init__(
@@ -115,7 +128,7 @@ class Client:
         session_key: str | None = None,
         workspace: str | None = None,
         run_token: str | None = None,
-        timeout: float = _DEFAULT_TIMEOUT_SECS,
+        timeout: float | None = None,
     ):
         self.socket_path = socket_path or default_socket_path()
         self.session_key = session_key or os.environ.get(_SESSION_KEY_ENV)
@@ -125,9 +138,14 @@ class Client:
         self._request_ids = itertools.count(1)
         self._sock: socket.socket | None = None
         self._bind_path: str | None = None
+        self._lock = threading.Lock()
 
     def connect(self) -> Client:
         """Bind the local reply socket and validate the daemon with a ping."""
+        if os.name == "nt":
+            raise DaemonError(
+                "calling tools from a workflow or hook is not supported on Windows yet"
+            )
         if not os.path.exists(self.socket_path):
             raise DaemonError(f"daemon socket does not exist: {self.socket_path}")
 
@@ -167,8 +185,12 @@ class Client:
     def __exit__(self, *_exc) -> None:
         self.close()
 
-    def execute_tool(self, tool_name: str, params: dict) -> dict:
+    def execute_tool(self, tool_name: str, params: dict, timeout: float | None = None) -> dict:
         """Execute `tool_name` synchronously and return the `tool_executed` payload.
+
+        Waits until the tool is done, or for at most `timeout` seconds (else
+        the client's `timeout`). Past the limit it raises `DaemonError`; the
+        engine is not told, so the tool may still finish its work.
 
         The payload carries `content` (display text), `result` (structured
         value, null when truncated), `success`, and `truncated`. Callers
@@ -191,10 +213,9 @@ class Client:
         if self.run_token:
             # ADR-061 D6: authenticate the callback independently of
             # transport trust. The daemon validates the token against
-            # its in-memory registry; grants still derive from
-            # `session_key` server-side.
+            # its in-memory registry.
             request["run_token"] = self.run_token
-        return self._roundtrip(request, timeout=self.timeout)
+        return self._roundtrip(request, timeout=self.timeout if timeout is None else timeout)
 
     def _with_workspace_defaults(self, tool_name: str, params: dict) -> dict:
         """Pin fs/shell tools to the client workspace (ADR-061).
@@ -217,7 +238,7 @@ class Client:
             params.setdefault("cwd", self.workspace)
         return params
 
-    def _roundtrip(self, request: dict, timeout: float) -> dict:
+    def _roundtrip(self, request: dict, timeout: float | None) -> dict:
         if self._sock is None:
             raise DaemonError("not connected — call connect() first")
         payload = json.dumps(request).encode("utf-8")
@@ -225,17 +246,53 @@ class Client:
             raise DaemonError(
                 f"request is {len(payload)} bytes, exceeds the {MAX_PACKET_SIZE}-byte packet budget"
             )
+        # One at a time: another thread would take this call's answer.
+        with self._lock:
+            return self._send_and_wait(request["request_id"], payload, timeout)
 
-        self._sock.settimeout(timeout)
+    def _send_and_wait(self, request_id: int, payload: bytes, timeout: float | None) -> dict:
+        deadline = None if timeout is None else time.monotonic() + timeout
+        engine = self._engine_mark()
+        self._sock.settimeout(_SEND_TIMEOUT_SECS if timeout is None else timeout)
         self._sock.sendto(payload, self.socket_path)
+        unanswered = 0
         while True:
+            wait = _QUIET_SECS
+            if deadline is not None:
+                wait = min(wait, max(deadline - time.monotonic(), 0.001))
+            self._sock.settimeout(wait)
             try:
                 data = self._sock.recv(_RECV_BUFFER)
             except socket.timeout:
-                raise DaemonError(f"daemon did not answer within {timeout}s") from None
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise DaemonError(f"daemon did not answer within {timeout}s") from None
+                if unanswered >= _MAX_UNANSWERED or self._engine_mark() != engine:
+                    raise DaemonError(_ENGINE_GONE) from None
+                self._ask_alive()
+                unanswered += 1
+                continue
+            unanswered = 0
             response = json.loads(data.decode("utf-8"))
-            if response.get("request_id") != request["request_id"]:
+            if response.get("request_id") != request_id:
                 continue  # stray datagram (heartbeat, other request)
             if response.get("type") == "error":
                 raise DaemonError(response.get("message", "unknown daemon error"))
             return response
+
+    def _engine_mark(self) -> tuple | None:
+        """Tells one run of the engine from the next: each makes its own socket file."""
+        try:
+            stat = os.stat(self.socket_path)
+        except OSError:
+            return None
+        return (stat.st_ino, stat.st_ctime_ns)
+
+    def _ask_alive(self) -> None:
+        """Ping without waiting; the pong is read like any other datagram."""
+        ping = json.dumps({"type": "ping", "request_id": 0}).encode("utf-8")
+        try:
+            self._sock.sendto(ping, self.socket_path)
+        except (ConnectionRefusedError, FileNotFoundError):
+            raise DaemonError(_ENGINE_GONE) from None
+        except OSError:
+            pass  # too busy to take it: counts as a ping without an answer

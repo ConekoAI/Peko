@@ -305,30 +305,6 @@ impl AgenticEvent {
             AgenticEvent::Flush { run_id, .. } => run_id,
         }
     }
-
-    /// Returns true if this is a lifecycle end event
-    #[must_use]
-    pub fn is_end(&self) -> bool {
-        matches!(
-            self,
-            AgenticEvent::Lifecycle {
-                phase: LifecyclePhase::End,
-                ..
-            }
-        )
-    }
-
-    /// Returns true if this is an error event
-    #[must_use]
-    pub fn is_error(&self) -> bool {
-        matches!(
-            self,
-            AgenticEvent::Lifecycle {
-                phase: LifecyclePhase::Error,
-                ..
-            }
-        )
-    }
 }
 
 #[cfg(test)]
@@ -340,17 +316,6 @@ mod tests {
         assert_eq!(LifecyclePhase::Start.to_string(), "start");
         assert_eq!(LifecyclePhase::Running.to_string(), "running");
         assert_eq!(LifecyclePhase::End.to_string(), "end");
-    }
-
-    #[test]
-    fn test_event_is_end() {
-        let end_event = AgenticEvent::Lifecycle {
-            run_id: "test-1".to_string(),
-            phase: LifecyclePhase::End,
-            error: None,
-        };
-        assert!(end_event.is_end());
-        assert!(!end_event.is_error());
     }
 
     #[test]

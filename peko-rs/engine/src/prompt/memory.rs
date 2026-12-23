@@ -566,10 +566,7 @@ pub fn discover_project_instructions(start: &Path) -> Option<(PathBuf, String)> 
             return None;
         }
 
-        match current.parent() {
-            Some(parent) => current = parent.to_path_buf(),
-            None => return None,
-        }
+        current = current.parent()?.to_path_buf();
     }
 }
 

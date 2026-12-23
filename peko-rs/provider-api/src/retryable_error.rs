@@ -11,7 +11,10 @@
 //! `anyhow::Error` impl move here — they're pure value-level helpers
 //! that operate on the error message string.
 //!
-//! Status-code scanning list (lifted verbatim from `retry.rs:90`):
+//! A message that states its status (`HTTP error NNN…`, how the
+//! transport and the adapters word a refused request) is judged by that
+//! status; digits elsewhere in it (a token limit, a request id) are not
+//! one. Other messages are scanned for these codes:
 //! - 429: rate-limited (retryable)
 //! - 500/502/503/504: server errors (retryable)
 //! - 529: Anthropic "site is overloaded" (retryable)
@@ -35,7 +38,6 @@
 //! for sites that need it (the agentic loop's mid-stream retry
 //! and the transport `RetryExecutor`).
 
-use std::sync::Arc;
 use std::time::Duration;
 
 /// Trait for errors that can be classified as retryable.
@@ -65,20 +67,44 @@ pub trait RetryableError {
     }
 }
 
+/// The wait a message states: the `N` of `(retry_after=Ns`, which a rate-limit
+/// snapshot may follow (`(retry_after=2s; rate_limit_kind=...)`). `None` for
+/// zero.
+fn stated_retry_after(msg: &str) -> Option<Duration> {
+    let (_, rest) = msg.split_once("(retry_after=")?;
+    let (secs, _) = rest.split_once('s')?;
+    let secs: u64 = secs.parse().ok()?;
+    (secs > 0).then(|| Duration::from_secs(secs))
+}
+
+/// The status a message states: the `NNN` of its first `HTTP error NNN`.
+pub(crate) fn stated_status(msg: &str) -> Option<u16> {
+    msg.match_indices("HTTP error ").find_map(|(at, prefix)| {
+        let rest = &msg[at + prefix.len()..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        (end == 3).then(|| rest[..end].parse().ok()).flatten()
+    })
+}
+
+/// The first of `codes` the message reports: the status it states, or,
+/// when it states none, one of them written as a word of its own.
+fn reported_status(msg: &str, codes: &[u16]) -> Option<u16> {
+    let stated = stated_status(msg);
+    codes.iter().copied().find(|code| match stated {
+        Some(status) => status == *code,
+        None => msg.contains(&format!(" {code}")),
+    })
+}
+
 impl RetryableError for anyhow::Error {
     fn is_retryable(&self) -> bool {
-        // Check if error message contains retryable HTTP status codes
         let msg = self.to_string();
 
-        // Check for explicit status codes in error message
-        // Format: "HTTP error 429: ..." or "429 Too Many Requests"
-        for code in [429u16, 500, 502, 503, 504, 529] {
-            if msg.contains(&format!(" {code}"))
-                || msg.contains(&format!("HTTP error {code}"))
-                || msg.contains(&format!("status {code}"))
-            {
-                return true;
-            }
+        // "HTTP error 429: ..." or "status 429 Too Many Requests"
+        if reported_status(&msg, &[429, 500, 502, 503, 504, 529]).is_some() {
+            return true;
         }
 
         // Check for timeout/network-related errors (reqwest's own
@@ -98,28 +124,9 @@ impl RetryableError for anyhow::Error {
     fn http_status(&self) -> Option<u16> {
         let msg = self.to_string();
 
-        // Try to extract status code from common error patterns.
-        // 401 is included here so `RotatingAuthProvider` can detect
-        // auth failures; it is intentionally NOT in `is_retryable()`
-        // because the HTTP retry policy should not retry 401s —
-        // rotation handles them at the provider layer.
-        // 400 + 413 are recognized so the F22 eviction loop can
-        // detect `ContextWindowExceeded` (Anthropic 400 "prompt is
-        // too long", OpenAI 400 "context_length_exceeded", some
-        // Anthropic deployments surface 413 "request body too
-        // large"). They're also excluded from `is_retryable()` —
-        // recovery is a different mechanism (drop oldest and
-        // retry), not a network retry.
-        for code in [400u16, 401, 408, 413, 429, 500, 502, 503, 504, 529] {
-            if msg.contains(&format!(" {code}"))
-                || msg.contains(&format!("HTTP error {code}"))
-                || msg.contains(&format!("status {code}"))
-            {
-                return Some(code);
-            }
-        }
-
-        None
+        // 400, 401, 408 and 413 are named here though `is_retryable()`
+        // leaves them out: sending the same request again cannot fix them.
+        reported_status(&msg, &[400, 401, 408, 413, 429, 500, 502, 503, 504, 529])
     }
 
     fn retry_after(&self) -> Option<Duration> {
@@ -131,15 +138,7 @@ impl RetryableError for anyhow::Error {
         // yields `None` and the executor falls back to its computed
         // exponential backoff — no behavioral regression for providers
         // that don't send the header.
-        let msg = self.to_string();
-        let start = msg.find("(retry_after=")?;
-        let after = &msg[start + "(retry_after=".len()..];
-        let end = after.find("s)")?;
-        let secs: u64 = after[..end].parse().ok()?;
-        if secs == 0 {
-            return None;
-        }
-        Some(Duration::from_secs(secs))
+        stated_retry_after(&self.to_string())
     }
 }
 
@@ -186,9 +185,8 @@ pub enum RetryClassification {
         /// the caller should fall back to computed backoff.
         retry_after: Option<Duration>,
     },
-    /// HTTP 401 / Unauthorized. NOT a retry candidate —
-    /// `RotatingAuthProvider` handles this by selecting the next
-    /// credential; the loop just surfaces it.
+    /// HTTP 401 / Unauthorized. NOT a retry candidate; the loop surfaces
+    /// it.
     AuthFailure,
     /// OpenAI Responses `usage_limit_reached` body code. Terminal —
     /// the user has exhausted their plan. (codex analog:
@@ -374,20 +372,10 @@ impl RetryClassification {
         ) {
             return Self::ContextWindowExceeded;
         }
-        // 401 must be detected before generic 4xx so the body-string
-        // classifier can distinguish auth failure from a generic
-        // 400. The pre-fix exclusion (`!contains "HTTP error 4"`)
-        // was wrong: `"HTTP error 401"` DOES contain `"HTTP error 4"`
-        // (both 400 and 401 share the prefix), which meant the
-        // guard excluded every `HTTP error 4XX` message and forced
-        // them all to `InvalidRequest`. We match `"401"` and
-        // `"Unauthorized"` as AuthFailure; the generic `"400"` /
-        // `"413"` / `"Bad Request"` strings below land on
-        // `InvalidRequest` and do NOT collide because none of
-        // them is a substring of `401`.
-        if contains_any(msg, &["401", "Unauthorized"]) {
-            return Self::AuthFailure;
-        }
+        // Past the provider's own codes above, a stated status decides
+        // before the rest of the wording does. A status with no rule here
+        // is left to the wording below.
+        let stated = stated_status(msg);
         // ADR-089 D1: a 402 or 403 about the account's quota, plan, or
         // billing — and a 429 about its plan or billing — is the
         // provider's quota, not a bad request or a short rate limit.
@@ -403,38 +391,36 @@ impl RetryClassification {
             "plan limit",
             "upgrade your plan",
         ];
-        if contains_any(msg, &["HTTP error 402", "HTTP error 403"])
-            && (lower.contains("quota") || contains_any(&lower, ACCOUNT))
+        // `(retry_after=Ns)` is not carried in `Transient` here:
+        // `RetryClassifier::retry_after` reads it on demand.
+        match stated {
+            Some(400 | 413) => return Self::InvalidRequest,
+            Some(401) => return Self::AuthFailure,
+            Some(402 | 403) if lower.contains("quota") || contains_any(&lower, ACCOUNT) => {
+                return Self::QuotaExceeded;
+            }
+            Some(429) if contains_any(&lower, ACCOUNT) => return Self::QuotaExceeded,
+            Some(429 | 500 | 502 | 503 | 504 | 529) => {
+                return Self::Transient { retry_after: None };
+            }
+            _ => {}
+        }
+        // The codes to look for in the text, only when it states none.
+        let code = |codes: &[&str]| stated.is_none() && contains_any(msg, codes);
+        if code(&["401"]) || msg.contains("Unauthorized") {
+            return Self::AuthFailure;
+        }
+        if code(&["400", "413"])
+            || contains_any(
+                msg,
+                &["Bad Request", "Payload Too Large", "invalid_request"],
+            )
         {
-            return Self::QuotaExceeded;
-        }
-        if msg.contains("HTTP error 429") && contains_any(&lower, ACCOUNT) {
-            return Self::QuotaExceeded;
-        }
-        if contains_any(
-            msg,
-            &[
-                "400",
-                "Bad Request",
-                "413",
-                "Payload Too Large",
-                "invalid_request",
-            ],
-        ) {
             return Self::InvalidRequest;
         }
-
-        // Generic status codes → transient. We deliberately do NOT
-        // carry `(retry_after=Ns)` here —
-        // `RetryClassifier::retry_after` reads it on demand, so
-        // callers see the most up-to-date header-driven value.
-        if contains_any(msg, &["429", "Too Many Requests", "rate limit"]) {
-            return Self::Transient { retry_after: None };
-        }
-        if contains_any(msg, &["529", "Overloaded"]) {
-            return Self::Transient { retry_after: None };
-        }
-        if contains_any(msg, &["500", "502", "503", "504"]) {
+        if code(&["429", "529", "500", "502", "503", "504"])
+            || contains_any(msg, &["Too Many Requests", "rate limit", "Overloaded"])
+        {
             return Self::Transient { retry_after: None };
         }
         // Network-shape keywords match the existing
@@ -502,25 +488,8 @@ impl RetryClassifier for BodyStringClassifier {
         // parse the `(retry_after=Ns)` substring that
         // `classify_http_error` emits when the upstream sent a
         // positive-integer `Retry-After` header.
-        let msg = err.to_string();
-        let start = msg.find("(retry_after=")?;
-        let after = &msg[start + "(retry_after=".len()..];
-        let end = after.find("s)")?;
-        let secs: u64 = after[..end].parse().ok()?;
-        if secs == 0 {
-            return None;
-        }
-        Some(Duration::from_secs(secs))
+        stated_retry_after(&err.to_string())
     }
-}
-
-/// Convenience: build an `Arc<dyn RetryClassifier>` for the default
-/// substring-scan classifier. The engine and transport wire this
-/// into their retry sites; per-adapter overrides happen by passing
-/// a different `Arc<dyn RetryClassifier>` at construction.
-#[must_use]
-pub fn default_classifier() -> Arc<dyn RetryClassifier> {
-    Arc::new(BodyStringClassifier)
 }
 
 fn contains_any(haystack: &str, needles: &[&str]) -> bool {
@@ -727,6 +696,61 @@ mod classification_tests {
         }
     }
 
+    /// Digits in the body (a limit, a count, a request id) are not the
+    /// status: the message states that itself.
+    #[test]
+    fn the_stated_status_decides_over_digits_in_the_body() {
+        for msg in [
+            "HTTP error 429: Limit 400000 tokens per minute",
+            "HTTP error 429 (retry_after=2s; rate_limit_tokens_limit=400000): slower",
+            "HTTP error 503: upstream failed (request id req_84013f)",
+            "HTTP error 500: internal error, id 413",
+            "HTTP error 529: Overloaded (req_400401)",
+        ] {
+            let error = anyhow::anyhow!("{msg}");
+            assert!(classify(msg).is_retryable(), "{msg}");
+            assert!(error.is_retryable(), "{msg}");
+            assert_eq!(error.http_status(), msg[11..14].parse().ok(), "{msg}");
+        }
+        assert_eq!(
+            classify("HTTP error 429: request 401 of 400: check your plan and billing"),
+            RetryClassification::QuotaExceeded
+        );
+        for (msg, want) in [
+            (
+                "HTTP error 400: max_tokens must be under 500 (id 401)",
+                RetryClassification::InvalidRequest,
+            ),
+            (
+                "HTTP error 401: bad key (id 429500)",
+                RetryClassification::AuthFailure,
+            ),
+            (
+                "HTTP error 404: no model named gpt-500 (id 429)",
+                RetryClassification::InvalidRequest,
+            ),
+        ] {
+            assert_eq!(classify(msg), want, "{msg}");
+            assert!(!anyhow::anyhow!("{msg}").is_retryable(), "{msg}");
+        }
+        // Behind a context, too.
+        assert!(classify("the model did not answer: HTTP error 429: limit 400000").is_retryable());
+    }
+
+    /// A message that states no status is still read for one.
+    #[test]
+    fn a_message_without_a_stated_status_is_scanned() {
+        for (msg, status, retryable) in [
+            ("429 Too Many Requests", None, true),
+            ("server answered with status 503", Some(503), true),
+            ("status 401 from the gateway", Some(401), false),
+            ("Provider error: 400 from upstream", Some(400), false),
+        ] {
+            assert_eq!(anyhow::anyhow!("{msg}").http_status(), status, "{msg}");
+            assert_eq!(classify(msg).is_retryable(), retryable, "{msg}");
+        }
+    }
+
     #[test]
     fn unknown_error_falls_through_to_invalid_request() {
         // Unrecognized body — loud fallback so retry doesn't loop
@@ -743,6 +767,16 @@ mod classification_tests {
     }
 
     #[test]
+    fn retry_after_is_read_when_a_snapshot_follows_it() {
+        let err = anyhow::anyhow!(
+            "HTTP error 429 (retry_after=7s; rate_limit_kind=Anthropic; rate_limit_requests_remaining=0): slow down"
+        );
+        let want = Some(Duration::from_secs(7));
+        assert_eq!(BodyStringClassifier.retry_after(&err), want);
+        assert_eq!(RetryableError::retry_after(&err), want);
+    }
+
+    #[test]
     fn retry_after_absent_string_returns_none() {
         let hint = BodyStringClassifier.retry_after(&anyhow::anyhow!("HTTP error 429: no hint"));
         assert_eq!(hint, None);
@@ -753,16 +787,5 @@ mod classification_tests {
         let hint = BodyStringClassifier
             .retry_after(&anyhow::anyhow!("HTTP error 429 (retry_after=abc): bad"));
         assert_eq!(hint, None);
-    }
-
-    #[test]
-    fn default_classifier_returns_arc() {
-        // Smoke test: factory function returns an Arc<dyn
-        // RetryClassifier> usable from sites that don't carry the
-        // concrete struct.
-        let c = default_classifier();
-        let c2: Arc<dyn RetryClassifier> = c.clone();
-        let cls = c2.classify(&anyhow::anyhow!("HTTP error 429"));
-        assert!(cls.is_retryable());
     }
 }

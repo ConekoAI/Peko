@@ -63,7 +63,7 @@ pub struct QuotaConfig {
     /// Phase 3 of `feature/multi-model-subagents`: cycle-window
     /// USD budget. The meter sums per-call cost alongside the
     /// existing token / request counters; once the running total
-    /// exceeds this, `try_charge` rejects. `None` ⇒ uncapped.
+    /// exceeds this, `charge_with_cost` rejects. `None` ⇒ uncapped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_per_cycle: Option<f64>,
 }

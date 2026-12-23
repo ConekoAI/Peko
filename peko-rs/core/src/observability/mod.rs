@@ -1,10 +1,8 @@
 //! Root-side audit-sink adapter for `peko_engine::AuditSink`.
 //!
-//! Phase 4 of `feature/multi-model-subagents` (plan:
-//! `/Users/rlsn/.claude/plans/goofy-humming-wall.md`). The engine
-//! carries an `AuditSink` trait with a typed `AuditEventView` (no
-//! observability dep). The root side bridges that view into the
-//! concrete `peko_observability::Observability::audit_with_severity(...)`
+//! The engine carries an `AuditSink` trait with a typed
+//! `AuditEventView` (no observability dep). The root side bridges that
+//! view into the concrete `peko_observability::Observability::audit_with_severity(...)`
 //! API.
 //!
 //! ```text
@@ -41,9 +39,9 @@ fn severity_into_obs(severity: EngineSeverity) -> ObsSeverity {
     }
 }
 
-/// Bridge `AuditSink` → `Observability`. Held as
-/// `Arc<ObservabilityAuditSink>` from `Agent::new_with_shared_executor`
-/// (root-side builder) and passed into `AgenticLoop::with_audit_sink`.
+/// Bridge `AuditSink` → `Observability`. Built by
+/// `principal/agent_runner.rs`, attached with `Agent::with_audit_sink`,
+/// and passed on to `AgenticLoop::with_audit_sink`.
 pub struct ObservabilityAuditSink {
     observability: Arc<peko_observability::Observability>,
 }

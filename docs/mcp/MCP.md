@@ -35,9 +35,9 @@ Keep tokens out of `server.json`. Store them in the vault with
 
 ## Who can use it
 
-A peko's servers are available when it works for you or for people you have
-marked `trusted`. When it works for anyone else, a server is available only if
-the peko's `ACCESS.toml` lists it under `mcp` (see the
+A peko's servers are available when it works for you. When it works for
+anyone else, a server is available only if the peko's `ACCESS.toml` allows it
+(see the
 [user guide](../user-guide/USERS_GUIDE.md#accesstoml)). `untrusted_ok` in
 `server.json` is no longer read; servers that had it were listed in
 `ACCESS.toml` when the file was first written. Connect only servers you are willing to

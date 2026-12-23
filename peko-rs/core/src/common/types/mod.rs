@@ -11,4 +11,3 @@
 // was the slash-command dispatch path, which has been removed.
 
 pub mod config;
-pub mod task;

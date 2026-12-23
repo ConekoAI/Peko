@@ -105,9 +105,7 @@ impl HubRemoteClient {
         }
         let hub_id = self.hub_id().await?;
         let token = crate::clients::hub_auth::access_token(&self.http, &self.api_base()).await;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         let answer = client
             .channel_open_remote_dm(&hub_id, token.as_deref())
             .await
@@ -132,9 +130,7 @@ impl HubRemoteClient {
         reply_to: Option<&str>,
     ) -> Result<(), String> {
         let channel = self.open_dm().await?;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         // Runtime ADR-126 D6: a reply names its message by `msg_id`.
         let answer = match reply_to {
             Some(reply_to) => {
@@ -165,9 +161,7 @@ impl HubRemoteClient {
     /// out when it is back.
     pub async fn undelivered(&self) -> Result<Vec<String>, String> {
         let channel = self.open_dm().await?;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         let answer = client
             .channel_undelivered(&channel)
             .await
@@ -180,9 +174,7 @@ impl HubRemoteClient {
     /// when the host offers you none (a peko that isn't yours).
     pub async fn models(&self) -> Result<Vec<PekoModel>, String> {
         let channel = self.open_dm().await?;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         let answer = client
             .channel_peko_models(&channel)
             .await
@@ -195,9 +187,7 @@ impl HubRemoteClient {
     /// host answers only the peko's owner.
     pub async fn usage(&self) -> Result<serde_json::Value, String> {
         let channel = self.open_dm().await?;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         client
             .channel_peko_usage(&channel)
             .await
@@ -210,9 +200,7 @@ impl HubRemoteClient {
     /// yours).
     pub async fn approvals(&self) -> Result<serde_json::Value, String> {
         let channel = self.open_dm().await?;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         let answer = client
             .channel_peko_approvals(&channel)
             .await
@@ -228,9 +216,7 @@ impl HubRemoteClient {
         args: &serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let channel = self.open_dm().await?;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         client
             .channel_peko_browser(&channel, verb, args)
             .await
@@ -247,9 +233,7 @@ impl HubRemoteClient {
         always: bool,
     ) -> Result<String, String> {
         let channel = self.open_dm().await?;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         let answer = client
             .channel_peko_approval_decide(&channel, id, approve, always)
             .await
@@ -267,9 +251,7 @@ impl HubRemoteClient {
         cursor: Option<String>,
     ) -> Result<serde_json::Value, String> {
         let channel = self.open_dm().await?;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         if let Some(before) = cursor.as_deref().and_then(|c| c.strip_prefix(HOST_CURSOR)) {
             let answer = client
                 .channel_history_older(&channel, before)
@@ -308,9 +290,7 @@ impl HubRemoteClient {
         F: Fn(serde_json::Value) + Send + Sync + 'static,
     {
         let channel = self.open_dm().await?;
-        let client = crate::ipc::IpcClient::new()
-            .await
-            .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+        let client = crate::ipc::engine().await?;
         client
             .channel_events_watch_each(&channel, since, move |_, event| {
                 // Live events carry no store line; the message id stands in.

@@ -36,21 +36,21 @@ impl SseParser {
 
         // Spawn a task to process the stream
         tokio::spawn(async move {
-            let mut buffer = String::new();
+            // Raw bytes: a chunk may end inside a character, so only a
+            // whole event is turned into text.
+            let mut buffer: Vec<u8> = Vec::new();
             let mut stream = Box::pin(stream);
 
             while let Some(result) = stream.next().await {
                 match result {
                     Ok(bytes) => {
-                        let text = String::from_utf8_lossy(&bytes);
-                        buffer.push_str(&text);
+                        buffer.extend_from_slice(&bytes);
 
                         // Extract and send all complete events
                         while let Some(pos) = find_event_end(&buffer) {
-                            let event_text = buffer[..pos].trim().to_string();
-                            buffer.drain(..pos);
+                            let event: Vec<u8> = buffer.drain(..pos).collect();
 
-                            let events = Self::parse_chunk(&event_text);
+                            let events = Self::parse_chunk(String::from_utf8_lossy(&event).trim());
                             for event in events {
                                 if tx.send(Ok(event)).await.is_err() {
                                     return;
@@ -66,8 +66,9 @@ impl SseParser {
             }
 
             // Send any remaining event at end of stream
-            if !buffer.trim().is_empty() {
-                let events = Self::parse_chunk(&buffer);
+            let rest = String::from_utf8_lossy(&buffer);
+            if !rest.trim().is_empty() {
+                let events = Self::parse_chunk(&rest);
                 for event in events {
                     let _ = tx.send(Ok(event)).await;
                 }
@@ -82,12 +83,12 @@ impl SseParser {
 
 /// Find the end of the first complete SSE event in the buffer
 /// Returns the position after the event delimiter (double newline)
-fn find_event_end(buffer: &str) -> Option<usize> {
+fn find_event_end(buffer: &[u8]) -> Option<usize> {
     // Look for double newline (\n\n or \r\n\r\n)
-    if let Some(pos) = buffer.find("\n\n") {
+    if let Some(pos) = buffer.windows(2).position(|w| w == b"\n\n") {
         return Some(pos + 2);
     }
-    if let Some(pos) = buffer.find("\r\n\r\n") {
+    if let Some(pos) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
         return Some(pos + 4);
     }
     None
@@ -136,6 +137,24 @@ impl SseParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chunk edge inside a character leaves the character whole, both in
+    /// a finished event and in one the stream ends on.
+    #[tokio::test]
+    async fn characters_split_across_chunks_stay_whole() {
+        for delimiter in ["\n\n", "\r\n\r\n"] {
+            let body = format!("data: 你好，世界 🦀{delimiter}data: 再见 👋");
+            let chunks: Vec<anyhow::Result<Bytes>> = body
+                .bytes()
+                .map(|b| Ok(Bytes::copy_from_slice(&[b])))
+                .collect();
+            let events: Vec<String> = SseParser::parse_stream(futures::stream::iter(chunks))
+                .map(|e| e.unwrap().data)
+                .collect()
+                .await;
+            assert_eq!(events, ["你好，世界 🦀", "再见 👋"]);
+        }
+    }
 
     #[test]
     fn test_parse_simple_sse() {

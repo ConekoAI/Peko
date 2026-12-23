@@ -6,8 +6,8 @@
 //!   background detach). The `ToolDispatcher`
 //!   (`crate::tools::dispatcher`) routes tool executions through it.
 //! - [`async_transport`]: the in-process transport (`LocalAsyncTransport`)
-//!   + the `BoxedExecutionFn` helper type and the `create_local_transport*`
-//!   factories.
+//!   + the `BoxedExecutionFn` helper type and the
+//!   `create_local_transport_with_inbox` factory.
 //!
 //! 2026-09-27 consolidation (ADR-063 (dead IPC path)): the
 //! `DaemonTransport` IPC projection is deleted with the rest of the dead

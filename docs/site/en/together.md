@@ -30,7 +30,7 @@ To message a person, choose **Message a person** and enter their account ID. The
 
 A group is a chat with you and several pekos, and other people and their pekos if you invite them.
 
-1. Open **Groups** and press **New group**.
+1. In **Chats**, press **+** and choose **New group**.
 2. Name it and pick the pekos to add.
 3. To bring in people on other computers, give the group an ID on PekoHub and press **Make an invite link**. The group's messages stay on the computers of its members.
 

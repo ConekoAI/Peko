@@ -87,11 +87,13 @@ impl TunnelChannelPort {
             .join("wanted_files.json")
     }
 
-    async fn load_wanted(&self) -> Vec<Wanted> {
-        match tokio::fs::read(self.wanted_path()).await {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-            Err(_) => Vec::new(),
-        }
+    /// The wanted list; `None` when it is there but cannot be opened, and
+    /// must not be replaced. Called under `wanted_lock`.
+    fn load_wanted(&self) -> Option<Vec<Wanted>> {
+        let path = self.wanted_path();
+        peko_fs_persistence::read_json_or_set_aside(&path)
+            .inspect_err(|e| warn!(path = %path.display(), "wanted files cannot be read: {e}"))
+            .ok()
     }
 
     async fn save_wanted(&self, wanted: &[Wanted]) {
@@ -111,7 +113,9 @@ impl TunnelChannelPort {
     /// Add or drop one wanted entry.
     async fn mark_wanted(&self, entry: Wanted, want: bool) {
         let _guard = self.wanted_lock.lock().await;
-        let mut wanted = self.load_wanted().await;
+        let Some(mut wanted) = self.load_wanted() else {
+            return;
+        };
         let had = wanted.len();
         wanted.retain(|w| !(w.channel == entry.channel && w.sha256 == entry.sha256));
         if want {
@@ -504,7 +508,9 @@ impl TunnelChannelPort {
     pub(crate) async fn retry_wanted(self: &Arc<Self>, from_runtime: Option<&str>) {
         let wanted = {
             let _guard = self.wanted_lock.lock().await;
-            let mut wanted = self.load_wanted().await;
+            let Some(mut wanted) = self.load_wanted() else {
+                return;
+            };
             let before = wanted.len();
             let cutoff = chrono::Utc::now() - WANTED_FOR;
             wanted.retain(|w| w.since > cutoff);
@@ -577,5 +583,31 @@ impl TunnelChannelPort {
                 .and_then(|d| attachments::stored(&files_dir, d, &a.name))
                 .is_none_or(|p| p.is_file())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_broken_wanted_list_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = peko_channel::ChannelStore::new(peko_channel::ChannelConfig {
+            runtime_dir: dir.path().to_path_buf(),
+            shared_dir: None,
+        });
+        let port = TunnelChannelPort::new(Arc::new(store));
+        let entry = Wanted {
+            channel: "dm_x".into(),
+            sha256: "00".into(),
+            name: "a.txt".into(),
+            size: 1,
+            from: "did:key:zR1".into(),
+            since: chrono::Utc::now(),
+        };
+        crate::security::assert_a_broken_file_is_kept(&port.wanted_path(), || {
+            futures::executor::block_on(port.mark_wanted(entry.clone(), true));
+        });
     }
 }

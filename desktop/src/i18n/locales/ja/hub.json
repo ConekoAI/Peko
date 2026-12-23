@@ -9,11 +9,8 @@
     "notSignedIn": "PekoHub · 未サインイン",
     "signInAgain": "サインインをやり直す",
     "signInWith": "PekoHub でサインイン",
-    "signOut": "サインアウト",
     "logOut": "ログアウト",
     "waiting": "PekoHub からのリダイレクトを待っています… ブラウザーでサインインを完了してください。ページが開かなかった場合は、やり直してください。",
-    "connectFailed": "サインインしましたが、このコンピューターは PekoHub に接続できませんでした: {{error}}",
-    "unknownError": "不明なエラー",
     "signInFailed": "サインインに失敗しました。ブラウザーを確認して、もう一度お試しください。",
     "useSignInPicture": "サインイン時の画像を使う",
     "editProfile": "プロフィールを編集"

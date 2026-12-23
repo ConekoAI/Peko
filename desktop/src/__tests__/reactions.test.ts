@@ -1,6 +1,6 @@
 // Runtime ADR-126: the reactions fold, the quote rule, and the emoji check.
 import { describe, it, expect } from "vitest";
-import { foldReactions, isMessage, looksLikeEmoji, showsQuote } from "../lib/reactions";
+import { foldReactions, looksLikeEmoji, showsQuote } from "../lib/reactions";
 
 const post = (msg_id: string, author: string, at: string, react?: { to: string; emoji: string; remove?: boolean }) => ({
   kind: "posted",
@@ -34,11 +34,6 @@ describe("reactions", () => {
     const folded = foldReactions(log);
     expect(folded.get("r1")).toBeUndefined();
     expect(folded.get("m2")).toHaveLength(20);
-  });
-
-  it("tells a message from a reaction", () => {
-    expect(isMessage(post("m1", "user:local", "t"))).toBe(true);
-    expect(isMessage(post("r1", "user:local", "t", { to: "m1", emoji: "👍" }))).toBe(false);
   });
 
   it("quotes a reply unless it directly follows its message", () => {

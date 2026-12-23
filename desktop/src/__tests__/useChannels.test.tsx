@@ -10,7 +10,6 @@
 //   • fans out one channelList call per principal
 //   • dedupes rows by channelId and accumulates memberPrincipals
 //   • returns [] when no principals are passed (enabled=false)
-//   • single-principal path matches the runtime's response shape
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
@@ -26,7 +25,7 @@ vi.mock("../lib/api", () => ({
   channelMembers: (...args: unknown[]) => channelMembersMock(...args),
 }));
 
-import { useChannels, useChannelsForPrincipal } from "../hooks/useChannels";
+import { useChannels } from "../hooks/useChannels";
 
 function renderHookWith<T>(hook: () => T, qc: QueryClient) {
   return renderHook(hook, {
@@ -112,34 +111,5 @@ describe("useChannels — fan-out + dedupe", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     const ids = (result.current.data ?? []).map((r) => r.channelId);
     expect(ids).toEqual(["chan_team"]);
-  });
-});
-
-describe("useChannelsForPrincipal", () => {
-  beforeEach(() => {
-    channelListMock.mockReset();
-  });
-
-  it("skips the IPC when the principal name is undefined", () => {
-    const qc = freshClient();
-    const { result } = renderHookWith(
-      () => useChannelsForPrincipal(undefined),
-      qc,
-    );
-    expect(result.current.fetchStatus).toBe("idle");
-    expect(channelListMock).not.toHaveBeenCalled();
-  });
-
-  it("returns the runtime's per-principal channel list verbatim", async () => {
-    channelListMock.mockResolvedValue([
-      { channelId: "chan_alpha", runtimeId: "local" },
-    ]);
-    const qc = freshClient();
-    const { result } = renderHookWith(
-      () => useChannelsForPrincipal("alice"),
-      qc,
-    );
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.[0].channelId).toBe("chan_alpha");
   });
 });

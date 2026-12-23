@@ -298,51 +298,125 @@ fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
         .unwrap_or_default()
 }
 
-fn write_json<T: Serialize>(path: &Path, value: &T) {
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let tmp = path.with_extension("json.tmp");
-    if let Ok(bytes) = serde_json::to_vec_pretty(value) {
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    peko_fs_persistence::atomic_write(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// [`write_json`] where nothing more can be done about a failure.
+fn write_json_or_warn<T: Serialize>(path: &Path, value: &T) {
+    if let Err(e) = write_json(path, value) {
+        tracing::warn!(path = %path.display(), "not written: {e}");
     }
 }
 
-/// Hooks waiting for Confirm, id → digest.
-#[must_use]
-pub fn pending(sessions: &Path) -> BTreeMap<String, String> {
-    read_json(&local_file(sessions, PENDING_FILE))
+/// Which hooks of a peko wait for Confirm.
+#[derive(Debug, Default)]
+struct Waiting {
+    /// id → digest.
+    hooks: BTreeMap<String, String>,
+    /// The list is there but cannot be read, so it does not say which of
+    /// the hooks it holds back.
+    unreadable: bool,
+}
+
+impl Waiting {
+    /// Whether hook `id`, as it is now, waits. While the list cannot be
+    /// read, one that acts for the owner with tools does.
+    fn holds(&self, workspace: &Path, id: &str) -> bool {
+        self.hooks
+            .get(id)
+            .is_some_and(|d| digest(workspace, id).as_deref() == Some(d.as_str()))
+            || (self.unreadable && acts_for_owner_with_tools(workspace, id))
+    }
+}
+
+/// Waits that could not be written to disk, by list and hook id. Every
+/// change of a list happens under this lock.
+fn unsaved_waits() -> std::sync::MutexGuard<'static, BTreeMap<(PathBuf, String), String>> {
+    static UNSAVED: Mutex<BTreeMap<(PathBuf, String), String>> = Mutex::new(BTreeMap::new());
+    UNSAVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The list on disk. One that does not parse stays where it is: set
+/// aside, it would read as nothing waiting.
+fn saved_waits(path: &Path) -> std::io::Result<BTreeMap<String, String>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Hooks waiting for Confirm.
+fn waiting(sessions: &Path) -> Waiting {
+    let path = local_file(sessions, PENDING_FILE);
+    let unsaved = unsaved_waits();
+    let (mut hooks, unreadable) = match saved_waits(&path) {
+        Ok(hooks) => (hooks, false),
+        Err(e) => {
+            tracing::error!(
+                path = %path.display(),
+                "the hooks waiting for Confirm cannot be read ({e}); hooks that act for the \
+                 owner with tools do not load until the file is repaired or removed"
+            );
+            (BTreeMap::new(), true)
+        }
+    };
+    for ((list, id), digest) in unsaved.iter() {
+        if *list == path {
+            hooks.insert(id.clone(), digest.clone());
+        }
+    }
+    Waiting { hooks, unreadable }
 }
 
 /// Mark hook `id` (as it is now) as waiting for Confirm, or clear it.
-pub fn set_pending(sessions: &Path, id: &str, digest: Option<&str>) {
-    let mut all = pending(sessions);
-    match digest {
-        Some(d) => {
-            all.insert(id.to_string(), d.to_string());
+///
+/// # Errors
+///
+/// The list could not be read or written. A hook marked as waiting still
+/// waits until the engine stops; one to clear goes on waiting.
+pub fn set_pending(sessions: &Path, id: &str, digest: Option<&str>) -> std::io::Result<()> {
+    let path = local_file(sessions, PENDING_FILE);
+    let mut unsaved = unsaved_waits();
+    let saved = saved_waits(&path)
+        .and_then(|mut all| {
+            let before = match digest {
+                Some(d) => all.insert(id.to_string(), d.to_string()),
+                None => all.remove(id),
+            };
+            if before.as_deref() == digest {
+                return Ok(());
+            }
+            write_json(&path, &all)
+        })
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())));
+    let key = (path, id.to_string());
+    match (&saved, digest) {
+        (Ok(()), _) => {
+            unsaved.remove(&key);
         }
-        None => {
-            all.remove(id);
+        (Err(e), Some(d)) => {
+            tracing::error!(hook = %id, "a hook's wait was not saved: {e}");
+            unsaved.insert(key, d.to_string());
         }
+        (Err(_), None) => {}
     }
-    write_json(&local_file(sessions, PENDING_FILE), &all);
+    saved
 }
 
 /// The turn hooks of a workspace that are loaded: every valid manifest,
-/// except one whose current digest waits for Confirm.
+/// except one that waits for Confirm as it is now.
 #[must_use]
 pub fn load(workspace: &Path) -> Vec<TurnHook> {
     let waiting = sessions_of(workspace)
-        .map(|s| pending(&s))
+        .map(|s| waiting(&s))
         .unwrap_or_default();
     let mut out = Vec::new();
     for (id, path, _) in manifests(workspace) {
-        if waiting
-            .get(&id)
-            .is_some_and(|d| digest(workspace, &id).as_deref() == Some(d.as_str()))
-        {
+        if waiting.holds(workspace, &id) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -573,7 +647,7 @@ pub async fn written(
         };
         match (why, digest(workspace, &id)) {
             (Some(why), Some(digest)) => {
-                set_pending(&sessions, &id, Some(&digest));
+                let saved = set_pending(&sessions, &id, Some(&digest));
                 let card = crate::security::access_edit::hold(
                     &crate::security::access_edit::local_file(
                         &sessions,
@@ -596,18 +670,38 @@ pub async fn written(
                         text: Some(id.clone()),
                         words: None,
                     },
-                )
-                .ok();
+                );
+                let mut note =
+                    format!("Written, but not loaded until your owner confirms it, because {why}.");
+                if let Err(e) = saved {
+                    note.push_str(&format!(
+                        " That it waits could not be saved ({e}), so it holds only until Peko \
+                         restarts."
+                    ));
+                }
+                if let Err(e) = &card {
+                    note.push_str(&format!(
+                        " No card could be filed for your owner to confirm it on ({e}); write \
+                         the hook again to file one."
+                    ));
+                }
                 report["loaded"] = json!(false);
-                report["waiting_for_confirm"] = json!(card);
-                report["note"] = json!(format!(
-                    "Written, but not loaded until your owner confirms it, because {why}."
-                ));
+                report["waiting_for_confirm"] = json!(card.ok());
+                report["note"] = json!(note);
             }
-            _ => {
-                set_pending(&sessions, &id, None);
-                report["note"] = json!("It takes effect at the next turn. Your owner can undo it.");
-            }
+            _ => match set_pending(&sessions, &id, None) {
+                Err(e) if waiting(&sessions).holds(workspace, &id) => {
+                    report["loaded"] = json!(false);
+                    report["note"] = json!(format!(
+                        "Written, but it still waits for your owner's Confirm: the list of \
+                         waiting hooks could not be changed ({e})."
+                    ));
+                }
+                _ => {
+                    report["note"] =
+                        json!("It takes effect at the next turn. Your owner can undo it.");
+                }
+            },
         }
         out.push(report);
     }
@@ -923,7 +1017,7 @@ fn note_failure(principal: &Principal, id: &str, error: &str) {
     entry.at = Utc::now();
     entry.error = error.to_string();
     entry.count += 1;
-    write_json(&path, &all);
+    write_json_or_warn(&path, &all);
 }
 
 /// For the owner's runs: held posts waiting, and hooks that failed in the
@@ -945,7 +1039,7 @@ pub fn owner_lines(workspace: &Path) -> Option<String> {
             )
         })
         .collect();
-    let waiting = pending(&sessions);
+    let waiting = waiting(&sessions);
     let mut lines = Vec::new();
     if held > 0 {
         lines.push(format!(
@@ -959,10 +1053,17 @@ pub fn owner_lines(workspace: &Path) -> Option<String> {
             failing.join("; ")
         ));
     }
-    if !waiting.is_empty() {
+    if !waiting.hooks.is_empty() {
         lines.push(format!(
             "Hooks written but not loaded until your owner confirms them: {}.",
-            waiting.keys().cloned().collect::<Vec<_>>().join(", ")
+            waiting.hooks.keys().cloned().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if waiting.unreadable {
+        lines.push(format!(
+            "The list of hooks waiting for your owner's Confirm ({}) cannot be read, so hooks \
+             that act for your owner with tools do not load; your owner repairs or removes it.",
+            local_file(&sessions, PENDING_FILE).display()
         ));
     }
     (!lines.is_empty()).then(|| format!("{}\n", lines.join(" ")))
@@ -1206,7 +1307,7 @@ fn record_hold(
     // Keep the most recent 500.
     let excess = all.len().saturating_sub(500);
     all.drain(..excess);
-    write_json(&path, &all);
+    write_json_or_warn(&path, &all);
 }
 
 /// How a released post reaches the peko again.
@@ -1235,7 +1336,7 @@ pub async fn release(principal_id: &str, sessions: &Path, id: &str) -> Result<He
     }
     item.released = true;
     let held = item.clone();
-    write_json(&path, &all);
+    write_json_or_warn(&path, &all);
     if let Some(post) = &held.post {
         released_ids()
             .lock()
@@ -1797,7 +1898,7 @@ esac"#,
     #[tokio::test]
     #[serial_test::serial]
     async fn a_risky_hook_waits_for_confirm() {
-        let (_t, _m, peko) = peko("writer").await;
+        let (_t, manager, peko) = peko("writer").await;
         let ws = peko.workspace_path.clone();
         let sessions = peko.memory.sessions_dir();
         std::fs::create_dir_all(&sessions).unwrap();
@@ -1826,7 +1927,178 @@ esac"#,
         assert_eq!(report[0]["loaded"], false, "{report}");
         assert!(load(&ws).iter().all(|h| h.id != "powerful"));
         // Confirmed: it loads.
-        set_pending(&sessions, "powerful", None);
+        set_pending(&sessions, "powerful", None).unwrap();
         assert!(load(&ws).iter().any(|h| h.id == "powerful"));
+        // A list that cannot be read holds back only the hooks that act
+        // for the owner with tools, and is left as it is.
+        let list = local_file(&sessions, PENDING_FILE);
+        std::fs::write(&list, "{broken").unwrap();
+        let loaded: Vec<String> = load(&ws).into_iter().map(|h| h.id).collect();
+        assert_eq!(loaded, ["quiet"]);
+        assert!(set_pending(&sessions, "powerful", None).is_err());
+        assert!(owner_lines(&ws).unwrap().contains("cannot be read"));
+        // Nor can its Confirm be kept, so its card stays.
+        let cards = local_file(&sessions, crate::security::access_edit::PENDING_FILE);
+        let card = crate::security::access_edit::pending(&cards).remove(0);
+        let confirm = crate::principal::policy_gate::Decision::Approve { always: false };
+        let refused =
+            crate::principal::policy_gate::decide_request(&manager, &peko, &card.id, confirm)
+                .await
+                .unwrap_err();
+        assert!(refused.to_string().contains("still waits"), "{refused}");
+        assert_eq!(crate::security::access_edit::pending(&cards), [card]);
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), "{broken");
+    }
+
+    /// A wait that cannot be written still holds, until it can be cleared.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_wait_that_cannot_be_saved_still_holds() {
+        let (_t, _m, peko) = peko("full-disk").await;
+        let ws = peko.workspace_path.clone();
+        let sessions = peko.memory.sessions_dir();
+        std::fs::create_dir_all(&sessions).unwrap();
+        // A folder in the list's place: it can be neither read nor replaced.
+        let list = local_file(&sessions, PENDING_FILE);
+        std::fs::create_dir(&list).unwrap();
+        // The same for the cards.
+        let cards = local_file(&sessions, crate::security::access_edit::PENDING_FILE);
+        std::fs::create_dir(&cards).unwrap();
+        hook(
+            &ws,
+            "marked",
+            "command = \"run.sh\"\ntools = [\"Bash\"]\nbinds = [{ point = \"AfterTurn\" }]\n",
+            "cat >/dev/null",
+        );
+        let owner = author_stamp("user:hooks-owner", true, "dm_o");
+        let path = ws.join("hooks/marked/hook.toml");
+        let report = written(&ws, &path, &owner, Some(&peko.id.0), None)
+            .await
+            .unwrap();
+        assert_eq!(report[0]["loaded"], false, "{report}");
+        assert!(report[0]["waiting_for_confirm"].is_null(), "{report}");
+        let note = report[0]["note"].as_str().unwrap();
+        assert!(note.contains("could not be saved"), "{note}");
+        assert!(note.contains("No card could be filed"), "{note}");
+        // The list is usable again, but does not name the hook.
+        std::fs::remove_dir(&list).unwrap();
+        assert!(load(&ws).is_empty());
+        set_pending(&sessions, "marked", None).unwrap();
+        assert_eq!(load(&ws).len(), 1);
+    }
+
+    #[test]
+    fn hooks_marked_at_the_same_time_all_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = dir.path().join("sessions");
+        std::thread::scope(|s| {
+            for n in 0..8 {
+                let sessions = &sessions;
+                s.spawn(move || set_pending(sessions, &format!("h{n}"), Some("d")).unwrap());
+            }
+        });
+        assert_eq!(waiting(&sessions).hooks.len(), 8);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn denying_a_leftover_card_gives_nothing_back() {
+        use crate::principal::policy_gate::{decide_request, Decision};
+        use crate::security::access::{Access, ACCESS_FILE};
+        use crate::security::access_edit as ae;
+        for by_tool in [false, true] {
+            let (_t, manager, peko) = peko(if by_tool { "leftb" } else { "lefta" }).await;
+            let ws = peko.workspace_path.clone();
+            let sessions = peko.memory.sessions_dir();
+            std::fs::create_dir_all(&sessions).unwrap();
+            ae::register(&ws, &sessions);
+            let wide = "[visitors]\ntools = [\"Read\", \"Fetch\"]\n";
+            let narrow = "[visitors]\ntools = [\"Read\"]\n";
+            ae::write_accepted(&ws, wide).unwrap();
+            std::fs::write(ws.join(ACCESS_FILE), "[visitors\ntools = [\"Read\"]\n").unwrap();
+            assert!(Access::load(&ws).visitors.allows_tool("Fetch"));
+            let cards = ae::local_file(&sessions, ae::PENDING_FILE);
+            assert_eq!(ae::pending(&cards).len(), 1);
+            if by_tool {
+                let log = ae::local_file(&sessions, ae::LOG_FILE);
+                ae::write(&ws, &log, "owner", "n", &ae::current_text(&ws), narrow).unwrap();
+            } else {
+                std::fs::write(ws.join(ACCESS_FILE), narrow).unwrap();
+            }
+            assert!(!Access::load(&ws).visitors.allows_tool("Fetch"));
+            let left = ae::pending(&cards);
+            if let Some(card) = left.first() {
+                decide_request(&manager, &peko, &card.id, Decision::Deny)
+                    .await
+                    .unwrap();
+            }
+            let back = Access::load(&ws).visitors.allows_tool("Fetch");
+            assert!(!back);
+        }
+    }
+
+    /// Decided before anything read the repaired file, so the card is there.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn deny_puts_back_the_copy_in_force() {
+        use crate::principal::policy_gate::{decide_request, Decision};
+        use crate::security::access::{Access, ACCESS_FILE};
+        use crate::security::access_edit as ae;
+        let (_t, manager, peko) = peko("denied").await;
+        let ws = peko.workspace_path.clone();
+        let sessions = peko.memory.sessions_dir();
+        std::fs::create_dir_all(&sessions).unwrap();
+        ae::register(&ws, &sessions);
+        let cards = ae::local_file(&sessions, ae::PENDING_FILE);
+        let wide = "[visitors]\ntools = [\"Read\", \"Fetch\"]\n";
+        let narrow = "[visitors]\ntools = [\"Read\"]\n";
+        ae::write_accepted(&ws, wide).unwrap();
+        for (then, left) in [("[broken", wide), (narrow, narrow)] {
+            std::fs::write(ws.join(ACCESS_FILE), "[broken").unwrap();
+            let _ = Access::load(&ws);
+            std::fs::write(ws.join(ACCESS_FILE), then).unwrap();
+            let card = ae::pending(&cards).remove(0);
+            decide_request(&manager, &peko, &card.id, Decision::Deny)
+                .await
+                .unwrap();
+            assert_eq!(ae::current_text(&ws), left);
+        }
+        assert!(!Access::load(&ws).visitors.allows_tool("Fetch"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn two_waiting_hooks_have_a_card_each() {
+        let (_t, _m, peko) = peko("two").await;
+        let ws = peko.workspace_path.clone();
+        let sessions = peko.memory.sessions_dir();
+        std::fs::create_dir_all(&sessions).unwrap();
+        let owner = author_stamp("user:hooks-owner", true, "dm_o");
+        for id in ["a", "b", "b"] {
+            hook(
+                &ws,
+                id,
+                "command = \"run.sh\"\ntools = [\"Bash\"]\nbinds = [{ point = \"AfterTurn\" }]\n",
+                "cat >/dev/null",
+            );
+            written(
+                &ws,
+                &ws.join(format!("hooks/{id}/hook.toml")),
+                &owner,
+                Some(&peko.id.0),
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        let cards = crate::security::access_edit::pending(&local_file(
+            &sessions,
+            crate::security::access_edit::PENDING_FILE,
+        ));
+        assert_eq!(cards.len(), 2);
     }
 }

@@ -16,19 +16,16 @@ use std::sync::Arc;
 #[cfg(test)]
 use secrecy::SecretString;
 
-use peko_provider_api::credentials::{
-    CredentialError, CredentialMaterial, CredentialProvider, RotationEntry,
-};
+use peko_provider_api::credentials::{CredentialError, CredentialMaterial, CredentialProvider};
 
 use crate::common::vault::Vault;
 
 /// `peko-provider-api::CredentialProvider` implementation backed by
 /// the in-memory [`Vault`].
 ///
-/// All three trait methods delegate to the underlying vault; the
-/// `Vault` is held through an `Arc` so `VaultCredentialProvider`
-/// itself is cheap to clone and to share across `LlmResolver` and
-/// `RotationState` instances.
+/// The trait methods delegate to the underlying vault; the `Vault` is
+/// held through an `Arc` so `VaultCredentialProvider` itself is cheap
+/// to clone and to share across `LlmResolver` instances.
 #[derive(Clone)]
 pub struct VaultCredentialProvider {
     vault: Arc<Vault>,
@@ -42,8 +39,8 @@ impl VaultCredentialProvider {
     }
 
     /// Borrow the underlying vault. Used by tests that need the full
-    /// vault API (e.g., to seed a credential or rotation binding
-    /// before constructing a `VaultCredentialProvider`).
+    /// vault API (e.g., to seed a credential before constructing a
+    /// `VaultCredentialProvider`).
     #[must_use]
     pub fn vault(&self) -> &Arc<Vault> {
         &self.vault
@@ -62,25 +59,6 @@ impl CredentialProvider for VaultCredentialProvider {
         }))
     }
 
-    fn load_rotation_credentials(
-        &self,
-        namespace: &str,
-        name: &str,
-    ) -> Result<Vec<RotationEntry>, CredentialError> {
-        self.vault
-            .get_rotation_credentials(namespace, name)
-            .map(|pairs| {
-                pairs
-                    .into_iter()
-                    .map(|(credential_id, material)| RotationEntry {
-                        credential_id,
-                        material,
-                    })
-                    .collect()
-            })
-            .map_err(|e| CredentialError::Backend(format!("{e:#}")))
-    }
-
     fn token_source(&self, id: &str) -> Option<Arc<dyn peko_provider_api::TokenSource>> {
         let credential = self.vault.get_credential(id)?;
         crate::common::chatgpt_plan::is_plan_credential(&credential).then(|| {
@@ -90,23 +68,12 @@ impl CredentialProvider for VaultCredentialProvider {
             )) as Arc<dyn peko_provider_api::TokenSource>
         })
     }
-
-    fn record_test(&self, credential_id: &str, ok: bool) {
-        if let Err(e) = self.vault.record_test(credential_id, ok) {
-            tracing::warn!(
-                credential_id,
-                ok,
-                "failed to record {} test outcome: {e:#}",
-                if ok { "ok" } else { "failed" }
-            );
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::vault::{Credential, CredentialKind, RotationBinding, RotationStrategy};
+    use crate::common::vault::{Credential, CredentialKind};
     use secrecy::ExposeSecret;
 
     fn test_vault() -> (tempfile::TempDir, Arc<Vault>) {
@@ -139,61 +106,5 @@ mod tests {
         let (_dir, vault) = test_vault();
         let provider = VaultCredentialProvider::new(vault);
         assert!(provider.get_credential("missing").unwrap().is_none());
-    }
-
-    #[test]
-    fn load_rotation_credentials_returns_empty_when_no_binding() {
-        let (_dir, vault) = test_vault();
-        let provider = VaultCredentialProvider::new(vault);
-        let entries = provider
-            .load_rotation_credentials("provider:nope", "default")
-            .unwrap();
-        assert!(entries.is_empty());
-    }
-
-    #[test]
-    fn load_rotation_credentials_returns_ordered_binding_entries() {
-        let (_dir, vault) = test_vault();
-        let c1 = Credential::now(
-            "provider:openai",
-            "default",
-            CredentialKind::ApiKey,
-            SecretString::new("key-1".into()),
-        );
-        let c2 = Credential::now(
-            "provider:openai",
-            "default",
-            CredentialKind::ApiKey,
-            SecretString::new("key-2".into()),
-        );
-        vault.set_credential(&c1).unwrap();
-        vault.set_credential(&c2).unwrap();
-        vault
-            .set_binding(
-                &RotationBinding::slot_key("provider:openai", "default"),
-                &RotationBinding {
-                    strategy: RotationStrategy::RoundRobin,
-                    ordered_credential_ids: vec![c1.id.clone(), c2.id.clone()],
-                },
-            )
-            .unwrap();
-
-        let provider = VaultCredentialProvider::new(vault);
-        let entries = provider
-            .load_rotation_credentials("provider:openai", "default")
-            .unwrap();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].credential_id, c1.id);
-        assert_eq!(entries[0].material.expose_secret(), "key-1");
-        assert_eq!(entries[1].credential_id, c2.id);
-        assert_eq!(entries[1].material.expose_secret(), "key-2");
-    }
-
-    #[test]
-    fn record_test_swallows_missing_credential_errors() {
-        let (_dir, vault) = test_vault();
-        let provider = VaultCredentialProvider::new(vault);
-        // `record_test` is best-effort; must not panic on unknown ids.
-        provider.record_test("missing", true);
     }
 }

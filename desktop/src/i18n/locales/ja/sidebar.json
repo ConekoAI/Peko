@@ -28,8 +28,7 @@
     "blockTitle": "{{name}}をブロックしますか？",
     "blockBody": "{{name}}はあなたにメッセージを送れなくなります。ブロックは設定から解除できます。",
     "invite": "メンバーを招待",
-    "groupProfile": "グループのプロフィール",
-    "copyGroupId": "グループIDをコピー"
+    "groupProfile": "グループのプロフィール"
   },
   "menu": {
     "create": "peko を作成",

@@ -7,24 +7,9 @@ description = "Lightweight multi-agent runtime with optional Coneko network"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/peko-labs/peko"
 
-# Phase 0.Z-A: lib name diverged from `package.name` so the workspace
-# root lib matches the codex convention `peko_core` (mirrors
-# codex-rs/core → `codex_core`). The on-disk CLI binary stays named
-# `peko`. External consumers continue to write `use peko::...` (which
-# resolves to the package) until a deliberate external-API release
-# flips `[package].name = "peko_core"`.
-#
-# Phase 0.Z-D: this crate moved from repo-root `src/` to
-# `peko-rs/core/src/`. The `package = "peko"` rename trick still
-# applies for satellites that depend on us (e.g. `peko-rs/peko-daemon`
-# declares `peko_core = { package = "peko", path = "../core" }`).
-#
-# Phase 0.Z-B: this crate is now a pure lib (no `[[bin]]`). The
-# `peko` binary lives in `peko-rs/cli/Cargo.toml` which depends on
-# this crate via `peko_core = { package = "peko", path = "../core" }`.
-# The CLI composition surface (`Cli`/`Commands`/`GlobalPaths`/
-# `init_logging`) is consumed directly from the cli sat — no re-export
-# needed here.
+# The library is `peko_core`; the `peko` name belongs to the binary in
+# peko-rs/cli. Crates that use it say
+# `peko_core = { package = "peko", path = "../core" }`.
 [lib]
 name = "peko_core"
 path = "src/lib.rs"
@@ -32,129 +17,38 @@ path = "src/lib.rs"
 [dependencies]
 # ADR-121 D6: the IPC JSON Schema, only with `--features schema`.
 schemars = { version = "1", optional = true, features = ["chrono04", "uuid1"] }
-# Workspace member providing the agentic engine. Phase 9a extracted
-# the pure-dependency files (chunker, event_processor, state,
-# stream_buffer, stream_orchestrator, tool_stream, parallel_gate,
-# error, events re-export). The remaining root-coupled files
-# (agentic_loop, compaction_driver, tool_executor, tool_runtime,
-# async_completion, stream_types) stay in src/engine/ until Phase 9b
-# lifts the agent / session / tools couplings.
+# The agentic loop, prompt rendering and compaction driving.
 peko-engine = { path = "../engine" }
-# Workspace member providing the neutral message contract
-# (`ContentBlock`, `LlmMessage`, `MessageRole`, `TokenUsage`, …). The
-# root re-exports it through `common::types::message` so existing
-# `peko::common::types::message::...` and `peko::providers::...` paths
-# keep working unchanged.
+# Messages: `ContentBlock`, `LlmMessage`, `MessageRole`, `TokenUsage`.
 peko-message = { path = "../message" }
-# Workspace member providing the canonical actor type (`Subject`,
-# `SubjectKind`, `PrincipalId`, `PrincipalDID`, `SubjectParseError`,
-# `subject_from_string_with_default_user`). Pure value/type layer
-# with no inbound edge from principal, agents, engine, daemon,
-# providers, or extensions. The root re-exports it through
-# `crate::subject` and `crate::auth` for backwards compatibility.
+# Who acts: `ActorRef`, `Route`, `PrincipalId`.
 peko-subject = { path = "../subject" }
-# Workspace member providing per-principal token quota (F18). Owns
-# QuotaMeter, QuotaScope, QuotaState, QuotaConfig, QuotaError as one
-# coherent domain. Depends on peko-message for TokenUsage; the root
-# re-exports it through `crate::quota` for backwards compatibility.
+# Token quotas and cost ceilings for each peko.
 peko-quota = { path = "../quota" }
-# Workspace member providing the tool execution API (Tool trait,
-# ToolContext, AbortSignal, ToolResult, ToolError, ToolInterruptNotice,
-# ActingFor). The extension framework, the
-# built-in tools, and the agentic loop all import from this crate;
-# it depends on nothing except serde/anyhow/tokio. The root
-# re-exports it through `crate::tools::core` for backwards
-# compatibility.
+# The tool API: `Tool`, `ToolContext`, `ToolError`, `ActingFor`.
 peko-tools-core = { path = "../tools-core" }
-# Built-in tool implementations live in `src/tools/builtin/` after
-# Phase F4 (2026-07-25) lifted them from `peko-tools-builtin`.
-# Phase 0.Z-E deleted that sat; cron + tool_search_metadata moved to
-# `peko-cron` + `peko-engine` respectively.
-# Workspace member providing the provider contract types
-# (ChatOptions, ChatResponse, StreamEvent, ContentDelta, StopReason,
-# BlockType, ToolDefinition, ContentBlockId, ThinkingEffort,
-# ThinkingFormat, ThinkingKeep, ToolChoice, ServiceTier,
-# ProviderCompat, DeferredToolsMode, CacheRetention). The
-# concrete `Provider` impl, HTTP transport, adapters, and resolver
-# moved into `peko-providers` in Phase 6; this crate now owns only
-# the contract types. Depends on peko-message only; the root
-# re-exports through `crate::providers::traits::*` (a transitional
-# shim) for backwards compatibility — the shim is deleted in
-# Phase 15.
+# Provider contract types; the implementations are in peko-providers.
 peko-provider-api = { path = "../provider-api" }
-# Workspace member providing the concrete LLM provider
-# implementations (Phase 6) — owns the unified Provider core,
-# HTTP transport, per-adapter request builders (OpenAI Chat
-# Completions / OpenAI Responses / Anthropic Messages /
-# OpenAI-compatible), the model catalog, templates, mock adapter,
-# metered wrapper, validator, LlmResolver, RotationState, and the
-# read-side `SecretStore` trait with `InMemorySecretStore` impl.
-# Replaces root `src/providers/`; the historical
-# `crate::providers::*` paths are intentionally broken.
+# Provider adapters, the model catalog and the model resolver.
 peko-providers = { path = "../providers" }
-# ADR-066: live tooling, inbox, and status contracts are consumer-owned.
-# Workspace member providing the IPC + tunnel wire-shape contracts
-# (Phase 11a) — owns the auth envelope (`AuthCredential`,
-# `AuthHeader`) and the shared packet/timeout
-# constants. The bulk of the wire protocol (`RequestPacket`,
-# `ResponsePacket`, `TunnelMessage`, instance payloads) stays in root
-# until the wider Phase 11 boundary lifts them.
+# IPC and tunnel wire types shared with other programs.
 peko-protocol = { path = "../protocol" }
-# Workspace member providing the DID identity + key storage + runtime
-# identity domain (Phase 3) — owns Identity / DIDDocument / KeyPair /
-# KeyStorage / KeychainStorage / EncryptedKeyStorage /
-# RuntimeIdentity / RuntimeMetadata / DidResolver / public_key_to_did_key.
-# Depends only on peko-subject; root implements the
-# `RuntimePaths` / `IdentityVault` / `IdentityDataDir` trait ports
-# defined in `peko-identity::host` so peko-identity stays a leaf crate.
-# The root re-exports are removed entirely in Phase 15.
+# DIDs and signing keys. Reaches core through the ports in
+# `identity_compat.rs`.
 peko-identity = { path = "../identity" }
-# Workspace member providing authentication/authorization (Phase 4 of
-# the post-migration cleanup). Owns the canonical auth domain:
-# ApiKey/ApiKeyStore, CallerContext, JwtValidator, RateLimiter,
-# Permission, Resource, Action, AuthError, plus the `Exposure` enum
-# lifted from principal/config. Depends only on `peko-subject`; root
-# implements the `RuntimePaths` / `PrincipalResourceView` trait ports
-# defined in `peko-auth::host` so `peko-auth` stays a leaf crate.
+# API keys, permissions and callers. Reaches core through the ports in
+# `auth_compat.rs`.
 peko-auth = { path = "../auth" }
-# Phase 14 of the post-migration cleanup — observability hub
-# (audit log + metrics + tracing). Depends only on `peko-auth` for
-# `Subject` caller attribution (ADR-039, issues #17 + #26). The 4
-# root files (`src/observability/{mod,audit,metrics,tracer}.rs`)
-# are deleted when the 8 callers migrate to `peko_observability::*`.
+# The audit log, metrics and tracing.
 peko-observability = { path = "../observability" }
-# Workspace member providing the Plan DAG primitive (Phase 12+).
-# Owns the schema, file-backed storage, and `PlanPort` trait. Depends
-# only on peko-fs-persistence + peko-subject; the `Principal` struct
-# holds `plan_port: Arc<dyn peko_plan::PlanPort>` so the engine loop
-# (via the future plan tool handler #2 PR) can call into plan storage
-# without naming the concrete `PlanStorage`.
+# File-backed plans.
 peko-plan = { path = "../plan" }
-# Phase 14.b — peko-cron owns the cron scheduler + idle detection +
-# event-trigger engine. Depends only on `peko-tools-builtin` for the
-# canonical cron DTO re-exports (Phase 10b). The daemon-side
-# `DaemonCronAdapter` impl of the `CronRuntime` port trait stays in
-# root (`src/daemon/cron_runtime.rs`) because it depends on root-only
-# `crate::ipc::{DaemonClient, ResponsePacket}`. The 4 lifted files
-# (`src/cron/{mod,events,idle,event_trigger}.rs`, 1,301 lines) become
-# `peko-rs/cron/src/{lib,events,idle,event_trigger}.rs`.
+# The cron scheduler and the `Cron` tool. Its `CronRuntime` port is
+# implemented in `daemon/cron_runtime.rs`.
 peko-cron = { path = "../cron" }
-# Phase F3 (foldback): peko-principal sat is deleted; the 11 pure-deps
-# files (config, peer, memory, agent_prompt, capability_evaluator,
-# extension_store, runtime::*) all live in
-# `peko-rs/core/src/principal/` directly now. The runtime-coupled
-# subset (manager, context, agent_runner, routers) continues to live
-# alongside the `Principal` struct. (`slash::extension_row` was part
-# of this lift; retired post-slash-removal.)
-# Phase 7 — peko-session owns the session persistence domain
-# (JSONL storage, metadata, recovery, compaction persistence,
-# InboxRegistry). Root re-exports the historical `crate::session::*`
-# paths via the legacy `src/session/` shim until Phase 7.4 deletes
-# the directory. After 7.4, root-side callers will import from
-# `peko_session::*` directly. The crate is downstream of
-# peko-providers / peko-fs-persistence / etc.
-# (see peko-rs/session/Cargo.toml).
+# Session storage and compaction.
 peko-session = { path = "../session" }
+# Conversations: DMs and groups.
 peko-channel = { path = "../channel" }
 # ADR-065 — Write/Edit tools acquire `WorkspaceFileLock` so concurrent
 # agents sharing this runtime cannot silently clobber same-file edits
@@ -232,14 +126,13 @@ dirs = "7.0"
 url = "2.5"
 urlencoding = "2.1"
 
-# Built-in tool deps (Phase F4 lift from peko-tools-builtin):
 # Glob pattern matching for `glob` tool's `Pattern` API.
 glob = "0.3"
 # Glob/Grep walk the workspace the way ripgrep does: .gitignore-aware.
 ignore = "0.4"
 # Regular expression engine for the `grep` tool.
 regex = "1.10"
-# Timezone resolution in `session/tool.rs` (cron DTOs use it via the sat).
+# Timezones in the `Session` tool.
 chrono-tz = "0.10"
 # ADR-141: `peko usage` cuts days in this machine's timezone.
 iana-time-zone = "0.1"
@@ -297,8 +190,7 @@ windows-sys = { version = "0.101", features = [
 
 # JWT validation
 jsonwebtoken = { version = "12", features = ["rust_crypto"] }
-# JSON Schema validation for tool arg validation (F32b). Lifted from
-# `peko-extension-host` Cargo.toml in Phase F2 foldback.
+# Tool arguments are checked against the tool's JSON Schema.
 jsonschema = { version = "0.49", default-features = false }
 html2text = "0.17"
 # ADR-119: unpacking the Chrome for Testing archive.
@@ -381,10 +273,8 @@ schema = ["dep:schemars", "peko-auth/schema", "peko-channel/schema", "peko-obser
 [dev-dependencies]
 # Cron tool tests drive a file-backed `CronRuntime` (tools::builtin::test_harness).
 peko-cron = { path = "../cron", features = ["test-support"] }
-tokio-test = "0.4"
 tempfile = "3.10"
 serial_test = "4.0"
-rsa = "0.10"
 # `ring`'s rustls provider, to stand in for a 0.14 engine in the direct
 # link handshake tests (`tunnel::link::tls`).
 rustls = { version = "0.23.48", default-features = false, features = ["ring"] }

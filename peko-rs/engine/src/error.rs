@@ -36,6 +36,13 @@ pub enum AgenticError {
         /// Maximum continuations for this failure mode.
         max_recoveries: usize,
     },
+    /// The model kept ending its replies in a tool call whose arguments
+    /// could not be read.
+    #[error("the model's tool calls were not valid JSON {attempts} times in a row")]
+    UnreadableToolCalls {
+        /// Replies in a row that ended this way.
+        attempts: usize,
+    },
     /// Quota exceeded (input tokens, output tokens, or request count).
     /// The inner `QuotaError` carries `used` / `limit` / `window_end`
     /// so the CLI's quota-exceeded message can render "X / Y (resets
@@ -66,9 +73,9 @@ pub enum AgenticError {
     /// declare the capability the request would hit (image /
     /// audio / tools / thinking). The inner `SpecGateError` carries
     /// the specific capability and a structured message suitable
-    /// for the CLI / desktop UI. Callers branch on
-    /// `.as_spec_violation()` for the typed surface or fall
-    /// through to `Display` for the existing string path.
+    /// for the CLI / desktop UI. Callers match on the variant for
+    /// the typed surface or fall through to `Display` for the
+    /// existing string path.
     #[error(transparent)]
     SpecViolation(#[from] crate::SpecGateError),
 }
@@ -96,18 +103,6 @@ impl AgenticError {
                 max_attempts,
                 cause,
             } => Some((*attempts, *max_attempts, cause)),
-            _ => None,
-        }
-    }
-
-    /// PR 2: if this is a spec-gate refusal, return a reference to
-    /// the typed `SpecGateError`. Lets callers render
-    /// "model X doesn't accept images" UX without matching the
-    /// variant shape manually.
-    #[must_use]
-    pub fn as_spec_violation(&self) -> Option<&crate::SpecGateError> {
-        match self {
-            AgenticError::SpecViolation(e) => Some(e),
             _ => None,
         }
     }

@@ -16,7 +16,6 @@ use rand::Rng;
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
 use thiserror::Error;
 use tracing::info;
 
@@ -254,19 +253,19 @@ pub fn did_key_to_public_key(did: &str) -> Result<[u8; 32], DidError> {
     Ok(result)
 }
 
-/// Get the path to the identity file
-#[must_use]
-pub fn identity_file_path(paths: &dyn RuntimePaths) -> PathBuf {
-    paths.runtime_dir().join("identity.toml")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::host::{IdentityCredential, IdentityVault, RuntimePaths};
     use std::collections::HashMap;
+    use std::path::PathBuf;
     use std::sync::Mutex;
     use tempfile::TempDir;
+
+    /// The identity file under `paths`.
+    fn identity_file_path(paths: &dyn RuntimePaths) -> PathBuf {
+        paths.runtime_dir().join("identity.toml")
+    }
 
     /// In-memory `RuntimePaths` mock backed by a temp directory.
     struct MockPaths {
@@ -319,10 +318,6 @@ mod tests {
                 .filter(|c| c.namespace == "identity")
                 .cloned()
                 .collect()
-        }
-
-        fn get_identity_credential(&self, id: &str) -> Option<IdentityCredential> {
-            self.creds.lock().unwrap().get(id).cloned()
         }
 
         fn set_identity_private_key(

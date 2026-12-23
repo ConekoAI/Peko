@@ -169,7 +169,7 @@ fn truncate_str(s: &str, max_len: usize) -> String {
     if s.len() <= max_len {
         s.to_string()
     } else {
-        format!("{}...", &s[..max_len])
+        format!("{}...", &s[..s.floor_char_boundary(max_len)])
     }
 }
 
@@ -258,10 +258,6 @@ impl Tool for EditTool {
         }
         result
     }
-
-    fn estimated_duration_ms(&self, _params: &serde_json::Value) -> u64 {
-        100 // Fast operation
-    }
 }
 
 #[cfg(test)]
@@ -269,6 +265,35 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::TempDir;
+
+    /// Text that is not in the file is quoted in the error, cut between
+    /// characters.
+    #[tokio::test]
+    async fn missing_text_in_any_script_is_reported() {
+        let temp_dir = TempDir::new().unwrap();
+        let tool = EditTool::new().with_workspace(temp_dir.path());
+        fs::write(temp_dir.path().join("test.txt"), "Hello")
+            .await
+            .unwrap();
+
+        // Byte 50 falls inside a character.
+        let old_string = "天".repeat(20);
+        let error = tool
+            .execute(json!({
+                "file_path": "test.txt",
+                "old_string": old_string,
+                "new_string": "x"
+            }))
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("String not found"), "{error}");
+        assert!(
+            error.contains(&format!("'{}...'", "天".repeat(16))),
+            "{error}"
+        );
+    }
 
     #[tokio::test]
     async fn test_replace_single() {

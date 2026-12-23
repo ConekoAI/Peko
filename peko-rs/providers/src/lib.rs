@@ -7,8 +7,7 @@
 //! - **Adapters** (`adapters`): Provider-specific API format conversion.
 //! - **Core** (`core`): Unified provider implementation.
 //! - **Catalog** (`catalog`): Explicit endpoint settings and optional model metadata.
-//! - **Resolver** (`resolver`): `LlmResolver` plus rotation state for
-//!   automatic 401-driven credential rotation.
+//! - **Resolver** (`resolver`): `LlmResolver` picks the model and key.
 //! - **Mock** (`mock`): `MockAdapter` for tests and CLI dry-runs.
 //! - **Metered**: providers are wrapped by `peko_engine::StackedMeteredProvider`
 //!   at call sites (engine loop, MCP sampling, compactor, subagents) — the
@@ -34,7 +33,6 @@ pub mod net;
 pub mod provider_list;
 pub mod provider_view;
 pub mod resolver;
-pub mod rotating_auth;
 pub mod secret_store;
 pub mod spec;
 pub mod transport;
@@ -52,7 +50,6 @@ pub use factory::create_provider_for_model;
 pub use mock::{MockAdapter, MockResponse};
 pub use provider_view::ProviderView;
 pub use resolver::{KeyProbeReport, LlmResolver, ResolveRequest, ResolveSource, ResolvedChoice};
-pub use rotating_auth::RotationState;
 pub use secret_store::{InMemorySecretStore, SecretStore, SecretStoreError};
 pub use spec::{ModelSpec, PricingHint, ThinkingMode, ToolSupport};
 pub use transport::{AuthConfig, HttpClient, SseParser};
@@ -62,8 +59,7 @@ pub use transport::{AuthConfig, HttpClient, SseParser};
 // extra imports.
 pub use peko_message::{ContentBlock, LlmMessage, MessageRole, TokenUsage};
 pub use peko_provider_api::{
-    BlockType, CacheRetention, ChatOptions, ChatResponse, ContentBlockId, ContentDelta,
-    CredentialError, CredentialMaterial, CredentialProvider, ProviderCompat, RotationEntry,
-    ServiceTier, StopReason, StreamEvent, ThinkingEffort, ThinkingFormat, ThinkingKeep, ToolChoice,
-    ToolDefinition, DEFAULT_MAX_OUTPUT_TOKENS,
+    CacheRetention, ChatOptions, ChatResponse, CredentialError, CredentialMaterial,
+    CredentialProvider, ProviderCompat, ServiceTier, StopReason, StreamEvent, ThinkingEffort,
+    ThinkingFormat, ThinkingKeep, ToolChoice, ToolDefinition, DEFAULT_MAX_OUTPUT_TOKENS,
 };

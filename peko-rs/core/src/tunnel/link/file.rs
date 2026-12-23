@@ -58,9 +58,18 @@ impl LinksFile {
     /// Read `path`; an absent or unreadable file is empty.
     #[must_use]
     pub fn load(path: Option<&Path>) -> Self {
-        path.and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        let Some(path) = path else {
+            return Self::default();
+        };
+        let read = match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::from),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => Err(e),
+        };
+        read.unwrap_or_else(|e| {
+            tracing::warn!(path = %path.display(), "links.json cannot be read, starting empty: {e}");
+            Self::default()
+        })
     }
 
     /// Write it to `path` (owner-only).
@@ -121,5 +130,7 @@ mod tests {
         file.save(Some(&path));
         assert_eq!(LinksFile::load(Some(&path)), file);
         assert_eq!(LinksFile::load(None), LinksFile::default());
+        std::fs::write(&path, "{broken").unwrap();
+        assert_eq!(LinksFile::load(Some(&path)), LinksFile::default());
     }
 }

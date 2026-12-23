@@ -14,7 +14,7 @@
 //! helper is a no-op for them and the bare-form on-disk layout is
 //! unchanged.
 
-use peko_protocol::channel::{ChannelId, ChannelKind};
+use peko_protocol::channel::ChannelId;
 
 /// On-disk directory name for `channel`.
 ///
@@ -36,14 +36,6 @@ pub fn channel_dir_name(id: &ChannelId) -> String {
 pub fn channel_dir_name_inverse(s: &str) -> Option<ChannelId> {
     let wire = s.replace(".3A.", ":");
     ChannelId::parse(&wire)
-}
-
-/// Is `id` one of the four wire forms that contains a colon? Used by
-/// the directory walk in `ChannelStore::list_channels_for_principal`
-/// to filter the listing before trying to parse each name. Mirrors
-/// [`ChannelKind`] exactly.
-pub fn id_needs_colon_normalization(id: &ChannelId) -> bool {
-    !matches!(id.kind(), ChannelKind::Bare)
 }
 
 #[cfg(test)]
@@ -107,21 +99,5 @@ mod tests {
         assert!(channel_dir_name_inverse("not-a-channel").is_none());
         // The marker-decoded form must still pass `ChannelId::parse`.
         assert!(channel_dir_name_inverse("random.3A.thing").is_none());
-    }
-
-    /// `id_needs_colon_normalization` mirrors `ChannelKind` exactly:
-    /// every typed form needs it, the bare form doesn't.
-    #[test]
-    fn id_needs_normalization_matches_kind() {
-        assert!(!id_needs_colon_normalization(
-            &ChannelId::parse("chan_a1b2c3d4").unwrap()
-        ));
-        assert!(id_needs_colon_normalization(&ChannelId::for_principal(
-            "did:key:zAlice"
-        )));
-        assert!(id_needs_colon_normalization(&ChannelId::for_user("alice")));
-        assert!(id_needs_colon_normalization(&ChannelId::for_group(
-            "eng-standup"
-        )));
     }
 }

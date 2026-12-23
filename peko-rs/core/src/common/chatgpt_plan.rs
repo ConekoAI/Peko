@@ -141,9 +141,11 @@ pub fn http() -> reqwest::Client {
 }
 
 /// One renewal lock per credential, shared by every provider in this
-/// process: two runs must not spend the same refresh token.
-fn renewal_lock(id: &str) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+/// process: two runs must not spend the same refresh token. It holds a
+/// renewed credential the vault could not store, until it can.
+fn renewal_lock(id: &str) -> Arc<tokio::sync::Mutex<Option<Credential>>> {
+    type Locks = HashMap<String, Arc<tokio::sync::Mutex<Option<Credential>>>>;
+    static LOCKS: OnceLock<Mutex<Locks>> = OnceLock::new();
     let mut locks = LOCKS
         .get_or_init(Default::default)
         .lock()
@@ -179,18 +181,41 @@ impl PlanTokenSource {
         Ok((credential.material, session))
     }
 
+    /// Store the renewed `credential`. The old refresh token is spent, so
+    /// one that cannot be stored now is kept in `unsaved` for the next call.
+    fn store(&self, credential: Credential, unsaved: &mut Option<Credential>) {
+        if let Err(e) = self.vault.set_credential(&credential) {
+            tracing::error!(
+                credential = %self.id,
+                "could not store the renewed ChatGPT sign-in; it is lost if Peko stops now: {e:#}"
+            );
+            *unsaved = Some(credential);
+        }
+    }
+
     async fn current(&self) -> Result<SecretString, String> {
         let (token, session) = self.read()?;
         if chatgpt::renewal(&session, chatgpt::now_ms()) == Renewal::Fresh {
             return Ok(token);
         }
         let lock = renewal_lock(&self.id);
-        let _guard = lock.lock().await;
+        let mut unsaved = lock.lock().await;
         // Another run, or another process, may have renewed it meanwhile.
         if let Err(e) = self.vault.reload_unlocked() {
             tracing::debug!("vault re-read before renewal failed: {e:#}");
         }
-        let (token, session) = self.read()?;
+        let (mut token, mut session) = self.read()?;
+        // Renewed here and not stored: the stored refresh token is spent.
+        // A later sign-in replaces it.
+        if let Some(credential) = unsaved.take() {
+            if let Some(newer) =
+                plan_session(&credential).filter(|s| s.expires_at_ms > session.expires_at_ms)
+            {
+                token = credential.material.clone();
+                session = newer;
+                self.store(credential, &mut unsaved);
+            }
+        }
         match chatgpt::renewal(&session, chatgpt::now_ms()) {
             Renewal::Fresh => Ok(token),
             Renewal::Wait => Err(format!(
@@ -206,11 +231,7 @@ impl PlanTokenSource {
                     credential.material = renewed.access_token.clone();
                     credential.metadata["session"] =
                         serde_json::to_value(&renewed.session).map_err(|e| e.to_string())?;
-                    // The old refresh token is spent: failing to store
-                    // the new one would end the sign-in on the next renewal.
-                    self.vault.set_credential(&credential).map_err(|e| {
-                        format!("could not store the renewed ChatGPT sign-in: {e:#}")
-                    })?;
+                    self.store(credential, &mut unsaved);
                     tracing::info!(credential = %self.id, "renewed ChatGPT plan token");
                     Ok(renewed.access_token)
                 }
@@ -866,5 +887,49 @@ mod tests {
         assert!(resolver.build_provider(&config).await.is_ok());
         config.credential_id = Some(key.id);
         assert!(resolver.token_source(&config).is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_renewal_that_is_not_stored_is_not_lost() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (dir, vault) = vault();
+        // Each refresh token works once.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/token", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut used = std::collections::HashSet::new();
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 16 * 1024];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let rt = if req.contains("rt-1") { "rt-1" } else { "rt-2" };
+                let (code, body) = if used.insert(rt) {
+                    (200, serde_json::json!({"access_token": "at-2", "refresh_token": "rt-2",
+                        "token_type": "Bearer", "expires_in": 3600, "scope": chatgpt::SHARING_SCOPE}).to_string())
+                } else {
+                    (400, r#"{"error":"invalid_grant"}"#.to_string())
+                };
+                let _ = socket.write_all(format!("HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        let id = store_plan(
+            &vault,
+            "chatgpt",
+            &tokens("at-1", "rt-1", 10_000, &url),
+            "h",
+        )
+        .unwrap();
+        let source = PlanTokenSource::new(vault.clone(), id.clone());
+        let mode =
+            |m| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        let first = source.token().await.map(|t| t.expose_secret().to_string());
+        assert_eq!(first.unwrap(), "at-2");
+        mode(0o700);
+        let second = source.token().await.map(|t| t.expose_secret().to_string());
+        let stored = plan_session(&vault.get_credential(&id).unwrap()).unwrap();
+        assert_eq!(second.unwrap(), "at-2");
+        assert_eq!(stored.refresh_token.as_deref(), Some("rt-2"));
     }
 }

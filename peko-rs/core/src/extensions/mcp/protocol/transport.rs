@@ -4,10 +4,8 @@
 //! - `SseTransport`: HTTP+SSE remote communication
 //! - `InMemoryTransport`: paired in-process endpoints for tests
 
-use crate::common::vault::Vault;
 use crate::extensions::mcp::protocol::{config::McpAuthConfig, types::JsonRpcMessage};
 use async_trait::async_trait;
-use secrecy::ExposeSecret;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -102,6 +100,7 @@ pub trait McpTransport: Send + Sync {
 ///
 /// This transport connects two endpoints directly without using actual I/O.
 /// Useful for unit testing without spawning subprocesses.
+#[cfg(test)]
 pub struct InMemoryTransport {
     /// Sender for outgoing messages
     sender: tokio::sync::mpsc::Sender<JsonRpcMessage>,
@@ -111,6 +110,7 @@ pub struct InMemoryTransport {
     healthy: Arc<std::sync::atomic::AtomicBool>,
 }
 
+#[cfg(test)]
 impl InMemoryTransport {
     /// Create a pair of connected in-memory transports
     ///
@@ -137,6 +137,7 @@ impl InMemoryTransport {
     }
 }
 
+#[cfg(test)]
 #[async_trait]
 impl McpTransport for InMemoryTransport {
     async fn send(&self, message: JsonRpcMessage) -> Result<()> {
@@ -192,23 +193,14 @@ pub struct SseTransport {
     /// Server endpoint URL
     endpoint: Url,
     message_endpoint: Arc<Mutex<Option<Url>>>,
-    /// Session ID for stateful connections
-    session_id: Mutex<Option<String>>,
     /// Message receiver channel
     receiver: Arc<Mutex<tokio::sync::mpsc::Receiver<JsonRpcMessage>>>,
-    /// Sender for the receiver channel (kept to detect close)
-    #[allow(dead_code)]
-    sender: Arc<Mutex<tokio::sync::mpsc::Sender<JsonRpcMessage>>>,
     /// Whether the transport is healthy
     healthy: Arc<std::sync::atomic::AtomicBool>,
     /// SSE stream task handle
     receive_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Optional authentication configuration.
     auth: Option<McpAuthConfig>,
-    /// Optional vault for reading/writing OAuth tokens.
-    vault: Option<Arc<Vault>>,
-    /// Server name used as the vault key for OAuth tokens.
-    server_name: Option<String>,
 }
 
 impl SseTransport {
@@ -222,71 +214,15 @@ impl SseTransport {
         .await
         .map_err(|_| TransportError::Sse("SSE server did not announce a message endpoint".into()))
     }
-    /// Create a new SSE transport and establish connection
-    ///
-    /// # Arguments
-    /// * `endpoint` - The MCP server endpoint URL
-    ///
-    /// # Returns
-    /// A new `SseTransport` connected to the server
-    pub async fn connect(endpoint: impl AsRef<str>) -> Result<Self> {
-        let endpoint = Url::parse(endpoint.as_ref())?;
-        debug!("Connecting to MCP server at: {}", endpoint);
-
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(30))
-            .build()?;
-
-        // Create channel for receiving messages from SSE stream
-        let (tx, rx) = tokio::sync::mpsc::channel(100);
-
-        let transport = Self {
-            client: client.clone(),
-            endpoint: endpoint.clone(),
-            message_endpoint: Arc::new(Mutex::new(None)),
-            session_id: Mutex::new(None),
-            receiver: Arc::new(Mutex::new(rx)),
-            sender: Arc::new(Mutex::new(tx.clone())),
-            healthy: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            receive_task: Mutex::new(None),
-            auth: None,
-            vault: None,
-            server_name: None,
-        };
-
-        // Start SSE receive loop
-        let task = tokio::spawn(Self::sse_receive_loop(
-            client,
-            endpoint,
-            tx,
-            transport.healthy.clone(),
-            transport.auth_headers()?,
-            transport.message_endpoint.clone(),
-        ));
-
-        *transport.receive_task.lock().await = Some(task);
-
-        debug!("SSE transport connected to {}", transport.endpoint);
-        Ok(transport)
-    }
-
     /// Create a new SSE transport with authentication configuration.
     ///
     /// # Arguments
     /// * `endpoint` - The MCP server endpoint URL
     /// * `auth` - Authentication configuration
-    /// * `vault` - Optional encrypted vault for OAuth token storage/refresh
-    /// * `server_name` - Server identifier used as the OAuth vault key
     ///
     /// # Returns
     /// A new `SseTransport` connected to the server
-    pub async fn connect_with_auth(
-        endpoint: impl AsRef<str>,
-        auth: McpAuthConfig,
-        vault: Option<Arc<Vault>>,
-        server_name: impl Into<String>,
-    ) -> Result<Self> {
+    pub async fn connect_with_auth(endpoint: impl AsRef<str>, auth: McpAuthConfig) -> Result<Self> {
         let endpoint = Url::parse(endpoint.as_ref())?;
         debug!("Connecting to authenticated MCP server at: {}", endpoint);
 
@@ -299,19 +235,14 @@ impl SseTransport {
         let (tx, rx) = tokio::sync::mpsc::channel(100);
 
         let auth = if auth.is_empty() { None } else { Some(auth) };
-        let server_name = server_name.into();
         let transport = Self {
             client: client.clone(),
             endpoint: endpoint.clone(),
             message_endpoint: Arc::new(Mutex::new(None)),
-            session_id: Mutex::new(None),
             receiver: Arc::new(Mutex::new(rx)),
-            sender: Arc::new(Mutex::new(tx.clone())),
             healthy: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             receive_task: Mutex::new(None),
-            auth: auth.clone(),
-            vault: vault.clone(),
-            server_name: Some(server_name.clone()),
+            auth,
         };
 
         let task = tokio::spawn(Self::sse_receive_loop(
@@ -329,47 +260,6 @@ impl SseTransport {
             "Authenticated SSE transport connected to {}",
             transport.endpoint
         );
-        Ok(transport)
-    }
-
-    /// Create a new SSE transport with an existing HTTP client
-    ///
-    /// # Arguments
-    /// * `client` - The HTTP client to use
-    /// * `endpoint` - The MCP server endpoint URL
-    ///
-    /// # Returns
-    /// A new `SseTransport` connected to the server
-    pub async fn with_client(client: Client, endpoint: impl AsRef<str>) -> Result<Self> {
-        let endpoint = Url::parse(endpoint.as_ref())?;
-
-        let (tx, rx) = tokio::sync::mpsc::channel(100);
-
-        let transport = Self {
-            client: client.clone(),
-            endpoint: endpoint.clone(),
-            message_endpoint: Arc::new(Mutex::new(None)),
-            session_id: Mutex::new(None),
-            receiver: Arc::new(Mutex::new(rx)),
-            sender: Arc::new(Mutex::new(tx.clone())),
-            healthy: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            receive_task: Mutex::new(None),
-            auth: None,
-            vault: None,
-            server_name: None,
-        };
-
-        let task = tokio::spawn(Self::sse_receive_loop(
-            client,
-            endpoint,
-            tx,
-            transport.healthy.clone(),
-            transport.auth_headers()?,
-            transport.message_endpoint.clone(),
-        ));
-
-        *transport.receive_task.lock().await = Some(task);
-
         Ok(transport)
     }
 
@@ -398,6 +288,12 @@ impl SseTransport {
                 Ok(()) => {
                     // Connection closed normally
                     debug!("SSE connection closed");
+                    break;
+                }
+                Err(e) if message_endpoint.lock().await.is_some() => {
+                    // The session went with the stream: answers it still
+                    // owed do not come on a new one.
+                    warn!("SSE stream broke: {}", e);
                     break;
                 }
                 Err(e) => {
@@ -512,12 +408,7 @@ impl SseTransport {
         let mut headers = HeaderMap::new();
 
         if let Some(ref auth) = self.auth {
-            // Static bearer token takes precedence when no vault token is present.
-            let bearer = self
-                .vault_token()
-                .or_else(|| auth.bearer_token.clone())
-                .filter(|t| !t.is_empty());
-            if let Some(token) = bearer {
+            if let Some(token) = auth.bearer_token.as_ref().filter(|t| !t.is_empty()) {
                 headers.insert(
                     reqwest::header::AUTHORIZATION,
                     HeaderValue::from_str(&format!("Bearer {token}"))
@@ -541,55 +432,6 @@ impl SseTransport {
         Ok(headers)
     }
 
-    /// Read secret material from the vault for a given namespace/name slot.
-    fn vault_material(&self, namespace: &str, name: &str) -> Option<String> {
-        let vault = self.vault.as_ref()?;
-        vault
-            .get_material_for(namespace, name)
-            .ok()
-            .flatten()
-            .map(|s| s.expose_secret().to_string())
-    }
-
-    /// Read the current OAuth access token from the vault, if any.
-    fn vault_token(&self) -> Option<String> {
-        let server_name = self.server_name.as_ref()?;
-        self.vault_material(&format!("oauth:{server_name}"), "default")
-    }
-
-    /// Try to refresh the OAuth token using the stored refresh token.
-    /// Returns true if a new access token was written to the vault.
-    async fn try_refresh_token(&self) -> bool {
-        let (vault, server_name, auth) = match (&self.vault, &self.server_name, &self.auth) {
-            (Some(vault), Some(server_name), Some(auth)) => (vault, server_name, auth),
-            _ => return false,
-        };
-
-        let refresh_token = match vault.get_oauth_token(server_name) {
-            Some(entry) => match entry.refresh_token {
-                Some(t) => t,
-                None => return false,
-            },
-            None => return false,
-        };
-
-        match crate::extensions::mcp::protocol::oauth::OAuthFlow::refresh_token(
-            auth,
-            &refresh_token,
-        )
-        .await
-        {
-            Ok(entry) => {
-                let _ = vault.set_oauth_token(server_name, &entry);
-                true
-            }
-            Err(e) => {
-                warn!("OAuth token refresh failed for '{}': {}", server_name, e);
-                false
-            }
-        }
-    }
-
     /// Send the JSON-RPC body with the provided headers.
     async fn send_with_headers(
         &self,
@@ -598,15 +440,6 @@ impl SseTransport {
     ) -> Result<reqwest::Response> {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-
-        // Add session ID if available
-        if let Some(session_id) = self.session_id().await {
-            headers.insert(
-                "Mcp-Session-Id",
-                HeaderValue::from_str(&session_id)
-                    .map_err(|e| TransportError::Sse(format!("Invalid session ID: {e}")))?,
-            );
-        }
 
         let endpoint = self
             .message_endpoint
@@ -622,21 +455,6 @@ impl SseTransport {
             .await
             .map_err(TransportError::Http)
     }
-
-    /// Get the session ID
-    pub async fn session_id(&self) -> Option<String> {
-        self.session_id.lock().await.clone()
-    }
-
-    /// Set the session ID
-    pub async fn set_session_id(&self, id: String) {
-        *self.session_id.lock().await = Some(id);
-    }
-
-    /// Get the endpoint URL
-    pub fn endpoint(&self) -> &Url {
-        &self.endpoint
-    }
 }
 
 #[async_trait]
@@ -650,20 +468,8 @@ impl McpTransport for SseTransport {
         let json = serde_json::to_string(&message)?;
         trace!("SSE sending an MCP message");
 
-        // Build request headers (auth + content type + accept + session id).
+        // Build request headers (auth + content type + accept).
         let response = self.send_with_headers(&json, self.auth_headers()?).await?;
-
-        // On 401, attempt a single OAuth token refresh and retry.
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED && self.try_refresh_token().await
-        {
-            let response = self.send_with_headers(&json, self.auth_headers()?).await?;
-            if response.status().is_success() {
-                return Ok(());
-            }
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(TransportError::Sse(format!("HTTP {status}: {body}")));
-        }
 
         if !response.status().is_success() {
             let status = response.status();
@@ -675,10 +481,8 @@ impl McpTransport for SseTransport {
     }
 
     async fn recv(&self, timeout: Duration) -> Result<Option<JsonRpcMessage>> {
-        if !self.is_healthy() {
-            return Err(TransportError::ConnectionClosed);
-        }
-
+        // Messages that arrived before the stream ended are still handed
+        // out; the channel closes after the last one.
         match tokio::time::timeout(timeout, self.receiver.lock().await.recv()).await {
             Ok(Some(message)) => Ok(Some(message)),
             Ok(None) => {
@@ -720,22 +524,10 @@ impl Drop for SseTransport {
     }
 }
 
-/// SSE event type
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-struct SseEvent {
-    event: Option<String>,
-    data: String,
-    id: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::vault::{Credential, CredentialKind, Vault};
     use crate::extensions::mcp::protocol::types::JsonRpcRequest;
-    use secrecy::SecretString;
-    use std::sync::Arc;
 
     #[tokio::test]
     async fn test_in_memory_transport() {
@@ -793,41 +585,5 @@ mod tests {
         // Receiving on transport2 should also fail (channel closed)
         // Note: It might succeed if the message was already in the buffer
         // but eventually it will fail
-    }
-
-    #[test]
-    fn vault_material_reads_from_vault() {
-        let tmp = tempfile::tempdir().unwrap();
-        let vault = Arc::new(Vault::for_test(tmp.path(), "test-passphrase"));
-        vault
-            .set_credential(&Credential::now(
-                "mcp:analytics",
-                "default",
-                CredentialKind::ApiKey,
-                SecretString::new("analytics-key".into()),
-            ))
-            .unwrap();
-
-        let (tx, rx) = tokio::sync::mpsc::channel::<JsonRpcMessage>(1);
-        let transport = SseTransport {
-            client: Client::new(),
-            endpoint: Url::parse("http://localhost:8080").unwrap(),
-            message_endpoint: Arc::new(Mutex::new(None)),
-            session_id: Mutex::new(None),
-            receiver: Arc::new(Mutex::new(rx)),
-            sender: Arc::new(Mutex::new(tx)),
-            healthy: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            receive_task: Mutex::new(None),
-            auth: None,
-            vault: Some(vault),
-            server_name: None,
-        };
-
-        assert_eq!(
-            transport.vault_material("mcp:analytics", "default"),
-            Some("analytics-key".to_string())
-        );
-        assert_eq!(transport.vault_material("mcp:analytics", "missing"), None);
-        assert_eq!(transport.vault_material("mcp:other", "default"), None);
     }
 }

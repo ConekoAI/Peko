@@ -23,8 +23,9 @@
 //!
 //! ## Persistence
 //!
-//! Writes are atomic: serialize, write to `models.toml.tmp`, then
-//! rename. Reads tolerate a missing or empty file (returns an empty
+//! Writes are atomic: serialize, write a temporary file beside it, then
+//! rename. One write runs at a time, so the file ends on the newest
+//! entries. Reads tolerate a missing or empty file (returns an empty
 //! catalog).
 
 use anyhow::{Context, Result};
@@ -311,6 +312,10 @@ fn default_catalog_version() -> String {
 pub struct ModelCatalog {
     path: PathBuf,
     inner: RwLock<ModelCatalogFile>,
+    /// Held while the entries and the file are brought in step: from an
+    /// edit to the end of its write, and from reading the file to taking
+    /// its entries. Taken before `inner`.
+    writing: tokio::sync::Mutex<()>,
 }
 
 impl ModelCatalog {
@@ -341,6 +346,7 @@ impl ModelCatalog {
         Ok(Arc::new(Self {
             path,
             inner: RwLock::new(file),
+            writing: tokio::sync::Mutex::default(),
         }))
     }
 
@@ -359,6 +365,7 @@ impl ModelCatalog {
 
     /// Re-read the on-disk catalog into this Arc's inner state.
     pub async fn reload(&self) -> Result<usize> {
+        let _writing = self.writing.lock().await;
         let file = if self.path.exists() {
             match Self::read_file(&self.path) {
                 Ok(f) => f,
@@ -428,23 +435,25 @@ impl ModelCatalog {
             note: validate_note(entry.note)?,
             ..entry
         };
+        let writing = self.writing.lock().await;
         {
             let mut guard = self.inner.write().await;
             let mut entry = entry;
             entry.updated_at = Utc::now();
             guard.entries.insert(entry.id.clone(), entry);
         }
-        self.persist().await
+        self.persist(&writing).await
     }
 
     /// Remove an entry by id. Returns `true` if an entry was removed.
     pub async fn remove(&self, id: &str) -> Result<bool> {
+        let writing = self.writing.lock().await;
         let removed = {
             let mut guard = self.inner.write().await;
             guard.entries.remove(id).is_some()
         };
         if removed {
-            self.persist().await?;
+            self.persist(&writing).await?;
         }
         Ok(removed)
     }
@@ -470,6 +479,7 @@ impl ModelCatalog {
     /// `peko credential set --replace-on <old-id>` to bulk-swap a
     /// credential across dependents without breaking them.
     pub async fn rewire_credential(&self, from: &str, to: &str) -> Result<usize> {
+        let writing = self.writing.lock().await;
         let mut changed = 0usize;
         {
             let mut guard = self.inner.write().await;
@@ -482,26 +492,21 @@ impl ModelCatalog {
             }
         }
         if changed > 0 {
-            self.persist().await?;
+            self.persist(&writing).await?;
         }
         Ok(changed)
     }
 
-    /// Atomically persist the in-memory catalog to disk.
-    pub async fn persist(&self) -> Result<()> {
+    /// Atomically persist the in-memory catalog to disk, under the
+    /// caller's hold on `writing`.
+    async fn persist(&self, _writing: &tokio::sync::MutexGuard<'_, ()>) -> Result<()> {
         let snapshot = {
             let guard = self.inner.read().await;
             guard.clone()
         };
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating catalog parent dir {}", parent.display()))?;
-        }
         let serialized = toml::to_string_pretty(&snapshot).context("serializing models.toml")?;
-        let tmp = self.path.with_extension("toml.tmp");
-        std::fs::write(&tmp, &serialized).with_context(|| format!("writing {}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path)
-            .with_context(|| format!("renaming {} -> {}", tmp.display(), self.path.display()))?;
+        peko_fs_persistence::atomic_write(&self.path, serialized.as_bytes())
+            .with_context(|| format!("writing {}", self.path.display()))?;
         info!(
             "persisted model catalog to {} ({} entries)",
             self.path.display(),
@@ -603,6 +608,29 @@ mod tests {
         let snap = tokio_test::block_on(cat.snapshot());
         assert_eq!(snap.entries.len(), 0);
         assert_eq!(snap.version, "4.0");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn entries_added_at_the_same_time_all_reach_the_file() {
+        let (dir, cat) = temp_catalog().await;
+        let adding: Vec<_> = (0..32)
+            .map(|n| {
+                let cat = Arc::clone(&cat);
+                tokio::spawn(async move {
+                    let id = format!("m{n}");
+                    let format = ApiFormat::AnthropicMessages;
+                    cat.upsert(ModelConfig::new(&id, format, "https://x.example", &id))
+                        .await
+                })
+            })
+            .collect();
+        for added in adding {
+            added.await.unwrap().unwrap();
+        }
+        let reloaded = ModelCatalog::load_or_init(dir.path().join("models.toml"))
+            .await
+            .unwrap();
+        assert_eq!(reloaded.list_all().await.len(), 32);
     }
 
     #[test]
@@ -735,6 +763,39 @@ mod tests {
             cat.get("anthropic-sonnet").await.unwrap().id,
             "anthropic-sonnet"
         );
+    }
+
+    /// A reload that arrives while an upsert waits to write must not put
+    /// the file's older entries over it.
+    #[tokio::test]
+    async fn a_reload_does_not_lose_an_upsert_on_its_way_to_the_file() {
+        let (dir, cat) = temp_catalog().await;
+        let entry = ModelConfig::new(
+            "new-model",
+            ApiFormat::OpenaiCompletions,
+            "https://api.example.com/v1",
+            "wire-model",
+        );
+        let other_write = cat.writing.lock().await;
+        let upsert = tokio::spawn({
+            let cat = cat.clone();
+            async move { cat.upsert(entry).await }
+        });
+        tokio::task::yield_now().await;
+        let reload = tokio::spawn({
+            let cat = cat.clone();
+            async move { cat.reload().await }
+        });
+        tokio::task::yield_now().await;
+        drop(other_write);
+        upsert.await.unwrap().unwrap();
+        reload.await.unwrap().unwrap();
+
+        assert!(cat.get("new-model").await.is_some());
+        let on_disk = ModelCatalog::load_or_init(dir.path().join("models.toml"))
+            .await
+            .unwrap();
+        assert!(on_disk.get("new-model").await.is_some());
     }
 
     #[tokio::test]

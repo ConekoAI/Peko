@@ -9,11 +9,8 @@
     "notSignedIn": "PekoHub · sin sesión iniciada",
     "signInAgain": "Volver a iniciar sesión",
     "signInWith": "Iniciar sesión con PekoHub",
-    "signOut": "Cerrar sesión",
     "logOut": "Cerrar sesión",
     "waiting": "Esperando a que PekoHub te redirija de vuelta… completa el inicio de sesión en el navegador para continuar. Si la página no se abrió, empieza de nuevo.",
-    "connectFailed": "Has iniciado sesión, pero este ordenador no pudo conectarse a PekoHub: {{error}}",
-    "unknownError": "error desconocido",
     "signInFailed": "No se pudo iniciar sesión. Revisa el navegador e inténtalo de nuevo.",
     "useSignInPicture": "Usar mi imagen de inicio de sesión",
     "editProfile": "Editar perfil"

@@ -4,8 +4,8 @@
 //!
 //! Registered **once** per core (see `principal/context.rs`), next to
 //! the `agents` / `skills` catalog handlers. At invoke time the handler
-//! resolves the workspace from the hook context's `ToolRuntimeContext`,
-//! reads `<workspace>/peko.toml`, and renders the `[identity]`
+//! takes the run's workspace from `PromptSectionInput`, reads
+//! `<workspace>/peko.toml`, and renders the `[identity]`
 //! (display name, description) and `[intent]` (goals, values,
 //! preferences) sections as a compact catalog. This config is otherwise
 //! registry display metadata only — the handler is what makes it reach

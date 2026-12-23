@@ -180,7 +180,6 @@
     "stopping": "正在停止…",
     "stopHint": "它會在目前步驟結束後停止，並保留已完成的內容。",
     "empty": "還沒有內容。它工作時，步驟會顯示在這裡。",
-    "reportTitle": "準備報告",
     "hide": "隱藏準備報告",
     "stepFailed": "此步驟失敗",
     "titleSteps": "{{name}} 正在執行準備步驟",

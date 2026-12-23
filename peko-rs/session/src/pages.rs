@@ -139,8 +139,7 @@ pub fn list_pages(events: &[SessionEvent]) -> Vec<SessionPage> {
 
 /// Render one page's `MessageV2` events as transcript text
 /// (role-prefixed lines: `user: …` / `assistant: …` / `system: …` /
-/// `tool: [<name> result: …]`, mirroring
-/// [`crate::message_conversion::entries_to_context_text`]).
+/// `tool: [<name> result: …]`).
 ///
 /// `offset`/`limit` are in rendered lines (Read-style; multi-line
 /// messages are flattened so a window may cut mid-message). `limit ==
@@ -387,8 +386,7 @@ fn page_title(events: &[SessionEvent]) -> String {
 }
 
 /// Render one event as a role-prefixed transcript line. Non-message
-/// events and empty messages are skipped (mirrors
-/// `entries_to_context_text`).
+/// events and empty messages are skipped.
 fn render_event(event: &SessionEvent) -> Option<String> {
     let msg: SessionMessage = event.as_message()?;
     let text = msg.text_content();

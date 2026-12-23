@@ -564,7 +564,7 @@ impl TunnelChannelPort {
             // Its conversation was deleted (ADR-091 D5: the runtime's
             // account changed): nothing left to deliver.
             if !self.local.channel_dir(entry.item.channel()).exists() {
-                self.outbox.discard(entry.seq).await;
+                self.outbox.discard(&entry).await;
                 continue;
             }
             // Each (channel, runtime) pair asks the directory once a pass.
@@ -581,7 +581,7 @@ impl TunnelChannelPort {
                 .routes_allowed(entry.item.channel(), &entry.recipient_runtime_id)
                 .await
             {
-                self.outbox.attempted(entry.seq).await;
+                self.outbox.attempted(&entry).await;
                 continue;
             }
             let envelope = match self.envelope_for(&ctx, &entry).await {
@@ -591,11 +591,11 @@ impl TunnelChannelPort {
                         request_id = %entry.request_id,
                         "channel outbox: envelope build failed; will retry: {e}"
                     );
-                    self.outbox.attempted(entry.seq).await;
+                    self.outbox.attempted(&entry).await;
                     continue;
                 }
             };
-            self.outbox.attempted(entry.seq).await;
+            self.outbox.attempted(&entry).await;
             if let Err(e) = handle.send(envelope) {
                 warn!("channel outbox: tunnel send failed; resending later: {e}");
                 break;
@@ -721,7 +721,7 @@ impl TunnelChannelPort {
         let envelope = match self.envelope_for(ctx, &entry).await {
             Ok(envelope) => envelope,
             Err(e) => {
-                self.outbox.discard(entry.seq).await;
+                self.outbox.discard(&entry).await;
                 return Err(e);
             }
         };
@@ -733,7 +733,7 @@ impl TunnelChannelPort {
             );
             return Ok(());
         };
-        self.outbox.attempted(entry.seq).await;
+        self.outbox.attempted(&entry).await;
         if let Err(e) = handle.send(envelope) {
             warn!(recipient = %recipient_runtime_id, "channel envelope queued; send failed: {e}");
         }
@@ -994,11 +994,8 @@ impl TunnelChannelPort {
         self.local.append_remote_event(channel, ev).await
     }
 
-    /// Borrow the wrapped cross-runtime ctx slot. Returns `None` if
-    /// `set_ctx` has not been called yet (commit 2 default;
-    /// commit 3 production wiring flips to `Some`).
-    #[must_use]
-    #[allow(dead_code)]
+    /// The wrapped cross-runtime ctx, `None` until `set_ctx` is called.
+    #[cfg(test)]
     pub(crate) async fn ctx(&self) -> Option<Arc<CrossRuntimeChannelCtx>> {
         self.ctx.read().await.clone()
     }

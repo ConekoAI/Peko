@@ -103,10 +103,6 @@ impl IdentityVault for Vault {
             .collect()
     }
 
-    fn get_identity_credential(&self, id: &str) -> Option<IdentityCredential> {
-        Vault::get_credential(self, id).map(|c| credential_to_identity_credential(&c))
-    }
-
     fn set_identity_private_key(
         &self,
         key_id: &str,
@@ -126,7 +122,7 @@ impl IdentityVault for Vault {
 // ---------------------------------------------------------------------------
 
 /// Build an `Arc<dyn IdentityDataDir>` pointing at the root's
-/// `default_data_dir()` resolver. Used by `KeyStorage::new_with_arc`.
+/// `default_data_dir()` resolver.
 #[must_use]
 pub fn default_identity_data_dir() -> Arc<dyn IdentityDataDir> {
     Arc::new(DefaultIdentityDataDir)

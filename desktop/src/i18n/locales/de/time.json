@@ -12,11 +12,5 @@
   "inHours_one": "in {{count}} Stunde",
   "inHours_other": "in {{count}} Stunden",
   "inDays_one": "in {{count}} Tag",
-  "inDays_other": "in {{count}} Tagen",
-  "duration": {
-    "seconds": "{{s}} s",
-    "minutes": "{{m}} min {{s}} s",
-    "hours": "{{h}} h {{m}} min",
-    "days": "{{d}} T {{h}} h"
-  }
+  "inDays_other": "in {{count}} Tagen"
 }

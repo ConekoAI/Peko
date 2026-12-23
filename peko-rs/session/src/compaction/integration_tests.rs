@@ -6,7 +6,6 @@
 //! - Turn boundary preservation
 //! - Split-turn handling
 //! - Structured summary format with file operations
-//! - Cache validation and invalidation
 
 use crate::compaction::{
     output_rewrite::{rewrite_oversized_tool_results, RewriteStats},
@@ -300,12 +299,6 @@ fn test_compaction_entry_with_details() {
 // Helpers
 // ============================================================================
 
-#[allow(dead_code)]
-fn make_msg(role: MessageRole, text: &str) -> LlmMessage {
-    LlmMessage::text(role, text)
-}
-
-#[allow(dead_code)]
 fn make_tool_result(tool_call_id: &str, text: &str) -> LlmMessage {
     LlmMessage::tool_result(tool_call_id, "test_tool", text, false)
 }

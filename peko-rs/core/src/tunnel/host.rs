@@ -101,7 +101,7 @@ pub trait TunnelHost: Send + Sync {
     /// trait stays object-safe.
     fn runtime_verifying_key(&self) -> ed25519_dalek::VerifyingKey;
 
-    /// In-memory revocation set for invite tokens. The dispatcher
+    /// The revoked invite tokens. The dispatcher
     /// checks this alongside signature/expiry/principal-name before
     /// allowing a token to bypass the exposure-based ACL.
     fn invite_revocation_set(&self) -> Arc<InviteRevocationSet>;

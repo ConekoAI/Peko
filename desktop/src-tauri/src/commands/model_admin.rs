@@ -427,9 +427,7 @@ fn project_model_tested(value: &serde_json::Value) -> Option<ModelTestResult> {
 /// List configured models from the runtime catalog.
 #[tauri::command]
 pub async fn model_list() -> Result<Vec<ModelSummary>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .model_list()
         .await
@@ -446,9 +444,7 @@ pub async fn model_list() -> Result<Vec<ModelSummary>, String> {
 /// Add a model to the runtime catalog.
 #[tauri::command]
 pub async fn model_add(args: ModelAddArgs) -> Result<ModelSummary, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let payload = args.into_runtime_value();
     let value = client
         .model_add(payload)
@@ -466,9 +462,7 @@ pub async fn model_update(args: ModelUpdateArgs) -> Result<ModelSummary, String>
         return Err("model id must not be empty".to_string());
     }
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let payload = args.into_runtime_value();
     let value = client
         .model_update(payload)
@@ -486,9 +480,7 @@ pub async fn model_remove(id: String) -> Result<bool, String> {
         return Err("model id must not be empty".to_string());
     }
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .model_remove(&id)
         .await
@@ -507,9 +499,7 @@ pub async fn model_test(id: String) -> Result<ModelTestResult, String> {
         return Err("model id must not be empty".to_string());
     }
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .model_test(&id)
         .await
@@ -528,9 +518,7 @@ pub async fn model_discover(
     api_format: String,
     key: Option<String>,
 ) -> Result<Vec<DiscoveredModel>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .model_discover(
             &base_url,
@@ -662,9 +650,7 @@ fn project_providers(value: &serde_json::Value) -> Option<Vec<ProviderInfo>> {
 /// with none, and the form is filled in by hand as before.
 #[tauri::command]
 pub async fn provider_list(search: Option<String>) -> Result<Vec<ProviderInfo>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let search = search.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let value = client
         .provider_list(search)
@@ -724,9 +710,7 @@ pub struct ModelLeft {
 /// reported. Nothing known (or an older runtime) is an empty answer.
 #[tauri::command]
 pub async fn model_balance(id: String) -> Result<ModelLeft, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .model_balance(&id)
         .await
@@ -735,30 +719,6 @@ pub async fn model_balance(id: String) -> Result<ModelLeft, String> {
         return Ok(ModelLeft::default());
     }
     Ok(serde_json::from_value(value).unwrap_or_default())
-}
-
-/// Re-read the model catalog and credential vault from disk.
-#[tauri::command]
-pub async fn model_reload() -> Result<(usize, usize), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
-    let value = client
-        .model_reload()
-        .await
-        .map_err(|e| format!("model_reload failed: {e}"))?;
-    check_runtime_error(&value)?;
-    let models_count = value
-        .get("models_count")
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize)
-        .unwrap_or(0);
-    let keys_count = value
-        .get("keys_count")
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize)
-        .unwrap_or(0);
-    Ok((models_count, keys_count))
 }
 
 /// A ChatGPT sign-in the engine started (runtime ADR-115): open `url`.
@@ -848,9 +808,7 @@ fn project_plan_sign_in_state(value: &serde_json::Value) -> Option<PlanSignInSta
 /// opens the returned address in the browser.
 #[tauri::command]
 pub async fn chatgpt_sign_in_start() -> Result<PlanSignInStarted, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .chatgpt_sign_in_start(None)
         .await
@@ -867,9 +825,7 @@ pub async fn chatgpt_sign_in_status(
     flow_id: String,
     pasted_url: Option<String>,
 ) -> Result<PlanSignInState, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let pasted = pasted_url
         .as_deref()
         .map(str::trim)
@@ -886,9 +842,7 @@ pub async fn chatgpt_sign_in_status(
 /// Stop waiting for a ChatGPT sign-in.
 #[tauri::command]
 pub async fn chatgpt_sign_in_cancel(flow_id: String) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .chatgpt_sign_in_cancel(&flow_id)
         .await

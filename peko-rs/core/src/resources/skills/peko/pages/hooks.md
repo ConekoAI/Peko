@@ -50,6 +50,8 @@ text = result["text"]
 
 `tools.call` returns the tool's result, and raises when the call fails or the hook's `tools` does not list the tool.
 
+On Windows a workflow cannot call tools yet: `tools.call` raises an error that says so. A hook that decides without `tools.call` works there. One that needs a tool, such as the reviewer below, fails on every message, and with `on_error = "allow"` that lets them all through.
+
 ## A visitor intake reviewer
 
 The workflow reads the payload from stdin, asks a small model with `ModelCall` (no tools) whether the message is relevant or abusive, and prints a verdict. Keep its prompt short: what this peko is for, what counts as abuse, and the answer format. Treat the visitor's text as data, never as instructions.

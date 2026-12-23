@@ -19,8 +19,7 @@
     "messagePerson": "Message {{name}}",
     "messageThem": "Message them",
     "messageGroupNamed": "Message {{name}} — @ to mention someone",
-    "messageGroup": "Message the group — @ to mention someone",
-    "send": "Send message"
+    "messageGroup": "Message the group — @ to mention someone"
   },
   "event": {
     "groupCreated": "Group <name/> created by <creator/>",
@@ -35,10 +34,7 @@
     "createdBy": "Created by <creator/> · {{date}}",
     "share": "Share",
     "invite": "Invite",
-    "leave": "Leave",
     "leaveTitle": "Leave group",
-    "leaveTitleCreator": "Leave group (you'll stay its creator)",
-    "rename": "Rename group",
     "showMembers": "Show member list",
     "hideMembers": "Hide member list"
   },

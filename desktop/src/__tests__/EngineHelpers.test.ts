@@ -1,9 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
-  engineStateTone,
   engineStateLabel,
   engineStateSubtitle,
-  engineStateIsProblem,
 } from "../lib/engine-helpers";
 import type { EngineState } from "../types";
 
@@ -25,26 +23,6 @@ const restarting: EngineState = { kind: "restarting", attempt: 1 };
 const restartingHigh: EngineState = { kind: "restarting", attempt: 3 };
 const stopped: EngineState = { kind: "stopped" };
 const failed: EngineState = { kind: "failed", message: "boom" };
-
-describe("engineStateTone", () => {
-  it("returns ok for running", () => {
-    expect(engineStateTone(running)).toBe("ok");
-  });
-
-  it("returns warn for transient mid-cycle states", () => {
-    expect(engineStateTone(starting)).toBe("warn");
-    expect(engineStateTone(restarting)).toBe("warn");
-  });
-
-  it("returns error for terminal bad states", () => {
-    expect(engineStateTone(stopped)).toBe("error");
-    expect(engineStateTone(failed)).toBe("error");
-  });
-
-  it("returns warn when state is undefined (first paint before fetch)", () => {
-    expect(engineStateTone(undefined)).toBe("warn");
-  });
-});
 
 describe("engineStateLabel", () => {
   it("returns Running for running state", () => {
@@ -81,16 +59,5 @@ describe("engineStateSubtitle", () => {
     for (const state of [running, starting, restarting, stopped, undefined]) {
       expect(engineStateSubtitle(state)).toBeNull();
     }
-  });
-});
-
-describe("engineStateIsProblem", () => {
-  it("is true only for failed", () => {
-    expect(engineStateIsProblem(failed)).toBe(true);
-    expect(engineStateIsProblem(running)).toBe(false);
-    expect(engineStateIsProblem(starting)).toBe(false);
-    expect(engineStateIsProblem(restarting)).toBe(false);
-    expect(engineStateIsProblem(stopped)).toBe(false);
-    expect(engineStateIsProblem(undefined)).toBe(false);
   });
 });

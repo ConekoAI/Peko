@@ -41,7 +41,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ownership::{PermissionGrant, Resource};
+use crate::ownership::PermissionGrant;
 use peko_subject::ActorRef;
 
 /// Minimal path-resolver surface needed by auth config / API key
@@ -135,49 +135,9 @@ pub trait PrincipalResourceView: Send + Sync + 'static {
     fn exposure(&self) -> Exposure;
 }
 
-/// Convenience constructor: build a `Resource::Principal` from any
-/// `PrincipalResourceView` implementor. Lives in the trait-ports
-/// module rather than `auth::ownership` so the leaf crate never
-/// imports the concrete `PrincipalConfig` type.
-#[must_use]
-pub fn principal_resource_from_view<V: PrincipalResourceView + ?Sized>(view: &V) -> Resource {
-    Resource::Principal {
-        name: view.name().to_string(),
-        owner: view.owner().clone(),
-        permissions: view.permissions().to_vec(),
-        exposure: view.exposure(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
-
-    /// In-memory `PrincipalResourceView` mock. Mirrors the principal
-    /// config shape but lives entirely in this test module so the
-    /// leaf crate does not depend on the root `PrincipalConfig` type.
-    struct MockPrincipal {
-        name: String,
-        owner: ActorRef,
-        permissions: Vec<PermissionGrant>,
-        exposure: Exposure,
-    }
-
-    impl PrincipalResourceView for MockPrincipal {
-        fn name(&self) -> &str {
-            &self.name
-        }
-        fn owner(&self) -> &ActorRef {
-            &self.owner
-        }
-        fn permissions(&self) -> &[PermissionGrant] {
-            &self.permissions
-        }
-        fn exposure(&self) -> Exposure {
-            self.exposure
-        }
-    }
 
     #[test]
     fn exposure_default_is_unexposed() {
@@ -229,48 +189,10 @@ mod tests {
     }
 
     #[test]
-    fn principal_resource_from_view_populates_resource() {
-        let owner = ActorRef::User("user:1".into());
-        let grant = PermissionGrant {
-            subject: ActorRef::User("user:2".into()),
-            permission: crate::ownership::Permission::Chat,
-            granted_at: "2026-07-21T00:00:00Z".to_string(),
-            granted_by: owner.clone(),
-        };
-        let view = MockPrincipal {
-            name: "alpha".to_string(),
-            owner: owner.clone(),
-            permissions: vec![grant.clone()],
-            exposure: Exposure::Public,
-        };
-        let resource = principal_resource_from_view(&view);
-        match resource {
-            Resource::Principal {
-                name,
-                owner: r_owner,
-                permissions,
-                exposure,
-            } => {
-                assert_eq!(name, "alpha");
-                assert_eq!(r_owner, owner);
-                assert_eq!(permissions, vec![grant]);
-                assert_eq!(exposure, Exposure::Public);
-            }
-            // `_` arm is unreachable today but kept as a defensive
-            // trip-wire if the `Resource` enum ever grows new
-            // variants that are NOT carrying a principal.
-            #[allow(unreachable_patterns)]
-            _ => panic!("expected Resource::Principal"),
-        }
-    }
-
-    #[test]
     fn runtime_paths_is_object_safe() {
         // Compile-time check that the trait can be used as
         // `Arc<dyn RuntimePaths>`. The function pointer does not
         // need to be called — the type assertion is what matters.
         fn _assert_object_safe(_: &dyn RuntimePaths) {}
-        // Avoid the unused-import warning for HashMap in tests.
-        let _ = HashMap::<String, String>::new();
     }
 }

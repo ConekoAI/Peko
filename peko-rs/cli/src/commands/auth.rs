@@ -101,6 +101,7 @@ async fn handle_api_key_command(cmd: ApiKeyCommands, paths: &GlobalPaths) -> Res
         }
         ApiKeyCommands::List => {
             let store = peko_auth::api_key::ApiKeyStore::load(&resolver)?;
+            store.refresh().await?;
             let keys = store.list_keys().await;
             if keys.is_empty() {
                 println!("No API keys configured.");

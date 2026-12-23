@@ -51,7 +51,6 @@ import type {
   PekoRegistration,
   PekoAccess,
   PekoUsage,
-  RuntimeConnection,
   Setting,
   UsageLimits,
   UsageQuery,
@@ -59,43 +58,6 @@ import type {
   AccessChange,
   AccessSetResult,
 } from "../types";
-
-// ─── Runtimes ───────────────────────────────────────────────────
-
-export async function runtimeList(): Promise<RuntimeConnection[]> {
-  return invoke("runtime_list");
-}
-
-export async function runtimeAdd(
-  id: string,
-  name: string,
-  pekohubUrl?: string,
-): Promise<RuntimeConnection> {
-  return invoke("runtime_add", { id, name, pekohub_url: pekohubUrl });
-}
-
-export async function runtimeRemove(id: string): Promise<void> {
-  return invoke("runtime_remove", { id });
-}
-
-export async function runtimeReconnect(id: string): Promise<RuntimeConnection> {
-  return invoke("runtime_reconnect", { id });
-}
-
-export async function runtimeRename(
-  id: string,
-  name: string,
-): Promise<RuntimeConnection> {
-  return invoke("runtime_rename", { id, name });
-}
-
-// ─── Daemon ─────────────────────────────────────────────────────
-//
-// Legacy daemon commands. As of ADR-043 the engine lifecycle is
-// owned by the sidecar supervisor; these wrappers remain so the
-// pre-#127 callers (StatusBar legacy paths, etc.) keep working
-// while we migrate UI surfaces to `engine_*`. New code should use
-// the wrappers below this section instead.
 
 // ─── Engine (ADR-043) ────────────────────────────────────────────
 //
@@ -1215,12 +1177,11 @@ export async function principalLog(params: {
   );
 }
 
-// ─── PR #3: new status / exposure / permission commands ──────────────────────
+// ─── PR #3: new status / exposure commands ──────────────────────
 //
 // These mirror the Rust `principal_set_status` / `principal_register`
-// / `principal_grant_permission` / `principal_revoke_permission` /
-// `principal_permissions` commands. They are local-only — passing a
-// remote runtime_id returns an error from the Rust side.
+// commands. They are local-only — passing a remote runtime_id returns
+// an error from the Rust side.
 
 export async function principalSetStatus(
   args: { name: string; status: string; runtimeId?: RuntimeId },
@@ -1247,20 +1208,6 @@ export async function principalRegister(args: {
     exposure: args.registration,
     runtimeId: args.runtimeId ?? null,
   });
-}
-
-/** A permission a peko's owner can grant (runtime `Permission`). */
-export type PekoPermission = "chat" | "view_settings" | "manage_settings" | "trusted";
-
-/**
- * Runtime `PermissionGrant`, passed through unchanged (snake_case);
- * actors are `{kind, id}` ActorRefs.
- */
-export interface PermissionGrant {
-  subject: { kind: string; id?: string };
-  permission: PekoPermission;
-  granted_at: string;
-  granted_by: { kind: string; id?: string };
 }
 
 // ─── PR #11: invite-token mint / revoke ──────────────────────────
@@ -1542,16 +1489,6 @@ export async function chatgptSignInCancel(flowId: string): Promise<void> {
   await invoke("chatgpt_sign_in_cancel", { flowId });
 }
 
-/**
- * Reload the runtime's model catalog and vault from disk. Returns
- * the counts of configured models and vault credentials.
- */
-export async function modelReload(): Promise<{ modelsCount: number; keysCount: number }> {
-  return invoke<{ modelsCount: number; keysCount: number }>("model_reload");
-}
-
-// ─── System status ───────────────────────────────────────────────
-
 // ─── App updates ────────────────────────────────────────────────
 
 /** What the app knows about a newer version of itself. */
@@ -1728,21 +1665,6 @@ export async function credentialListGeneric(
 }
 
 /**
- * Store an arbitrary raw secret in the vault under a namespace/name key.
- * Used by OAuth flows that manage their own serialization format.
- */
-export async function credentialSetRaw(
-  namespace: string,
-  material: string,
-  name = "default",
-): Promise<string> {
-  void name;
-  // The backend keys raw secrets by provider (`provider:<namespace>/default`).
-  await invoke<void>("credential_set_raw", { provider: namespace, rawValue: material });
-  return namespace;
-}
-
-/**
  * Retrieve a raw secret from the vault by namespace/name.
  * Returns an empty string when no credential is present.
  */
@@ -1759,8 +1681,6 @@ export async function credentialGetRaw(
  *
  * Deletes the `provider:pekohub/default` credential from the OS
  * keychain. Idempotent — returns Ok if no credential is stored.
- * The SPA is responsible for clearing locally-cached
- * `RuntimeConnection` rows with `connectionType === "pekohub"`.
  */
 export async function pekohubLogout(): Promise<void> {
   return invoke<void>("pekohub_logout");
@@ -2039,7 +1959,7 @@ export async function setPersonPicture(image: string): Promise<void> {
  * D6: the Tauri command spawns a localhost HTTP server and resolves
  * with `{code, state}` once PekoHub's browser redirect lands, or
  * rejects after the 2-minute timeout baked into the Rust side. The
- * SPA calls this in parallel with the `startOAuthConnect` redirect
+ * SPA calls this in parallel with the browser redirect
  * so the user never has to copy-paste the authorization code.
  */
 export interface OAuthCallbackPayload {
@@ -2076,12 +1996,6 @@ export interface StoredTokenBundle {
    * them to that hub only (a share link may name another).
    */
   hub?: string;
-}
-
-export interface PekohubRuntime {
-  id: string;
-  name: string;
-  url?: string;
 }
 
 /**
@@ -2121,7 +2035,7 @@ export function configuredHubUrl(settings?: { key: string; value: string }[] | n
 }
 
 /** The hub resources the backend reads for the frontend (`hub_http.rs`). */
-export type HubResource = "runtimes" | "accessible_pekos" | "search" | "seeds" | "posts";
+export type HubResource = "accessible_pekos" | "search" | "seeds" | "posts";
 
 interface HubAnswer {
   status: number;
@@ -2386,51 +2300,6 @@ export async function oauthTokenExchange(params: {
     throw new Error(t("errors.tokenExchangeFailed", { status: resp.status, text }));
   }
   return hubJson(resp, params.baseUrl);
-}
-
-/**
- * Refresh an OAuth access token using a refresh token.
- */
-export async function oauthTokenRefresh(params: {
-  baseUrl: string;
-  clientId: string;
-  refreshToken: string;
-}): Promise<OAuthTokenResponse> {
-  const resp = await hubOAuthToken(params.baseUrl, {
-    grant_type: "refresh_token",
-    client_id: params.clientId,
-    refresh_token: params.refreshToken,
-  });
-  if (!resp.ok) {
-    const text = await resp.text().catch(() => t("errors.unknown"));
-    throw new Error(t("errors.tokenRefreshFailed", { status: resp.status, text }));
-  }
-  return hubJson(resp, params.baseUrl);
-}
-
-/**
- * List runtimes registered to the authenticated user on PekoHub.
- */
-export async function pekohubListRuntimes(
-  baseUrl: string,
-  accessToken: string,
-): Promise<PekohubRuntime[]> {
-  const resp = await hubGet(baseUrl, "runtimes", { accessToken });
-  if (!resp.ok) {
-    const text = await resp.text().catch(() => t("errors.unknown"));
-    throw new Error(t("errors.hubRequestFailed", { status: resp.status, text }));
-  }
-  const data = await hubJson(resp, baseUrl);
-  // The endpoint may return { runtimes: [...] } or just [...]
-  const arr = Array.isArray(data) ? data : data.runtimes;
-  if (!Array.isArray(arr)) {
-    throw new Error(t("errors.hubUnexpectedResponse"));
-  }
-  return arr.map((r: Record<string, unknown>) => ({
-    id: String(r.id ?? r.runtime_id ?? ""),
-    name: String(r.name ?? r.display_name ?? r.id ?? ""),
-    url: r.url ? String(r.url) : undefined,
-  }));
 }
 
 /**
@@ -3113,11 +2982,6 @@ export async function accountDevices(): Promise<AccountDevices> {
  */
 export async function deviceAdd(): Promise<JoinCodeShown> {
   return invoke<JoinCodeShown>("device_add");
-}
-
-/** Join this computer to your account with a code from another device. */
-export async function deviceJoin(code: string): Promise<AccountDevices> {
-  return invoke<AccountDevices>("device_join", { code });
 }
 
 /** Remove a device from your account; returns the devices left. */

@@ -1,84 +1,6 @@
-//! Configuration path manipulation utilities
-//!
-//! Provides dot-notation get/set operations on `AgentConfig` via JSON
-//! intermediate representation. Originally intended for `peko agent
-//! config get/set`; now reached via `peko principal config get/set`
-//! once the principal surface lands that command (the helper
-//! machinery is still consumed by tests and the legacy agent import
-//! path).
+//! Dot-separated paths into TOML values, for `peko config get` and `set`.
 
-use crate::agents::agent_config::AgentConfig;
 use anyhow::{Context, Result};
-
-/// Get a value from `AgentConfig` by dot-separated path.
-///
-/// Returns a cloned `serde_json::Value` so callers can format it as needed
-/// (plain text for CLI, embedded JSON for `--json` output).
-pub fn get_config_value(config: &AgentConfig, path: &str) -> Result<serde_json::Value> {
-    if path.is_empty() {
-        anyhow::bail!("Config path cannot be empty");
-    }
-
-    let json_value = serde_json::to_value(config)?;
-    let mut current = &json_value;
-
-    for segment in path.split('.') {
-        current = match current {
-            serde_json::Value::Object(map) => map.get(segment).ok_or_else(|| {
-                anyhow::anyhow!("Config key '{segment}' not found in path '{path}'")
-            })?,
-            _ => {
-                return Err(anyhow::anyhow!(
-                    "Cannot traverse into non-object at '{segment}' in path '{path}'"
-                ))
-            }
-        };
-    }
-
-    Ok(current.clone())
-}
-
-/// Set a value on `AgentConfig` by dot-separated path.
-///
-/// The value string is parsed as JSON when possible (arrays, objects, numbers,
-/// booleans, quoted strings). Otherwise it falls back to a plain string.
-pub fn set_config_value(config: &mut AgentConfig, path: &str, value_str: &str) -> Result<()> {
-    if path.is_empty() {
-        anyhow::bail!("Config path cannot be empty");
-    }
-
-    let mut json_value = serde_json::to_value(&*config)?;
-    let new_value = parse_value(value_str)?;
-    let segments: Vec<&str> = path.split('.').collect();
-
-    let mut current = &mut json_value;
-    for (i, segment) in segments.iter().enumerate() {
-        if i == segments.len() - 1 {
-            if let serde_json::Value::Object(map) = current {
-                map.insert(segment.to_string(), new_value.clone());
-            } else {
-                anyhow::bail!("Cannot set value on non-object at '{segment}'");
-            }
-        } else if let serde_json::Value::Object(map) = current {
-            current = map
-                .entry(segment.to_string())
-                .or_insert_with(|| serde_json::json!({}));
-            if matches!(current, serde_json::Value::Null) {
-                *current = serde_json::json!({});
-            }
-        } else {
-            anyhow::bail!("Cannot traverse into non-object at '{segment}'");
-        }
-    }
-
-    *config = serde_json::from_value(json_value).with_context(|| {
-        format!(
-            "Invalid value for path '{path}': '{value_str}' cannot be converted to the expected type"
-        )
-    })?;
-
-    Ok(())
-}
 
 /// Parse a user-supplied value string into a JSON value.
 ///
@@ -102,20 +24,6 @@ fn parse_value(value_str: &str) -> Result<serde_json::Value> {
     }
     Ok(serde_json::Value::String(value_str.to_string()))
 }
-
-/// Format a JSON value for human-readable CLI output.
-pub fn format_value(value: &serde_json::Value) -> Result<String> {
-    match value {
-        serde_json::Value::String(s) => Ok(s.clone()),
-        serde_json::Value::Array(arr) => Ok(serde_json::to_string(arr)?),
-        serde_json::Value::Object(obj) => Ok(serde_json::to_string_pretty(obj)?),
-        other => Ok(other.to_string()),
-    }
-}
-
-// ============================================================================
-// Generic TOML value operations (for global config CLI)
-// ============================================================================
 
 /// Get a value from a `toml::Value` by dot-separated path.
 ///
@@ -259,135 +167,6 @@ mod tests {
     use super::*;
 
     // ------------------------------------------------------------------
-    // get_config_value tests
-    // ------------------------------------------------------------------
-
-    #[test]
-    fn test_get_simple_string() {
-        let config = AgentConfig::default();
-        let value = get_config_value(&config, "name").unwrap();
-        assert_eq!(value, serde_json::json!("unnamed-agent"));
-    }
-
-    #[test]
-    fn test_get_bool() {
-        let config = AgentConfig::default();
-        let value = get_config_value(&config, "sandbox_enabled").unwrap();
-        assert_eq!(value, serde_json::json!(false));
-    }
-
-    #[test]
-    fn test_get_optional_string() {
-        // `description` is the only surviving `Option<String>` field on
-        // `AgentConfig`; use it as the "get None" target. (Numeric
-        // round-trip lives on `PrincipalRoutingConfig` after the
-        // ownership refactor.)
-        let config = AgentConfig::default();
-        let value = get_config_value(&config, "description").unwrap();
-        assert_eq!(value, serde_json::json!(null));
-    }
-
-    #[test]
-    fn test_get_missing_key() {
-        let config = AgentConfig::default();
-        let err = get_config_value(&config, "does.not.exist").unwrap_err();
-        assert!(err.to_string().contains("does"));
-    }
-
-    #[test]
-    fn test_get_empty_path() {
-        let config = AgentConfig::default();
-        let err = get_config_value(&config, "").unwrap_err();
-        assert!(err.to_string().contains("cannot be empty"));
-    }
-
-    // ------------------------------------------------------------------
-    // set_config_value tests
-    // ------------------------------------------------------------------
-
-    #[test]
-    fn test_set_string_value() {
-        let mut config = AgentConfig::default();
-        set_config_value(&mut config, "name", "my-agent").unwrap();
-        assert_eq!(config.name, "my-agent");
-    }
-
-    #[test]
-    fn test_set_quoted_string_value() {
-        let mut config = AgentConfig::default();
-        set_config_value(&mut config, "name", "\"quoted-agent\"").unwrap();
-        assert_eq!(config.name, "quoted-agent");
-    }
-
-    #[test]
-    fn test_set_array_value() {
-        // **Track B**: `AgentConfig::extensions` was removed; the
-        // principal's allowlist is the source of truth for what
-        // tools a principal can see. The "set array" path is
-        // exercised on `PrincipalConfig::permissions` instead;
-        // see `PrincipalConfig` serde tests in
-        // `principal/config.rs`. The wrapper functions remain
-        // here for the surviving primitive fields.
-    }
-
-    #[test]
-    fn test_set_bool_value() {
-        let mut config = AgentConfig::default();
-        set_config_value(&mut config, "sandbox_enabled", "true").unwrap();
-        assert!(config.sandbox_enabled);
-    }
-
-    #[test]
-    fn test_set_optional_string_value() {
-        // Round-trip an `Option<String>` (the only numeric-shaped
-        // field that survived the tidy). Numeric round-trip moved to
-        // `PrincipalRoutingConfig`.
-        let mut config = AgentConfig::default();
-        set_config_value(&mut config, "description", "\"hello\"").unwrap();
-        assert_eq!(config.description.as_deref(), Some("hello"));
-    }
-
-    #[test]
-    fn test_set_invalid_type_fails() {
-        // Cast a non-bool value into a bool field.
-        let mut config = AgentConfig::default();
-        let err = set_config_value(&mut config, "sandbox_enabled", "not-a-bool").unwrap_err();
-        assert!(err.to_string().contains("Invalid value"));
-    }
-
-    #[test]
-    fn test_set_empty_path_fails() {
-        let mut config = AgentConfig::default();
-        let err = set_config_value(&mut config, "", "value").unwrap_err();
-        assert!(err.to_string().contains("cannot be empty"));
-    }
-
-    // ------------------------------------------------------------------
-    // format_value tests
-    // ------------------------------------------------------------------
-
-    #[test]
-    fn test_format_string() {
-        assert_eq!(format_value(&serde_json::json!("hello")).unwrap(), "hello");
-    }
-
-    #[test]
-    fn test_format_array() {
-        let formatted = format_value(&serde_json::json!(["a", "b"])).unwrap();
-        assert_eq!(formatted, r#"["a","b"]"#);
-    }
-
-    #[test]
-    fn test_format_number() {
-        assert_eq!(format_value(&serde_json::json!(42)).unwrap(), "42");
-    }
-
-    #[test]
-    fn test_format_bool() {
-        assert_eq!(format_value(&serde_json::json!(true)).unwrap(), "true");
-    }
-
-    // ------------------------------------------------------------------
     // get_toml_value tests
     // ------------------------------------------------------------------
 
@@ -441,6 +220,18 @@ mod tests {
         assert_eq!(
             updated.get("name").unwrap(),
             &toml::Value::String("new".to_string())
+        );
+    }
+
+    #[test]
+    fn test_set_toml_quoted_string_value() {
+        let config = toml::Value::Table(toml::toml! {
+            name = "old"
+        });
+        let updated = set_toml_value(config, "name", "\"quoted\"").unwrap();
+        assert_eq!(
+            updated.get("name").unwrap(),
+            &toml::Value::String("quoted".to_string())
         );
     }
 
@@ -521,6 +312,12 @@ mod tests {
             format_toml_value(&toml::Value::String("hello".to_string())).unwrap(),
             "hello"
         );
+    }
+
+    #[test]
+    fn test_format_toml_array() {
+        let value = toml::Value::Array(vec!["a".into(), "b".into()]);
+        assert_eq!(format_toml_value(&value).unwrap(), r#"["a","b"]"#);
     }
 
     #[test]

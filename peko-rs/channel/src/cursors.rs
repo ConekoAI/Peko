@@ -75,11 +75,6 @@ impl ChannelCursors {
         self.0.insert(principal, task_id);
     }
 
-    /// True if `principal` has never been recorded (no observation yet).
-    pub fn is_fresh(&self, principal: &PrincipalId) -> bool {
-        !self.0.contains_key(principal)
-    }
-
     // -----------------------------------------------------------------
     // Persistence
     // -----------------------------------------------------------------
@@ -190,12 +185,11 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn get_set_is_fresh() {
+    fn get_set() {
         let mut c = ChannelCursors::new();
         let p = PrincipalId::generate();
-        assert!(c.is_fresh(&p));
+        assert_eq!(c.get(&p), None);
         c.set(p.clone(), "node_aaa".into());
-        assert!(!c.is_fresh(&p));
         assert_eq!(c.get(&p), Some(&"node_aaa".to_string()));
     }
 

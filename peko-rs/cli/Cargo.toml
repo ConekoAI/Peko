@@ -3,7 +3,7 @@ name = "peko-cli"
 version = "0.19.2"
 edition = "2021"
 authors = ["Peko <peko@coneko.ai>"]
-description = "Peko CLI binary (Phase 0.Z-B — extracted from `peko-rs/core/`). Owns the on-disk `peko` binary and the `commands/` composition tree. Depends on the `peko_core` lib for the CLI composition surface (`Cli`/`Commands`/`GlobalPaths`/`init_logging`). The CLI is a sink; no other workspace crate depends on it."
+description = "The peko command line"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/peko-labs/peko"
 
@@ -12,14 +12,8 @@ name = "peko"
 path = "src/main.rs"
 
 [dependencies]
-# Phase 0.Z-B: this crate owns the `peko` binary. `package = "peko"` is
-# required because core's `[package].name` is `"peko"` while `[lib].name`
-# is `"peko_core"` (Cargo matches dep names to `[lib].name` by default).
+# `package = "peko"`: core's package is named `peko`, its library `peko_core`.
 peko_core = { package = "peko", path = "../core" }
-# Workspace deps referenced directly by CLI command files (the rest reach
-# the workspace through `peko_core::...` re-exports). Cargo dep keys use
-# underscores (`peko_auth`); package names use hyphens (`peko-auth`) and
-# resolve via the path.
 peko-auth = { path = "../auth" }
 peko-channel = { path = "../channel" }
 peko-cron = { path = "../cron" }

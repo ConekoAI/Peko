@@ -28,8 +28,7 @@
     "blockTitle": "{{name}} blockieren?",
     "blockBody": "{{name}} kann dir dann nicht mehr schreiben. Die Blockierung lässt sich in den Einstellungen aufheben.",
     "invite": "Leute einladen",
-    "groupProfile": "Gruppenprofil",
-    "copyGroupId": "Gruppen-ID kopieren"
+    "groupProfile": "Gruppenprofil"
   },
   "menu": {
     "create": "Peko erstellen",

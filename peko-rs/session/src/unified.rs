@@ -22,9 +22,7 @@ use crate::events::{
 use crate::jsonl::NormalizedEntry;
 use crate::jsonl::SessionStorage;
 use crate::message::SessionMessage;
-use crate::message_conversion::{
-    entries_to_context_text, event_to_llm_message, normalized_entry_to_llm_message,
-};
+use crate::message_conversion::event_to_llm_message;
 use crate::metadata_controller::MetadataController;
 use crate::ToolCall;
 use anyhow::Result;
@@ -33,7 +31,6 @@ use peko_message::ContentBlock;
 use peko_message::LlmMessage;
 use peko_providers::TokenUsage as ProviderTokenUsage;
 use peko_subject::{ActorRef, PathResolverLike};
-use tracing::warn;
 
 /// Session - internal implementation for conversation persistence
 ///
@@ -749,24 +746,6 @@ impl Session {
         Ok(messages)
     }
 
-    /// Get context as text (for LLM)
-    ///
-    /// Uses normalized loading to support both Legacy V3 and Event Format sessions.
-    pub async fn get_context_text(&self, _limit: usize) -> String {
-        let entries = match self.storage.load_normalized(&self.id).await {
-            Ok(e) => e,
-            Err(_) => return format!("Session: {}", self.id),
-        };
-
-        let context = entries_to_context_text(&entries);
-
-        if context.is_empty() {
-            format!("Session: {}", self.id)
-        } else {
-            context
-        }
-    }
-
     // ============================================================
     // Compaction
     // ============================================================
@@ -999,122 +978,6 @@ impl Session {
             self.storage.append_event(&self.id, event).await?;
         }
         Ok(())
-    }
-
-    /// Build the current LLM context from the source-of-truth JSONL entries.
-    ///
-    /// This applies compaction entries in-memory: when a `Compaction` normalized
-    /// entry is encountered, only messages from that point forward are included,
-    /// preceded by a system message containing the compaction summary.
-    ///
-    /// This is called once at session load; the result is kept in memory for the run.
-    pub async fn build_context(&self) -> Result<Vec<LlmMessage>> {
-        use crate::jsonl::NormalizedEntry;
-
-        let entries = self.storage.load_normalized(&self.id).await?;
-        let mut messages = Vec::new();
-
-        // Find the latest compaction entry
-        let mut latest_compaction: Option<&NormalizedEntry> = None;
-        for entry in entries.iter().rev() {
-            if let NormalizedEntry::Compaction { .. } = entry {
-                latest_compaction = Some(entry);
-                break;
-            }
-        }
-
-        if let Some(NormalizedEntry::Compaction {
-            summary,
-            messages_compacted,
-            tokens_before,
-            tokens_after,
-            compaction_number,
-            ..
-        }) = latest_compaction
-        {
-            // Emit summary as a system message
-            let summary_text = format!(
-                "[Conversation Summary #{} — {} messages compacted, saved {} tokens]\n\n{}",
-                compaction_number,
-                messages_compacted,
-                tokens_before.saturating_sub(*tokens_after),
-                summary
-            );
-            messages.push(LlmMessage::system(summary_text));
-
-            // Find the position of the compaction entry
-            let compaction_idx = entries
-                .iter()
-                .position(|e| matches!(e, NormalizedEntry::Compaction { compaction_number: n, .. } if n == compaction_number))
-                .unwrap_or(0);
-
-            // Emit messages AFTER the compaction entry
-            for entry in &entries[compaction_idx + 1..] {
-                if let Some(msg) = normalized_entry_to_llm_message(entry) {
-                    messages.push(msg);
-                }
-            }
-        } else {
-            // No compaction — emit all messages
-            for entry in &entries {
-                if let Some(msg) = normalized_entry_to_llm_message(entry) {
-                    messages.push(msg);
-                }
-            }
-        }
-
-        Ok(messages)
-    }
-
-    /// Load current context via derived cache for fast resume.
-    ///
-    /// Falls back to `build_context()` if the cache is stale or missing,
-    /// then writes a fresh cache for next time.
-    pub async fn load_context_fast(&self) -> Result<Vec<LlmMessage>> {
-        // Compute checksum and entry count from JSONL
-        let checksum = self.storage.compute_jsonl_checksum(&self.id).await?;
-        let entry_count = self.storage.count_jsonl_entries(&self.id).await?;
-
-        // Try to load from cache
-        if let Some(cached) = self
-            .storage
-            .load_context_cache(&self.id, &checksum, entry_count)
-            .await?
-        {
-            return Ok(cached);
-        }
-
-        // Cache miss or stale — build from source of truth
-        let messages = self.build_context().await?;
-
-        // Write cache for next time
-        if let Err(e) = self
-            .storage
-            .write_context_cache(&self.id, &messages, &checksum, entry_count)
-            .await
-        {
-            warn!("Failed to write context cache for {}: {}", self.id, e);
-        }
-
-        Ok(messages)
-    }
-
-    /// Rewrite the derived cache after compaction.
-    ///
-    /// Call this after compaction produces a new message list. The cache
-    /// is invalidated and rewritten with the latest JSONL checksum.
-    pub async fn update_context_cache(&self, messages: &[LlmMessage]) -> Result<()> {
-        let checksum = self.storage.compute_jsonl_checksum(&self.id).await?;
-        let entry_count = self.storage.count_jsonl_entries(&self.id).await?;
-        self.storage
-            .write_context_cache(&self.id, messages, &checksum, entry_count)
-            .await?;
-        Ok(())
-    }
-
-    /// Invalidate the derived cache (e.g., before external modifications).
-    pub async fn invalidate_context_cache(&self) -> Result<()> {
-        self.storage.invalidate_context_cache(&self.id).await
     }
 
     // ============================================================
@@ -1359,185 +1222,6 @@ mod tests {
         );
     }
 
-    // ============================================================
-    // ADR-022: build_context and load_context_fast Tests
-    // ============================================================
-
-    #[tokio::test]
-    async fn test_build_context_without_compaction() {
-        use tempfile::TempDir;
-
-        let temp_dir = TempDir::new().unwrap();
-        let storage = crate::jsonl::SessionStorage::new(temp_dir.path().to_path_buf());
-        let peer = peko_subject::ActorRef::User("default".into());
-        let session_id = "test-build-context";
-
-        // Create session and add messages
-        storage.create_session(session_id, None).await.unwrap();
-        let mut session =
-            Session::open_by_id("test-agent", session_id, temp_dir.path(), Some(&peer))
-                .await
-                .unwrap();
-
-        // add_system was removed; the system prompt is reconstructed every
-        // turn by the renderer. For build_context tests we synthesize a
-        // system message directly via append_event so the cache path is
-        // exercised end-to-end.
-        use crate::events::{SessionEvent, SessionMessage};
-        session
-            .append_event(&SessionEvent::MessageV2(SessionMessage::system(
-                "You are helpful.",
-            )))
-            .await
-            .unwrap();
-        session.add_user("Hello").await.unwrap();
-        session.add_assistant("Hi there", None, None).await.unwrap();
-
-        let context = session.build_context().await.unwrap();
-        assert_eq!(context.len(), 3);
-        assert_eq!(context[0].role, peko_providers::MessageRole::System);
-        assert_eq!(context[1].role, peko_providers::MessageRole::User);
-        assert_eq!(context[2].role, peko_providers::MessageRole::Assistant);
-    }
-
-    #[tokio::test]
-    async fn test_build_context_with_compaction() {
-        use tempfile::TempDir;
-
-        let temp_dir = TempDir::new().unwrap();
-        let storage = crate::jsonl::SessionStorage::new(temp_dir.path().to_path_buf());
-        let peer = peko_subject::ActorRef::User("default".into());
-        let session_id = "test-build-context-compact";
-
-        storage.create_session(session_id, None).await.unwrap();
-        let mut session =
-            Session::open_by_id("test-agent", session_id, temp_dir.path(), Some(&peer))
-                .await
-                .unwrap();
-
-        // add_system was removed; synthesize the system message via
-        // append_event to exercise the compaction path end-to-end.
-        use crate::events::{SessionEvent, SessionMessage};
-        session
-            .append_event(&SessionEvent::MessageV2(SessionMessage::system(
-                "You are helpful.",
-            )))
-            .await
-            .unwrap();
-        session.add_user("Old message 1").await.unwrap();
-        session
-            .add_assistant("Old reply", None, None)
-            .await
-            .unwrap();
-
-        // Record compaction
-        session
-            .record_compaction("Summary of old messages", 2, 100, 20, 1, None)
-            .await
-            .unwrap();
-
-        session.add_user("New message").await.unwrap();
-        session
-            .add_assistant("New reply", None, None)
-            .await
-            .unwrap();
-
-        let context = session.build_context().await.unwrap();
-
-        // Should have: summary system message + new user + new assistant
-        assert_eq!(
-            context.len(),
-            3,
-            "Expected summary + 2 messages after compaction"
-        );
-        assert_eq!(context[0].role, peko_providers::MessageRole::System);
-        let summary_text = match &context[0].content[0] {
-            peko_message::ContentBlock::Text { text } => text.as_str(),
-            _ => "",
-        };
-        assert!(summary_text.contains("Summary of old messages"));
-        assert_eq!(context[1].role, peko_providers::MessageRole::User);
-        assert_eq!(context[2].role, peko_providers::MessageRole::Assistant);
-    }
-
-    #[tokio::test]
-    async fn test_load_context_fast_uses_cache() {
-        use tempfile::TempDir;
-
-        let temp_dir = TempDir::new().unwrap();
-        let peer = peko_subject::ActorRef::User("default".into());
-        let session_id = "test-fast-context";
-
-        let storage = crate::jsonl::SessionStorage::new(temp_dir.path().to_path_buf());
-        storage.create_session(session_id, None).await.unwrap();
-
-        let mut session =
-            Session::open_by_id("test-agent", session_id, temp_dir.path(), Some(&peer))
-                .await
-                .unwrap();
-
-        // add_system was removed; synthesize the system message via
-        // append_event for the cache test.
-        use crate::events::{SessionEvent, SessionMessage};
-        session
-            .append_event(&SessionEvent::MessageV2(SessionMessage::system(
-                "You are helpful.",
-            )))
-            .await
-            .unwrap();
-        session.add_user("Hello").await.unwrap();
-
-        // First call builds from JSONL and writes cache
-        let context1 = session.load_context_fast().await.unwrap();
-        assert_eq!(context1.len(), 2);
-
-        // Second call should read from cache
-        let context2 = session.load_context_fast().await.unwrap();
-        assert_eq!(context2.len(), 2);
-
-        // Verify cache file exists
-        assert!(session.storage.context_cache_path(session_id).exists());
-    }
-
-    #[tokio::test]
-    async fn test_load_context_fast_invalidates_on_change() {
-        use tempfile::TempDir;
-
-        let temp_dir = TempDir::new().unwrap();
-        let peer = peko_subject::ActorRef::User("default".into());
-        let session_id = "test-fast-context-invalidate";
-
-        let storage = crate::jsonl::SessionStorage::new(temp_dir.path().to_path_buf());
-        storage.create_session(session_id, None).await.unwrap();
-
-        let mut session =
-            Session::open_by_id("test-agent", session_id, temp_dir.path(), Some(&peer))
-                .await
-                .unwrap();
-
-        // add_system was removed; synthesize the system message via
-        // append_event for the cache test.
-        use crate::events::{SessionEvent, SessionMessage};
-        session
-            .append_event(&SessionEvent::MessageV2(SessionMessage::system(
-                "You are helpful.",
-            )))
-            .await
-            .unwrap();
-        session.add_user("Hello").await.unwrap();
-
-        // First call writes cache
-        let context1 = session.load_context_fast().await.unwrap();
-        assert_eq!(context1.len(), 2);
-
-        // Add another message (changes JSONL checksum)
-        session.add_assistant("Hi!", None, None).await.unwrap();
-
-        // Should detect stale cache and rebuild
-        let context2 = session.load_context_fast().await.unwrap();
-        assert_eq!(context2.len(), 3);
-    }
-
     #[tokio::test]
     async fn test_add_user_with_source_persists_source_tag() {
         // WS3 (implicit session management): `add_user_with_source`
@@ -1641,52 +1325,6 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn test_update_context_cache() {
-        use tempfile::TempDir;
-
-        let temp_dir = TempDir::new().unwrap();
-        let peer = peko_subject::ActorRef::User("default".into());
-        let session_id = "test-update-cache";
-
-        let storage = crate::jsonl::SessionStorage::new(temp_dir.path().to_path_buf());
-        storage.create_session(session_id, None).await.unwrap();
-
-        let session = Session::open_by_id("test-agent", session_id, temp_dir.path(), Some(&peer))
-            .await
-            .unwrap();
-
-        let compacted_messages = vec![
-            LlmMessage::system("Summary message"),
-            LlmMessage::user("Recent user msg"),
-        ];
-
-        session
-            .update_context_cache(&compacted_messages)
-            .await
-            .unwrap();
-
-        // Cache should be loadable
-        let checksum = session
-            .storage
-            .compute_jsonl_checksum(session_id)
-            .await
-            .unwrap();
-        let entry_count = session
-            .storage
-            .count_jsonl_entries(session_id)
-            .await
-            .unwrap();
-        let cached = session
-            .storage
-            .load_context_cache(session_id, &checksum, entry_count)
-            .await
-            .unwrap();
-
-        assert!(cached.is_some());
-        assert_eq!(cached.unwrap().len(), 2);
-    }
-
     // ============================================================
     // ADR-022: End-to-End Compaction Flow Test
     // ============================================================
@@ -1723,7 +1361,7 @@ mod tests {
         session.add_assistant("Reply 3", None, None).await.unwrap();
 
         // 2. Load context — should have all messages
-        let context_before = session.build_context().await.unwrap();
+        let context_before = session.load_history().await.unwrap();
         assert_eq!(context_before.len(), 7); // system + 6 messages
 
         // 3. Record a compaction
@@ -1736,8 +1374,8 @@ mod tests {
         session.add_user("Message 4").await.unwrap();
         session.add_assistant("Reply 4", None, None).await.unwrap();
 
-        // 5. Build context — should show summary + messages after compaction
-        let context_after = session.build_context().await.unwrap();
+        // 5. Reload — should show summary + messages after compaction
+        let context_after = session.load_history().await.unwrap();
 
         // Should have: summary system message + 2 new messages
         assert_eq!(
@@ -1758,36 +1396,10 @@ mod tests {
             summary_text.contains("Summary of old messages"),
             "Summary should contain compaction text"
         );
-
-        // 6. Verify context cache works after compaction
-        session.update_context_cache(&context_after).await.unwrap();
-        let cached = session
-            .storage
-            .load_context_cache(
-                session_id,
-                &session
-                    .storage
-                    .compute_jsonl_checksum(session_id)
-                    .await
-                    .unwrap(),
-                session
-                    .storage
-                    .count_jsonl_entries(session_id)
-                    .await
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert!(cached.is_some(), "Cache should be valid after compaction");
-        assert_eq!(
-            cached.unwrap().len(),
-            3,
-            "Cached context should have 3 messages"
-        );
     }
 
     #[tokio::test]
-    async fn test_append_event_and_build_context() {
+    async fn test_append_event_ignored_by_history() {
         use crate::events::{EventEnvelope, SessionCreatedEvent, SessionTrigger};
         use chrono::Utc;
         use tempfile::TempDir;
@@ -1818,8 +1430,8 @@ mod tests {
 
         session.append_event(&event).await.unwrap();
 
-        // Build context — SessionCreated should be ignored
-        let context = session.build_context().await.unwrap();
+        // SessionCreated should be ignored
+        let context = session.load_history().await.unwrap();
         assert_eq!(
             context.len(),
             0,

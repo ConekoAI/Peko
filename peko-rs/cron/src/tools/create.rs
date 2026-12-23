@@ -135,7 +135,8 @@ fn resolve_schedule(
         if ms == 0 {
             anyhow::bail!("`delay` must be a positive duration (e.g. \"90s\", \"5m\")");
         }
-        let at = chrono::Utc::now() + chrono::Duration::milliseconds(ms as i64);
+        let at = crate::tools::time_after(chrono::Utc::now(), ms)
+            .map_err(|_| crate::tools::invalid_duration(delay))?;
         return Ok(crate::ScheduleKind::At {
             at: at.to_rfc3339(),
         });
@@ -439,6 +440,14 @@ mod tests {
             ..Default::default()
         };
         assert!(resolve_schedule(&args, &serde_json::json!({})).is_err());
+
+        // A delay past the last date there is.
+        let args = CronCreateArgs {
+            delay: Some("200000000000d".to_string()),
+            ..Default::default()
+        };
+        let error = resolve_schedule(&args, &serde_json::json!({})).unwrap_err();
+        assert!(error.to_string().contains("Invalid duration"), "{error}");
 
         // No delay → falls through to the explicit schedule fields.
         let args = CronCreateArgs::default();

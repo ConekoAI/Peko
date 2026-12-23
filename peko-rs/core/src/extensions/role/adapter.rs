@@ -239,8 +239,8 @@ struct RoleFrontmatter {
 /// Workspace-scanning handler for the `roles` prompt section.
 ///
 /// Registered **once** per core (see `principal/context.rs`), not per
-/// role: at invoke time it reads the workspace from the hook context's
-/// `ToolRuntimeContext`, scans `<workspace>/roles/` via
+/// role: at invoke time it reads the run's workspace from
+/// `PromptSectionInput`, scans `<workspace>/roles/` via
 /// [`RoleAdapter::discover_roles`], and renders one line per role in
 /// the format `- {name} (id: {id}): {description} (location: {path})`.
 ///

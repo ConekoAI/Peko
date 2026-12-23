@@ -182,7 +182,6 @@
     "stopping": "Parando…",
     "stopHint": "Ele para depois do passo atual e mantém o que já fez.",
     "empty": "Nada ainda. Os passos aparecem aqui conforme ele trabalha.",
-    "reportTitle": "Relatório de preparação",
     "hide": "Ocultar o relatório de preparação",
     "stepFailed": "Este passo falhou",
     "titleSteps": "{{name}} está seguindo os passos de preparação",

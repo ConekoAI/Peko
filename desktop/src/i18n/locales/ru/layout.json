@@ -62,8 +62,7 @@
     "downloadingPercent": "Загрузка… {{percent}} %",
     "installing": "Установка…",
     "failed": "Обновление не завершилось. Скачайте новую версию со страницы загрузки.",
-    "downloadPage": "Открыть страницу загрузки",
-    "label": "Доступен Peko Chat {{version}}"
+    "downloadPage": "Открыть страницу загрузки"
   },
   "whatsNew": {
     "button": "Что нового",

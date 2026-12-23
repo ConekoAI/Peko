@@ -18,8 +18,7 @@
     "messagePerson": "给 {{name}} 发消息",
     "messageThem": "给对方发消息",
     "messageGroupNamed": "给 {{name}} 发消息——输入 @ 提及某人",
-    "messageGroup": "给群组发消息——输入 @ 提及某人",
-    "send": "发送消息"
+    "messageGroup": "给群组发消息——输入 @ 提及某人"
   },
   "event": {
     "groupCreated": "<creator/> 创建了群组 <name/>",
@@ -34,10 +33,7 @@
     "createdBy": "由 <creator/> 创建 · {{date}}",
     "share": "分享",
     "invite": "邀请",
-    "leave": "退出",
     "leaveTitle": "退出群组",
-    "leaveTitleCreator": "退出群组（你仍是创建者）",
-    "rename": "重命名群组",
     "showMembers": "显示成员列表",
     "hideMembers": "隐藏成员列表"
   },

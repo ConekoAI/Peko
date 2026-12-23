@@ -105,15 +105,27 @@ fn save_record(dir: &Path, record: &ApprovalRecord) -> Result<()> {
     Ok(())
 }
 
+/// How long after it expired a request's file is kept. A decided one is
+/// still read by its id while the approved call runs.
+const APPROVAL_KEPT_DAYS: i64 = 30;
+
+/// The requests waiting in `dir`, oldest first. Removes the files of
+/// those that expired more than [`APPROVAL_KEPT_DAYS`] ago.
 fn pending_records(dir: &Path) -> Vec<ApprovalRecord> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let now = Utc::now();
+    let gone = now - chrono::Duration::days(APPROVAL_KEPT_DAYS);
     let mut records: Vec<_> = entries
         .flatten()
         .filter_map(|e| {
-            serde_json::from_slice::<ApprovalRecord>(&std::fs::read(e.path()).ok()?).ok()
+            let record =
+                serde_json::from_slice::<ApprovalRecord>(&std::fs::read(e.path()).ok()?).ok()?;
+            if record.expires_at < gone {
+                let _ = std::fs::remove_file(e.path());
+            }
+            Some(record)
         })
         .filter(|r| r.status == ApprovalStatus::Pending && r.expires_at > now)
         .collect();
@@ -1356,13 +1368,18 @@ fn decide_access(principal: &Principal, id: &str, decision: Decision) -> Result<
                 "Hook `{hook}` stays written but not loaded. Change it by hand, or tell your peko."
             ));
         }
-        crate::principal::turn_hooks::set_pending(&sessions, &hook, None);
+        if let Err(e) = crate::principal::turn_hooks::set_pending(&sessions, &hook, None) {
+            // Still waiting, so the card is too.
+            let _ = access_edit::hold(&path, item);
+            anyhow::bail!("Hook `{hook}` still waits, because the confirmation was not saved: {e}");
+        }
         return Ok(format!("Hook `{hook}` loads from the next turn."));
     }
     if matches!(decision, Decision::Deny) {
         if item.kind == access_edit::PendingKind::HandEdit {
-            if let Some(last) = &item.text {
-                std::fs::write(workspace.join(crate::security::access::ACCESS_FILE), last)?;
+            if let Err(e) = access_edit::refuse_hand_edit(&sessions, workspace) {
+                let _ = access_edit::hold(&path, item);
+                anyhow::bail!(e);
             }
         }
         return Ok(format!("Left as it was: {}.", item.summary));
@@ -1379,7 +1396,7 @@ fn decide_access(principal: &Principal, id: &str, decision: Decision) -> Result<
         .iter()
         .flat_map(access_edit::Change::touched)
         .collect();
-    let applied = access_edit::write_with(
+    let applied = match access_edit::write_with(
         workspace,
         &access_edit::local_file(&sessions, access_edit::LOG_FILE),
         "owner",
@@ -1388,8 +1405,14 @@ fn decide_access(principal: &Principal, id: &str, decision: Decision) -> Result<
         &after,
         item.words.as_deref(),
         &touched,
-    )
-    .map_err(anyhow::Error::msg)?;
+    ) {
+        Ok(applied) => applied,
+        Err(e) => {
+            // Nothing was written, so the card still waits.
+            let _ = access_edit::hold(&path, item);
+            anyhow::bail!(e);
+        }
+    };
     Ok(format!(
         "Done: {}. `peko access <peko> undo {applied}` takes it back.",
         item.summary
@@ -1405,6 +1428,7 @@ fn decide_stop(principal: &Principal, id: &str, decision: Decision) -> Result<St
         Decision::Deny => Review::Lift,
     };
     let stop = stops::review(&stops::path_for(principal), id, review, Utc::now())
+        .context("the stop was not changed")?
         .with_context(|| format!("no request {id}"))?;
     Ok(match review {
         Review::Keep => format!("{} stays stopped {}.", stop.shown(), stop.until_text()),
@@ -2028,6 +2052,25 @@ pub fn request_summary(record: &ApprovalRecord) -> String {
     summarize(&record.call)
 }
 
+/// Who asked, by the name this computer knows them by: the one on the
+/// request, else the one in its contacts. `None` when it knows only their
+/// address.
+pub async fn request_actor_name(
+    manager: &PrincipalManager,
+    record: &ApprovalRecord,
+) -> Option<String> {
+    let stamp = &record.call.stamp;
+    if stamp.name.is_some() {
+        return stamp.name.clone();
+    }
+    let actor: ActorRef = stamp.actor.parse().ok()?;
+    let info = manager.channel_port()?.actor_info(&actor).await;
+    // ADR-142 D7: a peko by the name it shows.
+    info.display_name
+        .or(info.name)
+        .filter(|name| *name != stamp.actor)
+}
+
 /// The group a stop's card is about (ADR-133 D11): where the peko stopped
 /// someone in a group, the owner may also take them out of it there. None
 /// for a DM, and for every other request.
@@ -2645,6 +2688,37 @@ mod tests {
         save_record(dir.path(), &record).unwrap();
         assert!(decide(dir.path(), &record.id, ApprovalStatus::Approved).is_err());
         assert!(load_record(dir.path(), "../escape").is_none());
+    }
+
+    #[test]
+    fn long_expired_requests_are_removed_and_recent_ones_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        let save = |id: &str, status, expired_days: i64| {
+            let record = ApprovalRecord {
+                id: id.into(),
+                call: call(),
+                reason: "unclear".into(),
+                created_at: now - chrono::Duration::days(expired_days + 1),
+                expires_at: now - chrono::Duration::days(expired_days),
+                status,
+                digest: call().digest(),
+                grant: None,
+            };
+            save_record(dir.path(), &record).unwrap();
+        };
+        save("apr_waiting", ApprovalStatus::Pending, -1);
+        save("apr_decided", ApprovalStatus::Approved, 29);
+        save("apr_olddecided", ApprovalStatus::Denied, 31);
+        save("apr_oldlapsed", ApprovalStatus::Pending, 31);
+
+        let waiting = pending_records(dir.path());
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].id, "apr_waiting");
+        assert!(load_record(dir.path(), "apr_waiting").is_some());
+        assert!(load_record(dir.path(), "apr_decided").is_some());
+        assert!(load_record(dir.path(), "apr_olddecided").is_none());
+        assert!(load_record(dir.path(), "apr_oldlapsed").is_none());
     }
 
     #[test]

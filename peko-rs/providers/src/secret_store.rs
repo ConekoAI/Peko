@@ -50,22 +50,6 @@ pub trait SecretStore: Send + Sync {
     /// Delete the secret for `account`. Returns `true` if a secret was
     /// removed, `false` if none existed.
     fn delete(&self, account: &str) -> Result<bool, SecretStoreError>;
-
-    /// Return all provider ids that currently have a stored secret.
-    ///
-    /// Order is unspecified. Implementations should treat this as a
-    /// best-effort enumeration — on some OS keychains listing requires
-    /// per-entry permissions that may be denied.
-    fn list_accounts(&self) -> Result<Vec<String>, SecretStoreError>;
-
-    /// Cheap format check: returns `Some(true)` if the secret is
-    /// present and matches the expected shape for the account's
-    /// provider family (e.g. `sk-` prefix for OpenAI), `Some(false)`
-    /// if the shape looks wrong, `None` if no secret is stored.
-    ///
-    /// This is the format-only check used today; richer network-based
-    /// tests live in `credential.test` IPC handlers.
-    fn test_format(&self, account: &str) -> Result<Option<bool>, SecretStoreError>;
 }
 
 /// Validate that an account name is a syntactically reasonable provider
@@ -97,8 +81,7 @@ fn validate_account(account: &str) -> Result<(), SecretStoreError> {
 /// In-memory implementation for tests.
 ///
 /// This implementation is never used in production. It exists so unit
-/// tests can exercise `LlmResolver`, `CredentialsService`, and the
-/// migration path without touching the real OS keychain.
+/// tests can exercise `LlmResolver` without touching the real OS keychain.
 #[derive(Default)]
 pub struct InMemorySecretStore {
     inner: RwLock<HashMap<String, String>>,
@@ -150,29 +133,6 @@ impl SecretStore for InMemorySecretStore {
             .write()
             .map_err(|e| SecretStoreError::Backend(format!("in-memory lock poisoned: {e}")))?;
         Ok(guard.remove(account).is_some())
-    }
-
-    fn list_accounts(&self) -> Result<Vec<String>, SecretStoreError> {
-        let guard = self
-            .inner
-            .read()
-            .map_err(|e| SecretStoreError::Backend(format!("in-memory lock poisoned: {e}")))?;
-        let mut v: Vec<String> = guard.keys().cloned().collect();
-        v.sort();
-        Ok(v)
-    }
-
-    fn test_format(&self, account: &str) -> Result<Option<bool>, SecretStoreError> {
-        let Some(secret) = self.get(account)? else {
-            return Ok(None);
-        };
-        let s = secret.expose_secret();
-        let ok = match account {
-            "openai" => s.starts_with("sk-"),
-            "anthropic" => s.starts_with("sk-ant-"),
-            _ => s.len() > 4 && !s.trim().is_empty(),
-        };
-        Ok(Some(ok))
     }
 }
 
@@ -233,32 +193,6 @@ mod tests {
         assert!(store.get("openai").unwrap().is_none());
         // second delete is a no-op
         assert!(!store.delete("openai").unwrap());
-    }
-
-    #[test]
-    fn in_memory_list_accounts_sorted() {
-        let store =
-            InMemorySecretStore::from_pairs(&[("zeta", "z"), ("alpha", "a"), ("beta", "b")]);
-        assert_eq!(
-            store.list_accounts().unwrap(),
-            vec!["alpha", "beta", "zeta"]
-        );
-    }
-
-    #[test]
-    fn in_memory_test_format_openai_anthropic_unknown() {
-        let store = InMemorySecretStore::from_pairs(&[
-            ("openai", "sk-valid"),
-            ("openai-bad", "no-prefix"),
-            ("anthropic", "sk-ant-valid"),
-            ("custom", "any-secret-is-fine"),
-        ]);
-
-        assert_eq!(store.test_format("openai").unwrap(), Some(true));
-        assert_eq!(store.test_format("openai-bad").unwrap(), Some(true)); // length > 4 fallback
-        assert_eq!(store.test_format("anthropic").unwrap(), Some(true));
-        assert_eq!(store.test_format("custom").unwrap(), Some(true));
-        assert_eq!(store.test_format("nonexistent").unwrap(), None);
     }
 
     #[test]

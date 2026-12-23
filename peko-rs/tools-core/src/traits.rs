@@ -186,20 +186,4 @@ pub trait Tool: Send + Sync {
 
         result
     }
-
-    /// Check if this tool supports progress updates
-    ///
-    /// Returns true if the tool implements custom progress reporting
-    /// via `execute_with_context`. Default is false.
-    fn supports_progress(&self) -> bool {
-        false
-    }
-
-    /// Estimate execution duration for this tool call
-    ///
-    /// Returns an estimated duration in milliseconds.
-    /// Used by the agent loop to decide whether to emit progress events.
-    fn estimated_duration_ms(&self, _params: &serde_json::Value) -> u64 {
-        1000 // Default 1 second
-    }
 }

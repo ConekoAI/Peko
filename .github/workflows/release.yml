@@ -196,8 +196,7 @@ jobs:
       # Read at compile time by the CLI, so a prerelease tag's binaries name
       # it (`0.1.3-rc.1`); for a plain release it equals the crate version.
       PEKO_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-    # Native arm64 runner: cross-compiling from x86_64 fails in
-    # openssl-sys (reqwest's native-tls needs the target's OpenSSL).
+    # Built natively, on an arm64 runner.
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v7

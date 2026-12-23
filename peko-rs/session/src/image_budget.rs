@@ -24,7 +24,7 @@
 //! We re-export that for the dimensions path so the source-of-truth
 //! stays in `peko-message`.
 
-use peko_message::{ImageSource, MessageRole};
+use peko_message::ImageSource;
 
 /// Conservative token estimate for an image, used by the F21
 /// retention-budget estimator. See module docs for the priority
@@ -67,32 +67,10 @@ fn mime_type_token_floor(mime_type: &str) -> usize {
     }
 }
 
-/// Convenience wrapper: estimate from a `ContentBlock::Image`-style
-/// (source, mime_type) pair as it appears in `LlmMessage` content.
-pub fn estimate_image_block_tokens(source: &ImageSource, mime_type: &str) -> usize {
-    estimate_image_tokens(source, mime_type)
-}
-
-/// Hook for callers that want to sum image costs across an entire
-/// `LlmMessage`. Currently unused outside tests but documents the intended
-/// use site (compaction history summarization).
-pub fn message_image_tokens(role: MessageRole, content: &[peko_message::ContentBlock]) -> usize {
-    let _ = role; // reserved — system/user may be prioritised in PR 2/3
-    content
-        .iter()
-        .filter_map(|block| match block {
-            peko_message::ContentBlock::Image { source, mime_type } => {
-                Some(estimate_image_tokens(source, mime_type))
-            }
-            _ => None,
-        })
-        .sum()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use peko_message::{ContentBlock, ImageDimensions, ImageSource, LlmMessage, MessageRole};
+    use peko_message::{ImageDimensions, ImageSource};
 
     fn base64_src(data: &str) -> ImageSource {
         ImageSource::Base64 {
@@ -157,29 +135,6 @@ mod tests {
         let src = url_src("https://example.com/x.png");
         let estimate = estimate_image_tokens(&src, "image/png");
         assert_eq!(estimate, 2500); // tier 3 table, not 0
-    }
-
-    #[test]
-    fn message_image_tokens_sums_content_blocks() {
-        let msg = LlmMessage {
-            role: MessageRole::User,
-            content: vec![
-                ContentBlock::Image {
-                    source: base64_src(&"x".repeat(750)),
-                    mime_type: "image/png".to_string(),
-                },
-                ContentBlock::Image {
-                    source: url_src("https://x.jpg"),
-                    mime_type: "image/jpeg".to_string(),
-                },
-                ContentBlock::Text {
-                    text: "what is this?".to_string(),
-                },
-            ],
-            ..Default::default()
-        };
-        // 1000 (base64) + 1500 (jpeg floor) = 2500. Text contributes 0.
-        assert_eq!(message_image_tokens(MessageRole::User, &msg.content), 2500);
     }
 
     #[test]

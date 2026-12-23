@@ -18,8 +18,7 @@
     "messagePerson": "{{name}}에게 메시지 보내기",
     "messageThem": "상대에게 메시지 보내기",
     "messageGroupNamed": "{{name}}에 메시지 보내기 — @로 멘션",
-    "messageGroup": "그룹에 메시지 보내기 — @로 멘션",
-    "send": "메시지 보내기"
+    "messageGroup": "그룹에 메시지 보내기 — @로 멘션"
   },
   "event": {
     "groupCreated": "<creator/> 님이 <name/> 그룹을 만들었습니다",
@@ -34,10 +33,7 @@
     "createdBy": "만든 사람: <creator/> · {{date}}",
     "share": "공유",
     "invite": "초대",
-    "leave": "나가기",
     "leaveTitle": "그룹 나가기",
-    "leaveTitleCreator": "그룹 나가기 (만든 사람 자격은 유지됩니다)",
-    "rename": "그룹 이름 바꾸기",
     "showMembers": "멤버 목록 표시",
     "hideMembers": "멤버 목록 숨기기"
   },

@@ -569,16 +569,6 @@ Paths inside the workspace are reported relative to it. The response's `output` 
 
         self.grep(&args).await
     }
-
-    fn estimated_duration_ms(&self, params: &serde_json::Value) -> u64 {
-        // Estimate based on search scope
-        if let Some(path) = params.get("path").and_then(|p| p.as_str()) {
-            if PathBuf::from(path).is_file() {
-                return 100; // Single file
-            }
-        }
-        500 // Directory search
-    }
 }
 
 #[cfg(test)]

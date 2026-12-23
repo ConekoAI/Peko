@@ -39,10 +39,8 @@ async fn send(request: reqwest::RequestBuilder) -> anyhow::Result<reqwest::Respo
 /// so [`super::retry::RetryableError::retry_after`] can pull it back
 /// out and let [`RetryExecutor`] wait the server-suggested interval
 /// instead of guessing with exponential backoff. Also embeds the
-/// parsed `RateLimitSnapshot` (`rate_limit_kind=...`,
-/// `rate_limit_*=...`) so string-only retry sites can recover
-/// structured rate-limit metadata without coupling to
-/// `reqwest` / `hyper` types.
+/// `RateLimitSnapshot` (`rate_limit_kind=...`, `rate_limit_*=...`) for
+/// people reading the error; code reads `HttpClient::last_snapshot`.
 ///
 /// `retry_after: Some(Duration::ZERO)` is treated as "no hint" so we
 /// don't pay the parse cost on every 4xx response — only well-formed
@@ -59,9 +57,6 @@ fn classify_http_error(
         tokens.push(format!("retry_after={}s", d.as_secs()));
     }
     if let Some(s) = snapshot {
-        // Embed the snapshot block; the parser
-        // (`peko_provider_api::parse_snapshot_metadata`) will round-trip
-        // it back out for callers that want structured access.
         tokens.push(peko_provider_api::format_snapshot(s));
     }
     let prefix = if tokens.is_empty() {

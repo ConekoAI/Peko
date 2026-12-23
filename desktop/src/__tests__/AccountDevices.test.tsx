@@ -6,7 +6,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const accountDevicesMock = vi.fn();
 const deviceAddMock = vi.fn();
-const deviceJoinMock = vi.fn();
 const deviceRemoveMock = vi.fn();
 const securityDecideMock = vi.fn();
 const recoveryKeyMakeMock = vi.fn();
@@ -14,7 +13,6 @@ vi.mock("../lib/api", () => ({
   recoveryKeyMake: () => recoveryKeyMakeMock(),
   accountDevices: () => accountDevicesMock(),
   deviceAdd: () => deviceAddMock(),
-  deviceJoin: (code: string) => deviceJoinMock(code),
   deviceRemove: (id: string) => deviceRemoveMock(id),
   securityDecide: (id: string, approve: boolean) => securityDecideMock(id, approve),
 }));
@@ -60,7 +58,7 @@ function renderCard() {
 
 describe("AccountDevices", () => {
   beforeEach(() => {
-    for (const m of [accountDevicesMock, deviceAddMock, deviceJoinMock, deviceRemoveMock, securityDecideMock]) {
+    for (const m of [accountDevicesMock, deviceAddMock, deviceRemoveMock, securityDecideMock]) {
       m.mockReset();
     }
   });

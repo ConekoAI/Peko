@@ -61,13 +61,6 @@ impl SessionCore for Session {
         Session::load_previous_compaction_summary(session).await
     }
 
-    async fn update_context_cache(
-        session: &Self,
-        messages: &[peko_message::LlmMessage],
-    ) -> anyhow::Result<()> {
-        Session::update_context_cache(session, messages).await
-    }
-
     async fn id(session: &Self) -> String {
         session.id.clone()
     }

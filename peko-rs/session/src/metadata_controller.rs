@@ -609,20 +609,6 @@ impl MetadataController {
         Ok(entries.into_iter().map(|e| e.to_metadata()).collect())
     }
 
-    /// List sessions for a specific agent
-    pub async fn list_for_agent(
-        &mut self,
-        agent_name: &str,
-        verify_consistency: bool,
-    ) -> Result<Vec<SessionMetadata>> {
-        let entries = self.list_entries(verify_consistency).await?;
-        Ok(entries
-            .into_iter()
-            .filter(|e| e.agent_name == agent_name)
-            .map(|e| e.to_metadata())
-            .collect())
-    }
-
     /// List sessions for a specific peer (internal - returns `SessionEntry`)
     async fn list_entries_for_peer(
         &mut self,
@@ -793,13 +779,6 @@ impl MetadataController {
     /// Get active session for peer (proxy to `SessionIndex`)
     pub async fn get_active_for_peer(&mut self, peer_key: &str) -> Result<Option<SessionEntry>> {
         self.index.get_active_for_peer(peer_key).await
-    }
-
-    /// List sessions for a specific peer directly from index (proxy to `SessionIndex`)
-    ///
-    /// This returns `SessionEntry` objects directly without conversion to `SessionMetadata`.
-    pub async fn list_for_peer_from_index(&mut self, peer_key: &str) -> Result<Vec<SessionEntry>> {
-        self.index.list_for_peer(peer_key).await
     }
 
     /// Get active session ID for peer (proxy to `SessionIndex`)
@@ -1098,10 +1077,7 @@ mod tests {
             controller.get_active_session_id(&peer_key).await.unwrap(),
             None
         );
-        let remaining = controller
-            .list_for_peer_from_index(&peer_key)
-            .await
-            .unwrap();
+        let remaining = controller.index.list_for_peer(&peer_key).await.unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].session_id, SessionId::from("sess_a"));
 
@@ -1111,7 +1087,8 @@ mod tests {
             .await
             .unwrap();
         assert!(controller
-            .list_for_peer_from_index(&peer_key)
+            .index
+            .list_for_peer(&peer_key)
             .await
             .unwrap()
             .is_empty());

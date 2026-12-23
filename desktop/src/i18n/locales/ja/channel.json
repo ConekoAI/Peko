@@ -18,8 +18,7 @@
     "messagePerson": "{{name}} にメッセージ",
     "messageThem": "相手にメッセージ",
     "messageGroupNamed": "{{name}} にメッセージ — @ でメンション",
-    "messageGroup": "グループにメッセージ — @ でメンション",
-    "send": "メッセージを送信"
+    "messageGroup": "グループにメッセージ — @ でメンション"
   },
   "event": {
     "groupCreated": "<creator/> がグループ <name/> を作成しました",
@@ -34,10 +33,7 @@
     "createdBy": "作成者: <creator/> · {{date}}",
     "share": "共有",
     "invite": "招待",
-    "leave": "退出",
     "leaveTitle": "グループから退出",
-    "leaveTitleCreator": "グループから退出（作成者であることは変わりません）",
-    "rename": "グループ名を変更",
     "showMembers": "メンバーリストを表示",
     "hideMembers": "メンバーリストを隠す"
   },

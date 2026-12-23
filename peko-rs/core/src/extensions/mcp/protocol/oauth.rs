@@ -1,8 +1,9 @@
 //! OAuth PKCE flow for remote SSE MCP servers.
 //!
 //! Implements the authorization-code grant with PKCE so a user can authenticate
-//! once with a remote MCP vendor. Tokens are stored in the encrypted vault and
-//! refreshed automatically by `SseTransport` when requests return 401.
+//! once with a remote MCP vendor. The principal's MCP service
+//! (`service/auth.rs`) stores the tokens in the encrypted vault and refreshes
+//! them before it connects.
 
 use crate::common::vault::OAuthTokenEntry;
 use crate::extensions::mcp::protocol::config::McpAuthConfig;
@@ -14,7 +15,6 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tracing::{info, warn};
 
 /// OAuth helper functions.
 pub struct OAuthFlow;
@@ -37,81 +37,7 @@ impl OAuthFlow {
         (verifier, challenge)
     }
 
-    /// Run the full PKCE authorization flow for the given server.
-    ///
-    /// 1. Spawns a temporary localhost callback listener.
-    /// 2. Prints/opens the authorization URL.
-    /// 3. Waits for the browser to redirect back with the authorization code.
-    /// 4. Exchanges the code for tokens at `token_endpoint`.
-    pub async fn authorize(config: &McpAuthConfig, server_name: &str) -> Result<OAuthTokenEntry> {
-        let auth_endpoint = config
-            .authorization_endpoint
-            .as_ref()
-            .ok_or_else(|| anyhow!("Missing authorization_endpoint"))?;
-        let client_id = config
-            .oauth_client_id
-            .as_ref()
-            .ok_or_else(|| anyhow!("Missing oauth_client_id"))?;
-
-        let (verifier, challenge) = Self::generate_pkce();
-        let state = Self::random_state();
-
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .context("failed to bind OAuth callback listener")?;
-        let port = listener
-            .local_addr()
-            .context("failed to get callback listener address")?
-            .port();
-        let redirect_uri = format!("http://127.0.0.1:{port}/callback");
-
-        let scope = if config.scopes.is_empty() {
-            None
-        } else {
-            Some(config.scopes.join(" "))
-        };
-
-        let mut url = url::Url::parse(auth_endpoint)
-            .with_context(|| format!("invalid authorization endpoint: {auth_endpoint}"))?;
-        {
-            let mut query = url.query_pairs_mut();
-            query.append_pair("response_type", "code");
-            query.append_pair("client_id", client_id);
-            query.append_pair("redirect_uri", &redirect_uri);
-            query.append_pair("code_challenge", &challenge);
-            query.append_pair("code_challenge_method", "S256");
-            query.append_pair("state", &state);
-            if let Some(ref scope) = scope {
-                query.append_pair("scope", scope);
-            }
-        }
-
-        info!(
-            "Please authenticate '{}' by visiting:\n{}",
-            server_name, url
-        );
-        if let Err(e) = Self::open_browser(url.as_str()) {
-            warn!("Could not open browser automatically: {}", e);
-        }
-
-        // Accept the callback request and extract the authorization code.
-        let code = Self::wait_for_callback(listener, &state)
-            .await
-            .context("OAuth callback failed")?;
-
-        Self::authorize_with_code(config, &code, &verifier, &redirect_uri).await
-    }
-
     /// Exchange an authorization code (plus PKCE verifier) for tokens.
-    pub async fn authorize_with_code(
-        config: &McpAuthConfig,
-        code: &str,
-        verifier: &str,
-        redirect_uri: &str,
-    ) -> Result<OAuthTokenEntry> {
-        Self::authorize_with_code_for_resource(config, code, verifier, redirect_uri, None).await
-    }
-
     pub(crate) async fn authorize_with_code_for_resource(
         config: &McpAuthConfig,
         code: &str,
@@ -142,13 +68,6 @@ impl OAuthFlow {
     }
 
     /// Refresh an access token using a refresh token.
-    pub async fn refresh_token(
-        config: &McpAuthConfig,
-        refresh_token: &str,
-    ) -> Result<OAuthTokenEntry> {
-        Self::refresh_token_for_resource(config, refresh_token, None).await
-    }
-
     pub(crate) async fn refresh_token_for_resource(
         config: &McpAuthConfig,
         refresh_token: &str,
@@ -256,31 +175,6 @@ impl OAuthFlow {
             .cloned()
             .ok_or_else(|| anyhow!("OAuth callback missing code"))
     }
-
-    /// Best-effort attempt to open the user's browser.
-    fn open_browser(url: &str) -> std::io::Result<()> {
-        #[cfg(target_os = "macos")]
-        {
-            std::process::Command::new("open").arg(url).spawn()?;
-        }
-        #[cfg(target_os = "linux")]
-        {
-            std::process::Command::new("xdg-open").arg(url).spawn()?;
-        }
-        #[cfg(target_os = "windows")]
-        {
-            std::process::Command::new("cmd")
-                .args([&"/c", &"start", &"\"\"", url])
-                .spawn()?;
-        }
-        Ok(())
-    }
-
-    fn random_state() -> String {
-        let mut bytes = [0u8; 16];
-        rand::rng().fill_bytes(&mut bytes);
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -340,7 +234,7 @@ Connection: close
             headers: HashMap::new(),
         };
 
-        let entry = OAuthFlow::refresh_token(&config, "old-refresh")
+        let entry = OAuthFlow::refresh_token_for_resource(&config, "old-refresh", None)
             .await
             .unwrap();
 

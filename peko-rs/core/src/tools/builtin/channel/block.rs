@@ -152,7 +152,8 @@ After the call, write your last reply (for example that you are ending the conve
                 until,
             },
             now,
-        );
+        )
+        .map_err(|e| anyhow::anyhow!("Access stop: not stopped, it could not be saved: {e}"))?;
         tracing::info!(
             target: "peko::security",
             principal = ctx.principal_id.as_deref().unwrap_or("?"),

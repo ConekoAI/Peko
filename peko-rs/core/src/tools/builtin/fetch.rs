@@ -606,10 +606,6 @@ impl Tool for FetchTool {
             () = stopped(ctx.abort_signal()) => Err(ToolError::Aborted.into()),
         }
     }
-
-    fn estimated_duration_ms(&self, _params: &Value) -> u64 {
-        3_000
-    }
 }
 
 #[cfg(test)]

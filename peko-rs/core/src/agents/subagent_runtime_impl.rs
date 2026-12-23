@@ -15,7 +15,7 @@
 //!
 //! | Port method                                | Executor entry point                                                                                              |
 //! |--------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
-//! | [`resolve_agent_config`]                   | workspace `<ws>/agents/<n>/AGENT.md` (dir) or `<ws>/agents/<n>.md` (flat). Workspace is required: the global TOML fallback (`{PEKO_HOME}/agents/<n>/config.toml`) was retired in Sprint 8 Commit 2 |
+//! | [`resolve_agent_config`]                   | workspace `<ws>/roles/<n>/ROLE.md` (dir) or `<ws>/roles/<n>.md` (flat). Workspace is required: the global TOML fallback (`{PEKO_HOME}/agents/<n>/config.toml`) was retired in Sprint 8 Commit 2 |
 //! | [`audit_spawn`]                            | `observability.audit("SubagentSpawn", ...)` — no-op when no hub is attached                                        |
 //! | [`execute_and_wait`]                       | `SubagentExecutor::execute_and_wait` — returns the projected `SubagentRunView`                                     |
 //! | [`compact_and_execute`]                    | `SubagentExecutor::compact_and_execute` — compacts the target now and continues it with the prompt in one run        |
@@ -65,7 +65,7 @@ impl SubagentExecutorRuntime {
     /// Resolve an agent prompt from the principal's agents directory.
     ///
     /// Two on-disk shapes are supported:
-    /// - directory layout: `<roles_dir>/<name>/AGENT.md`
+    /// - directory layout: `<roles_dir>/<name>/ROLE.md`
     /// - flat layout: `<roles_dir>/<name>.md`
     ///
     /// **Phase A.** Caller passes the typed
@@ -101,15 +101,6 @@ impl SubagentExecutorRuntime {
 
         Ok(Arc::new(prompt))
     }
-
-    // `resolve_global_agent` (the legacy `{PEKO_HOME}/agents/<n>/config.toml`
-    // loader) was deleted in Sprint 8 Commit 2 — the workspace Markdown is
-    // the only spawn path. `project_agent_config` (root `AgentConfig` →
-    // built-in `BuiltinAgentConfig` bridge) was deleted in the same
-    // commit: dead after the workspace-only path. Both were the last
-    // consumers of the canonical `AgentConfig`'s `enable_*` fields on the
-    // spawn path; the gateway loop (`StatelessAgentService` +
-    // `ConfigAuthority`) keeps `AgentConfig` alive until Sprint 8b.
 }
 
 #[async_trait]
@@ -350,7 +341,7 @@ impl SubagentRuntime for SubagentExecutorRuntime {
     fn workspace(&self) -> Option<&Path> {
         // Forward the principal's bound workspace (set via
         // `SubagentExecutor::with_principal_workspace`) so the
-        // built-in `AgentTool` resolves `<workspace>/agents/<name>/`
+        // built-in `AgentTool` resolves `<workspace>/roles/<name>/`
         // before falling back to the global layout. Sprint 7
         // collapsed the tool's own `workspace` field onto the
         // runtime port — this accessor is the canonical owner.

@@ -322,38 +322,13 @@ impl QuotaMeter {
         *self.config.lock().expect("quota config poisoned") = new_config;
     }
 
-    /// Sync version of [`Self::charge`]. Does not persist.
-    /// Callers requiring restart-safe
-    /// accounting must use the async `charge` variant instead.
-    ///
-    /// Folds usage, advances the window, increments `request_count`,
-    /// and returns the first limit crossed (if any). **No I/O.**
-    pub fn try_charge(&self, usage: &TokenUsage) -> Result<(), QuotaError> {
-        self.charge_inner(usage, None)
-    }
-
-    /// Phase 3 of `feature/multi-model-subagents`: streaming
-    /// variant of [`try_charge`](Self::try_charge) that folds the
-    /// per-call USD cost into the cycle budget. Sync, no I/O —
-    /// callers must arrange persistence themselves. The pre-call
-    /// per-spawn ceiling (`cost_per_call_max`) is enforced at
-    /// the spawn site, not here.
+    /// [`charge`](Self::charge) that also folds the call's USD cost into
+    /// the cycle budget; it persists the same way. The per-call ceiling
+    /// (`cost_per_call_max`) is enforced at the spawn site, not here.
     ///
     /// Cost is computed by the caller (`peko_engine::compute_usage_cost_usd`:
     /// uncached input, cache reads, cache writes, and output at their own
     /// rates). The meter only folds the resulting scalar.
-    pub fn try_charge_with_cost(
-        &self,
-        usage: &TokenUsage,
-        cost_usd: f64,
-    ) -> Result<(), QuotaError> {
-        self.charge_inner(usage, Some(cost_usd))
-    }
-
-    /// Blocking variant of [`try_charge_with_cost`](Self::try_charge_with_cost)
-    /// for the `StackedMeteredProvider::chat_with_tools` path
-    /// (the streaming variant mirrors it). Persists to disk on
-    /// completion, including limit-crossing usage — same contract as [`charge`](Self::charge).
     pub async fn charge_with_cost(
         &self,
         usage: &TokenUsage,
@@ -364,7 +339,7 @@ impl QuotaMeter {
         result
     }
 
-    /// Shared advance + fold + check skeleton used by all four
+    /// Shared advance + fold + check skeleton used by both
     /// public charge methods. Sync by design — the async wrappers
     /// call `persist_state()` separately after this returns `Ok`,
     /// so the lock is never held across an `await` point. Cost
@@ -789,9 +764,8 @@ mod tests {
         assert!(!meter.is_exhausted());
     }
 
-    #[test]
-    fn try_charge_with_cost_folds_into_cycle_budget() {
-        // Phase 3 — `try_charge_with_cost` is the streaming variant.
+    #[tokio::test]
+    async fn charge_with_cost_folds_into_cycle_budget() {
         // Three calls of $0.40 each sum to $1.20 against a
         // $1.00 cycle budget; the third trip.
         let cfg_with_budget = QuotaConfig {
@@ -803,9 +777,12 @@ mod tests {
             budget_per_cycle: Some(1.0),
         };
         let meter = QuotaMeter::new(cfg_with_budget, None, ts(2026, 7, 12, 14, 0, 0));
-        meter.try_charge_with_cost(&usage(0, 0), 0.40).unwrap();
-        meter.try_charge_with_cost(&usage(0, 0), 0.40).unwrap();
-        let err = meter.try_charge_with_cost(&usage(0, 0), 0.40).unwrap_err();
+        meter.charge_with_cost(&usage(0, 0), 0.40).await.unwrap();
+        meter.charge_with_cost(&usage(0, 0), 0.40).await.unwrap();
+        let err = meter
+            .charge_with_cost(&usage(0, 0), 0.40)
+            .await
+            .unwrap_err();
         match err {
             QuotaError::BudgetExceeded { used, limit, .. } => {
                 assert!((used - 1.20).abs() < 1e-9, "used={used}");
@@ -826,10 +803,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn check_rejects_when_budget_per_cycle_already_exceeded() {
+    #[tokio::test]
+    async fn check_rejects_when_budget_per_cycle_already_exceeded() {
         // `check()` is the pre-call gate. We pin to wall-clock
-        // `Utc::now()` because `try_charge_with_cost` reads
+        // `Utc::now()` because `charge_with_cost` reads
         // wall-clock to decide whether to roll — a hardcoded
         // historical start triggers an immediate roll and resets
         // cost_usd before our $0.40 charge lands.
@@ -850,8 +827,11 @@ mod tests {
         // would push to $1.10 — instead, the meter must REJECT
         // (don't charge past the cap), leaving running total at
         // $0.40.
-        meter.try_charge_with_cost(&usage(0, 0), 0.40).unwrap();
-        let err = meter.try_charge_with_cost(&usage(0, 0), 0.70).unwrap_err();
+        meter.charge_with_cost(&usage(0, 0), 0.40).await.unwrap();
+        let err = meter
+            .charge_with_cost(&usage(0, 0), 0.70)
+            .await
+            .unwrap_err();
         match err {
             QuotaError::BudgetExceeded { used, limit, .. } => {
                 // The charge that crossed the cap is folded into
@@ -876,8 +856,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn budget_per_cycle_rolls_to_zero_on_window_advance() {
+    #[tokio::test]
+    async fn budget_per_cycle_rolls_to_zero_on_window_advance() {
         // Crossing the cycle boundary clears the cost accumulator
         // — same semantics as input/output/request_count. Anchor the
         // test to wall-clock `Utc::now()` rather than a hardcoded
@@ -896,7 +876,7 @@ mod tests {
         let start = Utc::now();
         let meter = QuotaMeter::new(cfg_with_budget, None, start);
         // $0.80 fits under the $1.00 budget; no charge rejected.
-        // `try_charge_with_cost` reads wall-clock `Utc::now()` to
+        // `charge_with_cost` reads wall-clock `Utc::now()` to
         // decide whether to roll — if the constructor's pinned
         // window has already passed by wall-clock, the cost
         // resets to 0.0 before the increment, so the test seeds
@@ -906,7 +886,7 @@ mod tests {
         // calling advance_if_needed with a timestamp inside the
         // current hour. This is a no-op but pins window_start.
         meter.advance_if_needed(same_hour);
-        meter.try_charge_with_cost(&usage(0, 0), 0.80).unwrap();
+        meter.charge_with_cost(&usage(0, 0), 0.80).await.unwrap();
         let snap_before = meter.snapshot();
         assert!(
             (snap_before.cost_usd.unwrap() - 0.80).abs() < 1e-9,
@@ -924,10 +904,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn cost_per_call_max_does_not_block_try_charge() {
+    #[tokio::test]
+    async fn cost_per_call_max_does_not_block_a_charge() {
         // `cost_per_call_max` is a **pre-flight** check enforced at
-        // the spawn site, not by the meter. `try_charge_with_cost`
+        // the spawn site, not by the meter. `charge_with_cost`
         // (used by the streaming metering path) folds cost into
         // the cycle budget and ignores the per-call ceiling.
         let cfg = QuotaConfig {
@@ -942,7 +922,7 @@ mod tests {
         // Per-call cost (0.50) exceeds the per-call ceiling —
         // meter still accepts because the per-call ceiling is a
         // spawn-site concern. The cycle budget has plenty of room.
-        meter.try_charge_with_cost(&usage(0, 0), 0.50).unwrap();
+        meter.charge_with_cost(&usage(0, 0), 0.50).await.unwrap();
         assert!(meter.check().is_none());
     }
 

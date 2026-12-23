@@ -339,7 +339,7 @@ pub fn website_view(
         "door": match door {
             Some(base) => serde_json::json!(base),
             None => serde_json::json!(
-                "off: this computer's visitor door is not on ([network] visitors in its config.toml), so no website can reach you yet"
+                "off: this computer's visitor door is not on ([network] visitors in its runtime.toml), so no website can reach you yet"
             ),
         },
         "snippet": door

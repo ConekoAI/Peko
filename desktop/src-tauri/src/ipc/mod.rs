@@ -80,7 +80,7 @@ pub struct PongResponse {
 ///
 /// Distinct from `PongResponse` (used by the legacy `ping` flow)
 /// because adoption needs the launch mode and a best-effort PID to
-/// populate the diagnostics panel.
+/// populate the supervisor's diagnostics.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct StatusSnapshot {
     pub version: String,
@@ -390,7 +390,6 @@ pub fn is_error_response(response: &serde_json::Value) -> bool {
 /// `kind:id` prefix are returned as `None` so the request payload
 /// surfaces the malformed peer to the daemon rather than silently
 /// succeeding.
-#[cfg_attr(not(test), allow(dead_code))]
 fn peer_str_to_subject_value(peer: &str) -> serde_json::Value {
     if peer == "public" {
         return serde_json::json!({ "kind": "public" });
@@ -437,7 +436,7 @@ pub struct IpcClient {
 async fn ensure_daemon() -> Result<()> {
     // ADR-043: route through the supervisor so the IPC client shares
     // the same child handle as every other consumer of the engine
-    // (Tauri commands, tray menu, status bridge). The supervisor is
+    // (Tauri commands, tray menu). The supervisor is
     // the canonical owner of the lifecycle; this call site has no
     // business reaching for `peko` CLI shortcuts.
     let app = crate::sidecar::current_app_handle()
@@ -498,7 +497,7 @@ async fn wait_for_socket_ready(budget: Duration) -> Result<()> {
 
 /// Raise the kernel-side `SO_RCVBUF` on the freshly-bound client
 /// socket so the desktop can receive larger daemon responses
-/// (`model_templates`, `model_list`, `system_status`, …).
+/// (`model_templates`, `model_list`, …).
 ///
 /// Why this exists: the desktop binds a per-PID tmp
 /// `AF_UNIX/SOCK_DGRAM` socket to receive responses. With the
@@ -564,6 +563,14 @@ pub fn headless_pid_file_path() -> std::path::PathBuf {
         .join("daemon.pid")
 }
 
+/// A client for the engine, or the sentence a command shows the person
+/// when there is none.
+pub async fn engine() -> std::result::Result<IpcClient, String> {
+    IpcClient::new()
+        .await
+        .map_err(|e| format!("Couldn't reach Peko's engine: {e}"))
+}
+
 impl IpcClient {
     /// Create a new IPC client for the default daemon endpoint.
     pub async fn new() -> Result<Self> {
@@ -615,6 +622,17 @@ impl IpcClient {
     /// any error as "no foreign daemon", not as a fatal error.
     async fn request_raw(&self, request: serde_json::Value) -> Result<serde_json::Value> {
         self.request_response(request).await
+    }
+
+    /// Ask the engine on the socket to shut down. Never starts one.
+    pub(crate) async fn shutdown(&self) -> Result<serde_json::Value> {
+        let req = serde_json::json!({
+            "type": "shutdown",
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": 1u64,
+            "force": false,
+        });
+        self.request_raw(req).await
     }
 
     /// Adoption probe: ask the IPC socket for a Status packet and
@@ -688,17 +706,6 @@ impl IpcClient {
 
     // ── System ────────────────────────────────────────────────────
 
-    /// Get system status from daemon
-    pub async fn system_status(&self) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "system_status",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-        });
-        self.request_response(req).await
-    }
-
     // ── Credential (vault) ─────────────────────────────────────────
 
     /// List credentials from the runtime's vault, optionally filtered by
@@ -722,18 +729,6 @@ impl IpcClient {
         if let Some(k) = kind {
             req["kind"] = serde_json::Value::String(k.to_string());
         }
-        self.request_response(req).await
-    }
-
-    /// Fetch the full (non-material) record for a credential by id.
-    pub async fn credential_get(&self, id: &str) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "credential_get",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "id": id,
-        });
         self.request_response(req).await
     }
 
@@ -801,17 +796,6 @@ impl IpcClient {
         ensure_daemon().await?;
         let req = serde_json::json!({
             "type": "model_list",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-        });
-        self.request_response(req).await
-    }
-
-    /// Re-read the model catalog and credential vault from disk.
-    pub async fn model_reload(&self) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "model_reload",
             "protocol_version": PROTOCOL_VERSION,
             "request_id": 1u64,
         });
@@ -1426,21 +1410,6 @@ impl IpcClient {
         self.request_response(req).await
     }
 
-    /// Register this runtime and its local user with the hub at `hub`
-    /// under the account `token` signs in as; the daemon connects the
-    /// tunnel at once. Answered with `runtime_registered`.
-    pub async fn runtime_register(&self, hub: &str, token: &str) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "runtime_register",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "hub": hub,
-            "token": token,
-        });
-        self.request_response(req).await
-    }
-
     /// Sign this Peko folder in as the account `token` belongs to, adding
     /// this computer to the account's devices on the way (runtime ADR-151
     /// D2). `bundle` is the sign-in as the app got it, which the engine
@@ -1939,20 +1908,6 @@ impl IpcClient {
             .await
     }
 
-    /// PR #3: mirror of `RequestPacket::PrincipalPermissions`. Returns
-    /// the full `permissions: Vec<PermissionGrant>` array so the
-    /// desktop can render the access list inline.
-    pub async fn principal_permissions(&self, name: &str) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "principal_permissions",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "name": name,
-        });
-        self.request_response(req).await
-    }
-
     /// PR #11: mirror of `RequestPacket::PrincipalMintInvite`. The
     /// runtime mints a signed invite token, returns it in the
     /// `principal_invite_minted` response. `scope` is forwarded
@@ -1978,9 +1933,9 @@ impl IpcClient {
     }
 
     /// PR #11: mirror of `RequestPacket::PrincipalRevokeInvite`.
-    /// Adds the `jti` to the runtime's in-memory
-    /// `InviteRevocationSet`; the next inbound request presenting
-    /// that token is rejected.
+    /// Adds the `jti` to the runtime's `InviteRevocationSet`, kept in
+    /// `runtime/invite_revocations.json`; the next inbound request
+    /// presenting that token is rejected.
     pub async fn principal_revoke_invite(
         &self,
         name: &str,
@@ -2381,21 +2336,6 @@ impl IpcClient {
         self.request_response(req).await
     }
 
-    /// Join this computer to its account's devices with a code shown on
-    /// one of them (runtime ADR-111 D3). Answered with `done` once the
-    /// list has this computer on it, which can take up to two minutes.
-    pub async fn device_join(&self, code: &str) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let req = serde_json::json!({
-            "type": "device_join",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "code": code,
-        });
-        self.request_response_with_timeout(req, Duration::from_secs(130))
-            .await
-    }
-
     /// This account's devices, and what waits about it (runtime ADR-111).
     /// Answered with `device_list_result`.
     pub async fn device_list(&self) -> Result<serde_json::Value> {
@@ -2543,22 +2483,6 @@ impl IpcClient {
             "direct_listen": direct_listen,
             "direct_addresses": direct_addresses,
             "direct_peers": direct_peers,
-        });
-        if let Some(map) = req.as_object_mut() {
-            map.retain(|_, v| !v.is_null());
-        }
-        self.request_response(req).await
-    }
-
-    /// Dial the computers this one knows addresses for, now (runtime
-    /// ADR-125 D9). Answered with `done`.
-    pub async fn network_link_retry(&self, runtime_id: Option<&str>) -> Result<serde_json::Value> {
-        ensure_daemon().await?;
-        let mut req = serde_json::json!({
-            "type": "network_link_retry",
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": 1u64,
-            "runtime_id": runtime_id,
         });
         if let Some(map) = req.as_object_mut() {
             map.retain(|_, v| !v.is_null());

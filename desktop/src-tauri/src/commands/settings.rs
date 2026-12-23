@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn config_path() -> Result<PathBuf, String> {
     crate::home::peko_home()
@@ -18,15 +18,11 @@ fn read_config() -> Result<toml::Table, String> {
         .map_err(|e| format!("failed to parse config: {}", e))
 }
 
-fn write_config(table: &toml::Table) -> Result<(), String> {
-    let path = config_path()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create config directory: {}", e))?;
-    }
+fn write_config(path: &Path, table: &toml::Table) -> Result<(), String> {
     let content =
         toml::to_string_pretty(table).map_err(|e| format!("failed to serialize config: {}", e))?;
-    std::fs::write(&path, content).map_err(|e| format!("failed to write config: {}", e))
+    crate::storage::replace_file(path, content.as_bytes())
+        .map_err(|e| format!("failed to write config: {}", e))
 }
 
 fn get_nested(table: &toml::Table, key: &str) -> Option<String> {
@@ -69,6 +65,22 @@ fn set_nested(table: &mut toml::Table, key: &str, value: &str) {
 #[cfg(test)]
 mod config_tests {
     use super::*;
+
+    /// The engine may be reading the file while the app writes it.
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_of_the_config_never_sees_part_of_a_write() {
+        use std::io::Read as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "theme = \"dark\"\n").unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+        write_config(&path, &toml::Table::new()).unwrap();
+        let mut seen = String::new();
+        reader.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, "theme = \"dark\"\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    }
 
     #[test]
     fn test_get_nested_flat_key() {
@@ -166,7 +178,6 @@ mod config_tests {
     }
 }
 
-#[tauri::command]
 pub fn settings_get(key: String) -> Result<Option<String>, String> {
     let table = read_config()?;
     Ok(get_nested(&table, &key))
@@ -214,7 +225,7 @@ pub fn settings_list() -> Result<Vec<Setting>, String> {
 pub fn settings_set(key: String, value: String) -> Result<(), String> {
     let mut table = read_config()?;
     set_nested(&mut table, &key, &value);
-    write_config(&table)
+    write_config(&config_path()?, &table)
 }
 
 // ─── Credential / binding helpers ─────────────────────────────────
@@ -243,9 +254,7 @@ fn check_runtime_error(resp: &serde_json::Value) -> Result<(), String> {
 /// Audit-logged by the runtime.
 #[tauri::command]
 pub async fn credential_get_raw(provider: String) -> Result<Option<String>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     // Any kind: the PekoHub sign-in is stored as an `oauth_token`
     // (`credential_set_raw`), not an `api_key`.
     let namespace = provider_namespace(&provider);
@@ -266,12 +275,10 @@ pub async fn credential_get_raw(provider: String) -> Result<Option<String>, Stri
 }
 
 /// Store a raw secret for a provider at `provider:<provider>/default`
-/// as an OAuth token. Used by the PekoHub OAuth flow.
-#[tauri::command]
+/// as an OAuth token. Used when a PekoHub sign-in is renewed
+/// (`clients::hub_auth`).
 pub async fn credential_set_raw(provider: String, raw_value: String) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     let namespace = provider_namespace(&provider);
     let resp = client
         .credential_set(&namespace, "default", "oauth_token", &raw_value, None)
@@ -309,9 +316,7 @@ pub struct CredentialDetail {
 
 #[tauri::command]
 pub async fn credential_get_material(id: String, reason: String) -> Result<String, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     let resp = client
         .credential_get_material(&id, &reason)
         .await
@@ -331,9 +336,7 @@ pub async fn credential_set_generic(
     material: String,
     metadata: Option<serde_json::Value>,
 ) -> Result<String, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     let resp = client
         .credential_set(&namespace, &name, &kind, &material, metadata)
         .await
@@ -347,9 +350,7 @@ pub async fn credential_set_generic(
 
 #[tauri::command]
 pub async fn credential_delete_by_id(id: String) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     let resp = client
         .credential_delete(&id)
         .await
@@ -390,15 +391,11 @@ async fn find_credential_id_by_namespace_and_name(
 /// Forget the PekoHub OAuth bundle.
 ///
 /// Deletes the `provider:pekohub/default` credential. Returns Ok
-/// even if no credential was stored — sign-out is idempotent. The
-/// frontend is responsible for clearing locally-cached
-/// `RuntimeConnection` rows with `connectionType === "pekohub"`.
+/// even if no credential was stored — sign-out is idempotent.
 #[tauri::command]
 pub async fn pekohub_logout() -> Result<(), String> {
     super::community_live::stop();
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     let namespace = provider_namespace("pekohub");
     let id = find_credential_id_by_namespace_and_name(&client, &namespace, "default").await?;
     match id {
@@ -421,9 +418,7 @@ pub async fn credential_list_generic(
     namespace: Option<String>,
     kind: Option<String>,
 ) -> Result<Vec<CredentialDetail>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     let resp = client
         .credential_list(namespace.as_deref(), kind.as_deref())
         .await

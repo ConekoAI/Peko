@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
-import { exchangeOAuthCode, refreshStoredToken, writeActiveFlow } from "../hooks/useRuntimes";
+import { exchangeOAuthCode, writeActiveFlow } from "../hooks/useRuntimes";
 
 const answer = (status: number, body: unknown) => ({ status, body: JSON.stringify(body) });
 
@@ -23,9 +23,6 @@ describe("the stored sign-in belongs to its hub", () => {
       switch (cmd) {
         case "hub_oauth_token":
           return answer(200, { access_token: "a2", refresh_token: "r2", expires_in: 3600 });
-        case "credential_set_raw":
-          stored = args.rawValue as string;
-          return undefined;
         case "credential_get_raw":
           return stored;
         // Runtime ADR-151 §7 A2: the account's place opens first.
@@ -53,13 +50,5 @@ describe("the stored sign-in belongs to its hub", () => {
     expect(result.state.state).toBe("signedIn");
     // Nothing was stored by the app itself.
     expect(invokeMock.mock.calls.some(([cmd]) => cmd === "credential_set_raw")).toBe(false);
-  });
-
-  it("refreshes at the hub that issued the refresh token, whatever is asked", async () => {
-    stored = JSON.stringify({ access_token: "a", refresh_token: "r", hub: "https://hub.example" });
-    await refreshStoredToken("https://evil.example");
-    const call = invokeMock.mock.calls.find(([cmd]) => cmd === "hub_oauth_token")!;
-    expect(call[1].baseUrl).toBe("https://hub.example");
-    expect(JSON.parse(stored!).hub).toBe("https://hub.example");
   });
 });

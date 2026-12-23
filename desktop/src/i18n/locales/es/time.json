@@ -18,11 +18,5 @@
   "inHours_other": "en {{count}} horas",
   "inDays_one": "en {{count}} día",
   "inDays_many": "en {{count}} días",
-  "inDays_other": "en {{count}} días",
-  "duration": {
-    "seconds": "{{s}} s",
-    "minutes": "{{m}} min {{s}} s",
-    "hours": "{{h}} h {{m}} min",
-    "days": "{{d}} d {{h}} h"
-  }
+  "inDays_other": "en {{count}} días"
 }

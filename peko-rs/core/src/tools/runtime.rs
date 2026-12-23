@@ -781,7 +781,7 @@ mod tests {
         let shared = Arc::new(ToolingRuntime::new(
             Arc::new(ToolCatalog::new()),
             Arc::new(ExtensionServices::new()),
-            Arc::new(AsyncExecutionRouter::with_default_tool_timeout(1)),
+            Arc::new(AsyncExecutionRouter::new().tool_timeout(1)),
             None,
         ));
         let principal = PrincipalId::generate();

@@ -15,9 +15,9 @@
 //! - Cursor paging walks older messages without overlap or gaps.
 //! - An unknown principal surfaces a `[not_found]` error.
 //!
-//! Tier: mock-LLM (CI runs against the docker-compose stack with
-//! `MOCK_LLM_URL` set; locally either `make docker-up` or point
-//! `MOCK_LLM_URL` at any mock instance). Tests early-return if unset so
+//! Run by hand against the docker-compose mock stack (`make test-cli-log`,
+//! or point `MOCK_LLM_URL` at any mock instance); CI does not run this
+//! suite. Tests early-return if unset so
 //! `cargo test` still passes on a bare checkout.
 //!
 //! Mirrors the structure of `tests/cli_send.rs` — isolated [`PekoCli`]
@@ -140,8 +140,8 @@ fn log_owner_default_view_returns_empty_before_send() {
     );
     assert_eq!(
         parsed.get("peer").and_then(|v| v.as_str()),
-        Some("user:default"),
-        "expected owner peer (user:default) by default\nstdout: {stdout}\nstderr: {stderr}"
+        Some("user:local"),
+        "expected owner peer (user:local) by default\nstdout: {stdout}\nstderr: {stderr}"
     );
     let messages = envelope_messages(&parsed);
     assert!(
@@ -241,7 +241,7 @@ fn log_json_returns_messages_after_send() {
         .and_then(|v| v.as_str())
         .expect("first message must carry `sender`");
     assert_eq!(
-        first_sender, "user:default",
+        first_sender, "user:local",
         "first message must come from the owner peer\nstdout: {stdout}"
     );
     let last_sender = messages
@@ -250,7 +250,7 @@ fn log_json_returns_messages_after_send() {
         .and_then(|v| v.as_str())
         .expect("last message must carry `sender`");
     assert!(
-        last_sender.starts_with("principal:did:peko:"),
+        last_sender.starts_with("principal:local:"),
         "last message must come from the principal itself, not a sub-role\nstdout: {stdout}\nlast_sender: {last_sender}"
     );
 

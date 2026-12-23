@@ -9,11 +9,8 @@
     "notSignedIn": "PekoHub · 未登入",
     "signInAgain": "重新開始登入",
     "signInWith": "使用 PekoHub 登入",
-    "signOut": "登出",
     "logOut": "登出",
     "waiting": "正在等待 PekoHub 將你導回…請在瀏覽器中完成登入以繼續。如果頁面沒有開啟，請重新開始。",
-    "connectFailed": "已登入，但這台電腦無法連線到 PekoHub：{{error}}",
-    "unknownError": "未知的錯誤",
     "signInFailed": "登入失敗。請檢查瀏覽器後再試一次。",
     "useSignInPicture": "使用登入時的圖片",
     "editProfile": "編輯個人檔案"

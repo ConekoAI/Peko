@@ -29,6 +29,7 @@
 use crate::commands::GlobalPaths;
 use anyhow::{Context, Result};
 use peko_core::common::vault::{Credential, CredentialFilter, CredentialKind, Vault};
+use peko_core::tunnel::sign_in::TOKEN_NAMESPACE;
 use peko_providers::catalog::ModelCatalog;
 
 /// The vault namespace of a peko's MCP secrets is
@@ -118,11 +119,6 @@ pub enum CredentialCommands {
         #[arg(long)]
         include_system: bool,
     },
-    /// Migrate legacy provider keys from the OS keychain into the vault.
-    ///
-    /// Legacy per-provider OS keychain entries are no longer a supported
-    /// secret source; the unified vault is the single source of truth.
-    Migrate,
     /// Sign in to a service in the browser and store the sign-in.
     ///
     /// `chatgpt`: use your ChatGPT plan for OpenAI models instead of an
@@ -198,7 +194,6 @@ pub async fn execute(cmd: CredentialCommands, paths: &GlobalPaths) -> Result<()>
             )
             .await
         }
-        CredentialCommands::Migrate => migrate_cmd(&vault).await,
         CredentialCommands::Login {
             service: LoginService::Chatgpt,
             name,
@@ -516,6 +511,17 @@ async fn delete_cmd(
     Ok(())
 }
 
+/// Whether a namespace holds keys for models and nothing else, so one that
+/// no model uses is left over. The PekoHub sign-in, pekos' secrets and MCP
+/// servers' credentials are in use without a model naming them.
+fn is_model_key_namespace(namespace: &str) -> bool {
+    match namespace {
+        "llm" | "provider" => true,
+        TOKEN_NAMESPACE => false,
+        other => other.starts_with("provider:"),
+    }
+}
+
 async fn list_cmd(
     vault: &Vault,
     paths: &GlobalPaths,
@@ -539,25 +545,26 @@ async fn list_cmd(
     }
 
     // PR 3 / `feature/model-first-config`: join with the model
-    // catalog so the listing can flag orphaned (referenced) keys.
-    // The catalog is best-effort — a missing or unreadable file
-    // means we just skip the dependent badge.
-    let dependents: std::collections::HashMap<String, Vec<peko_providers::catalog::ModelConfig>> =
-        match ModelCatalog::load_or_init(paths.config_dir.join(ModelCatalog::FILENAME)).await {
-            Ok(cat) => {
-                let mut map: std::collections::HashMap<
-                    String,
-                    Vec<peko_providers::catalog::ModelConfig>,
-                > = std::collections::HashMap::new();
-                for entry in cat.list_all().await {
-                    if let Some(cid) = entry.credential_id.clone() {
-                        map.entry(cid).or_default().push(entry);
-                    }
+    // catalog so the listing can say which keys models use. With an
+    // unreadable catalog it says nothing about use.
+    let dependents: Option<
+        std::collections::HashMap<String, Vec<peko_providers::catalog::ModelConfig>>,
+    > = match ModelCatalog::load_or_init(paths.config_dir.join(ModelCatalog::FILENAME)).await {
+        Ok(cat) => {
+            let mut map: std::collections::HashMap<
+                String,
+                Vec<peko_providers::catalog::ModelConfig>,
+            > = std::collections::HashMap::new();
+            for entry in cat.list_all().await {
+                if let Some(cid) = entry.credential_id.clone() {
+                    map.entry(cid).or_default().push(entry);
                 }
-                map
             }
-            Err(_) => std::collections::HashMap::new(),
-        };
+            Some(map)
+        }
+        Err(_) => None,
+    };
+    let mut unused = 0usize;
 
     println!("Credentials ({}):", summaries.len());
     for s in &summaries {
@@ -570,11 +577,16 @@ async fn list_cmd(
             }
             _ => String::new(),
         };
-        let ref_badge = match dependents.get(&s.id) {
-            Some(entries) if !entries.is_empty() => {
-                format!(" | used by {} model(s)", entries.len())
+        let used_by = dependents
+            .as_ref()
+            .map(|map| map.get(&s.id).map_or(0, Vec::len));
+        let ref_badge = match used_by {
+            Some(0) if is_model_key_namespace(&s.namespace) => {
+                unused += 1;
+                " | not used by any model".to_string()
             }
-            _ => String::new(),
+            None | Some(0) => String::new(),
+            Some(n) => format!(" | used by {n} model(s)"),
         };
         println!(
             "  {}  {}:{}{}  {}{}",
@@ -587,29 +599,13 @@ async fn list_cmd(
         );
     }
 
-    // Surface orphans: any credential that's been flagged as
-    // unused for ≥1 model references is fine, but a slot with
-    // nothing referencing it is just sitting there. The CLI shows
-    // the count at the bottom so the user can spot cleanup targets.
-    let orphans = summaries
-        .iter()
-        .filter(|s| !s.has_key || !dependents.contains_key(&s.id))
-        .count();
-    if orphans > 0 {
+    if unused > 0 {
         println!(
-            "\nOrphaned vault keys (no model references): {orphans}. \
-             Remove with `peko credential delete <id>`.",
+            "\nModel keys not used by any model: {unused}. \
+             Remove one with `peko credential delete <id>`.",
         );
     }
 
-    Ok(())
-}
-
-async fn migrate_cmd(_vault: &Vault) -> Result<()> {
-    // RP3B: legacy per-provider OS keychain entries are no longer a
-    // supported secret source. The unified vault is the single source
-    // of truth for model API keys.
-    println!("No legacy keychain entries to migrate.");
     Ok(())
 }
 
@@ -723,6 +719,33 @@ mod tests {
             "mcp:peko:prin_a:notes"
         );
         assert_eq!(super::shown_namespace("mcp:analytics"), "mcp:analytics");
+    }
+
+    /// Only keys kept for models are ever called unused: `credential list`
+    /// offers those for deletion.
+    #[test]
+    fn only_model_keys_count_as_unused() {
+        for namespace in ["llm", "provider", "provider:openai"] {
+            assert!(is_model_key_namespace(namespace), "{namespace}");
+        }
+        for namespace in [
+            "provider:pekohub",
+            "secret",
+            "secret:principal:prin_a",
+            "mcp:principal:prin_a:notes",
+            "mcp:analytics",
+            "oauth:myremote",
+            "registry:pekohub.ai",
+            "identity",
+            "tunnel",
+        ] {
+            assert!(!is_model_key_namespace(namespace), "{namespace}");
+        }
+    }
+
+    #[test]
+    fn migrate_is_not_a_credential_command() {
+        assert!(Cli::try_parse_from(["peko", "credential", "migrate"]).is_err());
     }
 
     fn test_vault() -> (tempfile::TempDir, Vault) {

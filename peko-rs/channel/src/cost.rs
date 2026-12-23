@@ -143,13 +143,6 @@ impl ChannelMeter for AuditChannelMeter {
     }
 }
 
-/// Convenience: construct the typical `Arc<dyn ChannelMeter>` from a
-/// shared `Observability`. Production uses this in `AppState`; tests
-/// use `AuditChannelMeter::new` directly.
-pub fn audit_meter(observability: Arc<Observability>) -> Arc<dyn ChannelMeter> {
-    Arc::new(AuditChannelMeter::new(observability))
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------

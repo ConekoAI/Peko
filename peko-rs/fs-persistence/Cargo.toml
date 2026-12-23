@@ -3,7 +3,7 @@ name = "peko-fs-persistence"
 version = "0.19.2"
 edition = "2021"
 authors = ["Peko <peko@coneko.ai>"]
-description = "Append-only file persistence utilities used by peko-session, peko-channel, and peko-plan (Phase 5 of the post-migration cleanup). Owns FileLock / LockManager / append_bytes_durable and the associated timeout constants. Replaces root `src/common/persistence/` (no callers remain after Phase 5)."
+description = "File persistence utilities: atomic writes, durable appends, and file locks"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/peko-labs/peko"
 
@@ -33,15 +33,7 @@ tracing = "0.1"
 # Unix signal-0 PID liveness check (gated by #[cfg(unix)])
 libc = "0.2"
 
-# Windows OpenProcess PID-liveness check (gated by #[cfg(windows)] in
-# src/file_lock.rs::is_pid_alive). Phase 5 extracted this sat from
-# the root `peko` crate where `windows-sys` was a workspace-wide dep
-# declaration; the sat never declared it locally, so Linux compiles
-# with the #[cfg(windows)] block stripped but Windows CI cannot link.
-# Phase 0.Z-A surfaced this latent bug because `peko-rs/**` is now in
-# the changed-path filter (the root crate's `crates/**` coverage
-# didn't reach this file). Minimal feature set — only the two
-# modules the cfg block actually uses.
+# OpenProcess, for the PID-liveness check on Windows.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",

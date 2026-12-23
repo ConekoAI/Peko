@@ -217,9 +217,8 @@ pub async fn community_hosting(
     community: String,
     change: Option<HostingChange>,
 ) -> Result<serde_json::Value, String> {
-    let result = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?
+    let result = crate::ipc::engine()
+        .await?
         .community_hosting(
             &crate::clients::hub_origin::hub_api_base(&hub),
             &community,

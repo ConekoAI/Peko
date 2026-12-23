@@ -1152,7 +1152,7 @@ mod buffer_tests {
     #[cfg(unix)]
     use super::bump_send_buffer;
     #[cfg(unix)]
-    use crate::ipc::packet::{RequestPacket, ResponsePacket};
+    use crate::ipc::packet::ResponsePacket;
     #[cfg(unix)]
     use std::os::fd::AsRawFd;
     #[cfg(unix)]
@@ -1309,15 +1309,6 @@ mod buffer_tests {
             std::io::Error::last_os_error()
         );
         value as usize
-    }
-
-    /// Silences the unused-import lint when running only the bump
-    /// test (the `RequestPacket` is wired in for a future integration
-    /// test that drives a real handler through the server loop).
-    #[cfg(unix)]
-    #[allow(dead_code)]
-    fn _ensure_request_packet_in_scope() -> RequestPacket {
-        RequestPacket::Ping { request_id: 1 }
     }
 }
 

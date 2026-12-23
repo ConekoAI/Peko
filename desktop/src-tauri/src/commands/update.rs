@@ -32,7 +32,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
 /// How long the update waits for the engine to exit before installing
-/// anyway. It is usually gone within a moment of being killed.
+/// anyway. The engine has a few seconds of it to finish on its own.
 const ENGINE_EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What the app knows about a newer version of itself.

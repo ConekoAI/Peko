@@ -449,7 +449,7 @@ pub fn check_non_owner_job(job: &CronJob, existing: &[CronJob]) -> Result<()> {
             chrono::Duration::milliseconds(*every_ms as i64) < NON_OWNER_MIN_INTERVAL
         }
         ScheduleKind::Idle { minutes } => {
-            chrono::Duration::minutes(*minutes as i64) < NON_OWNER_MIN_INTERVAL
+            i64::try_from(*minutes).is_ok_and(|m| m < NON_OWNER_MIN_INTERVAL.num_minutes())
         }
         ScheduleKind::Cron { .. } => {
             let first = calculate_next_run(&job.schedule, Utc::now())?;
@@ -681,10 +681,41 @@ pub fn parse_duration_ms(input: &str) -> Result<u64> {
         Some('d') => (&input[..input.len() - 1], 86_400_000),
         _ => (input, 1),
     };
-    let value: u64 = digits.trim().parse().map_err(|_| {
-        anyhow::anyhow!("Invalid duration '{input}' (use e.g. 60000, 30s, 5m, 1h, 1d)")
-    })?;
-    Ok(value * mult)
+    let value: u64 = digits.trim().parse().map_err(|_| invalid_duration(input))?;
+    value
+        .checked_mul(mult)
+        .ok_or_else(|| invalid_duration(input))
+}
+
+pub(crate) fn invalid_duration(input: &str) -> anyhow::Error {
+    anyhow::anyhow!("Invalid duration '{input}' (use e.g. 60000, 30s, 5m, 1h, 1d)")
+}
+
+/// The time `ms` milliseconds after `from`; an error past the last date a
+/// time can hold.
+pub fn time_after(from: DateTime<Utc>, ms: u64) -> Result<DateTime<Utc>> {
+    i64::try_from(ms)
+        .ok()
+        .and_then(chrono::Duration::try_milliseconds)
+        .and_then(|length| from.checked_add_signed(length))
+        .ok_or_else(|| anyhow::anyhow!("{ms} ms is too long"))
+}
+
+/// Where a schedule with no time left to fire is parked: too far off for
+/// `due_jobs` to pick it up.
+pub fn never_after(after: DateTime<Utc>) -> DateTime<Utc> {
+    after + chrono::Duration::days(365 * 100)
+}
+
+/// Refuse a cron expression with no occurrence after `now`, such as one
+/// whose year has passed.
+pub(crate) fn validate_cron_occurs(schedule: &ScheduleKind, now: DateTime<Utc>) -> Result<()> {
+    if let ScheduleKind::Cron { expr, .. } = schedule {
+        if calculate_next_run(schedule, now)? == never_after(now) {
+            anyhow::bail!("cron expression '{expr}' has no time left to run");
+        }
+    }
+    Ok(())
 }
 
 /// Calculate the next run time for a schedule kind (pure function, no
@@ -696,7 +727,8 @@ pub fn parse_duration_ms(input: &str) -> Result<u64> {
 ///   Otherwise returns the parsed time unchanged.
 /// - `Every { every_ms }` adds the interval to `after`.
 /// - `Cron { expr, tz }` uses the `cron` crate's next-occurrence logic,
-///   with optional timezone resolution via `chrono-tz`.
+///   with optional timezone resolution via `chrono-tz`. An expression
+///   with no occurrence left returns the far-future sentinel.
 /// - `Idle` returns a sentinel far-future timestamp (100 years) so it
 ///   doesn't get picked up by `due_jobs`.
 pub fn calculate_next_run(schedule: &ScheduleKind, after: DateTime<Utc>) -> Result<DateTime<Utc>> {
@@ -711,14 +743,12 @@ pub fn calculate_next_run(schedule: &ScheduleKind, after: DateTime<Utc>) -> Resu
             // far-future sentinel so the job does not re-fire on every
             // poll tick. Matches the Idle sentinel pattern.
             if dt_utc <= after {
-                Ok(after + chrono::Duration::days(365 * 100))
+                Ok(never_after(after))
             } else {
                 Ok(dt_utc)
             }
         }
-        ScheduleKind::Every { every_ms } => {
-            Ok(after + chrono::Duration::milliseconds(*every_ms as i64))
-        }
+        ScheduleKind::Every { every_ms } => time_after(after, *every_ms),
         ScheduleKind::Cron { expr, tz } => {
             let normalized = normalize_cron_expr(expr);
             let schedule = cron::Schedule::from_str(&normalized)
@@ -729,18 +759,18 @@ pub fn calculate_next_run(schedule: &ScheduleKind, after: DateTime<Utc>) -> Resu
                     .parse()
                     .map_err(|e| anyhow::anyhow!("Invalid timezone: {e}"))?;
                 let local_after = after.with_timezone(&tz);
-                if let Some(next) = schedule.after(&local_after).next() {
-                    Ok(next.with_timezone(&Utc))
-                } else {
-                    Err(anyhow::anyhow!("No next occurrence found"))
-                }
-            } else if let Some(next) = schedule.after(&after).next() {
-                Ok(next)
+                Ok(schedule
+                    .after(&local_after)
+                    .next()
+                    .map_or_else(|| never_after(after), |next| next.with_timezone(&Utc)))
             } else {
-                Err(anyhow::anyhow!("No next occurrence found"))
+                Ok(schedule
+                    .after(&after)
+                    .next()
+                    .unwrap_or_else(|| never_after(after)))
             }
         }
-        ScheduleKind::Idle { .. } => Ok(after + chrono::Duration::days(365 * 100)),
+        ScheduleKind::Idle { .. } => Ok(never_after(after)),
     }
 }
 
@@ -1240,8 +1270,42 @@ mod tests {
         ] {
             assert_eq!(parse_duration_ms(input).unwrap(), ms, "{input}");
         }
-        for bad in ["", "m", "5w", "1.5h", "-1s"] {
+        for bad in ["", "m", "5w", "1.5h", "-1s", "5天", "99999999999999999d"] {
             assert!(parse_duration_ms(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// An interval too long for a date is refused, not wrapped to one that
+    /// is always due.
+    #[test]
+    fn an_interval_past_the_last_date_is_refused() {
+        let now = Utc::now();
+        for every_ms in [u64::MAX, i64::MAX as u64] {
+            assert!(calculate_next_run(&ScheduleKind::Every { every_ms }, now).is_err());
+        }
+    }
+
+    /// A cron expression whose year has passed never fires again.
+    #[test]
+    fn an_exhausted_cron_expression_is_parked() {
+        for tz in [None, Some("Asia/Tokyo".to_string())] {
+            let once = ScheduleKind::Cron {
+                expr: "0 0 9 1 1 * 2027".into(),
+                tz,
+            };
+            let before = DateTime::parse_from_rfc3339("2026-10-10T00:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc);
+            let fires = calculate_next_run(&once, before).unwrap();
+            assert_eq!(fires.date_naive().to_string(), "2027-01-01");
+            assert!(validate_cron_occurs(&once, before).is_ok());
+
+            assert!(
+                calculate_next_run(&once, fires).unwrap()
+                    > fires + chrono::Duration::days(365 * 99)
+            );
+            let refused = validate_cron_occurs(&once, fires).unwrap_err();
+            assert!(refused.to_string().contains("no time left"), "{refused}");
         }
     }
 

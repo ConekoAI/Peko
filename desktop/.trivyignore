@@ -1,4 +1,4 @@
-# Trivy (npm audit in CI) exceptions. Like `audit.toml`, each entry says
+# Trivy (npm audit in CI) exceptions. Each entry says
 # why it does not reach the app and when to look again; an entry past its
 # `exp:` date fails CI again.
 

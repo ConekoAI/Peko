@@ -81,9 +81,6 @@ impl Tool for MethodTool {
     fn parameters(&self) -> Value {
         self.schema.clone()
     }
-    fn supports_progress(&self) -> bool {
-        true
-    }
     async fn execute(&self, _: Value) -> Result<Value> {
         anyhow::bail!("MCP requires peko invocation context")
     }

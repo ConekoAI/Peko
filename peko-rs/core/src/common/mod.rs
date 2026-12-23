@@ -8,7 +8,6 @@ pub mod chatgpt_plan;
 pub mod config_path;
 pub mod disruption;
 pub mod identifiers;
-pub mod json_utils;
 pub mod keep_awake;
 pub(crate) mod media;
 pub mod paths;
@@ -18,7 +17,6 @@ pub mod process;
 // Phase 10 deletes it (the only non-framework consumer is
 // `tools/builtin/session.rs`, which moves to `peko-tools-builtin`).
 pub mod services;
-pub mod time;
 pub mod types;
 pub mod vault;
 pub mod vault_credential_provider;
@@ -28,8 +26,7 @@ pub mod vault_secret_store;
 pub use authority::{
     AuthorityError, LocalPath, RuntimeAuthority, RuntimePath, SharedPath, Tier, TierPath,
 };
-pub use identifiers::{parse_agent_name, validate_agent_name, IdentifierError, ValidationError};
+pub use identifiers::{validate_agent_name, ValidationError};
 pub use paths::{
     default_cache_dir, default_config_dir, default_data_dir, GlobalPaths, PathResolver,
 };
-pub use time::{format_timestamp, format_timestamp_ms, format_timestamp_rfc3339};

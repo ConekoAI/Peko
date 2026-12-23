@@ -6,17 +6,24 @@ and, for Docker tests, the workflow's `mock_tests` path filter.
 
 | Target | Dependencies | Coverage |
 | --- | --- | --- |
-| `make test` | Rust | Workspace library tests |
+| `make test` | Rust | Library tests, the CLI's unit tests, channel integration tests |
 | `make test-native` | Rust, CLI/daemon binaries | CLI basics, snapshot inspection/import, permission IPC, scheduled messages, CLI streaming/model override, provider stream termination, local credential/identity storage |
 | `make test-integration-mock` | Rust, Docker, sibling `../pekohub` | CLI send/DM persistence, Agent delegation, file/shell tool wiring, blocking CLI creation/genesis, mock sequencing, Hub permissions and tunnel protocol/chat |
 | `make test-integration` | Both native and mock dependencies | Native plus mock integration suites |
 | `make test-integration-llm` | Native dependencies, Docker, real provider environment | Native, tunnel protocol and real-provider CLI/tunnel chat tests (local opt-in) |
 
-Three Linux jobs run in parallel: library tests; engine shutdown tests and
+Three Linux test jobs run in parallel: `make test`'s suites and the IPC schema; engine shutdown tests and
 `test-native`; and, when needed, the Docker job, which runs only
 `test-integration-mock`. Native-only test edits skip Docker. Mock/Hub tests,
 shared fixtures, tool sources, Docker assets and workflow/Makefile changes
 trigger that job; schedule and manual dispatch run every tier.
+
+Beside them, `lint` checks the module boundaries, `lint-workspace` the edges
+between crates, and `lint-rust` runs `cargo fmt --check` and clippy with
+warnings denied. `audit` runs `cargo audit` when `Cargo.lock` changes and every
+night; the desktop's lockfile is audited by `desktop.yml` on its pull requests
+and by the nightly run here. An advisory that cannot be fixed yet is ignored,
+with the reason, in a `.cargo/audit.toml` beside the lockfile's manifest.
 
 The tunnel contract job runs when `peko-rs/core/src/tunnel/fixtures/tunnel_messages.json`
 changes (the runtime's tests rewrite it when a tunnel message changes), and on schedule and
@@ -40,8 +47,7 @@ Mock targets unset `LLM_API_KEY`. Native targets also unset `MOCK_LLM_URL` and
 `PEKOHUB_URL`; they do not need either server. Real-provider tests require
 `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` and optionally `LLM_API_FORMAT`.
 All subprocess fixtures use isolated passphrase vaults. Credential tests use
-explicit encrypted-file storage; the old headless check that accepted either
-success or failure (and could touch the OS keychain) was removed.
+explicit encrypted-file storage.
 
 ## Fixtures and assertions
 
@@ -56,13 +62,13 @@ state and one-shot reaping.
 
 The Agent engine suite retains directory-role child writes, flat-role child
 writes and a grandchild write. Each checks files plus successful Agent tool
-receipts and exact child outputs in the session JSONL. Retired isolation
-variants and tests that only checked scripted final text were removed.
+receipts and exact child outputs in the session JSONL.
 Response indexing, exhaustion, reset, mixed tool/text and independent
 counters are checked directly against the mock HTTP server.
 
 `tiered_prompt`, `cli_log` and `cli_session_manage` remain explicit developer
-suites rather than default CI gates. The real-provider suite is selected
+suites rather than default CI gates (`make test-tiered-prompt`,
+`test-cli-log`, `test-cli-session`). The real-provider suite is selected
 only by the real-LLM target; unset credentials must not masquerade as passed
 mock-tier coverage.
 
@@ -81,9 +87,3 @@ skip that prerequisite without changing test selection:
 make -o docker-up test-integration-mock \
   MOCK_LLM_URL=http://127.0.0.1:8080 PEKOHUB_URL=http://127.0.0.1:3000
 ```
-
-Before this split, successful October 12–13 CI jobs took about 29.5 minutes:
-Agent cases consumed 11.3 minutes, permission IPC 3.9 minutes and mock fixture
-sequencing 2.9 minutes. Repeated blocking CLI creation paid a 60-second genesis
-delay. Compare future CI runs against these job and suite timings; local
-warm-build timings exclude runner, compilation and Docker startup costs.

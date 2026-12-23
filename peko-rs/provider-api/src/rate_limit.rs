@@ -5,9 +5,8 @@
 //! `RateLimitParser` to extract a structured snapshot of the rate-limit
 //! state. The snapshot is:
 //!
-//! 1. Captured into the error message as a parseable token block so
-//!    string-based retry sites (`RetryableError::retry_after`) get the
-//!    hint without coupling to reqwest types.
+//! 1. Written into the error message as a token block, so whoever reads
+//!    the error sees it.
 //! 2. Held on `HttpClient::last_snapshot()` for callers that want
 //!    structured introspection (metrics, dashboards).
 //!
@@ -59,18 +58,6 @@ pub struct RateLimitSnapshot {
     pub reset_at: Option<SystemTime>,
     pub retry_after: Option<Duration>,
     pub body_delay: Option<Duration>,
-}
-
-impl RateLimitSnapshot {
-    /// True when the snapshot suggests a non-zero wait. Used by the
-    /// transport to prefer this snapshot's `retry_after` over a
-    /// computed exponential-backoff hint.
-    #[must_use]
-    pub fn effective_retry_after(&self) -> Option<Duration> {
-        self.retry_after
-            .or(self.body_delay)
-            .filter(|d| !d.is_zero())
-    }
 }
 
 /// One row of a parsed `HeaderMap`-equivalent. The parser takes this
@@ -283,8 +270,8 @@ fn merge_snapshots(mut o: RateLimitSnapshot, a: RateLimitSnapshot) -> RateLimitS
     o
 }
 
-/// Format a snapshot as the canonical token block embedded in error
-/// messages. Round-trips through `parse_snapshot`.
+/// Format a snapshot as the token block embedded in error messages, for
+/// people reading the error.
 #[must_use]
 pub fn format_snapshot(s: &RateLimitSnapshot) -> String {
     let mut parts: Vec<String> = Vec::new();
@@ -313,89 +300,6 @@ pub fn format_snapshot(s: &RateLimitSnapshot) -> String {
         }
     }
     parts.join("; ")
-}
-
-/// Parse the token block back out of an error message. Round-trips
-/// with `format_snapshot`. Returns the empty `Default` snapshot
-/// when no recognized fields are present (callers usually
-/// short-circuit on that).
-#[must_use]
-pub fn parse_snapshot_metadata(msg: &str) -> RateLimitSnapshot {
-    let mut snap = RateLimitSnapshot::default();
-    for token in token_iter(msg) {
-        if let Some((k, v)) = token.split_once('=') {
-            match k {
-                "rate_limit_kind" => {
-                    snap.kind = match v {
-                        "OpenAi" => RateLimitKind::OpenAi,
-                        "Anthropic" => RateLimitKind::Anthropic,
-                        "Standard" => RateLimitKind::Standard,
-                        _ => RateLimitKind::Unknown,
-                    };
-                }
-                "rate_limit_requests_remaining" => {
-                    if let Ok(n) = v.parse() {
-                        snap.requests_remaining = Some(n);
-                    }
-                }
-                "rate_limit_tokens_remaining" => {
-                    if let Ok(n) = v.parse() {
-                        snap.tokens_remaining = Some(n);
-                    }
-                }
-                "rate_limit_requests_limit" => {
-                    if let Ok(n) = v.parse() {
-                        snap.requests_limit = Some(n);
-                    }
-                }
-                "rate_limit_tokens_limit" => {
-                    if let Ok(n) = v.parse() {
-                        snap.tokens_limit = Some(n);
-                    }
-                }
-                "rate_limit_retry_after" => {
-                    if let Some(secs) = parse_secs_token(v) {
-                        snap.retry_after = Some(Duration::from_secs(secs));
-                    }
-                }
-                "rate_limit_body_delay" => {
-                    if let Some(secs) = parse_secs_token(v) {
-                        snap.body_delay = Some(Duration::from_secs(secs));
-                    }
-                }
-                "rate_limit_reset_at_unix" => {
-                    if let Ok(secs) = v.parse::<u64>() {
-                        snap.reset_at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    snap
-}
-
-/// Split a message into key=value tokens. Used by the snapshot parser
-/// to lift metadata out of an `anyhow::Error`'s message — the message
-/// is shaped like `(rate_limit_kind=Anthropic; rate_limit_remaining=5;
-/// ...)`, so the tokenizer splits on anything that isn't valid inside a
-/// key or value run (alphanumerics, underscore, digits). This catches
-/// `(`, `)`, `[`, `]`, `:`, etc. that legitimately bracket tokens in a
-/// formatted message.
-fn token_iter(msg: &str) -> impl Iterator<Item = &str> {
-    msg.split(|c: char| {
-        !(c.is_ascii_alphanumeric() || c == '_' || c == '=' || c == '.' || c == '-')
-    })
-    .map(str::trim)
-    .filter(|t| !t.is_empty() && t.contains('='))
-}
-
-/// Accept `Ns` or a bare integer `N` for sec-suffixed tokens. Both
-/// `5s` and `5` round-trip here.
-fn parse_secs_token(v: &str) -> Option<u64> {
-    v.strip_suffix('s')
-        .and_then(|s| s.parse().ok())
-        .or_else(|| v.parse().ok())
 }
 
 #[cfg(test)]
@@ -497,49 +401,20 @@ mod tests {
     }
 
     #[test]
-    fn effective_retry_after_prefers_header() {
-        let s = RateLimitSnapshot {
-            retry_after: Some(Duration::from_secs(30)),
-            body_delay: Some(Duration::from_secs(5)),
-            ..Default::default()
-        };
-        assert_eq!(s.effective_retry_after(), Some(Duration::from_secs(30)));
-        let s = RateLimitSnapshot {
-            body_delay: Some(Duration::from_secs(5)),
-            ..Default::default()
-        };
-        assert_eq!(s.effective_retry_after(), Some(Duration::from_secs(5)));
-        assert_eq!(RateLimitSnapshot::default().effective_retry_after(), None);
-        let s = RateLimitSnapshot {
-            retry_after: Some(Duration::ZERO),
-            ..Default::default()
-        };
-        assert_eq!(s.effective_retry_after(), None);
-    }
-
-    #[test]
-    fn snapshot_round_trip_through_format_then_parse() {
-        let original = RateLimitSnapshot {
+    fn format_snapshot_writes_every_known_value() {
+        let formatted = format_snapshot(&RateLimitSnapshot {
             kind: RateLimitKind::Anthropic,
             requests_remaining: Some(7),
             tokens_remaining: Some(100),
             retry_after: Some(Duration::from_secs(45)),
             body_delay: Some(Duration::from_secs(2)),
             ..Default::default()
-        };
-        let formatted = format_snapshot(&original);
-        let msg = format!("HTTP error 429 ({formatted}): rate limit");
-        let parsed = parse_snapshot_metadata(&msg);
-        assert_eq!(parsed.kind, original.kind);
-        assert_eq!(parsed.requests_remaining, original.requests_remaining);
-        assert_eq!(parsed.tokens_remaining, original.tokens_remaining);
-        assert_eq!(parsed.retry_after, original.retry_after);
-        assert_eq!(parsed.body_delay, original.body_delay);
-    }
-
-    #[test]
-    fn parse_snapshot_returns_default_when_message_has_no_metadata() {
-        let parsed = parse_snapshot_metadata("HTTP error 503: backend down");
-        assert_eq!(parsed, RateLimitSnapshot::default());
+        });
+        assert_eq!(
+            formatted,
+            "rate_limit_kind=Anthropic; rate_limit_requests_remaining=7; \
+             rate_limit_tokens_remaining=100; rate_limit_retry_after=45s; \
+             rate_limit_body_delay=2s"
+        );
     }
 }

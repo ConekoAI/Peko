@@ -182,7 +182,6 @@
     "stopping": "Arresto…",
     "stopHint": "Si ferma dopo il passaggio in corso e conserva ciò che ha già fatto.",
     "empty": "Ancora niente. I passaggi compaiono qui mentre lavora.",
-    "reportTitle": "Rapporto di preparazione",
     "hide": "Nascondi il rapporto di preparazione",
     "stepFailed": "Questo passaggio non è riuscito",
     "titleSteps": "{{name}} sta seguendo i passaggi di preparazione",

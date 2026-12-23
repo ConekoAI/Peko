@@ -5,7 +5,6 @@
 //! - `ToolError`: error types for tool execution
 //! - `AbortSignal`: sender side of the abort mechanism
 //! - `ToolResult`: structured result of a tool execution
-//! - `ToolWithContext`: marker trait for context-aware tools
 //!
 //! # Module Boundary Note
 //!
@@ -242,33 +241,6 @@ impl ToolContext {
             background: Default::default(),
             file_changes: None,
         }
-    }
-
-    /// Create a tool context for hook-based execution that observes an
-    /// external `watch::Receiver<bool>` abort signal.
-    ///
-    /// Unlike [`Self::for_hook_run`] (which produces a fresh never-aborted
-    /// `abort_rx` and therefore makes the trait-default
-    /// `ctx.is_aborted()` check a no-op), this constructor lets the
-    /// engine thread a real abort signal through to the tool. Used by
-    /// `ToolDispatcher` when the engine has built an abort bridge
-    /// from a `CancellationToken` (see
-    /// [`bridge_from_cancellation_token`]).
-    pub fn for_hook_run_with_abort(
-        run_id: impl Into<String>,
-        tool_id: impl Into<String>,
-        tool_name: impl Into<String>,
-        abort_rx: tokio::sync::watch::Receiver<bool>,
-    ) -> Self {
-        let mut ctx = Self::for_hook_run(run_id, tool_id, tool_name);
-        ctx.abort_rx = abort_rx;
-        // The receiver came from an external `AbortSignal` (which
-        // holds its own keeper). Drop the synthesized keeper that
-        // `for_hook_run` installed — keeping both would hold a
-        // phantom sender that would prevent the channel from ever
-        // closing when the engine-side owner goes away.
-        ctx._abort_tx_keeper = None;
-        ctx
     }
 
     /// Create a new tool context with event channel
@@ -623,7 +595,7 @@ impl Drop for AbortSignalBridgeGuard {
 /// intact for extension authors and the trait-default
 /// `ctx.is_aborted()` check (`src/tools/core/traits.rs:82, 102`) starts
 /// working in production the moment the engine supplies a real
-/// `abort_rx` via [`ToolContext::for_hook_run_with_abort`].
+/// `abort_rx` via [`ToolContext::with_abort_signal`].
 #[must_use]
 pub fn bridge_from_cancellation_token(
     cancel: tokio_util::sync::CancellationToken,
@@ -734,24 +706,6 @@ pub fn bridge_to_cancellation_token(
     )
 }
 
-/// Trait for tools that support context-aware execution
-///
-/// This is a marker trait for types that are natively context-aware.
-/// All `Tool` implementations already have `execute_with_context` via
-/// the default implementation on the `Tool` trait.
-#[async_trait::async_trait]
-pub trait ToolWithContext: Send + Sync {
-    /// Check if this tool supports progress updates
-    fn supports_progress(&self) -> bool {
-        true
-    }
-}
-
-// Blanket impl that was deliberately omitted from extensions/framework
-// (the cycle prevented it). Now that `Tool` lives in `peko-tools-core`
-// alongside `ToolWithContext`, the impl is sound.
-impl<T: crate::Tool> ToolWithContext for T {}
-
 /// Result of a tool execution
 ///
 /// This is a structured result that can represent success or failure,
@@ -800,26 +754,7 @@ impl ToolResult {
         self.metadata = Some(metadata.into());
         self
     }
-
-    /// Convert to JSON value for LLM consumption
-    #[must_use]
-    pub fn to_json(&self) -> Value {
-        serde_json::to_value(self).unwrap_or_else(|_| {
-            serde_json::json!({
-                "success": false,
-                "error": "Failed to serialize tool result"
-            })
-        })
-    }
 }
-
-// The `impl From<ToolResult> for HookOutput` (and `tool_result_from_hook`
-// shim) used to live here. It has been migrated to
-// the host workspace observer payload module because the orphan rule
-// requires trait impls that touch a foreign type to be in the crate
-// owning at least one of {trait, type}; `ToolResult` now lives in
-// `peko-tools-core` while `HookOutput` lives in the extensions
-// crate, so the impl is in the extensions crate next to `HookOutput`.
 
 #[cfg(test)]
 mod tests {
@@ -936,15 +871,6 @@ mod tests {
         assert!(!result.success);
         assert!(result.data.is_none());
         assert_eq!(result.error, Some("something went wrong".to_string()));
-    }
-
-    #[test]
-    fn test_tool_result_to_json() {
-        let result = ToolResult::success(42).with_metadata(serde_json::json!({"time": 1}));
-        let json = result.to_json();
-        assert_eq!(json["success"], true);
-        assert_eq!(json["data"], 42);
-        assert_eq!(json["metadata"], serde_json::json!({"time": 1}));
     }
 
     /// Verifies the `CancellationToken → AbortSignal` bridge fires the

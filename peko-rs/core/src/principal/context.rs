@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::extensions::role::WorkspaceRolesPromptHandler;
 use crate::extensions::skill::WorkspaceSkillsPromptHandler;
 use crate::principal::memory::PrincipalMemory;
-use crate::principal::seen_models::{seen_models_path, SeenModels};
+use crate::principal::seen_models::{mark_seen, seen_models_path, SeenModels};
 use peko_observability::Observability;
 use peko_providers::LlmResolver;
 use peko_session::InboxRegistry;
@@ -115,14 +115,8 @@ pub struct PrincipalContext {
     acting_for: OnceLock<peko_tools_core::ActingFor>,
     // Phase 4 (`feature/multi-model-subagents`):
     // per-principal set of model ids the principal has called.
-    // `mark_model_seen(model_id)` returns `true` on the first use of
-    // a model — the caller picks `Warning` severity for that
-    // audit row, `Info` for subsequent calls. Persisted at
-    // `<workspace_path>/seen_models.json` via the atomic-rename
-    // pattern in `seen_models::SeenModels::save`. `BTreeSet`
-    // matches the on-disk shape (`SeenModels::models`) so the
-    // in-memory mirror and the file stay byte-equivalent after
-    // save.
+    // This run's copy of `<workspace_path>/seen_models.json`, which
+    // `first_use_lookup` reads and adds to.
     seen_models: Arc<Mutex<BTreeSet<String>>>,
 }
 
@@ -150,14 +144,14 @@ impl PrincipalContext {
         // file is expected on a fresh principal — fall open to an
         // empty set so the first LLM call surfaces a `Warning` row.
         // Parse failures are tolerated: the file is small and
-        // self-healing (the next `mark_model_seen` rewrites it
-        // cleanly), so dropping the corrupted content is preferable
+        // self-healing (the next first use rewrites it cleanly), so
+        // dropping the corrupted content is preferable
         // to refusing the principal.
         let seen_path = seen_models_path(&workspace_path);
         let initial_seen = SeenModels::load(&seen_path).unwrap_or_else(|e| {
             tracing::warn!(
                 "failed to parse seen_models.json at {}: {e}; \
-                     starting with empty set (next mark_model_seen will rewrite)",
+                     starting with empty set (the next first use rewrites it)",
                 seen_path.display()
             );
             SeenModels::empty()
@@ -301,76 +295,16 @@ impl PrincipalContext {
         self.acting_for.get()
     }
 
-    /// Phase 4 (`feature/multi-model-subagents`):
-    /// idempotent first-use check for `model_id`. Pure read — does
-    /// not mutate state. Use [`Self::mark_model_seen`] instead when
-    /// the caller wants to record the use.
+    /// The first-use check a run hands the engine loop's audit sink:
+    /// records the model it is asked about and returns whether this is
+    /// the principal's first use of it, so the audit row is a
+    /// `Warning` once and `Info` from then on. It owns what it needs,
+    /// so it outlives the borrowed context.
     #[must_use]
-    pub fn has_model_seen(&self, model_id: &str) -> bool {
-        let guard = self.seen_models.lock().expect("seen_models mutex poisoned");
-        guard.contains(model_id)
-    }
-
-    /// Phase 4 (`feature/multi-model-subagents`):
-    /// return a clone of the `Arc<Mutex<BTreeSet<String>>>` that
-    /// backs the seen-models state. Callers (the
-    /// `principal/agent_runner.rs` audit-sink binding) keep the
-    /// clone alive across an `&PrincipalContext` borrow so they
-    /// can build `'static + Send + Sync` closures for the
-    /// engine loop's `with_audit_sink`. Mutations performed by
-    /// [`Self::mark_model_seen`] on the principal side are visible
-    /// to clones because they share the same `Arc`.
-    #[must_use]
-    pub fn seen_models_handle(&self) -> Arc<Mutex<BTreeSet<String>>> {
-        Arc::clone(&self.seen_models)
-    }
-
-    /// Phase 4 (`feature/multi-model-subagents`):
-    /// record that `model_id` has been used by this principal.
-    /// Returns `true` if this is the **first** use, `false`
-    /// otherwise. The caller uses the boolean to pick
-    /// `Warning` severity for the audit row on first use, `Info`
-    /// thereafter (so `peko audit tail` can surface new-model
-    /// warnings without spamming on every repeat call).
-    ///
-    /// ## Persistence
-    ///
-    /// The first-use insert persists to
-    /// `<workspace_path>/seen_models.json` via the atomic-rename
-    /// pattern in [`SeenModels::save`]. Repeat calls do not rewrite
-    /// the file (the `add_then_save` no-op optimization). On
-    /// persistence errors we keep the in-memory state in sync but
-    /// log the error — the worst case is that the next principal
-    /// boot replays the first-use warning once after a power
-    /// failure, which is acceptable.
-    pub fn mark_model_seen(&self, model_id: &str) -> bool {
-        let path = seen_models_path(&self.workspace_path);
-        let mut guard = self.seen_models.lock().expect("seen_models mutex poisoned");
-        let mut snapshot = SeenModels {
-            version: 1,
-            models: guard.clone(),
-        };
-        let fresh = snapshot.add_then_save(model_id, &path).unwrap_or_else(|e| {
-            tracing::warn!(
-                "failed to persist seen_models.json at {}: {e}; \
-                     in-memory state remains authoritative",
-                path.display()
-            );
-            // `add_then_save` returned Err only after
-            // successfully inserting into the in-memory set.
-            // We don't have the boolean separately, but if
-            // we hit this branch, the in-memory insert did
-            // happen — assume fresh=true so the caller still
-            // gets the audit warning. The next call on the
-            // same id will short-circuit on the in-memory
-            // set and return `false`.
-            true
-        });
-        // Always sync the in-memory set, even when the save
-        // failed — keeps `mark_model_seen` consistent with what
-        // the caller would observe on the next call.
-        *guard = snapshot.models;
-        fresh
+    pub fn first_use_lookup(&self) -> Arc<dyn Fn(&str) -> bool + Send + Sync> {
+        let seen = Arc::clone(&self.seen_models);
+        let workspace = self.workspace_path.clone();
+        Arc::new(move |model_id: &str| mark_seen(&seen, &workspace, model_id))
     }
 
     /// Get the shared `ToolingRuntime` and ensure the
@@ -564,7 +498,7 @@ fn resolve_channel_port() -> Arc<dyn peko_channel::ChannelPort> {
 /// ([`WorkspaceRolesPromptHandler`] / [`WorkspaceSkillsPromptHandler`] /
 /// `tools::builtin::WorkspaceWorkflowsPromptHandler`).
 /// The handlers resolve the workspace from the hook context at invoke
-/// time and re-scan `<workspace>/agents/` / `<workspace>/skills/` /
+/// time and re-scan `<workspace>/roles/` / `<workspace>/skills/` /
 /// `<workspace>/workflows/` whenever the scanned files' mtimes change,
 /// so one registration serves all principals. `RoleCatalog` is installed
 /// once per principal and reads the workspace roles on invocation.
@@ -851,37 +785,44 @@ mod tests {
         assert!(Arc::ptr_eq(ctx.plan_port(), &port));
     }
 
-    /// Phase 4: `mark_model_seen` returns `true` on the first call
-    /// for a model, `false` on subsequent calls. Persistence is
-    /// verified end-to-end: a second `PrincipalContext` built
-    /// against the same workspace sees the prior record.
+    /// Phase 4: the first-use check answers `true` on the first call
+    /// for a model, `false` on subsequent calls, also in a run that
+    /// started before the model was used.
     #[test]
-    fn mark_model_seen_returns_true_once_then_false() {
+    fn a_model_is_a_first_use_once_per_principal() {
         let dir = tempfile::tempdir().unwrap();
         let memory: Arc<dyn PrincipalMemory> =
             Arc::new(DefaultPrincipalMemory::new(dir.path().to_path_buf()));
 
-        let ctx = PrincipalContext::new(
-            dir.path().to_path_buf(),
-            memory.clone(),
-            Arc::new(InboxRegistry::new(
-                crate::async_exec::executor::executor::default_inbox_factory(),
-            )),
-            Arc::new(tokio::sync::Mutex::new(())),
-            None,
-            None,
-            None,
-            PrincipalId::generate(),
-            test_plan_port(dir.path()),
-            crate::tools::runtime::ToolingRuntime::standalone(),
-        );
+        let run = || {
+            PrincipalContext::new(
+                dir.path().to_path_buf(),
+                memory.clone(),
+                Arc::new(InboxRegistry::new(
+                    crate::async_exec::executor::executor::default_inbox_factory(),
+                )),
+                Arc::new(tokio::sync::Mutex::new(())),
+                None,
+                None,
+                None,
+                PrincipalId::generate(),
+                test_plan_port(dir.path()),
+                crate::tools::runtime::ToolingRuntime::standalone(),
+            )
+        };
+        let beside = run().first_use_lookup();
+        let first_use = run().first_use_lookup();
 
         // First call for `claude-sonnet-4-6`: fresh → `true`.
-        assert!(ctx.mark_model_seen("claude-sonnet-4-6"));
+        assert!(first_use("claude-sonnet-4-6"));
         // Second call for the same model: already present → `false`.
-        assert!(!ctx.mark_model_seen("claude-sonnet-4-6"));
+        assert!(!first_use("claude-sonnet-4-6"));
+        // A run already going when the model was first used, and one
+        // that starts later.
+        assert!(!beside("claude-sonnet-4-6"));
+        assert!(!run().first_use_lookup()("claude-sonnet-4-6"));
         // A different model: fresh → `true`.
-        assert!(ctx.mark_model_seen("claude-haiku-4-5"));
+        assert!(beside("claude-haiku-4-5"));
 
         // The persisted file should be loadable from disk.
         let path = seen_models_path(dir.path());
@@ -894,7 +835,7 @@ mod tests {
     /// Phase 4: a fresh `PrincipalContext` constructed against a
     /// workspace that already has `seen_models.json` should
     /// hydrate its in-memory set from disk. The first call to
-    /// `mark_model_seen` on a recorded model id must return `false`.
+    /// the first-use check on a recorded model id must return `false`.
     #[test]
     fn principal_context_hydrates_seen_models_from_disk() {
         let dir = tempfile::tempdir().unwrap();
@@ -922,18 +863,21 @@ mod tests {
             crate::tools::runtime::ToolingRuntime::standalone(),
         );
 
-        // The pre-existing model should be reported as seen
-        // (i.e. `mark_model_seen` returns `false`).
-        assert!(!ctx.mark_model_seen("claude-sonnet-4-6"));
-        // `has_model_seen` should agree.
-        assert!(ctx.has_model_seen("claude-sonnet-4-6"));
+        // The pre-existing model should be reported as seen.
+        assert!(ctx
+            .seen_models
+            .lock()
+            .unwrap()
+            .contains("claude-sonnet-4-6"));
+        let first_use = ctx.first_use_lookup();
+        assert!(!first_use("claude-sonnet-4-6"));
         // A new model still gets the `true` first-use treatment.
-        assert!(ctx.mark_model_seen("claude-haiku-4-5"));
+        assert!(first_use("claude-haiku-4-5"));
     }
 
     /// Phase 4: corrupt `seen_models.json` is tolerated — the
     /// context boots with an empty set, and the next successful
-    /// `mark_model_seen` rewrites the file cleanly.
+    /// first use rewrites the file cleanly.
     #[test]
     fn principal_context_tolerates_corrupt_seen_models() {
         let dir = tempfile::tempdir().unwrap();
@@ -959,7 +903,7 @@ mod tests {
         );
 
         // The set is empty, so this is a first-use → `true`.
-        assert!(ctx.mark_model_seen("claude-sonnet-4-6"));
+        assert!(ctx.first_use_lookup()("claude-sonnet-4-6"));
         // The file is now valid JSON containing the model.
         let reloaded = SeenModels::load(&path).unwrap();
         assert!(reloaded.contains("claude-sonnet-4-6"));

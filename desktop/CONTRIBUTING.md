@@ -12,12 +12,12 @@ covers this app too.
 
 | Tool         | Version        | Why                                                  |
 | ------------ | -------------- | ---------------------------------------------------- |
-| **Rust**     | 1.74+ stable   | Tauri 2 backend ([`src-tauri/`](src-tauri/)) and the bundled `peko` sidecar (built from [`Peko`](https://github.com/peko-labs/peko)) |
+| **Rust**     | stable         | Tauri 2 backend ([`src-tauri/`](src-tauri/)) and the bundled `peko-daemon` sidecar (built from [`Peko`](https://github.com/peko-labs/peko)) |
 | **Node.js**  | 22.22+ or 24+  | Vite + React frontend ([`src/`](src/))               |
 | **npm**      | 10+            | Install JS dependencies                              |
 
 > **End users don't need a separate `peko` install.** Peko Chat
-> bundles the `peko` runtime as a Tauri sidecar and spawns it
+> bundles the engine (`peko-daemon`) as a Tauri sidecar and spawns it
 > automatically on startup (`scripts/fetch-peko-sidecar.sh`). The `peko engine start | stop |
 > status` CLI commands are still available for headless / server use,
 > but Peko Chat does not require them.
@@ -80,7 +80,7 @@ build also polls while disconnected or when the Hub lacks `/v1/live`.
 Outputs land in `src-tauri/target/release/bundle/` (`.dmg` / `.msi` /
 `.AppImage` / `.deb`, depending on the host OS). The Rust binary itself is at
 `src-tauri/target/release/peko-desktop` (or `peko-desktop.exe` on Windows).
-The `peko` runtime binary is bundled inside the app — end users do not
+The engine's binary (`peko-daemon`) is bundled inside the app — end users do not
 need to install anything else.
 
 ## Versions
@@ -107,15 +107,14 @@ desktop/
 │   └── pages/              # Page-level components
 ├── src-tauri/              # Rust backend (Tauri 2)
 │   ├── src/
-│   │   ├── ipc/            # Engine IPC client (Unix socket / named pipe / UDP)
+│   │   ├── ipc/            # Engine IPC client (Unix socket / named pipe)
 │   │   ├── commands/       # Tauri command handlers
 │   │   ├── sidecar/        # Starts, watches and restarts the bundled engine
 │   │   ├── clients/        # PekoHub sign-in and API calls
-│   │   ├── updater/        # In-app updates
 │   │   └── tray/           # System tray icon: opens the app and quits it
 │   ├── capabilities/       # Tauri permission allowlist
 │   └── tauri.conf.json     # Tauri config (CSP, window, bundle)
-├── docs/media/             # Images for the README
+├── docs/                   # The design guide's sheet and the logo
 └── public/                 # Static assets
 ```
 

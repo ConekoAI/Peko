@@ -8,8 +8,7 @@ use peko_auth::ActorRef;
 use peko_engine::state::StateMachine;
 use peko_engine::AgentState;
 use peko_identity::{did::DIDScope, Identity};
-use peko_session::manager::{ResolvedSession, SessionManager};
-use peko_session::types::ChannelType;
+use peko_session::manager::SessionManager;
 use peko_session::InboxRegistry;
 use std::sync::Arc;
 use tokio::sync::RwLock as TokioRwLock;
@@ -199,20 +198,8 @@ impl Agent {
         Self::new_with_session_manager_and_resolver(config, session_manager, None, tooling).await
     }
 
-    /// Create a new agent with an existing session manager.
-    ///
-    /// Used for subagent execution where the child must share the parent's
-    /// session manager (and therefore session storage and context).
-    pub async fn new_with_session_manager(
-        config: AgentConfig,
-        session_manager: Arc<TokioRwLock<SessionManager>>,
-        tooling: Arc<ToolingRuntime>,
-    ) -> Result<Self> {
-        Self::new_with_session_manager_and_resolver(config, session_manager, None, tooling).await
-    }
-
-    /// Like `new_with_session_manager`, but also accepts an optional
-    /// `LlmResolver` (v3+).
+    /// Create a new agent with an existing session manager and an
+    /// optional `LlmResolver` (v3+).
     ///
     /// Used for one-off CLI invocations that don't share a principal
     /// scope: the agent constructs a synthetic `PrincipalId` so its
@@ -622,32 +609,10 @@ impl Agent {
     ///
     /// Tools resolve from the runtime carried by the shared executor;
     /// descendant spawns inherit that runtime and the principal scope.
-    pub async fn new_with_shared_executor(
-        config: AgentConfig,
-        session_manager: Arc<TokioRwLock<SessionManager>>,
-        subagent_executor: Arc<SubagentExecutor>,
-        inherited_provider: Option<Arc<peko_providers::Provider>>,
-    ) -> Result<Self> {
-        Self::new_with_shared_executor_with_model_override(
-            config,
-            session_manager,
-            subagent_executor,
-            inherited_provider,
-            None,
-        )
-        .await
-    }
-
-    /// Phase 1 of `feature/multi-model-subagents`: variant of
-    /// [`new_with_shared_executor`] that lets the caller stamp the
-    /// `resolved_model_id` directly when the inherited provider was
-    /// already overridden at the call site (e.g. via
-    /// `Provider::with_model_id`). Without this hook the
-    /// inherited-provider branch returns `(Some(p), None)` and the
-    /// renderer's `{{runtime}}` line falls back to
-    /// `provider.model_id()` — which already reflects the
-    /// override, so this is mostly belt-and-suspenders to keep the
-    /// catalog id explicit. The hard work happens in
+    ///
+    /// `resolved_model_id_override` stamps the `resolved_model_id` when
+    /// the inherited provider was already overridden at the call site
+    /// (e.g. via `Provider::with_model_id`). The hard work happens in
     /// `execute_subagent_task`: it clones the provider with
     /// `with_model_id` and pre-flights `SpecGate::check`.
     pub async fn new_with_shared_executor_with_model_override(
@@ -1170,8 +1135,8 @@ impl Agent {
         // `toml` (not in `peko-engine`'s dep graph); the loop now
         // treats config as opaque data.
         let compactor_factory: Arc<dyn peko_engine::BackgroundCompactorFactory> = Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                Arc::clone(&provider) as Arc<dyn peko_engine::ProviderView>,
+            peko_session::compaction::BackgroundCompactorFactoryAdapter::new(
+                Arc::clone(&provider) as Arc<dyn peko_engine::ProviderView>
             ),
         );
         let compaction_config = peko_session::compaction::load_compaction_config();
@@ -1283,66 +1248,6 @@ impl Agent {
     #[must_use]
     pub fn session_manager(&self) -> Arc<TokioRwLock<SessionManager>> {
         Arc::clone(&self.session_manager)
-    }
-
-    /// Resolve a session for a peer through the legacy `ChannelType` +
-    /// `route` indirection. Production paths now flow through
-    /// `PrincipalManager::receive_*` with `ChannelKind` (see
-    /// `principal/router.rs`); `Agent::resolve_session` /
-    /// `resolve_default_session` are kept alive only because the
-    /// test suite uses them as scaffolding (12+ sites in
-    /// `agents/tests/subagent_integration_tests.rs`).
-    ///
-    /// B5 cleanup note: `ChannelType` and `SessionManager::route` were
-    /// scoped out of this PR — they are embedded in
-    /// `OverlayType::Channel(ChannelType)` and `SessionContext.channel_type`
-    /// and removing them requires a coordinated refactor of those
-    /// types. Tracked for a follow-up.
-    pub async fn resolve_session(
-        &self,
-        peer: &ActorRef,
-        channel_type: ChannelType,
-        channel_id: &str,
-    ) -> Result<ResolvedSession> {
-        let mut manager = self.session_manager.write().await;
-        manager
-            .route(peer, channel_type, channel_id, Some(&self.config.name))
-            .await
-    }
-
-    /// Resolve a session for the default user
-    ///
-    /// Convenience method for CLI and simple channels.
-    pub async fn resolve_default_session(&self) -> Result<ResolvedSession> {
-        let peer = ActorRef::User("default".into());
-        self.resolve_session(&peer, ChannelType::Cli, "default")
-            .await
-    }
-
-    /// Create a spawn/subagent session
-    ///
-    /// Creates a new spawn overlay that shares context with the parent
-    /// (parent's context is copied into the child session).
-    ///
-    /// Returns a `ResolvedSession` containing both the metadata DTO (`context`)
-    /// and the operations handle (`handle`).
-    pub async fn spawn_session(
-        &self,
-        peer: &ActorRef,
-        task: &str,
-        parent_session_key: &str,
-        timeout_seconds: Option<u64>,
-    ) -> Result<ResolvedSession> {
-        let mut manager = self.session_manager.write().await;
-        manager
-            .spawn_session(
-                &self.config.name,
-                peer,
-                task,
-                parent_session_key,
-                timeout_seconds,
-            )
-            .await
     }
 
     // Session management commands (CLI integration) — the slash
@@ -1669,39 +1574,6 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial(core)]
-    async fn test_agent_session_routing() {
-        use peko_auth::ActorRef;
-        use peko_session::types::ChannelType;
-
-        // Force the encrypted-file identity fallback — see
-        // `peko_identity::init_test_env` for the rationale.
-        peko_identity::init_test_env();
-
-        let tooling = crate::tools::runtime::ToolingRuntime::standalone();
-
-        let config = AgentConfig {
-            name: "test-agent-router".to_string(),
-            ..Default::default()
-        };
-
-        let temp = tempfile::tempdir().unwrap();
-        let agent = Agent::new_for_test(config, temp.path(), tooling)
-            .await
-            .unwrap();
-
-        // Session manager should be able to route to sessions
-        let peer = ActorRef::User("test_user".into());
-        let resolved = agent
-            .resolve_session(&peer, ChannelType::Cli, "default")
-            .await;
-
-        // Should succeed (requires filesystem in full test)
-        // This just verifies routing is properly initialized
-        assert!(resolved.is_ok() || resolved.is_err()); // Either is fine for this test
-    }
-
-    #[tokio::test]
-    #[serial_test::serial(core)]
     async fn test_agent_resolve_session() {
         use peko_auth::ActorRef;
         use peko_session::types::ChannelType;
@@ -1724,7 +1596,10 @@ mod tests {
         let peer = ActorRef::User("alice".into());
 
         let resolved = agent
-            .resolve_session(&peer, ChannelType::Cli, "default")
+            .session_manager()
+            .write()
+            .await
+            .route(&peer, ChannelType::Cli, "default", Some(agent.name()))
             .await;
 
         assert!(resolved.is_ok());
@@ -1756,14 +1631,25 @@ mod tests {
 
         // Create a parent session first
         let parent_resolved = agent
-            .resolve_session(&peer, peko_session::types::ChannelType::Cli, "default")
+            .session_manager()
+            .write()
+            .await
+            .route(
+                &peer,
+                peko_session::types::ChannelType::Cli,
+                "default",
+                Some(agent.name()),
+            )
             .await
             .unwrap();
         let parent_key = parent_resolved.context.full_session_key.clone();
 
         // Spawn a child session with shared context
         let spawn_resolved = agent
-            .spawn_session(&peer, "test task", &parent_key, Some(300))
+            .session_manager()
+            .write()
+            .await
+            .spawn_session(agent.name(), &peer, "test task", &parent_key, Some(300))
             .await;
 
         assert!(spawn_resolved.is_ok());

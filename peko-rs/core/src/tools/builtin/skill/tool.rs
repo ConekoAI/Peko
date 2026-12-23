@@ -46,10 +46,6 @@ pub const OWNER_PAGE_ANSWER: &str = "This page is for your owner's own work: wha
 done by your owner, or by you when you work for them, not in this conversation.
 How a request reaches your owner: Skill with name \"peko\" and page \"standing\".";
 
-/// Legacy escape marker retained for source compatibility. The renderer now
-/// scans escapes directly and never inserts this sentinel.
-pub const ESCAPE_SENTINEL: &str = "\x00ESCAPED_DOLLAR\x00";
-
 /// Tool for invoking a SKILL.md body with argument substitution.
 ///
 /// The `Skill` tool resolves skill bodies via the injected

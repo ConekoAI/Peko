@@ -214,12 +214,6 @@ impl AuditLogger {
         })
     }
 
-    /// Returns `true` if this logger has a JSONL sink attached.
-    #[must_use]
-    pub fn has_jsonl(&self) -> bool {
-        self.jsonl.is_some()
-    }
-
     /// Log an event. Writes to the in-memory ring buffer first; if a
     /// JSONL sink is attached, also appends to the file with a
     /// monotonic seq. The file write is synchronous (blocking I/O)
@@ -366,7 +360,6 @@ mod tests {
     async fn audit_logger_with_jsonl_writes_to_both() {
         let dir = tempdir().unwrap();
         let mut logger = AuditLogger::with_jsonl(dir.path()).unwrap();
-        assert!(logger.has_jsonl());
 
         for i in 0..3 {
             logger.log(mk_event(i)).await.unwrap();
@@ -393,9 +386,8 @@ mod tests {
     /// `AuditLogger::new` has no JSONL sink; `log` still works
     /// (memory-only).
     #[tokio::test]
-    async fn audit_logger_new_has_no_jsonl() {
+    async fn audit_logger_new_is_memory_only() {
         let mut logger = AuditLogger::new();
-        assert!(!logger.has_jsonl());
         logger.log(mk_event(0)).await.unwrap();
         let entries = logger.get_entries(10).await;
         assert_eq!(entries.len(), 1);

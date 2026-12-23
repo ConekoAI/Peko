@@ -28,8 +28,7 @@
     "blockTitle": "{{name}}님을 차단할까요?",
     "blockBody": "{{name}}님은 더 이상 메시지를 보낼 수 없습니다. 차단은 설정에서 해제할 수 있습니다.",
     "invite": "사람 초대",
-    "groupProfile": "그룹 프로필",
-    "copyGroupId": "그룹 ID 복사"
+    "groupProfile": "그룹 프로필"
   },
   "menu": {
     "create": "peko 만들기",

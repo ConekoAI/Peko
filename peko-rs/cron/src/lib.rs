@@ -16,8 +16,6 @@
 //!   `CronRun` records, `CronDatabase` schema. Daemon-internal state.
 //! - [`idle`] — scheduler-side submodule for idle detection.
 
-#![allow(dead_code)]
-
 pub mod idle;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -34,13 +32,6 @@ use tracing::info;
 // Single source of truth for the cron DTOs + port trait + tools + helpers.
 // All cron-related code (root, daemon, integration tests, CLI commands,
 // IPC handlers) imports from `peko_cron::*` directly.
-#[allow(unused_imports)]
-pub use cron::Schedule;
-#[allow(unused_imports)]
-pub use peko_subject::PrincipalId;
-#[allow(unused_imports)]
-pub use std::str::FromStr;
-#[allow(unused_imports)]
 pub use tools::{
     calculate_next_interval_anchored, calculate_next_run, global_runtime, interval_catch_up_slot,
     normalize_cron_expr, render_job_list, resolve_schedule_kind, seeded_job_refusal,
@@ -246,6 +237,7 @@ impl CronScheduler {
                 );
             }
         }
+        tools::validate_cron_occurs(&job.schedule, Utc::now())?;
 
         self.mutate(|db| {
             if db.jobs.iter().any(|j| j.id == job.id) {
@@ -549,9 +541,6 @@ impl CronScheduler {
     }
 }
 
-/// Apply `patch` to `job`, validating the result the way `add_job`
-/// validates a new job. On error `job` may be half-patched; callers
-/// patch a copy.
 /// Move `job`'s consecutive-failure count for a run that ended `status`
 /// ([`tools::status_resets_failures`]).
 fn count_failure(job: &mut CronJob, status: &str) {
@@ -562,6 +551,9 @@ fn count_failure(job: &mut CronJob, status: &str) {
     }
 }
 
+/// Apply `patch` to `job`, validating the result the way `add_job`
+/// validates a new job. On error `job` may be half-patched; callers
+/// patch a copy.
 fn apply_patch(job: &mut CronJob, patch: &tools::JobPatch, now: DateTime<Utc>) -> Result<()> {
     let job_id = job.id.clone();
     if let Some(schedule) = &patch.schedule {
@@ -571,6 +563,7 @@ fn apply_patch(job: &mut CronJob, patch: &tools::JobPatch, now: DateTime<Utc>) -
                  job {job_id} to a single time"
             );
         }
+        tools::validate_cron_occurs(schedule, now)?;
         job.schedule = schedule.clone();
         job.next_run = tools::calculate_next_run(schedule, now)?;
     }
@@ -647,6 +640,9 @@ mod tests {
     }
 
     use super::*;
+    use cron::Schedule;
+    use peko_subject::PrincipalId;
+    use std::str::FromStr;
     use tempfile::TempDir;
     use uuid::Uuid;
 
@@ -1331,6 +1327,35 @@ mod tests {
             at: (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
         };
         scheduler.add_job(&job).unwrap();
+    }
+
+    /// A cron expression whose year has passed is refused, by a new job
+    /// and by a schedule change.
+    #[test]
+    fn a_cron_expression_with_no_time_left_is_refused() {
+        let tmp = TempDir::new().unwrap();
+        let scheduler = CronScheduler::new(tmp.path().join("cron.json")).unwrap();
+        let past = ScheduleKind::Cron {
+            expr: "0 0 9 1 1 * 2020".into(),
+            tz: None,
+        };
+        let err = scheduler
+            .add_job(&send_job("late", past.clone()))
+            .unwrap_err();
+        assert!(err.to_string().contains("no time left"), "got: {err}");
+
+        let every = ScheduleKind::Every { every_ms: 600_000 };
+        scheduler
+            .add_job(&send_job("daily", every.clone()))
+            .unwrap();
+        let patch = tools::JobPatch {
+            schedule: Some(past),
+            ..Default::default()
+        };
+        let err = scheduler.update_job_fields("daily", &patch).unwrap_err();
+        assert!(err.to_string().contains("no time left"), "got: {err}");
+        let kept = scheduler.get_job("daily").unwrap().unwrap();
+        assert_eq!(kept.schedule, every);
     }
 
     #[test]

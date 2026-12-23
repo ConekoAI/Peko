@@ -20,8 +20,7 @@
     "messagePerson": "Mensagem para {{name}}",
     "messageThem": "Enviar mensagem",
     "messageGroupNamed": "Mensagem para {{name}} — @ para mencionar alguém",
-    "messageGroup": "Mensagem para o grupo — @ para mencionar alguém",
-    "send": "Enviar mensagem"
+    "messageGroup": "Mensagem para o grupo — @ para mencionar alguém"
   },
   "event": {
     "groupCreated": "Grupo <name/> criado por <creator/>",
@@ -36,10 +35,7 @@
     "createdBy": "Criado por <creator/> · {{date}}",
     "share": "Compartilhar",
     "invite": "Convidar",
-    "leave": "Sair",
     "leaveTitle": "Sair do grupo",
-    "leaveTitleCreator": "Sair do grupo (você continuará sendo quem o criou)",
-    "rename": "Renomear grupo",
     "showMembers": "Mostrar lista de membros",
     "hideMembers": "Ocultar lista de membros"
   },

@@ -8,9 +8,7 @@ use crate::transport::HttpClient;
 use futures::StreamExt;
 use peko_provider_api::clamp_openai_prompt_cache_key;
 use peko_provider_api::CacheRetention;
-use peko_provider_api::{
-    ChatOptions, ChatResponse, ContentBlock, LlmMessage, StreamEvent, ToolDefinition,
-};
+use peko_provider_api::{ChatOptions, ChatResponse, LlmMessage, StreamEvent, ToolDefinition};
 use std::pin::Pin;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -260,17 +258,6 @@ impl Provider {
         })
     }
 
-    /// Run an operation once. Rotation bindings were removed in the
-    /// model-first migration; this helper is kept so call sites stay
-    /// readable.
-    async fn with_auth_rotation<F, Fut, T>(&self, operation: F) -> anyhow::Result<T>
-    where
-        F: Fn(&Self) -> Fut,
-        Fut: std::future::Future<Output = anyhow::Result<T>> + Send,
-    {
-        operation(self).await
-    }
-
     /// Provider name
     #[must_use]
     pub fn name(&self) -> &str {
@@ -309,7 +296,7 @@ impl Provider {
     /// Override the provider's `default_model_id`, returning a new
     /// `Provider` with the same client/adapter and the new model id.
     ///
-    /// Used by `Agent::new_with_shared_executor` when a spawn
+    /// Used by `Agent::new_with_shared_executor_with_model_override` when a spawn
     /// inherits the parent's provider but needs to dispatch
     /// requests against a different catalog id (multi-model
     /// subagents, Phase 1 of `feature/multi-model-subagents`). The
@@ -361,98 +348,16 @@ impl Provider {
         self.adapter.supports_prompt_cache_control()
     }
 
-    /// Simple chat interface
-    pub async fn chat(&self, message: &str, model: &str) -> anyhow::Result<String> {
-        self.chat_with_system(None, message, model).await
-    }
-
-    /// Like [`chat`] but returns the full [`ChatResponse`] including
-    /// token usage. Used by internal callers that need to account for
-    /// the LLM call's cost (e.g. the background compactor, which would
-    /// otherwise have its summarization LLM call drop on the floor).
-    pub async fn chat_response(&self, message: &str, model: &str) -> anyhow::Result<ChatResponse> {
-        self.chat_response_with_system(None, message, model).await
-    }
-
-    /// Chat with optional system prompt (zeroclaw-compatible interface)
-    pub async fn chat_with_system(
-        &self,
-        system_prompt: Option<&str>,
-        message: &str,
-        _model: &str,
-    ) -> anyhow::Result<String> {
-        let parsed = self
-            .chat_response_with_system(system_prompt, message, _model)
-            .await?;
-
-        // Extract text from content
-        let text: String = parsed
-            .content
-            .into_iter()
-            .filter_map(|cb| match cb {
-                ContentBlock::Text { text } => Some(text),
-                _ => None,
-            })
-            .collect();
-
-        Ok(text)
-    }
-
-    /// Like [`chat_with_system`] but returns the full [`ChatResponse`]
-    /// (including usage). Kept private by convention; callers should
-    /// prefer [`chat_response`] when no system prompt is needed.
-    pub async fn chat_response_with_system(
-        &self,
-        system_prompt: Option<&str>,
-        message: &str,
-        _model: &str,
-    ) -> anyhow::Result<ChatResponse> {
-        self.with_auth_rotation(|provider| {
-            let provider = provider.clone();
-            async move {
-                let messages: Vec<LlmMessage> = if let Some(system) = system_prompt {
-                    vec![LlmMessage::system(system), LlmMessage::user(message)]
-                } else {
-                    vec![LlmMessage::user(message)]
-                };
-
-                let (cache_retention, prompt_cache_key) =
-                    project_cache_options(&provider.adapter, &provider.options);
-                let options = ChatOptions {
-                    cache_retention,
-                    prompt_cache_key,
-                    ..Default::default()
-                };
-
-                if let AnyAdapter::Mock(mock) = &provider.adapter {
-                    return mock.chat_with_tools(_model, &messages, Some(&[]), &options);
-                }
-
-                let (path, body) = provider
-                    .adapter
-                    .build_request(_model, &messages, None, &options, false)?;
-                let per_request_headers = provider.adapter.extra_request_headers(_model, &options);
-                let response: serde_json::Value = provider
-                    .client
-                    .post_json(&path, &body, &per_request_headers)
-                    .await?;
-                provider.adapter.parse_response(_model, response)
-            }
-        })
-        .await
-    }
-
     /// ADR-061 (D3): one-shot, tool-free chat completion with
     /// caller-owned [`ChatOptions`].
     ///
     /// Unlike [`chat_with_tools`](Self::chat_with_tools), the request is
     /// built with `tools: None`, so the wire payload carries no tool
     /// surface at all (an empty `&[]` would still serialize
-    /// `"tools": []` + `tool_choice`). Unlike
-    /// [`chat_response_with_system`](Self::chat_response_with_system),
-    /// the caller controls the full options (`max_tokens`, …). The
-    /// caller's `cache_retention` / `prompt_cache_key` are overridden by
-    /// the runtime-options projection, same as the sibling chat methods.
+    /// `"tools": []` + `tool_choice`). The caller controls the options
+    /// (`max_tokens`, …), except that its `cache_retention` /
+    /// `prompt_cache_key` are overridden by the runtime-options
+    /// projection.
     ///
     /// No session persistence, no streaming, no tool-calling loop —
     /// one request, one response. This is the completion-mode engine
@@ -464,40 +369,31 @@ impl Provider {
         model: &str,
         options: &ChatOptions,
     ) -> anyhow::Result<ChatResponse> {
-        self.with_auth_rotation(|provider| {
-            let provider = provider.clone();
-            let system_prompt = system_prompt.map(str::to_string);
-            let message = message.to_string();
-            let model = model.to_string();
-            let mut options = options.clone();
-            async move {
-                let messages: Vec<LlmMessage> = if let Some(system) = system_prompt {
-                    vec![LlmMessage::system(system), LlmMessage::user(message)]
-                } else {
-                    vec![LlmMessage::user(message)]
-                };
+        let mut options = options.clone();
+        let messages: Vec<LlmMessage> = if let Some(system) = system_prompt {
+            vec![LlmMessage::system(system), LlmMessage::user(message)]
+        } else {
+            vec![LlmMessage::user(message)]
+        };
 
-                let (cache_retention, prompt_cache_key) =
-                    project_cache_options(&provider.adapter, &provider.options);
-                options.cache_retention = cache_retention;
-                options.prompt_cache_key = prompt_cache_key;
+        let (cache_retention, prompt_cache_key) =
+            project_cache_options(&self.adapter, &self.options);
+        options.cache_retention = cache_retention;
+        options.prompt_cache_key = prompt_cache_key;
 
-                if let AnyAdapter::Mock(mock) = &provider.adapter {
-                    return mock.chat_with_tools(&model, &messages, None, &options);
-                }
+        if let AnyAdapter::Mock(mock) = &self.adapter {
+            return mock.chat_with_tools(model, &messages, None, &options);
+        }
 
-                let (path, body) = provider
-                    .adapter
-                    .build_request(&model, &messages, None, &options, false)?;
-                let per_request_headers = provider.adapter.extra_request_headers(&model, &options);
-                let response: serde_json::Value = provider
-                    .client
-                    .post_json(&path, &body, &per_request_headers)
-                    .await?;
-                provider.adapter.parse_response(&model, response)
-            }
-        })
-        .await
+        let (path, body) = self
+            .adapter
+            .build_request(model, &messages, None, &options, false)?;
+        let per_request_headers = self.adapter.extra_request_headers(model, &options);
+        let response: serde_json::Value = self
+            .client
+            .post_json(&path, &body, &per_request_headers)
+            .await?;
+        self.adapter.parse_response(model, response)
     }
 
     /// Chat with native tool calling support (blocking)
@@ -511,30 +407,20 @@ impl Provider {
         tools: &[ToolDefinition],
         options: &ChatOptions,
     ) -> anyhow::Result<ChatResponse> {
-        self.with_auth_rotation(|provider| {
-            let provider = provider.clone();
-            async move {
-                // Short-circuit to mock adapter when testing
-                if let AnyAdapter::Mock(mock) = &provider.adapter {
-                    return mock.chat_with_tools(model_id, messages, Some(tools), options);
-                }
+        // Short-circuit to mock adapter when testing
+        if let AnyAdapter::Mock(mock) = &self.adapter {
+            return mock.chat_with_tools(model_id, messages, Some(tools), options);
+        }
 
-                let (path, body) = provider.adapter.build_request(
-                    model_id,
-                    messages,
-                    Some(tools),
-                    options,
-                    false,
-                )?;
-                let per_request_headers = provider.adapter.extra_request_headers(model_id, options);
-                let response: serde_json::Value = provider
-                    .client
-                    .post_json(&path, &body, &per_request_headers)
-                    .await?;
-                provider.adapter.parse_response(model_id, response)
-            }
-        })
-        .await
+        let (path, body) =
+            self.adapter
+                .build_request(model_id, messages, Some(tools), options, false)?;
+        let per_request_headers = self.adapter.extra_request_headers(model_id, options);
+        let response: serde_json::Value = self
+            .client
+            .post_json(&path, &body, &per_request_headers)
+            .await?;
+        self.adapter.parse_response(model_id, response)
     }
 
     /// Stream chat with native tool calling support
@@ -546,98 +432,85 @@ impl Provider {
         options: &ChatOptions,
     ) -> anyhow::Result<Pin<Box<dyn futures::Stream<Item = anyhow::Result<StreamEvent>> + Send>>>
     {
-        self.with_auth_rotation(|provider| {
-            let provider = provider.clone();
-            async move {
-                // Short-circuit to mock adapter when testing
-                if let AnyAdapter::Mock(mock) = &provider.adapter {
-                    return mock.stream_with_tools(model_id, messages, Some(tools), options);
+        // Short-circuit to mock adapter when testing
+        if let AnyAdapter::Mock(mock) = &self.adapter {
+            return mock.stream_with_tools(model_id, messages, Some(tools), options);
+        }
+
+        let (path, body) =
+            self.adapter
+                .build_request(model_id, messages, Some(tools), options, true)?;
+        let per_request_headers = self.adapter.extra_request_headers(model_id, options);
+        let stream = self
+            .client
+            .post_stream(&path, &body, &per_request_headers)
+            .await?;
+
+        // Parse SSE and convert to StreamEvent using a channel-based approach
+        let adapter = self.adapter.clone();
+        let model_id_owned = model_id.to_string();
+        let (tx, rx) = mpsc::channel::<anyhow::Result<StreamEvent>>(100);
+
+        tokio::spawn(async move {
+            let mut sse_stream = crate::transport::sse::SseParser::parse_stream(stream);
+            let mut ended = false;
+            while let Some(result) = sse_stream.next().await {
+                // The OpenAI-style `[DONE]` sentinel and the Anthropic-style
+                // `message_stop` event (which `parse_sse_event` maps to
+                // `StreamEvent::Done`) both mark the logical end of the
+                // stream. Some providers hold the HTTP connection open
+                // (keep-alive) after emitting them instead of closing the
+                // byte stream, so relying on `sse_stream.next()` returning
+                // `None` to terminate can block forever — stalling the
+                // agentic loop and hanging `peko send` after the final
+                // token. Stop once the canonical Done has been forwarded.
+                // Adapters emit Done after the response's usage (the
+                // Chat Completions adapter holds a finish until its
+                // usage chunk), so usage is still delivered. Providers
+                // that neither emit a Done event nor
+                // close the connection will still hang; the only safe
+                // mitigation there is the per-request HTTP timeout.
+                let is_openai_done = matches!(&result, Ok(event) if event.data.trim() == "[DONE]");
+
+                // One SSE chunk can yield several events: the one
+                // `parse_sse_event` returns, then any it queued.
+                let mut outputs: Vec<anyhow::Result<StreamEvent>> = match result {
+                    Ok(event) => match adapter.parse_sse_event(&model_id_owned, &event.data) {
+                        Ok(first) => first.into_iter().map(Ok).collect(),
+                        Err(e) => vec![Err(e)],
+                    },
+                    Err(e) => vec![Err(e)],
+                };
+                outputs.extend(adapter.take_pending_events().into_iter().map(Ok));
+
+                let mut is_done_event = false;
+                let mut closed = false;
+                for output in outputs {
+                    is_done_event |= matches!(&output, Ok(crate::StreamEvent::Done { .. }));
+                    if tx.send(output).await.is_err() {
+                        closed = true;
+                        break;
+                    }
                 }
 
-                let (path, body) = provider.adapter.build_request(
-                    model_id,
-                    messages,
-                    Some(tools),
-                    options,
-                    true,
-                )?;
-                let per_request_headers = provider.adapter.extra_request_headers(model_id, options);
-                let stream = provider
-                    .client
-                    .post_stream(&path, &body, &per_request_headers)
-                    .await?;
-
-                // Parse SSE and convert to StreamEvent using a channel-based approach
-                let adapter = provider.adapter.clone();
-                let model_id_owned = model_id.to_string();
-                let (tx, rx) = mpsc::channel::<anyhow::Result<StreamEvent>>(100);
-
-                tokio::spawn(async move {
-                    let mut sse_stream = crate::transport::sse::SseParser::parse_stream(stream);
-                    let mut ended = false;
-                    while let Some(result) = sse_stream.next().await {
-                        // The OpenAI-style `[DONE]` sentinel and the Anthropic-style
-                        // `message_stop` event (which `parse_sse_event` maps to
-                        // `StreamEvent::Done`) both mark the logical end of the
-                        // stream. Some providers hold the HTTP connection open
-                        // (keep-alive) after emitting them instead of closing the
-                        // byte stream, so relying on `sse_stream.next()` returning
-                        // `None` to terminate can block forever — stalling the
-                        // agentic loop and hanging `peko send` after the final
-                        // token. Stop once the canonical Done has been forwarded.
-                        // Adapters emit Done after the response's usage (the
-                        // Chat Completions adapter holds a finish until its
-                        // usage chunk), so usage is still delivered. Providers
-                        // that neither emit a Done event nor
-                        // close the connection will still hang; the only safe
-                        // mitigation there is the per-request HTTP timeout.
-                        let is_openai_done =
-                            matches!(&result, Ok(event) if event.data.trim() == "[DONE]");
-
-                        // One SSE chunk can yield several events: the one
-                        // `parse_sse_event` returns, then any it queued.
-                        let mut outputs: Vec<anyhow::Result<StreamEvent>> = match result {
-                            Ok(event) => {
-                                match adapter.parse_sse_event(&model_id_owned, &event.data) {
-                                    Ok(first) => first.into_iter().map(Ok).collect(),
-                                    Err(e) => vec![Err(e)],
-                                }
-                            }
-                            Err(e) => vec![Err(e)],
-                        };
-                        outputs.extend(adapter.take_pending_events().into_iter().map(Ok));
-
-                        let mut is_done_event = false;
-                        let mut closed = false;
-                        for output in outputs {
-                            is_done_event |= matches!(&output, Ok(crate::StreamEvent::Done { .. }));
-                            if tx.send(output).await.is_err() {
-                                closed = true;
-                                break;
-                            }
-                        }
-
-                        if closed || is_openai_done || is_done_event {
-                            ended = true;
-                            break;
-                        }
-                    }
-                    // The byte stream ended before its terminator: forward
-                    // whatever the parser still holds (a held finish).
-                    if !ended {
-                        for event in adapter.end_of_stream() {
-                            if tx.send(Ok(event)).await.is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    // tx dropped here, closing the channel
-                });
-
-                Ok(Box::pin(ReceiverStream::new(rx)))
+                if closed || is_openai_done || is_done_event {
+                    ended = true;
+                    break;
+                }
             }
-        })
-        .await
+            // The byte stream ended before its terminator: forward
+            // whatever the parser still holds (a held finish).
+            if !ended {
+                for event in adapter.end_of_stream() {
+                    if tx.send(Ok(event)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            // tx dropped here, closing the channel
+        });
+
+        Ok(Box::pin(ReceiverStream::new(rx)))
     }
 }
 
@@ -646,6 +519,7 @@ mod tests {
     use super::*;
     use crate::adapters::openai::OpenAiAdapter;
     use crate::mock::MockAdapter;
+    use peko_message::ContentBlock;
 
     fn runtime_options() -> ProviderRuntimeOptions {
         ProviderRuntimeOptions {

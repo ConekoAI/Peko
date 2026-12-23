@@ -4,6 +4,174 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **Old approval requests are cleaned up.** A request is removed 30 days
+  after it expired.
+- **Long web chats no longer hold up the computer's connection to
+  PekoHub.** Many visitors chatting at once could stop other messages from
+  getting through until a peko finished answering. Up to 128 web-chat turns
+  now run at once beside everything else, and a visitor past that is asked
+  to try again in a moment.
+- **A workflow or hook can wait for a tool that takes longer than a
+  minute.** `tools.call` in `peko_workflow` has no time limit of its own
+  any more; pass `_timeout` (seconds) to set one. If the engine stops or
+  restarts during a call, the script gets an error.
+- **On Windows, a workflow that calls a tool is told it cannot yet.**
+  `tools.call` raises an error that says so, and the peko manual's page on
+  hooks says what that means for a hook. Workflows that call no tools work
+  as before.
+- Making room in a long conversation no longer writes a second copy of it
+  (`<session>.context.cache`) that nothing read. Copies left by older
+  versions are removed when the conversation's log is paged, pruned or
+  deleted.
+
+### Removed
+
+- `peko credential migrate`. It did nothing: there are no older keychain
+  entries to move.
+
+### Fixed
+
+- **A reply interrupted partway is no longer doubled.** When the connection
+  to the model drops in the middle of an answer and Peko asks again, only
+  the new answer is saved and posted, and a tool call from the broken
+  attempt does not run. While it is being written, the conversation can
+  still show the broken part before the full answer.
+- **A model that fails in the middle of an answer is retried.** When a
+  provider reports an error after its answer has begun (overloaded, a
+  server error, a rate limit), Peko now tries again or waits, as it does
+  when a request is refused. Before, the half answer, or an empty one, was
+  posted as if it were finished.
+- **Answers cut off by the output limit continue on OpenAI's Responses
+  API.** Peko now notices that the model ran out of room, asks it to go on,
+  and counts the tokens it used.
+- **A tool call that was cut off is not run.** With Anthropic and OpenAI
+  Responses models, a call whose arguments arrived incomplete used to run
+  with no arguments. The model is now asked to make it again; if it fails
+  three times in a row, the run ends with an error that says so.
+- **Chinese, Japanese and emoji text no longer arrives with stray
+  replacement characters.** This could happen in replies and in files a
+  peko wrote, when a character was split across two network packets.
+- **Long conversations in Chinese and similar scripts are summarized
+  again.** Making room in a long conversation could fail on messages over
+  500 bytes, so older messages were eventually dropped without a summary.
+- **Keys saved at the same moment are all kept.** Storing or removing
+  credentials from Peko Chat, the engine and `peko credential` at the same
+  time no longer loses one or damages the vault.
+- **A vault whose key was changed elsewhere is not written back under the
+  old one.** After `peko vault migrate`, or if `vault.enc` is damaged, an
+  engine that opened it earlier refuses to save credentials and says the
+  vault must be unlocked again, instead of undoing the change.
+- **A typo in `api_keys.toml` no longer costs you your API keys.** While
+  the file does not parse, the engine still starts, keys it had already
+  loaded go on working, and creating or revoking a key is refused with the
+  file's name. `peko auth api-key list` says what is wrong, and a repaired
+  file works again without a restart.
+- **Conversations stay intact when the computer sleeps in the middle of a
+  write.** Inside the engine, a second writer no longer takes over a lock
+  because it looks old after waking.
+- **A delivered message is not sent again after a restart.** A receipt that
+  arrived while the engine was noting a send attempt could bring the
+  message back as undelivered.
+- **Two quick model edits both stay in `models.toml`.**
+- **A revoked invite link stays revoked.** A link cancelled with `peko
+  revoke-invite` used to work again after Peko restarted. Revocations are
+  now kept on disk, and the command reports an error if one could not be
+  saved.
+- **A damaged state file is kept instead of being erased.** When a file of
+  remembered keys, device lists, stopped visitors, waiting approvals,
+  paused work and the like cannot be read, Peko sets it aside as
+  `<name>.unreadable` and says so in the log, instead of starting empty and
+  writing over it.
+- **A hook that waits for your Confirm keeps waiting.** If the list of
+  waiting hooks cannot be read, hooks that act for you with tools do not
+  run until it is repaired or removed. If your Confirm cannot be saved, you
+  are told and the card stays.
+- **No more false "edited outside Peko" cards.** Peko could take its own
+  change to a peko's access for a hand edit, or lose one of two access
+  cards filed at the same moment.
+- **Check-ins on a busy board act for the right person.** Past 500 board
+  items, Peko forgot who had claimed an arbitrary one; it now forgets the
+  one recorded longest ago.
+- **A peko's scheduled job survives a crash.** A run that crashes is
+  recorded as failed, with the reason in the job's history, and the job
+  runs again at its next time. Before, it could stay marked as running and
+  never fire again.
+- **A dated cron job runs once and then rests.** A schedule whose last date
+  has passed no longer fires again on every check. Creating a job on a date
+  that has already passed, or changing one to it, is refused with the
+  reason.
+- **A peko can hear a conversation again after its reader stopped.** When
+  the part of the engine that reads a conversation for a peko ends or
+  crashes, inviting the peko again starts a new one, without restarting
+  Peko. A crash is written to the engine's log.
+- **Sending from your phone marks the conversation read everywhere.** Your
+  other computers now show it as read too, not only the one the phone is
+  paired with.
+- **Approval requests show who asked by name.** A request from someone in
+  this computer's contacts shows their name in Peko Chat, in the command
+  line and on your other computers, as it already did on the phone.
+- **The new-model warning in the audit log appears once per model.** `peko
+  audit` marked every call as the first use of a model; now only the first
+  one is a warning.
+- **Odd times and lengths get an answer instead of a crash.** `peko audit
+  --since`, visitor timeouts, plan check-ins, cron delays and tool log
+  times refuse lengths that are too long or not in a unit they know. `Edit`
+  reports text it cannot find in any script.
+- **A call to an older (HTTP+SSE) MCP server ends when the server hangs
+  up.** The peko gets an error instead of waiting for an answer that cannot
+  come, and its next call connects again.
+- **`peko credential list` only calls a model key unused.** It no longer
+  counts your PekoHub sign-in, your pekos' secrets or MCP credentials as
+  orphaned and suggests deleting them. Model keys no model uses are marked
+  in the list.
+- **Peko Chat starts the engine again after a crash.** If the engine stops
+  unexpectedly, the app restarts it once by itself. It used to stay at
+  "restarting" until you pressed Restart or reopened the app.
+- **Restarting the engine or changing who is logged in no longer loses
+  track of the new engine.** The old engine's late exit could be taken for
+  a crash of the new one, which then kept running after you quit the app.
+- **When the engine can't start, Peko Chat says why at once.** Each action
+  used to wait ten seconds and then fail with a message that did not name
+  the cause. Restart tries again.
+- **Quitting Peko Chat, restarting its engine, logging out or updating lets
+  the engine finish what it is writing.** The app asks its engine to shut
+  down and gives it up to three seconds before ending it. An engine you
+  started yourself keeps running.
+- **A damaged list of pekos on other computers is kept.** Peko Chat renames
+  the file to `remote-principals.json.unreadable` and starts a new list;
+  the next change used to overwrite it.
+- **Changing a setting in Peko Chat can no longer leave half a
+  `config.toml`** when the computer loses power or the engine reads the
+  file at that moment.
+- **A busy provider is asked again instead of ending the turn.** Numbers
+  such as 400 or 401 in a rate-limit message (a token limit, a request id)
+  no longer make it look final, and the wait the provider names is kept
+  when it also sends its rate limits.
+- **A message to another computer is not held back or dropped** when an
+  earlier, already delivered message finishes sending late.
+- A model added, changed or removed while the model list is being read
+  again from disk is no longer lost.
+- When Peko Chat cannot open its connection to the engine, it says
+  "Couldn't reach Peko's engine" with the reason, instead of an internal
+  name.
+- The nightly memory pass no longer tells a peko that its notes in
+  `kb/groups/` are shown to that group. It points to the conversation's own
+  folder.
+- **A turn that crashes no longer blocks its conversation.** The run is
+  recorded as failed and the peko answers the next message, without
+  restarting Peko.
+- **Each hook that waits for your Confirm has its own card.** A second hook
+  used to share the first one's, so it could not be confirmed.
+- **Denying an old card about an edited `ACCESS.toml` keeps what is in
+  force now**, not what was in force when the card was made.
+- **Two changes to a peko's access at the same moment no longer undo each
+  other.** The later one is refused and can be tried again.
+- **Stopping a visitor says so when the stop could not be saved.**
+- **A renewed ChatGPT plan sign-in is kept when the vault cannot be
+  written**, and stored as soon as it can be.
+
 ## [0.19.2] - 2026-12-23
 
 ### Added
@@ -10622,45 +10790,3 @@ Phase 1 establishes the **Core Runtime** including agent image/instance model, d
 - Contributor guide (`docs/dev/CONTRIBUTOR_GUIDE.md`)
 - Phase 1 CHANGELOG (this file)
 - Review and documentation of [SHOULD] item deferrals
-
----
-
-## Deferred Items (Phase 2/3)
-
-The following items from the specification are explicitly deferred:
-
-| Item | Phase | Reason |
-|------|-------|--------|
-| Control Plane (lifecycle policies, scheduling) | Phase 2 | Runtime foundation needed first |
-| Resource enforcement (cgroups) | Phase 2 | Requires control plane |
-| Capability package manager (`pekobot install`) | Phase 3 | Ecosystem maturity needed |
-| Auto-install from dependencies | Phase 3 | Requires package manager |
-| Redis/NATS bus backends | Phase 2 | In-memory sufficient for single-node |
-| Session plugins | Phase 2 | Can use raw sessions initially |
-| Package signing | Phase 2 | Verification warning mode acceptable |
-| TUI (`pekobot-tui`) | Phase 2 | Web UI sufficient for Phase 1 |
-| Base image inheritance | Phase 2 | Can use explicit config copying |
-| Session branching UI | Phase 2 | API exists, CLI can be added later |
-
----
-
-## Statistics
-
-- **Total commits:** ~500+
-- **Lines of code:** ~50,000
-- **Test coverage:** 80%+
-- **Documentation pages:** 15+
-- **Milestones completed:** 13
-- **Duration:** 21 weeks
-
----
-
-## Contributors
-
-Thank you to everyone who contributed to Phase 1!
-
----
-
-## License
-
-MIT License - See [LICENSE](../LICENSE) for details.

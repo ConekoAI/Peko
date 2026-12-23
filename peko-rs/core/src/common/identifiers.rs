@@ -1,43 +1,6 @@
-//! Agent name parser
-//!
-//! Provides utilities for parsing a plain agent name from CLI input.
-//! Team-qualified identifiers (`team/agent`) are no longer supported;
-//! the `team` concept was removed in issue #92.
+//! The rule for a peko's name.
 
 use thiserror::Error;
-
-/// Errors that can occur when parsing an agent name.
-#[derive(Debug, Error, PartialEq)]
-pub enum IdentifierError {
-    /// Empty identifier provided
-    #[error("agent name cannot be empty")]
-    Empty,
-
-    /// Invalid agent name
-    #[error("invalid agent name: {0}")]
-    InvalidAgentName(String),
-}
-
-/// Parse and validate a plain agent name.
-///
-/// Trims whitespace, then validates the name using [`validate_agent_name`].
-/// Team-qualified identifiers such as `team/agent` are rejected because the
-/// `team` namespace no longer exists.
-///
-/// # Returns
-/// * `Ok(&str)` - The validated, trimmed agent name
-/// * `Err(IdentifierError)` - If the name is empty or invalid
-pub fn parse_agent_name(input: &str) -> Result<&str, IdentifierError> {
-    let input = input.trim();
-
-    if input.is_empty() {
-        return Err(IdentifierError::Empty);
-    }
-
-    validate_agent_name(input).map_err(|e| IdentifierError::InvalidAgentName(e.to_string()))?;
-
-    Ok(input)
-}
 
 /// Validate an agent name.
 ///
@@ -109,67 +72,37 @@ pub enum ValidationError {
 mod tests {
     use super::*;
 
-    mod parse_agent_name_tests {
-        use super::*;
+    #[test]
+    fn test_simple_agent_name() {
+        assert_eq!(validate_agent_name("my-agent"), Ok(()));
+    }
 
-        #[test]
-        fn test_simple_agent_name() {
-            assert_eq!(parse_agent_name("my-agent").unwrap(), "my-agent");
+    #[test]
+    fn test_empty_name_rejected() {
+        assert_eq!(validate_agent_name(""), Err(ValidationError::Empty));
+    }
+
+    #[test]
+    fn test_path_separators_rejected() {
+        for bad in ["myteam/my-agent", "team/subteam/agent", "my/agent@bad"] {
+            assert_eq!(
+                validate_agent_name(bad),
+                Err(ValidationError::ContainsPathSeparators),
+                "{bad}"
+            );
         }
+    }
 
-        #[test]
-        fn test_trims_whitespace() {
-            assert_eq!(parse_agent_name("  my-agent  ").unwrap(), "my-agent");
-        }
-
-        #[test]
-        fn test_empty_identifier() {
-            assert_eq!(parse_agent_name("").unwrap_err(), IdentifierError::Empty);
-        }
-
-        #[test]
-        fn test_whitespace_only() {
-            assert_eq!(parse_agent_name("   ").unwrap_err(), IdentifierError::Empty);
-        }
-
-        #[test]
-        fn test_qualified_identifier_rejected() {
-            // `team/agent` is no longer a valid identifier format.
-            assert!(matches!(
-                parse_agent_name("myteam/my-agent").unwrap_err(),
-                IdentifierError::InvalidAgentName(_)
-            ));
-        }
-
-        #[test]
-        fn test_nested_teams_rejected() {
-            assert!(matches!(
-                parse_agent_name("team/subteam/agent").unwrap_err(),
-                IdentifierError::InvalidAgentName(_)
-            ));
-        }
-
-        #[test]
-        fn test_invalid_agent_name() {
-            assert!(matches!(
-                parse_agent_name("my/agent@bad").unwrap_err(),
-                IdentifierError::InvalidAgentName(_)
-            ));
-        }
-
-        #[test]
-        fn test_dotdot_rejected() {
-            // `..` and embedded `..` both fail; this pins the explicit
-            // path-traversal rule so future per-char tweaks don't regress.
-            for bad in ["..", ".", "foo..bar", "a..b", "my.."] {
-                assert!(
-                    matches!(
-                        parse_agent_name(bad).unwrap_err(),
-                        IdentifierError::InvalidAgentName(_)
-                    ),
-                    "expected '{bad}' to be rejected"
-                );
-            }
+    #[test]
+    fn test_dotdot_rejected() {
+        // `..` and embedded `..` both fail; this pins the explicit
+        // path-traversal rule so future per-char tweaks don't regress.
+        for bad in ["..", ".", "foo..bar", "a..b", "my.."] {
+            assert_eq!(
+                validate_agent_name(bad),
+                Err(ValidationError::ContainsDotDot),
+                "{bad}"
+            );
         }
     }
 }

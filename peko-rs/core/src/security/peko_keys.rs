@@ -126,11 +126,7 @@ impl PekoKeys {
     /// The store at `path` (`None`: in memory only).
     #[must_use]
     pub fn new(path: Option<PathBuf>) -> Self {
-        let file = path
-            .as_ref()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let (path, file) = crate::security::open_state(path);
         Self {
             path,
             file: Mutex::new(file),
@@ -384,5 +380,18 @@ mod tests {
             Some(&host(&key, &did, "did:key:zR1")),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_broken_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peko_keys.json");
+        let (key, did) = peko();
+        let statement = host(&key, &did, "did:key:zR1");
+        crate::security::assert_a_broken_file_is_kept(&path, || {
+            PekoKeys::new(Some(path.clone()))
+                .check("h1", None, &did, "did:key:zR1", Some(&statement))
+                .unwrap();
+        });
     }
 }

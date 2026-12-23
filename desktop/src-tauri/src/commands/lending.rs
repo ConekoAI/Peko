@@ -3,9 +3,7 @@
 //! and what the owner's other computers lend the pekos here.
 
 async fn client() -> Result<crate::ipc::IpcClient, String> {
-    crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))
+    crate::ipc::engine().await
 }
 
 fn body<E: std::fmt::Display>(

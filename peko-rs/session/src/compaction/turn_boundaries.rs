@@ -22,7 +22,6 @@ pub enum MessageKind {
     /// Summary message from previous compaction
     Summary,
     /// Other/unknown
-    #[allow(dead_code)]
     Other,
 }
 

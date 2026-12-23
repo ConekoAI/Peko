@@ -57,9 +57,6 @@ pub const DAEMON_SOCK_ENV: &str = "PEKO_DAEMON_SOCK";
 /// `ConnectionManager` discovery ladder never tries a pipe step).
 pub const DAEMON_PIPE_ENV: &str = "PEKO_DAEMON_PIPE";
 
-/// Daemon mode environment variable
-pub const DAEMON_MODE_ENV: &str = "PEKO_DAEMON";
-
 /// Get the default socket path for the current platform
 ///
 /// Resolves under `$PEKO_HOME/run` when `PEKO_HOME` is set (parity
@@ -167,7 +164,6 @@ mod tests {
     fn test_default_constants() {
         assert_eq!(DAEMON_SOCK_ENV, "PEKO_DAEMON_SOCK");
         assert_eq!(DAEMON_PIPE_ENV, "PEKO_DAEMON_PIPE");
-        assert_eq!(DAEMON_MODE_ENV, "PEKO_DAEMON");
     }
 
     #[cfg(windows)]

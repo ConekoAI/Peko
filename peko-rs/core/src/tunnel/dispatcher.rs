@@ -22,6 +22,14 @@ const INSTANCE_ID_NAMESPACE: uuid::Uuid = uuid::uuid!("a1b2c3d4-e5f6-47a8-b9c0-d
 /// queueing work without bound.
 const MAX_CONCURRENT_DISPATCHES: usize = 64;
 
+/// Web-chat turns PekoHub proxied that run at once.
+///
+/// A turn lasts as long as the model and its tools take, so it holds one
+/// of these instead of a dispatch permit: turns in progress leave the
+/// tunnel's read loop free for heartbeats and everyone else's frames. One
+/// more than this is refused with a 503.
+const MAX_PROXIED_TURNS: usize = 128;
+
 use peko_auth::ActorRef;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -318,6 +326,8 @@ pub struct TunnelDispatcher {
     /// into its task) so the cap is global, not per-task. See
     /// [`MAX_CONCURRENT_DISPATCHES`].
     inbound_semaphore: Arc<Semaphore>,
+    /// Bounds the web-chat turns in progress ([`MAX_PROXIED_TURNS`]).
+    proxied_turns: Arc<Semaphore>,
     /// Invites being applied, by conversation ([`InvitesInFlight`]).
     invites: InvitesInFlight,
     registration_lock: Arc<tokio::sync::Mutex<()>>,
@@ -621,6 +631,7 @@ impl TunnelDispatcher {
             // cloning it here is a no-op refcount bump.
             tunnel_handle_slot,
             inbound_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_DISPATCHES)),
+            proxied_turns: Arc::new(Semaphore::new(MAX_PROXIED_TURNS)),
             invites: InvitesInFlight::default(),
             registration_lock: Arc::new(tokio::sync::Mutex::new(())),
             sealer: Arc::new(std::sync::OnceLock::new()),
@@ -2592,10 +2603,55 @@ impl TunnelDispatcher {
             }
         };
 
+        let Ok(turn_permit) = Arc::clone(&self.proxied_turns).try_acquire_owned() else {
+            warn!("Refusing a proxied request for {principal_name}: {MAX_PROXIED_TURNS} turns are in progress");
+            return self
+                .send_error_response(
+                    &handle,
+                    &request_id,
+                    503,
+                    &format!("{principal_name} is busy with other chats. Try again in a moment."),
+                    false,
+                )
+                .await;
+        };
+        let dispatcher = self.clone();
+        tokio::spawn(async move {
+            let _permit = turn_permit;
+            if let Err(e) = dispatcher
+                .run_proxied_turn(
+                    principal_manager,
+                    &principal,
+                    &principal_name,
+                    caller_principal,
+                    message,
+                    request_id,
+                    handle,
+                )
+                .await
+            {
+                error!("Tunnel dispatch error: {}", e);
+            }
+        });
+        Ok(())
+    }
+
+    /// Run the turn of a proxied message and send PekoHub its reply.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_proxied_turn(
+        &self,
+        principal_manager: Arc<crate::principal::PrincipalManager>,
+        principal: &crate::principal::Principal,
+        principal_name: &str,
+        caller: ActorRef,
+        message: String,
+        request_id: String,
+        handle: TunnelHandle,
+    ) -> anyhow::Result<()> {
         let Some((result, seq)) = stream_turn(
-            Arc::clone(&principal_manager),
+            principal_manager,
             principal.id.clone(),
-            caller_principal,
+            caller,
             message,
             &handle,
             &request_id,
@@ -2645,7 +2701,7 @@ impl TunnelDispatcher {
             }
             Err(e) => {
                 warn!("Principal execution failed for {}: {}", principal_name, e);
-                let (status, message) = execution_failure(&principal_name, &e);
+                let (status, message) = execution_failure(principal_name, &e);
                 return self
                     .send_error_response(&handle, &request_id, status, &message, streamed_any)
                     .await;
@@ -4794,16 +4850,17 @@ mod tests {
     use tokio::sync::mpsc;
 
     async fn create_test_app_state() -> AppState {
-        let temp_dir = TempDir::new().unwrap();
-        let data_dir = temp_dir.path().to_path_buf();
+        app_state_in(TempDir::new().unwrap().path()).await
+    }
+
+    async fn app_state_in(dir: &std::path::Path) -> AppState {
+        let data_dir = dir.to_path_buf();
         let config = DaemonConfigSnapshot {
-            data_dir: data_dir.clone(),
             config_dir: data_dir.clone(),
-            log_level: "info".to_string(),
             launch_mode: crate::daemon::LaunchMode::Headless,
         };
         AppState::with_data_dir(
-            temp_dir.path().to_path_buf(),
+            data_dir.clone(),
             "127.0.0.1".to_string(),
             11435,
             config,
@@ -4906,7 +4963,7 @@ mod tests {
         permissions: Vec<PermissionGrant>,
         exposure: peko_auth::Exposure,
     ) -> std::sync::Arc<crate::principal::Principal> {
-        let workspace = app_state.config.data_dir.join("pekos").join(name);
+        let workspace = app_state.data_dir.join("pekos").join(name);
         let roles_dir = workspace.join("roles");
         tokio::fs::create_dir_all(&roles_dir).await.unwrap();
         tokio::fs::write(
@@ -5600,6 +5657,64 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("Authentication required"));
+    }
+
+    /// A revoked invite is refused, by the next engine on this folder too.
+    #[tokio::test]
+    async fn a_revoked_invite_is_refused_after_a_restart() {
+        async fn dispatcher_in(app: AppState) -> TunnelDispatcher {
+            let dispatcher = TunnelDispatcher::new(Arc::new(app));
+            if dispatcher
+                .host
+                .principal_manager()
+                .get_by_name("private-agent")
+                .await
+                .is_none()
+            {
+                seed_registered(&dispatcher, "private-agent").await;
+            }
+            let instance_id = dispatcher.instance_id("private-agent").await;
+            dispatcher.state.write().await.instance_state.insert(
+                instance_id,
+                InstanceState {
+                    exposure: InstanceExposure::Private,
+                    status: InstanceStatus::Online,
+                },
+            );
+            dispatcher
+        }
+        let dir = TempDir::new().unwrap();
+        let app = app_state_in(dir.path()).await;
+        let signing_key = Arc::clone(&app.runtime_signing_key);
+        let first = dispatcher_in(app).await;
+        let claims = crate::tunnel::InviteClaims {
+            principal_did: "private-agent".into(),
+            principal_name: "private-agent".into(),
+            owner_subject: ActorRef::User("local".into()),
+            scope: vec![Permission::Chat],
+            exp: chrono::Utc::now() + chrono::Duration::days(7),
+            jti: uuid::Uuid::new_v4(),
+        };
+        let token = crate::tunnel::invite_token::mint_token(&signing_key, &claims).token;
+        let payload = serde_json::json!({"headers": {"x-pekohub-invite-token": token}});
+        let open = |d: TunnelDispatcher| {
+            let payload = payload.clone();
+            async move {
+                d.check_request_allowed("private-agent", &payload, &ActorRef::Public)
+                    .await
+                    .is_ok()
+            }
+        };
+        assert!(open(first.clone()).await);
+        assert!(open(dispatcher_in(app_state_in(dir.path()).await).await).await);
+        first
+            .host
+            .invite_revocation_set()
+            .revoke(claims.jti)
+            .await
+            .unwrap();
+        assert!(!open(first).await);
+        assert!(!open(dispatcher_in(app_state_in(dir.path()).await).await).await);
     }
 
     #[tokio::test]
@@ -6793,6 +6908,169 @@ mod tests {
         assert_eq!(
             execution_failure("remy", &E::Config("bad".into())),
             (500, "Execution failed: config error: bad".to_string())
+        );
+    }
+
+    /// A computer whose peko `web` is public and whose model answers a
+    /// request only once `release` is notified, and then with an error;
+    /// and a web-chat message to that peko from a visitor.
+    async fn web_chat_with_a_slow_model() -> (
+        AppState,
+        TunnelDispatcher,
+        impl Fn(&str) -> TunnelMessage,
+        Arc<tokio::sync::Notify>,
+    ) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let release = Arc::new(tokio::sync::Notify::new());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let released = Arc::clone(&release);
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let released = Arc::clone(&released);
+                tokio::spawn(async move {
+                    let _ = socket.read(&mut [0u8; 1024]).await;
+                    released.notified().await;
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 400 Bad Request\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                        )
+                        .await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        let app_state = create_test_app_state().await;
+        std::env::set_var("PEKO_HOME", &app_state.data_dir);
+        let (mock, _) = peko_providers::LlmResolver::mock(
+            peko_providers::MockAdapter::new(),
+            app_state.data_dir.join("mock-models.toml"),
+        )
+        .await;
+        let mut model = mock.catalog().get("mock").await.unwrap();
+        model.base_url = url;
+        let manager = app_state.principal_manager();
+        let resolver = manager.llm_resolver().unwrap();
+        resolver.catalog().upsert(model).await.unwrap();
+
+        let (validator, signing_key) = ed25519_validator();
+        app_state.set_jwt_validator(validator);
+        let dispatcher = TunnelDispatcher::new(Arc::new(app_state.clone()));
+        seed_registered(&dispatcher, "web").await;
+        let visitor = ActorRef::Visitor("hub:vis_1".into());
+        grant_chat(&dispatcher, "web", &[visitor]).await;
+        manager
+            .update_config("web", |c| c.preferred_model_id = Some("mock".into()))
+            .await
+            .unwrap();
+        dispatcher
+            .set_instance_exposure("web", InstanceExposure::Public)
+            .await
+            .unwrap();
+        let jwt = mint_jwt_with_kind(&signing_key, Some("visitor"), "vis_1");
+        let ask = move |request_id: &str| TunnelMessage::ProxiedRequest {
+            request_id: request_id.into(),
+            principal: "web".into(),
+            payload: serde_json::json!({
+                "headers": {"Authorization": format!("Bearer {jwt}")},
+                "body": {"message": "hello"},
+            })
+            .to_string()
+            .into_bytes(),
+        };
+        (app_state, dispatcher, ask, release)
+    }
+
+    /// A peko that takes its time answering a web chat does not hold up
+    /// the tunnel: the next frame is taken while the turn runs, even with
+    /// room for a single frame at a time.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_web_chat_turn_leaves_the_tunnel_free() {
+        let (_app, dispatcher, ask, release) = web_chat_with_a_slow_model().await;
+        let (handle, mut rx) = mock_tunnel_handle();
+        dispatcher
+            .inbound_semaphore
+            .forget_permits(MAX_CONCURRENT_DISPATCHES - 1);
+        let within = std::time::Duration::from_secs(20);
+
+        dispatcher.handle_message(ask("slow"), handle.clone()).await;
+        tokio::time::timeout(within, async {
+            while dispatcher.proxied_turns.available_permits() == MAX_PROXIED_TURNS {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the turn did not start");
+        tokio::time::timeout(within, async {
+            for seq in 0..2 {
+                dispatcher
+                    .handle_message(TunnelMessage::HeartbeatAck { seq }, handle.clone())
+                    .await;
+            }
+        })
+        .await
+        .expect("a turn in progress held up the tunnel");
+        assert_eq!(
+            dispatcher.proxied_turns.available_permits(),
+            MAX_PROXIED_TURNS - 1,
+            "the turn ended early"
+        );
+
+        // The turn fails, says so, and gives its place back.
+        release.notify_one();
+        let payload = tokio::time::timeout(within, async {
+            loop {
+                if let TunnelMessage::ProxiedResponse {
+                    request_id,
+                    payload,
+                } = rx.recv().await.unwrap()
+                {
+                    assert_eq!(request_id, "slow");
+                    break payload;
+                }
+            }
+        })
+        .await
+        .expect("no answer");
+        let response: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(response["status"], 500, "{response}");
+        tokio::time::timeout(within, async {
+            while dispatcher.proxied_turns.available_permits() < MAX_PROXIED_TURNS {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the turn kept its place");
+    }
+
+    /// With every web-chat place taken, one more message is told to try
+    /// again, and other frames are still taken.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_web_chat_past_the_limit_is_asked_to_try_again() {
+        let (_app, dispatcher, ask, _release) = web_chat_with_a_slow_model().await;
+        let (handle, mut rx) = mock_tunnel_handle();
+        let _taken = Arc::clone(&dispatcher.proxied_turns)
+            .acquire_many_owned(MAX_PROXIED_TURNS as u32)
+            .await
+            .unwrap();
+        dispatcher.dispatch(ask("late"), handle).await.unwrap();
+        let TunnelMessage::ProxiedResponse {
+            request_id,
+            payload,
+        } = rx.recv().await.unwrap()
+        else {
+            panic!("expected a status response");
+        };
+        assert_eq!(request_id, "late");
+        let response: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(response["status"], 503, "{response}");
+        assert_eq!(
+            dispatcher.inbound_semaphore.available_permits(),
+            MAX_CONCURRENT_DISPATCHES
         );
     }
 
@@ -8038,9 +8316,7 @@ mod tests {
                 "127.0.0.1".to_string(),
                 11435,
                 DaemonConfigSnapshot {
-                    data_dir: data_dir.clone(),
                     config_dir: data_dir.clone(),
-                    log_level: "info".to_string(),
                     launch_mode: crate::daemon::LaunchMode::Headless,
                 },
                 data_dir,
