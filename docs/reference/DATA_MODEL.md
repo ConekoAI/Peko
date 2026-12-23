@@ -2072,14 +2072,24 @@ An answer pushes a completion (`tool_name: "Secret"`, `task_id:
 "secret:<id>"`, result `{secret, status, note}`) into the asking session's
 inbox and wakes it.
 
-### 3.1d A peko's browser (ADR-119)
+### 3.1d The browser pekos use (ADR-119, ADR-163)
 
 On disk:
 
-- `<local>/browser/profile/` is the peko's browser profile (cookies,
-  sign-ins). It is in no snapshot. Cookies are stored without the OS
-  keychain (`--use-mock-keychain`), readable by the OS user, like the
-  rest of the peko's local folder.
+- `<runtime>/browser-profile/` is the profile of the browser a person
+  shares with their pekos (mode 0700), in no snapshot. On macOS its
+  cookies are protected by a key in the Keychain when the browser is an
+  installed one; the downloaded one has a fixed key
+  (`--use-mock-keychain`), so any program that can read the folder can
+  read its sign-ins.
+- `<runtime>/browser.json` (`{kept_sites: [site], pekos: {<principal id>:
+  "shared" | "own"}}`): what the person decided about it. When it cannot be
+  read, every site is kept back.
+- `<local>/browser/profile/` is the profile of a peko with a browser of
+  its own (cookies, sign-ins). It is in no snapshot. Its cookies have the
+  fixed key.
+- `<runtime>/browser/helper/`: the extension the engine loads to put a
+  peko's tabs in a group with its name; written at each start.
 - `<local>/browser/screenshots/<id>.jpg`: the newest 20 pictures the
   `Browser` tool took for the model.
 - `<runtime>/browser/current.json` (`{version, executable}`) and
@@ -2102,27 +2112,37 @@ memory only; they end with the engine.
 IPC, local callers only:
 
 - `browser {name, verb, args}` → `browser_result {body}`. For peko `name`
-  (owner only): `state` → `{running, available, tabs: [{tab, url, title}],
-  controller: {viewer, since}?, handoff: {why, tab, url, at}?}`; `frame
+  (owner only): `state` → `{running, available, tabs: [{tab, url, title,
+  refuses_sign_in?}], shared, windows, signing_in, controller: {viewer,
+  since, tab?}?, handoff: {why, tab, url, at}?}`, with the tabs that peko
+  works in; `frame
   {tab, width, height, after, wait_ms}` → `{seq, tab, width, height, path,
   controller}`, or `{seq: null, controller}` when no picture newer than
   `after` came within `wait_ms` (at most 8000) — `path` is a JPEG file on
   this computer, since a picture does not fit in one packet; `control
-  {take}` → `{held, changed}`; `input {tab, events}` → `{ok}`, only for
+  {take, tab?}` → `{held, changed}`; `input {tab, events}` → `{ok}`, only for
   the viewer holding control, with events `{t: "click"|"move"|"down"|"up",
   x, y}`, `{t: "wheel", x, y, dx, dy}`, `{t: "key", key}`, `{t: "text",
   text}`, `{t: "back"}`, `{t: "reload"}` (coordinates in the size the
-  viewer asked the tab to be laid out to; at most 64 events, 4000
-  characters a text); `open {url, tab?}` → `{tab}`; `stop` → `{stopped}`.
+  picture says, which is the one asked for unless the page is in a window
+  on that computer; at most 64 events, 4000 characters a text); `open
+  {url, tab?}` → `{tab}`; `stop` → `{stopped}` (in the shared browser it
+  closes that peko's tabs). On this computer only (viewer `local`): `show
+  {tab}`, `sign_in {tab? | url?}`, `sign_in_done`, `share {shared}`.
   With an empty `name`: `status` and `install` → `{available, source,
-  path, started, install: {running, done_bytes, total_bytes, error?}}`.
+  path, started, install: {running, done_bytes, total_bytes, error?},
+  shared}`, where `shared` is `{pekos: [{name, shared}], kept_sites,
+  windows, open, signing_in}`; `show`, `sign_in {url?}`, `sign_in_done` →
+  that object; `keep_site {site, keep}` → the same with `site` as it is
+  kept.
 - `channel_peko_browser {channel, verb, args}` → `browser_result {body}`:
   the same `state`, `frame`, `control`, `input`, `open` for your peko on
   another of your computers, in your DM `channel` with it.
 
 A viewer is `local`, `device:<device id>` or `computer:<runtime id>`. One
 holds control at a time; it lapses 90 seconds after the runtime last heard
-from that viewer. Taking and releasing control are audited
+from that viewer, except a tab `local` holds in a window, which is held
+until it is closed or handed back. Taking and releasing control are audited
 (`browser.owner_control`, Security: `{viewer, change}`), never what was
 seen or typed. Releasing pushes a completion (`tool_name: "Browser"`,
 `task_id: "browser:<id>"`, result `{status: "owner_done", tab, note}`) into

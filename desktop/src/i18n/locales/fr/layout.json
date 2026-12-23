@@ -121,5 +121,21 @@
     "lentToMine": "Prêté aux pekos d’ici",
     "toMineLine": "{{computer}} prête {{tools}} à {{peko}}",
     "offline": "(hors ligne)"
+  },
+  "browser": {
+    "title": "Le navigateur que vous partagez avec vos pekos",
+    "hint": "Une fenêtre de navigateur à part, distincte de celle que vous utilisez tous les jours. Là où vous vous y connectez, vos pekos le sont aussi. Ils travaillent dans leurs propres onglets, sans vous gêner.",
+    "none": "Cet ordinateur n'a ni Chrome, ni Edge, ni Brave, ni Chromium. Installez-en un ou laissez Peko télécharger le sien.",
+    "show": "Ouvrir le navigateur",
+    "kept": "Sites que vous gardez pour vous",
+    "keptHint": "Aucun peko ne peut ouvrir, lire ou utiliser ces sites, même si vous y êtes connecté.",
+    "add": "Ajouter",
+    "remove": "Retirer",
+    "pekos": "Pekos qui le partagent",
+    "pekosHint": "Un peko qui ne le partage pas a son propre navigateur caché, sans vos connexions.",
+    "sitePlaceholder": "mabanque.fr",
+    "download": "Télécharger un navigateur",
+    "downloading": "Téléchargement : {{percent}} %",
+    "downloadHint": "Environ 190 Mo, depuis Google. Sur un Mac, tout programme capable de lire vos fichiers peut lire les connexions qu'il contient."
   }
 }

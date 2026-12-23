@@ -119,5 +119,21 @@
     "lentToMine": "借給這裡 peko 的",
     "toMineLine": "{{computer}} 借給 {{peko}}：{{tools}}",
     "offline": "（離線）"
+  },
+  "browser": {
+    "title": "你和 peko 共用的瀏覽器",
+    "hint": "一個獨立的瀏覽器視窗，與你平常用的分開。你在其中登入的網站，你的 peko 也會是登入狀態。它們在自己的分頁裡工作，不會打擾你。",
+    "none": "這台電腦沒有 Chrome、Edge、Brave 或 Chromium。請安裝其中一個，或讓 Peko 下載它自己的瀏覽器。",
+    "show": "開啟瀏覽器",
+    "kept": "只留給自己的網站",
+    "keptHint": "即使你已登入，peko 也不能開啟、讀取或使用這些網站。",
+    "add": "新增",
+    "remove": "移除",
+    "pekos": "共用它的 peko",
+    "pekosHint": "不共用的 peko 有自己的隱藏瀏覽器，其中沒有你的登入狀態。",
+    "sitePlaceholder": "mybank.com.tw",
+    "download": "下載瀏覽器",
+    "downloading": "正在下載：{{percent}}%",
+    "downloadHint": "約 190 MB，來自 Google。在 Mac 上，任何能讀取你檔案的程式都能讀取其中的登入資訊。"
   }
 }

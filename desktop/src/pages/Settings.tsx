@@ -35,6 +35,7 @@ import YourPekoSetting from "../components/YourPekoSetting";
 import KeepAwakeSetting from "../components/KeepAwakeSetting";
 import ComputerSetting from "../components/ComputerSetting";
 import LendingSetting from "../components/LendingSetting";
+import SharedBrowserSetting from "../components/SharedBrowserSetting";
 import PrivacySettings from "../components/PrivacySettings";
 import AccountDevices from "../components/AccountDevices";
 import HubListingSetting from "../components/HubListingSetting";
@@ -159,6 +160,7 @@ function ComputerSection() {
   return (
     <div className="space-y-4">
       <KeepAwakeSetting className={CARD} />
+      <SharedBrowserSetting className={CARD} />
       <ComputerSetting className={CARD} />
       <LendingSetting className={CARD} />
     </div>

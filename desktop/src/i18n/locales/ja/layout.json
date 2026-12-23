@@ -119,5 +119,21 @@
     "lentToMine": "ここの peko に貸されているもの",
     "toMineLine": "{{computer}} が {{peko}} に {{tools}} を貸しています",
     "offline": "（オフライン）"
+  },
+  "browser": {
+    "title": "peko と共有するブラウザ",
+    "hint": "普段お使いのものとは別の、専用のブラウザウィンドウです。ここでログインしたサイトには、peko もログインした状態になります。peko は自分のタブで、邪魔にならないように作業します。",
+    "none": "このコンピュータには Chrome、Edge、Brave、Chromium のいずれもありません。どれかをインストールするか、Peko 専用のものをダウンロードしてください。",
+    "show": "ブラウザを開く",
+    "kept": "自分だけで使うサイト",
+    "keptHint": "ログイン済みでも、peko はこれらのサイトを開くことも、読むことも、使うこともできません。",
+    "add": "追加",
+    "remove": "削除",
+    "pekos": "共有する peko",
+    "pekosHint": "共有しない peko は、あなたのログイン情報を含まない、自分専用の非表示のブラウザを使います。",
+    "sitePlaceholder": "mybank.co.jp",
+    "download": "ブラウザをダウンロード",
+    "downloading": "ダウンロード中: {{percent}}%",
+    "downloadHint": "Google から約 190 MB。Mac では、あなたのファイルを読めるプログラムなら、その中のログイン情報も読めます。"
   }
 }

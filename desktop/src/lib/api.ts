@@ -24,6 +24,7 @@ import type {
   Answers,
   ApprovalRequest,
   SecretRequest,
+  SharedBrowser,
   TurnChanges,
   UndoResult,
   BoardItem,
@@ -1006,7 +1007,8 @@ export async function principalSecretRequests(
 
 /**
  * One thing you ask of your peko's browser (runtime ADR-119): `state`,
- * `frame`, `control`, `input`, `open`. A peko on another of your
+ * `frame`, `control`, `input`, `open`; on this computer also `show`,
+ * `sign_in`, `sign_in_done`, `share` and `stop` (ADR-163). A peko on another of your
  * computers is asked through its host.
  */
 export async function principalBrowser(
@@ -1021,6 +1023,18 @@ export async function principalBrowser(
     verb,
     args,
   });
+}
+
+/**
+ * The browser you share with your pekos on this computer (runtime
+ * ADR-163): `status`, `install`, `show`, `sign_in`, `sign_in_done`,
+ * `keep_site`.
+ */
+export async function sharedBrowser(
+  verb: string,
+  args: Record<string, unknown> = {},
+): Promise<SharedBrowser> {
+  return invoke<SharedBrowser>("shared_browser", { verb, args });
 }
 
 /** Save the value for a secret request, or decline it; resolves to what happened. */

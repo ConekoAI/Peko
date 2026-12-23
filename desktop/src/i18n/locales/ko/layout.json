@@ -119,5 +119,21 @@
     "lentToMine": "여기 peko에게 빌려준 것",
     "toMineLine": "{{computer}}이(가) {{peko}}에게 {{tools}}을(를) 빌려줌",
     "offline": "(오프라인)"
+  },
+  "browser": {
+    "title": "peko들과 함께 쓰는 브라우저",
+    "hint": "평소에 쓰는 것과 별개인 전용 브라우저 창입니다. 여기서 로그인한 사이트에는 peko들도 로그인된 상태가 됩니다. peko들은 자기 탭에서 방해되지 않게 일합니다.",
+    "none": "이 컴퓨터에는 Chrome, Edge, Brave, Chromium이 없습니다. 하나를 설치하거나 Peko 전용 브라우저를 다운로드하세요.",
+    "show": "브라우저 열기",
+    "kept": "나만 쓰는 사이트",
+    "keptHint": "로그인되어 있어도 peko는 이 사이트를 열거나 읽거나 사용할 수 없습니다.",
+    "add": "추가",
+    "remove": "제거",
+    "pekos": "함께 쓰는 peko",
+    "pekosHint": "함께 쓰지 않는 peko는 내 로그인이 없는 숨겨진 자기 브라우저를 씁니다.",
+    "sitePlaceholder": "mybank.co.kr",
+    "download": "브라우저 다운로드",
+    "downloading": "다운로드 중: {{percent}}%",
+    "downloadHint": "Google에서 약 190MB. Mac에서는 내 파일을 읽을 수 있는 프로그램이라면 그 안의 로그인도 읽을 수 있습니다."
   }
 }

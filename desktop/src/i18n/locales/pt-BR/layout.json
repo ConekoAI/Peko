@@ -121,5 +121,21 @@
     "lentToMine": "Emprestado aos pekos daqui",
     "toMineLine": "{{computer}} empresta {{tools}} a {{peko}}",
     "offline": "(offline)"
+  },
+  "browser": {
+    "title": "O navegador que você compartilha com seus pekos",
+    "hint": "Uma janela de navegador própria, separada da que você usa no dia a dia. Onde você entrar nela, seus pekos também estarão conectados. Eles trabalham em abas próprias, sem atrapalhar você.",
+    "none": "Este computador não tem Chrome, Edge, Brave nem Chromium. Instale um deles ou deixe o Peko baixar o próprio.",
+    "show": "Abrir navegador",
+    "kept": "Sites que ficam só com você",
+    "keptHint": "Nenhum peko pode abrir, ler ou usar estes sites, mesmo que você tenha entrado neles.",
+    "add": "Adicionar",
+    "remove": "Remover",
+    "pekos": "Pekos que compartilham",
+    "pekosHint": "Um peko que não compartilha tem um navegador oculto próprio, sem os seus logins.",
+    "sitePlaceholder": "meubanco.com.br",
+    "download": "Baixar um navegador",
+    "downloading": "Baixando: {{percent}}%",
+    "downloadHint": "Cerca de 190 MB, do Google. Em um Mac, qualquer programa que possa ler seus arquivos pode ler os logins guardados nele."
   }
 }

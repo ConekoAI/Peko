@@ -50,12 +50,13 @@ Commands:
   device         Your account's computers and phones
   network        How this computer connects to your other computers and people's
   secret         Secrets your pekos asked you for
-  browser        The browser your pekos use
+  browser        The browser you share with your pekos
   computer       Your pekos using this computer: its screen, mouse and keyboard
   undo           Undo what a peko's turn changed in your files
   code           An identity's code, to read to its owner
   quota          How many tokens and requests a peko may use
   usage          What your pekos spent on models, by day, model, peko or whom for
+  page           Publish static files at a public link, list pages or take one offline
   update         Update Peko to the latest version
   completions    Generate shell completions
   audit          What your pekos did: the audit log and each peko's tool ledger
@@ -1913,18 +1914,23 @@ Arguments:
 ## `peko browser`
 
 ```text
-The browser your pekos use
+The browser you share with your pekos
 
-Each peko has a browser of its own for pages that need one. You step into it (to sign in, or pass a check) in the Peko app.
+One Chrome window of its own, apart from the one you use every day. Where you sign in there, your pekos are signed in too.
 
-Examples: peko browser status peko browser status mochi peko browser install peko browser stop mochi
+Examples: peko browser status peko browser show peko browser sign-in gmail.com peko browser keep mybank.com peko browser share mochi --off
 
 Usage: peko browser [OPTIONS] <COMMAND>
 
 Commands:
-  status   Show which browser Peko uses, or a peko's open tabs
+  status   Show which browser Peko uses and who shares it, or a peko's open tabs
   install  Download a browser for your pekos (about 190 MB, from Google)
-  stop     Stop a peko's browser (it starts again when the peko next uses it)
+  stop     Close what a peko has open (it opens again when the peko next needs it)
+  show     Open the browser you share with your pekos
+  sign-in  Sign in to a site with no peko connected to the browser
+  keep     Keep a site to yourself: no peko can open, read or use it
+  allow    Let pekos use a site you kept to yourself
+  share    Have a peko use the browser you share, or one of its own
   help     Print this message or the help of the given subcommand(s)
 
 ```
@@ -1932,7 +1938,7 @@ Commands:
 ### `peko browser status`
 
 ```text
-Show which browser Peko uses, or a peko's open tabs
+Show which browser Peko uses and who shares it, or a peko's open tabs
 
 Usage: peko browser status [OPTIONS] [PEKO]
 
@@ -1955,13 +1961,75 @@ Usage: peko browser install [OPTIONS]
 ### `peko browser stop`
 
 ```text
-Stop a peko's browser (it starts again when the peko next uses it)
+Close what a peko has open (it opens again when the peko next needs it)
 
 Usage: peko browser stop [OPTIONS] <PEKO>
 
 Arguments:
   <PEKO>  The peko
 
+```
+
+### `peko browser show`
+
+```text
+Open the browser you share with your pekos
+
+Usage: peko browser show [OPTIONS]
+
+```
+
+### `peko browser sign-in`
+
+```text
+Sign in to a site with no peko connected to the browser
+
+Google and some other sites refuse a sign-in in a browser a peko is connected to. Your pekos wait until you are done, and stay signed in after.
+
+Usage: peko browser sign-in [OPTIONS] [ADDRESS]
+
+Arguments:
+  [ADDRESS]
+          The site to open
+
+```
+
+### `peko browser keep`
+
+```text
+Keep a site to yourself: no peko can open, read or use it
+
+Usage: peko browser keep [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>  The site, such as `mybank.com` (all its addresses are kept)
+
+```
+
+### `peko browser allow`
+
+```text
+Let pekos use a site you kept to yourself
+
+Usage: peko browser allow [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>  The site
+
+```
+
+### `peko browser share`
+
+```text
+Have a peko use the browser you share, or one of its own
+
+Usage: peko browser share [OPTIONS] <PEKO>
+
+Arguments:
+  <PEKO>  The peko
+
+Options:
+      --off                      Give it a browser of its own, without your sign-ins
 ```
 
 ## `peko computer`
@@ -2265,6 +2333,100 @@ Options:
 
       --tz <TZ>
           Cut days in this timezone (IANA name; default: this machine's)
+```
+
+## `peko page`
+
+```text
+Publish static files at a public link, list pages or take one offline
+
+Usage: peko page [OPTIONS] <COMMAND>
+
+Commands:
+  list     List public and offline addresses on this account
+  preview  Run a ten-minute local preview of an HTML file, ZIP or folder
+  history  Show retained releases for a URL
+  restore  Restore an earlier release at its original URL
+  publish  Review and publish HTML, a ZIP or a finished folder containing index.html
+  remove   Review a page and take it offline
+  help     Print this message or the help of the given subcommand(s)
+
+```
+
+### `peko page list`
+
+```text
+List public and offline addresses on this account
+
+Usage: peko page list [OPTIONS]
+
+```
+
+### `peko page preview`
+
+```text
+Run a ten-minute local preview of an HTML file, ZIP or folder
+
+Usage: peko page preview [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  
+
+Options:
+      --spa
+```
+
+### `peko page history`
+
+```text
+Show retained releases for a URL
+
+Usage: peko page history [OPTIONS] <ADDRESS>
+
+Arguments:
+  <ADDRESS>  
+
+```
+
+### `peko page restore`
+
+```text
+Restore an earlier release at its original URL
+
+Usage: peko page restore [OPTIONS] <ADDRESS> <VERSION>
+
+Arguments:
+  <ADDRESS>  
+  <VERSION>  
+
+```
+
+### `peko page publish`
+
+```text
+Review and publish HTML, a ZIP or a finished folder containing index.html
+
+Usage: peko page publish [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  
+
+Options:
+      --spa                      Fall back to index.html on unmatched extensionless navigation
+      --slug <SLUG>              Prefix for a new address
+      --replace <URL>            Replace the whole page at this URL
+```
+
+### `peko page remove`
+
+```text
+Review a page and take it offline
+
+Usage: peko page remove [OPTIONS] <ADDRESS>
+
+Arguments:
+  <ADDRESS>  
+
 ```
 
 ## `peko update`

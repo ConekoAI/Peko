@@ -2683,12 +2683,20 @@ async fn handle_browser_request(
             "path": found.as_ref().map(|f| f.executable.display().to_string()),
             "started": started,
             "install": desk.install_state(),
+            "shared": desk.overview().await,
         }));
     }
+    // No peko named: the browser the person and their pekos share.
+    if name.is_empty() {
+        return crate::browser::verbs::handle_shared(&desk, verb, args)
+            .await
+            .map_err(|e| format!("[bad_request] {e}"));
+    }
     let principal = owner_principal(host, name, caller).await?;
-    let mut body = crate::browser::verbs::handle(&desk, &principal, "local", verb, args)
-        .await
-        .map_err(|e| format!("[bad_request] {e}"))?;
+    let mut body =
+        crate::browser::verbs::handle(&desk, &principal, crate::browser::LOCAL_VIEWER, verb, args)
+            .await
+            .map_err(|e| format!("[bad_request] {e}"))?;
     if let Some(data) = body.get("data").and_then(serde_json::Value::as_str) {
         let path = crate::browser::write_frame_file(desk.browser_dir(), &principal.id.0, data)
             .map_err(|e| format!("[unavailable] {e}"))?;

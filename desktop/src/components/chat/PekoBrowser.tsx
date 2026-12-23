@@ -22,6 +22,17 @@ const KEYS = new Set([
   "End",
 ]);
 
+/** Set once you have read what sharing the browser means. */
+const CAREFUL_KEY = "peko.sharedBrowser.read";
+
+function carefulRead(): boolean {
+  try {
+    return window.localStorage.getItem(CAREFUL_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+
 type InputEvent = Record<string, string | number | boolean>;
 
 interface Frame {
@@ -32,12 +43,14 @@ interface Frame {
 }
 
 /**
- * Your peko's browser (runtime ADR-119). A strip under the thread says
- * when the peko has a page open or asks you to step in; the viewer shows
- * the page as the peko's computer draws it. Taking control stops the
- * peko: what you click and type goes straight to the page (to sign in,
- * or pass a check), is not kept in the chat, and never reaches the peko.
- * Handing back, or closing the viewer, lets the peko go on.
+ * Your peko's browser (runtime ADR-119, ADR-163). A strip under the
+ * thread says when the peko has a page open or asks you to step in. On
+ * the computer it runs on, its page opens in the browser window you
+ * share; from another, or where there is no window, the viewer shows the
+ * page as that computer draws it. Taking control there stops the peko:
+ * what you click and type goes straight to the page (to sign in, or pass
+ * a check), is not kept in the chat, and never reaches the peko. Handing
+ * back, or closing the viewer, lets the peko go on.
  */
 export default function PekoBrowser({
   peko,
@@ -52,8 +65,149 @@ export default function PekoBrowser({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  if (!state || (!state.running && !state.handoff)) return null;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [read, setRead] = useState(carefulRead);
+  if (!state || (!state.running && !state.handoff && !state.signing_in)) return null;
   const first = state.tabs[0];
+
+  const inWindow = runtimeId === "local" && state.windows === true;
+  const run = async (...asks: [string, Record<string, unknown>?][]) => {
+    setBusy(true);
+    setError(null);
+    try {
+      for (const [verb, args] of asks) await principalBrowser(peko, runtimeId, verb, args);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+
+  if (inWindow || (runtimeId === "local" && state.signing_in)) {
+    const held = state.controller?.viewer === "local";
+    const tab = state.controller?.tab ?? state.handoff?.tab ?? first?.tab;
+    const refused = state.tabs.find((x) => x.refuses_sign_in);
+    const page = state.tabs.find((x) => x.tab === tab) ?? first;
+    const says = state.signing_in
+      ? t("chat.browser.signingIn")
+      : held
+        ? t("chat.browser.holding", { peko })
+        : state.handoff
+          ? t("chat.browser.needsYou", { peko })
+          : t("chat.browser.open", { peko });
+    const detail = state.signing_in
+      ? t("chat.browser.signingInHint")
+      : refused
+        ? t("chat.browser.refused")
+        : (state.handoff?.why ?? (page?.title || page?.url || ""));
+    return (
+      <div className="border-t border-line bg-surface px-4 pt-3" data-testid="browser-strip">
+        <div className="flex items-start gap-2 rounded-xl border border-brand/25 bg-brand-soft p-3.5 text-sm">
+          <Globe className="mt-0.5 h-4 w-4 shrink-0 text-brand-text" />
+          <div className="min-w-0 flex-1">
+            <p className="text-fg">{says}</p>
+            <p className={`mt-1 text-xs text-fg-muted ${state.signing_in || refused ? "" : "truncate"}`}>{detail}</p>
+            {state.shared && !read && (
+              <p className="mt-2 text-xs text-fg-soft" data-testid="browser-careful">
+                {t("chat.browser.careful")}{" "}
+                <button
+                  type="button"
+                  className="font-medium text-brand-text hover:underline"
+                  onClick={() => {
+                    setRead(true);
+                    try {
+                      window.localStorage.setItem(CAREFUL_KEY, "1");
+                    } catch {
+                      // Said again next time.
+                    }
+                  }}
+                >
+                  {t("chat.browser.gotIt")}
+                </button>
+              </p>
+            )}
+            {error && (
+              <p className="mt-1 text-xs text-danger" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+          {state.signing_in ? (
+            <button
+              type="button"
+              className="btn-primary btn-sm shrink-0"
+              disabled={busy}
+              onClick={() => void run(["sign_in_done"])}
+              data-testid="browser-sign-in-done"
+            >
+              {t("chat.browser.done")}
+            </button>
+          ) : (
+            <div className="flex shrink-0 flex-wrap justify-end gap-2">
+              {!state.handoff && !held && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  disabled={busy}
+                  title={t("chat.browser.stopTitle", { peko })}
+                  onClick={() => void run(["stop"])}
+                  data-testid="browser-stop"
+                >
+                  {t("chat.browser.stop")}
+                </button>
+              )}
+              {(refused || state.handoff) && (
+                <button
+                  type="button"
+                  className={refused ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+                  disabled={busy}
+                  title={t("chat.browser.signInTitle")}
+                  onClick={() => void run(["sign_in", { tab: refused?.tab ?? tab }])}
+                  data-testid="browser-sign-in"
+                >
+                  {t("chat.browser.signIn")}
+                </button>
+              )}
+              {tab && (
+                <button
+                  type="button"
+                  className={state.handoff && !held && !refused ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+                  disabled={busy}
+                  // A page it asks you about is yours until you hand it back.
+                  onClick={() =>
+                    void run(
+                      ...((state.handoff && !held ? [["control", { take: true, tab }]] : []) as [
+                        string,
+                        Record<string, unknown>,
+                      ][]),
+                      ["show", { tab }],
+                    )
+                  }
+                  data-testid="browser-show"
+                >
+                  {t("chat.browser.show")}
+                </button>
+              )}
+              {held && (
+                <button
+                  type="button"
+                  className={refused ? "btn-secondary btn-sm" : "btn-primary btn-sm"}
+                  disabled={busy}
+                  onClick={() => void run(["control", { take: false }])}
+                  data-testid="browser-hand-back"
+                >
+                  {t("chat.browser.release")}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="border-t border-line bg-surface px-4 pt-3" data-testid="browser-strip">
       <div className="flex items-start gap-2 rounded-xl border border-brand/25 bg-brand-soft p-3.5 text-sm">

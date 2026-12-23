@@ -1,18 +1,29 @@
-//! A peko's browser, and its owner's hand on it (ADR-119).
+//! The browser a person and their pekos share (ADR-119, ADR-163).
 //!
-//! Each peko has one headless Chromium browser with a profile of its
-//! own, started on first use and stopped when idle. The peko drives it
-//! with the `Browser` tool. Its owner can watch a tab and take control
-//! of it from any of their devices, to sign in or pass a check; while
-//! they hold control the peko's calls change nothing and nothing from
-//! that time reaches the model or the ledger.
+//! One Chrome per person, in a profile of its own, started on first use
+//! and stopped when idle. Pekos work in it with the `Browser` tool, in
+//! tabs behind the person's or in a minimised window; the person opens
+//! the window when they want to, and uses it like any other. A peko may
+//! have a hidden browser of its own instead.
+//!
+//! Its owner can also watch a tab and take control of it from any of
+//! their devices, to sign in or pass a check; while they hold control
+//! pekos' calls change nothing there, and nothing from that time reaches
+//! the model or the ledger.
 
 pub mod cdp;
 pub mod engine;
+mod helper;
 pub mod install;
+mod launch;
 #[cfg(target_os = "macos")]
 mod own_copy;
+mod quiet;
+mod seat;
+pub mod settings;
+mod turns;
 pub mod verbs;
+mod work;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,7 +36,11 @@ use serde_json::{json, Value};
 
 use crate::principal::manager::PrincipalManager;
 use crate::principal::Principal;
-pub use engine::{Browser, Frame, Snapshot, TabInfo, Transport};
+pub use engine::{Browser, Frame, Snapshot, TabInfo, Who};
+pub use launch::{Launch, Transport};
+pub use seat::Seat;
+use settings::{Settings, Uses};
+pub use work::Work;
 
 /// The tool's wire name.
 pub const BROWSER_TOOL_NAME: &str = "Browser";
@@ -40,6 +55,9 @@ pub const IDLE_STOP: Duration = Duration::from_mins(15);
 /// A viewer the runtime has not heard from for this long is gone
 /// (ADR-108 D4's rule for a phone's watch).
 pub const VIEWER_GONE: Duration = Duration::from_secs(90);
+
+/// The person at this computer, as a viewer.
+pub const LOCAL_VIEWER: &str = "local";
 
 /// How long a request for the owner's hand waits.
 pub const HANDOFF_TTL_HOURS: i64 = 24;
@@ -61,6 +79,9 @@ pub struct Handoff {
 #[derive(Debug, Clone)]
 struct Controller {
     viewer: String,
+    /// The tab they hold, for every peko; `None` holds all of this
+    /// peko's.
+    tab: Option<String>,
     since: DateTime<Utc>,
     last_seen: Instant,
 }
@@ -74,38 +95,66 @@ struct State {
     last_used: Option<Instant>,
 }
 
-/// One peko's browser and who has a hand on it.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One peko at a browser, and its owner's hand on what it does there.
 pub struct PekoBrowser {
-    principal_id: String,
-    profile: PathBuf,
-    browser: tokio::sync::Mutex<Option<Arc<Browser>>>,
+    who: Who,
+    /// Its own hidden browser, used when it does not share.
+    own: Arc<Seat>,
+    /// The browser it uses now.
+    seat: RwLock<Arc<Seat>>,
     state: Mutex<State>,
 }
 
 impl PekoBrowser {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.state)
+    }
+
+    /// The browser this peko uses.
+    #[must_use]
+    pub fn seat(&self) -> Arc<Seat> {
+        Arc::clone(&self.seat.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Whether `tab` is one this peko works in: a viewer of the peko's
+    /// browser sees those.
+    fn works_in(&self, tab: &TabInfo) -> bool {
+        let is_it = |who: &Option<Who>| who.as_ref().is_some_and(|who| who.id == self.who.id);
+        !self.seat().shared || is_it(&tab.opened_by) || is_it(&tab.used_by)
+    }
+
+    /// The tabs it works in; `None` while its browser is not running.
+    pub async fn tabs(&self) -> Option<Vec<TabInfo>> {
+        let browser = self.seat().running().await?;
+        let mut tabs = browser.tabs().await.ok()?;
+        tabs.retain(|tab| self.works_in(tab));
+        Some(tabs)
+    }
+
+    /// Whether it has a browser open: in a shared one, whether it has a
+    /// tab there.
+    pub async fn is_open(&self) -> bool {
+        let shared = self.seat().shared;
+        self.tabs()
+            .await
+            .is_some_and(|tabs| !shared || !tabs.is_empty())
     }
 
     fn touch(&self) {
         self.state().last_used = Some(Instant::now());
     }
 
-    /// The running browser, if any.
-    pub async fn running(&self) -> Option<Arc<Browser>> {
-        self.browser.lock().await.clone()
-    }
-
-    /// Refuse the peko's own call while its owner has control (D4).
-    pub fn peko_may_act(&self) -> Result<()> {
-        if let Some(controller) = self.state().controller.as_ref() {
-            anyhow::bail!(
-                "your owner is using the browser (since {}); nothing was done. End your turn: \
-                 you are told when they are finished.",
-                controller.since.format("%H:%M UTC")
-            );
-        }
-        Ok(())
+    /// Whether `viewer` has control of `tab`, or of everything the peko
+    /// has open.
+    fn holds(&self, viewer: &str, tab: Option<&str>) -> bool {
+        self.state()
+            .controller
+            .as_ref()
+            .is_some_and(|c| c.viewer == viewer && (c.tab.is_none() || c.tab.as_deref() == tab))
     }
 
     /// Remember a secret the peko typed, so it is taken out of what the
@@ -161,6 +210,9 @@ impl PekoBrowser {
 /// waiting session is woken.
 pub struct BrowserDesk {
     browser_dir: PathBuf,
+    /// The browser the person and their pekos share.
+    shared: Arc<Seat>,
+    settings: Settings,
     inbox: Arc<peko_session::InboxRegistry>,
     manager: Weak<PrincipalManager>,
     pekos: Mutex<HashMap<String, Arc<PekoBrowser>>>,
@@ -282,6 +334,9 @@ impl BrowserDesk {
     ) -> Self {
         Self {
             browser_dir: install::browser_dir(runtime_dir),
+            // Beside the browser folder: a download clears that one.
+            shared: Seat::new(runtime_dir.join("browser-profile"), true),
+            settings: Settings::load(runtime_dir),
             inbox,
             manager,
             pekos: Mutex::default(),
@@ -365,115 +420,140 @@ impl BrowserDesk {
         let _ = audit
             .audit_security(
                 "browser.owner_control",
-                Some(&peko.principal_id),
+                Some(&peko.who.id),
                 json!({ "viewer": viewer, "change": change }),
             )
             .await;
     }
 
-    /// The peko's browser record (not started by this).
-    pub fn peko(&self, principal: &Principal) -> Arc<PekoBrowser> {
-        let mut pekos = self.pekos.lock().unwrap_or_else(|e| e.into_inner());
-        Arc::clone(pekos.entry(principal.id.0.clone()).or_insert_with(|| {
-            // `<local>/sessions` is the sessions dir; the profile sits
-            // beside it and is in no snapshot.
-            let sessions = principal.memory.sessions_dir();
-            let local = sessions.parent().map_or(sessions.clone(), PathBuf::from);
-            Arc::new(PekoBrowser {
-                principal_id: principal.id.0.clone(),
-                profile: local.join("browser").join("profile"),
-                browser: tokio::sync::Mutex::new(None),
-                state: Mutex::default(),
+    /// The peko's place at a browser (not started by this).
+    pub async fn peko(&self, principal: &Principal) -> Arc<PekoBrowser> {
+        let name = principal.name().await;
+        let owner = principal.config.read().await.owner.clone();
+        // `<local>/sessions` is the sessions dir; the profile sits
+        // beside it and is in no snapshot.
+        let sessions = principal.memory.sessions_dir();
+        let local = sessions.parent().map_or(sessions.clone(), PathBuf::from);
+        let profile = local.join("browser").join("profile");
+        // A peko that already has a browser of its own keeps it, and the
+        // sign-ins in it, until its owner says otherwise.
+        let uses = if self.is_the_persons(&owner) {
+            self.settings.uses(&principal.id.0).unwrap_or({
+                if profile.exists() {
+                    Uses::Own
+                } else {
+                    Uses::Shared
+                }
             })
-        }))
+        } else {
+            Uses::Own
+        };
+        let (peko, moved_from) = {
+            let mut pekos = lock(&self.pekos);
+            let known = pekos.get(&principal.id.0);
+            let same_name = known.filter(|peko| peko.who.name == name).cloned();
+            let peko = same_name.unwrap_or_else(|| {
+                let own = known.map_or_else(
+                    || Seat::new(profile.clone(), false),
+                    |peko| Arc::clone(&peko.own),
+                );
+                let seat = known.map_or_else(|| Arc::clone(&own), |peko| peko.seat());
+                let state = known.map(|peko| std::mem::take(&mut *peko.state()));
+                Arc::new(PekoBrowser {
+                    who: Who {
+                        id: principal.id.0.clone(),
+                        name,
+                    },
+                    own,
+                    seat: RwLock::new(seat),
+                    state: Mutex::new(state.unwrap_or_default()),
+                })
+            });
+            pekos.insert(principal.id.0.clone(), Arc::clone(&peko));
+            let wanted = match uses {
+                Uses::Shared => &self.shared,
+                Uses::Own => &peko.own,
+            };
+            let mut seat = peko.seat.write().unwrap_or_else(|e| e.into_inner());
+            let moved = (!Arc::ptr_eq(&seat, wanted))
+                .then(|| std::mem::replace(&mut *seat, Arc::clone(wanted)));
+            drop(seat);
+            (peko, moved)
+        };
+        if let Some(seat) = moved_from {
+            self.leave(&peko, &seat).await;
+        }
+        peko
     }
 
-    /// The peko's browser, started if it is not running.
+    /// Whether `owner` is the person this computer's folder belongs to:
+    /// the shared browser holds their sign-ins, and no one else's peko
+    /// works in it.
+    fn is_the_persons(&self, owner: &peko_subject::ActorRef) -> bool {
+        let port = self
+            .manager
+            .upgrade()
+            .and_then(|manager| manager.channel_port());
+        let me = peko_subject::ActorRef::User("local".into());
+        crate::security::shared_actor_keys(port).same_actor(owner, &me)
+    }
+
+    /// Whether a peko shares its owner's browser, set by that owner. Its
+    /// tabs close where it was.
+    pub async fn share(&self, principal: &Principal, shared: bool) -> Result<()> {
+        let owner = principal.config.read().await.owner.clone();
+        anyhow::ensure!(
+            !shared || self.is_the_persons(&owner),
+            "this peko belongs to someone else, so it cannot use your browser"
+        );
+        let uses = if shared { Uses::Shared } else { Uses::Own };
+        self.settings.set_uses(&principal.id.0, uses)?;
+        self.peko(principal).await;
+        Ok(())
+    }
+
+    /// The browser the peko works in, started if it is not running.
     pub async fn start(&self, peko: &PekoBrowser) -> Result<Arc<Browser>> {
-        let mut slot = peko.browser.lock().await;
-        if let Some(browser) = slot.as_ref() {
-            if browser.alive().await {
-                peko.touch();
-                return Ok(Arc::clone(browser));
-            }
-            *slot = None;
-        }
-        let found = self.found().ok_or_else(|| {
-            anyhow!(
-                "this computer has no Chrome, Edge, Brave or Chromium to browse with. Ask your \
-                 owner to install one, or to run `peko browser install` so Peko downloads its \
-                 own (about 190 MB)."
-            )
-        })?;
-        #[cfg(target_os = "macos")]
-        let found = self.own_copy(peko, found).await;
-        let browser = Browser::launch(
-            &found.executable,
-            &peko.profile,
-            Transport::for_this_platform(),
-        )
-        .await?;
-        *slot = Some(Arc::clone(&browser));
+        let browser = self.start_seat(&peko.seat()).await?;
         peko.touch();
         Ok(browser)
     }
 
-    /// macOS: run an installed browser from a copy, so links the owner
-    /// opens in other apps reach their own (see [`own_copy`]). `peko` is
-    /// the one starting; its browser slot is held by the caller.
-    #[cfg(target_os = "macos")]
-    async fn own_copy(&self, peko: &PekoBrowser, found: install::Found) -> install::Found {
-        if found.source != "installed" {
-            return found;
-        }
-        let _one_at_a_time = self.copying.lock().await;
-        match own_copy::of(&found.executable, &self.browser_dir).await {
-            Ok(executable) => {
-                // A held slot is a browser starting or stopping.
-                let others_idle = self
-                    .pekos
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .values()
-                    .filter(|other| other.principal_id != peko.principal_id)
-                    .all(|other| other.browser.try_lock().is_ok_and(|slot| slot.is_none()));
-                if others_idle {
-                    own_copy::sweep(&self.browser_dir, &executable);
-                }
-                install::Found {
-                    executable,
-                    ..found
-                }
-            }
-            Err(e) => {
-                tracing::warn!("could not copy the installed browser, so it runs from its own place; links opened in other apps may go to it: {e:#}");
-                found
-            }
-        }
-    }
-
-    /// ADR-142: the peko's folder moved (it was renamed): stop its
-    /// browser and forget its profile path; the next use opens the
+    /// ADR-142: the peko's folder moved (it was renamed): close what it
+    /// has open and forget its profile path; the next use opens the
     /// profile in the new folder.
     pub async fn forget(&self, principal_id: &str) {
-        let peko = self
-            .pekos
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(principal_id);
+        let peko = lock(&self.pekos).remove(principal_id);
         if let Some(peko) = peko {
             self.stop(&peko).await;
         }
     }
 
-    /// Stop the peko's browser. Returns whether one was running.
+    /// Close what the peko has open: its own browser, or its tabs in the
+    /// shared one. Returns whether there was anything.
     pub async fn stop(&self, peko: &PekoBrowser) -> bool {
-        let stopped = peko.browser.lock().await.take().is_some();
+        let stopped = self.leave(peko, &peko.seat()).await;
         let released = peko.state().controller.take().is_some();
         if released {
             self.owner_done(peko, "The browser was stopped.").await;
         }
         stopped
+    }
+
+    /// Close what the peko has open at `seat`.
+    async fn leave(&self, peko: &PekoBrowser, seat: &Seat) -> bool {
+        if !seat.shared {
+            return seat.quit().await;
+        }
+        let Some(browser) = seat.running().await else {
+            return false;
+        };
+        let mut closed = false;
+        for tab in browser.tabs().await.unwrap_or_default() {
+            let its_own = tab.opened_by.is_some_and(|who| who.id == peko.who.id);
+            closed |= its_own && browser.close(&tab.tab).await.is_ok();
+        }
+        closed
     }
 
     // ─── The peko asks for its owner's hand (D3) ───────────────────
@@ -486,10 +566,7 @@ impl BrowserDesk {
         peko: &PekoBrowser,
         handoff: Handoff,
     ) -> bool {
-        let site = url::Url::parse(&handoff.url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_string))
-            .unwrap_or_else(|| handoff.url.clone());
+        let site = settings::site_of(&handoff.url).unwrap_or_else(|| handoff.url.clone());
         let why = handoff.why.clone();
         let fresh = peko.state().handoff.replace(handoff).is_none();
         let Some(messenger) = crate::principal::messenger::global_messenger() else {
@@ -498,8 +575,8 @@ impl BrowserDesk {
         let name = principal.name().await;
         let note = format!(
             "{BROWSER_NOTICE_PREFIX}: {name} is on {site} and needs your hand. Why: {why}\n\n\
-             Open {name}'s browser in the Peko app, take control, and release it when you are \
-             done."
+             Press Show page in Peko Chat, or open {name}'s browser on your phone and take \
+             control. Hand it back when you are done."
         );
         let owner = principal.config.read().await.owner.clone();
         let delivered = messenger
@@ -544,7 +621,7 @@ impl BrowserDesk {
         };
         let inbox = self
             .inbox
-            .get_or_create(&peko_session::inbox_key(&peko.principal_id, &session))
+            .get_or_create(&peko_session::inbox_key(&peko.who.id, &session))
             .await;
         inbox
             .push(peko_session::InboxItem::Completion(event).into())
@@ -554,7 +631,7 @@ impl BrowserDesk {
                 session_key: session,
                 task_id,
                 tool_name: BROWSER_TOOL_NAME.to_string(),
-                principal_id: Some(peko.principal_id.clone()),
+                principal_id: Some(peko.who.id.clone()),
                 via_steering: false,
             },
         );
@@ -562,20 +639,45 @@ impl BrowserDesk {
 
     // ─── What a viewer does (D4, D5) ───────────────────────────────
 
-    /// The browser as a viewer sees it: whether it runs, its tabs, who
-    /// holds control, and whether the peko waits for its owner.
+    /// The browser as a viewer sees it: whether it runs, the tabs this
+    /// peko works in, who holds control, and whether the peko waits for
+    /// its owner.
     pub async fn view(&self, peko: &PekoBrowser) -> Value {
-        let running = peko.running().await;
-        let tabs = match running.as_ref() {
-            Some(browser) => browser.tabs().await.unwrap_or_default(),
-            None => Vec::new(),
-        };
+        let seat = peko.seat();
+        let running = seat.running().await;
+        let controller = lock(&peko.state).controller.clone();
+        let held = controller.as_ref().and_then(|c| c.tab.clone());
+        // A page on a site kept back is shown to nobody but the person
+        // holding it.
+        let tabs: Vec<Value> = peko
+            .tabs()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|tab| {
+                self.settings.kept(&tab.url).is_none()
+                    || controller.is_some() && held.as_ref().is_none_or(|held| *held == tab.tab)
+            })
+            .map(|tab| {
+                let refused = engine::refuses_sign_in(&tab.url);
+                let mut tab = json!(tab);
+                if refused {
+                    tab["refuses_sign_in"] = json!(true);
+                }
+                tab
+            })
+            .collect();
         json!({
-            "running": running.is_some(),
+            "running": running.is_some() && (!seat.shared || !tabs.is_empty()),
             "available": self.found().is_some(),
             "tabs": tabs,
-            "controller": peko.controller().map(|(viewer, since)| json!({
-                "viewer": viewer, "since": since.to_rfc3339(),
+            "shared": seat.shared,
+            // Whether it can be shown in a window on this computer.
+            "windows": seat.shared
+                && running.map_or_else(launch::has_screen, |browser| browser.has_windows()),
+            "signing_in": seat.signing_in(),
+            "controller": controller.map(|c| json!({
+                "viewer": c.viewer, "since": c.since.to_rfc3339(), "tab": c.tab,
             })),
             "handoff": peko.handoff().map(|h| json!({
                 "why": h.why, "tab": h.tab, "url": h.url, "at": h.at.to_rfc3339(),
@@ -583,20 +685,78 @@ impl BrowserDesk {
         })
     }
 
-    /// `viewer` takes or releases control.
+    /// What the person decided about the browser they share, and where it
+    /// stands (Settings, `peko browser status`).
+    pub async fn overview(&self) -> Value {
+        let mut pekos = Vec::new();
+        if let Some(manager) = self.manager.upgrade() {
+            for principal in manager.list_all().await {
+                let owner = principal.config.read().await.owner.clone();
+                if self.is_the_persons(&owner) {
+                    let peko = self.peko(&principal).await;
+                    pekos.push((peko.who.name.clone(), peko.seat().shared));
+                }
+            }
+        }
+        pekos.sort();
+        let pekos: Vec<Value> = pekos
+            .into_iter()
+            .map(|(name, shared)| json!({"name": name, "shared": shared}))
+            .collect();
+        json!({
+            "pekos": pekos,
+            "kept_sites": self.settings.kept_sites(),
+            "windows": launch::has_screen(),
+            "open": self.shared.running().await.is_some(),
+            "signing_in": self.shared.signing_in(),
+        })
+    }
+
+    /// Keep a site back from pekos, or let them use it again. Returns the
+    /// site as it is kept.
+    pub fn keep_site(&self, site: &str, keep: bool) -> Result<String> {
+        self.settings.keep(site, keep)
+    }
+
+    /// Show the person the page a peko has open, in the browser itself.
+    pub async fn show_tab(&self, peko: &PekoBrowser, tab: &str) -> Result<()> {
+        let browser = self.start(peko).await?;
+        self.watched(peko, &browser, tab).await?;
+        peko.seat().touch();
+        browser.show(Some(tab)).await
+    }
+
+    /// A viewer of this peko's browser sees the tabs the peko works in.
+    async fn watched(&self, peko: &PekoBrowser, browser: &Browser, tab: &str) -> Result<()> {
+        let info = browser.info(tab).await?;
+        anyhow::ensure!(
+            peko.works_in(&info),
+            "{} does not use tab `{tab}`",
+            peko.who.name
+        );
+        Ok(())
+    }
+
+    /// `viewer` takes or releases control, of one `tab` or of everything
+    /// the peko has open.
     pub async fn control(
         &self,
         peko: &PekoBrowser,
         viewer: &str,
         take: bool,
+        tab: Option<&str>,
     ) -> Result<ControlChange> {
         if take {
             // A hand-off is for a page: have the browser up for it.
-            self.start(peko).await?;
+            let browser = self.start(peko).await?;
+            if let Some(tab) = tab {
+                self.watched(peko, &browser, tab).await?;
+            }
             let mut state = peko.state();
             match state.controller.as_mut() {
                 Some(c) if c.viewer == viewer => {
                     c.last_seen = Instant::now();
+                    c.tab = tab.map(str::to_string);
                     Ok(ControlChange::Unchanged)
                 }
                 Some(c) => Err(anyhow!(
@@ -606,6 +766,7 @@ impl BrowserDesk {
                 None => {
                     state.controller = Some(Controller {
                         viewer: viewer.to_string(),
+                        tab: tab.map(str::to_string),
                         since: Utc::now(),
                         last_seen: Instant::now(),
                     });
@@ -640,7 +801,8 @@ impl BrowserDesk {
     /// of a page stays on disk once nobody is looking at it.
     fn forget_frame_file(&self, peko: &PekoBrowser) {
         let safe: String = peko
-            .principal_id
+            .who
+            .id
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
             .collect();
@@ -668,6 +830,7 @@ impl BrowserDesk {
     ) -> Result<Option<Frame>> {
         Self::seen(peko, viewer);
         let browser = self.start(peko).await?;
+        self.watched(peko, &browser, tab).await?;
         browser.frame(tab, size.0, size.1, after, wait).await
     }
 
@@ -681,17 +844,16 @@ impl BrowserDesk {
         events: &[Value],
     ) -> Result<()> {
         anyhow::ensure!(
-            peko.state()
-                .controller
-                .as_ref()
-                .is_some_and(|c| c.viewer == viewer),
+            peko.holds(viewer, Some(tab)),
             "take control of the browser first"
         );
         Self::seen(peko, viewer);
         let browser = peko
+            .seat()
             .running()
             .await
             .ok_or_else(|| anyhow!("the browser is not running"))?;
+        self.watched(peko, &browser, tab).await?;
         browser.input(tab, events).await
     }
 
@@ -703,67 +865,82 @@ impl BrowserDesk {
         tab: Option<&str>,
         url: &str,
     ) -> Result<String> {
-        anyhow::ensure!(
-            peko.state()
-                .controller
-                .as_ref()
-                .is_some_and(|c| c.viewer == viewer),
-            "take control of the browser first"
-        );
+        anyhow::ensure!(peko.holds(viewer, tab), "take control of the browser first");
         Self::seen(peko, viewer);
         let browser = self.start(peko).await?;
-        browser.open(url, tab).await
+        if let Some(tab) = tab {
+            self.watched(peko, &browser, tab).await?;
+        }
+        browser.open(url, tab, &peko.who).await
     }
 
     /// Release control of viewers that went away, end watches nobody
     /// asks about, and stop browsers nobody uses.
     pub async fn tidy(&self) {
-        let pekos: Vec<Arc<PekoBrowser>> = self
-            .pekos
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .cloned()
-            .collect();
-        for peko in pekos {
-            let gone = {
-                let mut state = peko.state();
-                if state
-                    .controller
-                    .as_ref()
-                    .is_some_and(|c| c.last_seen.elapsed() > VIEWER_GONE)
-                {
-                    state.controller.take().map(|c| c.viewer)
-                } else {
-                    None
-                }
-            };
-            if let Some(viewer) = gone {
-                self.forget_frame_file(&peko);
-                self.audit_control(&peko, &viewer, "viewer_gone").await;
-                self.owner_done(
-                    &peko,
-                    "Your owner's device went away while it had the browser.",
-                )
-                .await;
-            }
-            let Some(browser) = peko.running().await else {
-                continue;
-            };
-            let watched = browser.end_idle_watch(Duration::from_secs(20)).await;
-            if !watched {
-                self.forget_frame_file(&peko);
-            }
-            let idle = {
-                let state = peko.state();
-                state.controller.is_none()
-                    && state.last_used.is_none_or(|at| at.elapsed() > IDLE_STOP)
-            };
-            if idle && !watched && peko.handoff().is_none() {
-                tracing::info!(peko = %peko.principal_id, "browser idle; stopping it");
-                *peko.browser.lock().await = None;
+        let pekos: Vec<Arc<PekoBrowser>> = lock(&self.pekos).values().cloned().collect();
+        for peko in &pekos {
+            let gone = self.left_control(peko).await;
+            if let Some((viewer, note)) = gone {
+                self.forget_frame_file(peko);
+                self.audit_control(peko, &viewer, "viewer_gone").await;
+                self.owner_done(peko, note).await;
             }
         }
+        for seat in self.seats() {
+            let Some(browser) = seat.running().await else {
+                continue;
+            };
+            let here: Vec<&Arc<PekoBrowser>> = pekos
+                .iter()
+                .filter(|peko| Arc::ptr_eq(&peko.seat(), &seat))
+                .collect();
+            let watched = browser.end_idle_watch(Duration::from_secs(20)).await;
+            if !watched {
+                for peko in &here {
+                    self.forget_frame_file(peko);
+                }
+            }
+            let in_use = here.iter().any(|peko| {
+                let waits = peko.handoff().is_some();
+                let state = peko.state();
+                waits
+                    || state.controller.is_some()
+                    || state.last_used.is_some_and(|at| at.elapsed() <= IDLE_STOP)
+            });
+            if !in_use
+                && !watched
+                && !seat.opened_within(IDLE_STOP)
+                && !browser.person_is_here().await
+            {
+                tracing::info!(shared = seat.shared, "browser idle; stopping it");
+                seat.quit().await;
+            }
+        }
+    }
+
+    /// End the control of a viewer that went away, or of a tab that was
+    /// closed. The person at this computer uses the window itself, so
+    /// nothing is heard from them while they hold a tab.
+    async fn left_control(&self, peko: &PekoBrowser) -> Option<(String, &'static str)> {
+        let controller = lock(&peko.state).controller.clone()?;
+        let in_window = match (&controller.tab, peko.seat().running().await) {
+            (Some(tab), Some(browser)) => {
+                if browser.info(tab).await.is_err() {
+                    peko.state().controller = None;
+                    return Some((controller.viewer, "Your owner closed the page."));
+                }
+                controller.viewer == LOCAL_VIEWER && browser.has_windows()
+            }
+            _ => false,
+        };
+        if in_window || controller.last_seen.elapsed() <= VIEWER_GONE {
+            return None;
+        }
+        peko.state().controller = None;
+        Some((
+            controller.viewer,
+            "Your owner's device went away while it had the browser.",
+        ))
     }
 }
 

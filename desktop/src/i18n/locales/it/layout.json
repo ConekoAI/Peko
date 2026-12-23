@@ -121,5 +121,21 @@
     "lentToMine": "Prestato ai peko di qui",
     "toMineLine": "{{computer}} presta {{tools}} a {{peko}}",
     "offline": "(offline)"
+  },
+  "browser": {
+    "title": "Il browser che condividi con i tuoi peko",
+    "hint": "Una finestra del browser a sé, separata da quella che usi ogni giorno. Dove accedi lì, anche i tuoi peko hanno l'accesso. Lavorano in schede proprie, senza disturbarti.",
+    "none": "Questo computer non ha Chrome, Edge, Brave né Chromium. Installane uno o lascia che Peko scarichi il proprio.",
+    "show": "Apri il browser",
+    "kept": "Siti che tieni per te",
+    "keptHint": "Nessun peko può aprire, leggere o usare questi siti, anche se hai effettuato l'accesso.",
+    "add": "Aggiungi",
+    "remove": "Rimuovi",
+    "pekos": "Peko che lo condividono",
+    "pekosHint": "Un peko che non lo condivide ha un proprio browser nascosto, senza i tuoi accessi.",
+    "sitePlaceholder": "miabanca.it",
+    "download": "Scarica un browser",
+    "downloading": "Download in corso: {{percent}}%",
+    "downloadHint": "Circa 190 MB, da Google. Su un Mac, qualsiasi programma che può leggere i tuoi file può leggere gli accessi che contiene."
   }
 }

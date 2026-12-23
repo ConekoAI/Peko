@@ -2,9 +2,9 @@
 //!
 //! The browser is driven over a pipe it inherits (`--remote-debugging-pipe`:
 //! JSON messages ending in a NUL byte, read on fd 3 and written on fd 4),
-//! so no other process on the computer can reach it. Where a pipe cannot
-//! be passed (Windows), it is driven over a WebSocket on a loopback port
-//! the browser picks.
+//! so no other process on the computer can reach it (on Windows, two pipes
+//! named on its command line). A WebSocket on a loopback port the browser
+//! picks is there for when a pipe will not do.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,7 +48,7 @@ impl Cdp {
         out: mpsc::UnboundedSender<String>,
     ) -> (Arc<Self>, Pending, broadcast::Sender<Arc<Event>>) {
         let pending: Pending = Arc::default();
-        let (events, _) = broadcast::channel(256);
+        let (events, _) = broadcast::channel(1024);
         let cdp = Arc::new(Self {
             out,
             pending: Arc::clone(&pending),
@@ -130,6 +130,11 @@ fn route(text: &str, pending: &Pending, events: &broadcast::Sender<Arc<Event>>) 
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         return;
     };
+    // The engine hears the person through a binding, for which a page's
+    // scripts have to report to it; what they print is not asked for.
+    if method.starts_with("Runtime.") && method != "Runtime.bindingCalled" {
+        return;
+    }
     let _ = events.send(Arc::new(Event {
         session: message
             .get("sessionId")

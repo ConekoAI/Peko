@@ -561,6 +561,49 @@ const setupMode =
 let setupHeld = setupMode === "fresh" || setupMode === "missing" || setupMode === "signIn";
 let setupReason = setupMode;
 let setupHome = setupMode === "missing" ? "/Volumes/T7/Peko" : "/Users/you/.peko";
+let sharedBrowser = {
+  available: true,
+  pekos: [
+    { name: "aria", shared: true },
+    { name: "bolt", shared: false },
+  ],
+  kept_sites: ["mybank.com"],
+  windows: true,
+  open: true,
+  signing_in: false,
+};
+
+/** Aria waits for you to sign in; the others have nothing open. */
+let mockHeld: { viewer: string; since: string; tab: string } | null = null;
+function mockPekoBrowser(ask: { name: string; verb: string; args?: Record<string, unknown> }) {
+  if (ask.verb === "share") {
+    const shared = ask.args?.shared === true;
+    sharedBrowser = {
+      ...sharedBrowser,
+      pekos: sharedBrowser.pekos.map((p) => (p.name === ask.name ? { ...p, shared } : p)),
+    };
+    return { shared };
+  }
+  if (ask.verb === "sign_in") sharedBrowser = { ...sharedBrowser, signing_in: true };
+  if (ask.verb === "sign_in_done") sharedBrowser = { ...sharedBrowser, signing_in: false };
+  if (ask.verb === "control") {
+    mockHeld = ask.args?.take ? { viewer: "local", since: ago(0), tab: "t1" } : null;
+  }
+  if (ask.name !== "aria") {
+    return { running: false, available: true, tabs: [], controller: null, handoff: null, signing_in: sharedBrowser.signing_in };
+  }
+  return {
+    running: !sharedBrowser.signing_in,
+    available: true,
+    shared: true,
+    windows: true,
+    signing_in: sharedBrowser.signing_in,
+    tabs: [{ tab: "t1", url: "https://shop.example/login", title: "Sign in" }],
+    controller: mockHeld,
+    handoff: { why: "Sign in to the shop for me", tab: "t1", url: "https://shop.example/login", at: ago(2) },
+  };
+}
+
 let lending = {
   computer: "Mac mini",
   id: "did:key:z6MkMacMini",
@@ -1167,7 +1210,17 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     case "principal_undo_turn":
       return { restored: [], skipped: [] };
     case "principal_browser":
-      return { running: false, available: true, tabs: [], controller: null, handoff: null };
+      return mockPekoBrowser(args as { name: string; verb: string; args?: Record<string, unknown> });
+    case "shared_browser": {
+      const { verb, args: asked } = args as { verb: string; args?: { site?: string; keep?: boolean } };
+      if (verb === "sign_in") sharedBrowser = { ...sharedBrowser, signing_in: true };
+      if (verb === "sign_in_done") sharedBrowser = { ...sharedBrowser, signing_in: false };
+      if (verb === "keep_site" && asked?.site) {
+        const others = sharedBrowser.kept_sites.filter((s) => s !== asked.site);
+        sharedBrowser = { ...sharedBrowser, kept_sites: asked.keep ? [...others, asked.site].sort() : others };
+      }
+      return sharedBrowser;
+    }
     case "principal_secret_requests":
       return [];
     case "principal_answer_secret":

@@ -236,16 +236,17 @@ pub enum Commands {
     #[command(subcommand)]
     Secret(secret::SecretCommands),
 
-    /// The browser your pekos use
+    /// The browser you share with your pekos
     ///
-    /// Each peko has a browser of its own for pages that need one. You
-    /// step into it (to sign in, or pass a check) in the Peko app.
+    /// One Chrome window of its own, apart from the one you use every
+    /// day. Where you sign in there, your pekos are signed in too.
     ///
     /// Examples:
     ///   peko browser status
-    ///   peko browser status mochi
-    ///   peko browser install
-    ///   peko browser stop mochi
+    ///   peko browser show
+    ///   peko browser sign-in gmail.com
+    ///   peko browser keep mybank.com
+    ///   peko browser share mochi --off
     #[command(subcommand)]
     Browser(browser::BrowserCommands),
 

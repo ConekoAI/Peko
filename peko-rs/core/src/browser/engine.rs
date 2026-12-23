@@ -1,24 +1,29 @@
 //! One running browser: its tabs, reading and acting on a page, and the
-//! picture of a tab a viewer watches (ADR-119 D1, D2, D5).
+//! picture of a tab a viewer watches (ADR-119 D1, D2, D5; ADR-163).
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::Notify;
 
-use super::cdp::{self, Cdp, Event};
-use crate::tools::builtin::process::{spawn_in_own_group, KillTreeOnDrop};
+use super::cdp::{Cdp, Event};
+use super::launch::{Launch, QUIT_WAIT, REWRITES, START_WAIT};
+use super::turns::{self, Hand, Input};
+use super::{helper, quiet};
+use crate::tools::builtin::process::KillTreeOnDrop;
 
 /// The size a tab is laid out to when no viewer says otherwise.
 pub const DEFAULT_WIDTH: u32 = 1280;
 pub const DEFAULT_HEIGHT: u32 = 800;
 
-/// Most tabs one browser keeps open.
+/// Most tabs one peko keeps open.
 pub const MAX_TABS: usize = 12;
 
 /// The largest picture of a page sent to a viewer, as base64 text
@@ -28,33 +33,45 @@ pub const MAX_FRAME_BASE64: usize = 256 * 1024 * 4 / 3;
 /// How long a page may take to finish loading before it is read as it is.
 const LOAD_WAIT: Duration = Duration::from_secs(15);
 
-/// How long the browser may take to start.
-const START_WAIT: Duration = Duration::from_secs(20);
+/// How long after its last action in a tab a peko still counts as working
+/// there: another one waits for it to be done.
+const STILL_WORKING: Duration = Duration::from_mins(1);
 
-/// How the browser is driven.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Transport {
-    /// A pipe the browser inherits; nothing else can reach it.
-    Pipe,
-    /// A WebSocket on a loopback port the browser picks.
-    Port,
+/// How long after a peko's action a page's dialog still counts as its doing.
+const ITS_DOING: Duration = Duration::from_secs(5);
+
+/// How long to wait after a tab closed to see whether its window did.
+const WINDOW_CLOSES: Duration = Duration::from_millis(400);
+
+/// The peko an action is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Who {
+    pub id: String,
+    pub name: String,
 }
 
-impl Transport {
-    /// The pipe where one can be passed, else the port.
-    #[must_use]
-    pub fn for_this_platform() -> Self {
-        if cfg!(unix) && std::env::var_os("PEKO_BROWSER_TRANSPORT").is_none_or(|v| v != "port") {
-            Self::Pipe
-        } else {
-            Self::Port
-        }
-    }
-}
-
-/// One open tab.
-#[derive(Debug, Clone)]
+/// One tab.
+#[derive(Debug, Clone, Default)]
 struct Tab {
+    /// `None` while the page is put away: the person closed the window it
+    /// was in, or the browser restarted. Its next use opens it again.
+    target: Option<String>,
+    attached: Option<Attached>,
+    url: String,
+    title: String,
+    /// The window it was last seen in.
+    window: Option<i64>,
+    /// The peko that opened it; `None` for the person's.
+    opened_by: Option<Who>,
+    /// The peko that last used it.
+    used_by: Option<(Who, Instant)>,
+}
+
+/// The engine's hold on a tab. The person's tabs have none until a peko
+/// is pointed at them.
+#[derive(Debug, Clone)]
+struct Attached {
+    id: String,
     target: String,
     session: String,
     /// The isolated script context reads and clicks share; gone after a
@@ -68,6 +85,11 @@ pub struct TabInfo {
     pub tab: String,
     pub url: String,
     pub title: String,
+    /// The peko that opened it, and the one that last used it.
+    #[serde(skip)]
+    pub opened_by: Option<Who>,
+    #[serde(skip)]
+    pub used_by: Option<Who>,
 }
 
 /// A page as text.
@@ -96,6 +118,8 @@ struct Watch {
     session: String,
     width: u32,
     height: u32,
+    /// The person can see the page here, so it keeps its own size.
+    in_window: bool,
     quality: u32,
     latest: Option<Frame>,
     last_asked: Instant,
@@ -107,19 +131,73 @@ struct Tabs {
     next: u32,
 }
 
+impl Tabs {
+    fn add(&mut self, tab: Tab) -> String {
+        self.next += 1;
+        let id = format!("t{}", self.next);
+        self.by_id.insert(id.clone(), tab);
+        id
+    }
+
+    fn at(&self, target: &str) -> Option<&String> {
+        self.by_id
+            .iter()
+            .find(|(_, tab)| tab.target.as_deref() == Some(target))
+            .map(|(id, _)| id)
+    }
+}
+
+/// What a tab did since the peko last asked.
+#[derive(Debug, Default)]
+struct Happened {
+    /// What a dialog said.
+    dialog: Option<String>,
+    /// A dialog the person has to answer, which holds the page up.
+    waiting: Option<String>,
+    /// Addresses a click would have opened in new tabs.
+    opened: Vec<String>,
+    /// Files whose download was refused.
+    refused: Vec<String>,
+}
+
+/// The tabs of a browser that ended, to open again in the next one.
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    pekos: Vec<(String, Tab)>,
+    next: u32,
+    /// Addresses of the person's own tabs.
+    pub persons: Vec<String>,
+}
+
 /// A running browser.
 pub struct Browser {
     cdp: Arc<Cdp>,
+    /// Whether it has windows a person can open.
+    windows: bool,
     tabs: tokio::sync::Mutex<Tabs>,
     user_agent: String,
     /// `158.0.8127.36`
     full_version: String,
     watch: Mutex<Option<Watch>>,
-    seq: std::sync::atomic::AtomicU64,
+    seq: AtomicU64,
     frame_ready: Notify,
-    /// What a page's `alert` / `confirm` last said, per tab session.
-    dialogs: Mutex<BTreeMap<String, String>>,
-    _child: Mutex<Option<Child>>,
+    happened: Mutex<HashMap<String, Happened>>,
+    /// The person's hand on each tab the engine listens in.
+    hands: Mutex<HashMap<String, Hand>>,
+    /// Which tab a session belongs to: its page, or a frame of another site.
+    sessions: Mutex<HashMap<String, String>>,
+    /// The tab each new tab was opened from.
+    openers: Mutex<HashMap<String, String>>,
+    /// Downloads that were refused, by the browser's name for them.
+    refused: Mutex<HashSet<String>>,
+    /// The session of the helper that names tab groups.
+    helper: tokio::sync::Mutex<Option<String>>,
+    helper_dir: Option<PathBuf>,
+    launch: Launch,
+    /// Pages of pekos' tabs that were closed: one that only downloads
+    /// closes before the download is told of.
+    closed: Mutex<HashSet<String>>,
+    child: tokio::sync::Mutex<Child>,
     _tree: KillTreeOnDrop,
 }
 
@@ -129,51 +207,27 @@ impl std::fmt::Debug for Browser {
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The page tabs in the browser's list of everything open.
+fn pages(targets: &Value) -> impl Iterator<Item = &Value> {
+    targets["targetInfos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["type"] == "page")
+}
+
+fn text_of(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_string()
+}
+
 impl Browser {
-    /// Start `executable` headless on `profile` and connect to it.
-    pub async fn launch(
-        executable: &Path,
-        profile: &Path,
-        transport: Transport,
-    ) -> Result<Arc<Self>> {
-        std::fs::create_dir_all(profile)
-            .with_context(|| format!("create {}", profile.display()))?;
-        let port_file = profile.join("DevToolsActivePort");
-        let _ = std::fs::remove_file(&port_file);
-
-        let mut command = Command::new(executable);
-        command
-            .arg("--headless=new")
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("--window-size={DEFAULT_WIDTH},{DEFAULT_HEIGHT}"))
-            .args([
-                "--no-first-run",
-                "--no-default-browser-check",
-                // The profile is the peko's own; it does not ask the OS
-                // keychain for a key (no prompt on the owner's screen).
-                "--use-mock-keychain",
-                "--password-store=basic",
-                "--disable-sync",
-                "--disable-component-update",
-                // On macOS it runs from a copy, which must not register
-                // with the updater in place of the owner's own browser.
-                "--disable-updater-scheduler",
-                "--disable-features=Translate,MediaRouter",
-            ])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-
-        let (cdp, child, tree) = match transport {
-            Transport::Pipe => launch_on_pipe(command)?,
-            Transport::Port => {
-                command.arg("--remote-debugging-port=0");
-                let (child, tree) = spawn_in_own_group(&mut command)
-                    .with_context(|| format!("start {}", executable.display()))?;
-                let url = wait_for_port(&port_file).await?;
-                (cdp::over_websocket(&url).await?, child, tree)
-            }
-        };
-
+    /// Start a browser and connect to it.
+    pub async fn launch(launch: &Launch) -> Result<Arc<Self>> {
+        let (cdp, child, tree) = launch.connected().await?;
         let version =
             tokio::time::timeout(START_WAIT, cdp.call(None, "Browser.getVersion", json!({})))
                 .await
@@ -189,31 +243,61 @@ impl Browser {
             .and_then(|p| p.split('/').nth(1))
             .unwrap_or_default()
             .to_string();
-        cdp.call(None, "Target.setDiscoverTargets", json!({"discover": true}))
-            .await?;
-        // No downloads in this version (ADR-119 D2).
-        let _ = cdp
-            .call(
-                None,
-                "Browser.setDownloadBehavior",
-                json!({"behavior": "deny"}),
-            )
-            .await;
-
         let browser = Arc::new(Self {
             cdp,
+            windows: launch.windows,
             tabs: tokio::sync::Mutex::default(),
             user_agent,
             full_version,
             watch: Mutex::new(None),
-            seq: std::sync::atomic::AtomicU64::new(0),
+            seq: AtomicU64::new(0),
             frame_ready: Notify::new(),
-            dialogs: Mutex::default(),
-            _child: Mutex::new(Some(child)),
+            happened: Mutex::default(),
+            hands: Mutex::default(),
+            sessions: Mutex::default(),
+            openers: Mutex::default(),
+            refused: Mutex::default(),
+            helper: tokio::sync::Mutex::default(),
+            helper_dir: launch.helper.clone(),
+            launch: launch.clone(),
+            closed: Mutex::default(),
+            child: tokio::sync::Mutex::new(child),
             _tree: tree,
         });
         browser.listen();
+        browser
+            .cdp
+            .call(None, "Target.setDiscoverTargets", json!({"discover": true}))
+            .await?;
+        // A hidden browser downloads nothing (ADR-119 D2). In one with
+        // windows the person may, so each download is looked at as it
+        // begins (ADR-163 D7).
+        let downloads = if browser.windows {
+            json!({"behavior": "default", "eventsEnabled": true})
+        } else {
+            json!({"behavior": "deny"})
+        };
+        browser
+            .cdp
+            .call(None, "Browser.setDownloadBehavior", downloads)
+            .await
+            .context("set what may be downloaded")?;
+        if let Some(dir) = browser.helper_dir.as_ref() {
+            if let Err(e) = browser
+                .cdp
+                .call(None, "Extensions.loadUnpacked", json!({"path": dir}))
+                .await
+            {
+                tracing::warn!("pekos' tabs will not be in named groups: {e:#}");
+            }
+        }
         Ok(browser)
+    }
+
+    /// Whether it has windows a person can open.
+    #[must_use]
+    pub fn has_windows(&self) -> bool {
+        self.windows
     }
 
     /// Whether the browser still answers.
@@ -224,119 +308,364 @@ impl Browser {
             .is_ok()
     }
 
-    /// React to what the browser reports: closed tabs, page dialogs, and
-    /// pictures of the watched tab.
+    /// Quit it, once it has written down what it holds (sign-ins among it).
+    pub async fn quit(&self) {
+        let before = self.launch.cookies_written();
+        let soon = chrono::Utc::now().timestamp() + 60;
+        let cookies: Vec<Value> = (0..REWRITES)
+            .map(|n| {
+                json!({
+                    "name": "peko_save", "value": n.to_string(),
+                    "domain": "peko.invalid", "path": "/", "expires": soon,
+                })
+            })
+            .collect();
+        let rewritten = tokio::time::timeout(
+            Duration::from_secs(2),
+            self.cdp
+                .call(None, "Storage.setCookies", json!({"cookies": cookies})),
+        )
+        .await;
+        if matches!(rewritten, Ok(Ok(_))) {
+            self.launch
+                .cookies_saved(before, Duration::from_secs(3))
+                .await;
+        }
+        // It may be gone before it answers.
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            self.cdp.call(None, "Browser.close", json!({})),
+        )
+        .await;
+        let mut child = self.child.lock().await;
+        if tokio::time::timeout(QUIT_WAIT, child.wait()).await.is_err() {
+            let _ = child.kill().await;
+        }
+    }
+
+    /// React to what the browser reports. What the person's hand does is
+    /// heard apart from the rest, so nothing slow holds it up.
     fn listen(self: &Arc<Self>) {
         let mut events = self.cdp.subscribe();
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
             loop {
-                let event = match events.recv().await {
-                    Ok(event) => event,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => break,
-                };
-                let Some(browser) = weak.upgrade() else { break };
-                browser.on_event(&event).await;
+                match events.recv().await {
+                    Ok(event) => {
+                        let Some(browser) = weak.upgrade() else { break };
+                        browser.on_event(&event).await;
+                    }
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+        let mut events = self.cdp.subscribe();
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(event) if event.method == "Runtime.bindingCalled" => {
+                        let Some(browser) = weak.upgrade() else { break };
+                        browser.on_hand(&event);
+                    }
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break,
+                }
             }
         });
     }
 
-    async fn on_event(&self, event: &Event) {
+    fn on_hand(&self, event: &Event) {
+        if event.params["name"] != turns::BINDING {
+            return;
+        }
+        let input = event.params["payload"].as_str().and_then(Input::from_heard);
+        let id = event
+            .session
+            .as_ref()
+            .and_then(|session| lock(&self.sessions).get(session).cloned());
+        if let (Some(input), Some(id)) = (input, id) {
+            if let Some(hand) = lock(&self.hands).get_mut(&id) {
+                hand.heard(input, Instant::now());
+            }
+        }
+    }
+
+    async fn on_event(self: &Arc<Self>, event: &Event) {
+        let params = &event.params;
+        let session = event.session.as_deref();
         match event.method.as_str() {
+            "Target.targetCreated" => {
+                let info = &params["targetInfo"];
+                if let (Some(target), Some(opener)) =
+                    (info["targetId"].as_str(), info["openerId"].as_str())
+                {
+                    // Kept after the tab closes: a download may be told of
+                    // later than that.
+                    let mut openers = lock(&self.openers);
+                    if openers.len() > 1_000 {
+                        openers.clear();
+                    }
+                    openers.insert(target.to_string(), opener.to_string());
+                }
+            }
+            "Target.targetInfoChanged" => {
+                let info = &params["targetInfo"];
+                let mut tabs = self.tabs.lock().await;
+                let id = info["targetId"].as_str().and_then(|t| tabs.at(t)).cloned();
+                if let Some(tab) = id.and_then(|id| tabs.by_id.get_mut(&id)) {
+                    tab.url = text_of(info, "url");
+                    tab.title = text_of(info, "title");
+                }
+            }
             "Target.targetDestroyed" => {
-                let Some(target) = event.params["targetId"].as_str() else {
+                if let Some(target) = params["targetId"].as_str() {
+                    self.on_closed(target).await;
+                }
+            }
+            "Target.attachedToTarget" => {
+                // A frame from another site runs apart from its page.
+                let (Some(page), Some(frame)) = (session, params["sessionId"].as_str()) else {
                     return;
                 };
-                self.tabs
-                    .lock()
-                    .await
-                    .by_id
-                    .retain(|_, tab| tab.target != target);
+                let id = lock(&self.sessions).get(page).cloned();
+                if let Some(id) = id {
+                    lock(&self.sessions).insert(frame.to_string(), id);
+                    self.hear(frame).await;
+                }
+            }
+            "Target.detachedFromTarget" => {
+                let Some(gone) = params["sessionId"].as_str() else {
+                    return;
+                };
+                lock(&self.sessions).remove(gone);
+                for tab in self.tabs.lock().await.by_id.values_mut() {
+                    if tab.attached.as_ref().is_some_and(|a| a.session == gone) {
+                        tab.attached = None;
+                    }
+                }
             }
             "Page.javascriptDialogOpening" => {
-                // Nothing can answer a dialog later, and it blocks the
-                // page: accept it and remember what it said.
-                let Some(session) = event.session.as_deref() else {
-                    return;
-                };
-                let message = event.params["message"].as_str().unwrap_or_default();
-                self.dialogs
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(session.to_string(), message.chars().take(300).collect());
-                let _ = self
-                    .cdp
-                    .call(
-                        Some(session),
-                        "Page.handleJavaScriptDialog",
-                        json!({"accept": true}),
-                    )
-                    .await;
+                if let Some(session) = session {
+                    self.on_dialog(session, params).await;
+                }
             }
-            "Page.frameNavigated" if event.params["frame"]["parentId"].is_null() => {
-                let Some(session) = event.session.as_deref() else {
-                    return;
-                };
+            "Page.javascriptDialogClosed" => {
+                let id = session.and_then(|s| lock(&self.sessions).get(s).cloned());
+                if let Some(id) = id {
+                    lock(&self.happened).entry(id).or_default().waiting = None;
+                }
+            }
+            "Page.frameNavigated" if params["frame"]["parentId"].is_null() => {
                 for tab in self.tabs.lock().await.by_id.values_mut() {
-                    if tab.session == session {
-                        tab.world = None;
+                    if let Some(attached) = tab.attached.as_mut() {
+                        if Some(attached.session.as_str()) == session {
+                            attached.world = None;
+                        }
+                    }
+                }
+            }
+            "Browser.downloadWillBegin" => self.on_download(params).await,
+            "Browser.downloadProgress" if params["state"] == "completed" => {
+                // Too quick to refuse as it began.
+                let refused = params["guid"]
+                    .as_str()
+                    .is_some_and(|guid| lock(&self.refused).remove(guid));
+                if let Some(path) = params["filePath"].as_str().filter(|_| refused) {
+                    if let Err(e) = std::fs::remove_file(path) {
+                        tracing::warn!("a file a peko's page downloaded is still at {path}: {e}");
                     }
                 }
             }
             "Page.screencastFrame" => {
-                let Some(session) = event.session.as_deref() else {
-                    return;
-                };
-                let _ = self
-                    .cdp
-                    .call(
-                        Some(session),
-                        "Page.screencastFrameAck",
-                        json!({"sessionId": event.params["sessionId"]}),
-                    )
-                    .await;
-                let Some(data) = event.params["data"].as_str() else {
-                    return;
-                };
-                let too_large = data.len() > MAX_FRAME_BASE64;
-                let mut lower_to = None;
-                {
-                    let mut watch = self.watch.lock().unwrap_or_else(|e| e.into_inner());
-                    let Some(watch) = watch.as_mut().filter(|w| w.session == session) else {
-                        return;
-                    };
-                    if too_large && watch.quality > 20 {
-                        watch.quality = watch.quality.saturating_sub(15).max(20);
-                        lower_to = Some((watch.width, watch.height, watch.quality));
-                    } else if !too_large {
-                        let seq = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                        watch.latest = Some(Frame {
-                            seq,
-                            tab: watch.tab.clone(),
-                            width: watch.width,
-                            height: watch.height,
-                            data: Arc::from(data),
-                        });
-                    }
-                }
-                if let Some((width, height, quality)) = lower_to {
-                    let _ = self
-                        .cdp
-                        .call(Some(session), "Page.stopScreencast", json!({}))
-                        .await;
-                    let _ = self.start_screencast(session, width, height, quality).await;
-                } else {
-                    self.frame_ready.notify_waiters();
+                if let Some(session) = session {
+                    self.on_picture(session, params).await;
                 }
             }
             _ => {}
         }
     }
 
+    /// A page's `alert`, `confirm`, `prompt` or "leave this page?" blocks
+    /// it until someone answers. The person answers their own; what a
+    /// peko's action opened, or nobody can see, is accepted and reported.
+    async fn on_dialog(&self, session: &str, params: &Value) {
+        let Some(id) = lock(&self.sessions).get(session).cloned() else {
+            return;
+        };
+        let message: String = params["message"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(300)
+            .collect();
+        let person_sees_it = self.windows && params["hasBrowserHandler"] == true;
+        if person_sees_it && !self.pekos_doing(&id).await {
+            lock(&self.happened).entry(id).or_default().waiting = Some(message);
+            return;
+        }
+        self.said(&id, message);
+        let _ = self
+            .cdp
+            .call(
+                Some(session),
+                "Page.handleJavaScriptDialog",
+                json!({"accept": true}),
+            )
+            .await;
+    }
+
+    fn said(&self, id: &str, message: String) {
+        let mut happened = lock(&self.happened);
+        let dialog = &mut happened.entry(id.to_string()).or_default().dialog;
+        match dialog {
+            Some(before) => {
+                before.push('\n');
+                before.push_str(&message);
+            }
+            None => *dialog = Some(message),
+        }
+    }
+
+    /// Whether what a tab does now follows from a peko's action, not the
+    /// person's.
+    async fn pekos_doing(&self, id: &str) -> bool {
+        let tabs = self.tabs.lock().await;
+        let Some(tab) = tabs.by_id.get(id) else {
+            return false;
+        };
+        let hands = lock(&self.hands);
+        let hand = hands.get(id);
+        if hand.is_some_and(Hand::person_was_last) {
+            return false;
+        }
+        // In its own tab, everything that is not the person's; in the
+        // person's, what comes right after it acted.
+        tab.opened_by.is_some()
+            || tab
+                .used_by
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() < ITS_DOING)
+    }
+
+    /// Refuse a download that began in a tab a peko is acting in.
+    async fn on_download(&self, params: &Value) {
+        let (Some(guid), Some(frame)) = (params["guid"].as_str(), params["frameId"].as_str())
+        else {
+            return;
+        };
+        if let Some(id) = self.tab_of_frame(frame).await {
+            // The tab may be closed by now: `open` closes one that only
+            // downloads.
+            if !self.pekos_doing(&id).await && !lock(&self.closed).contains(frame) {
+                return;
+            }
+            lock(&self.happened)
+                .entry(id)
+                .or_default()
+                .refused
+                .push(text_of(params, "suggestedFilename"));
+        } else if !lock(&self.closed).contains(frame) {
+            return;
+        }
+        lock(&self.refused).insert(guid.to_string());
+        let _ = self
+            .cdp
+            .call(None, "Browser.cancelDownload", json!({"guid": guid}))
+            .await;
+    }
+
+    /// The tab a frame is in, or the one that opened the tab it is in: a
+    /// link that downloads may do it in a new tab that closes at once.
+    async fn tab_of_frame(&self, frame: &str) -> Option<String> {
+        let mut target = frame.to_string();
+        for _ in 0..5 {
+            if let Some(id) = self.tabs.lock().await.at(&target) {
+                return Some(id.clone());
+            }
+            let Some(opener) = lock(&self.openers).get(&target).cloned() else {
+                break;
+            };
+            target = opener;
+        }
+        let attached: Vec<Attached> = self
+            .tabs
+            .lock()
+            .await
+            .by_id
+            .values()
+            .filter_map(|tab| tab.attached.clone())
+            .collect();
+        for tab in attached {
+            let tree = self
+                .cdp
+                .call(Some(&tab.session), "Page.getFrameTree", json!({}))
+                .await
+                .unwrap_or_default();
+            if tree.to_string().contains(&format!("\"id\":\"{frame}\"")) {
+                return Some(tab.id);
+            }
+        }
+        None
+    }
+
+    async fn on_picture(&self, session: &str, params: &Value) {
+        let _ = self
+            .cdp
+            .call(
+                Some(session),
+                "Page.screencastFrameAck",
+                json!({"sessionId": params["sessionId"]}),
+            )
+            .await;
+        let Some(data) = params["data"].as_str() else {
+            return;
+        };
+        let too_large = data.len() > MAX_FRAME_BASE64;
+        let mut lower_to = None;
+        {
+            let mut watch = lock(&self.watch);
+            let Some(watch) = watch.as_mut().filter(|w| w.session == session) else {
+                return;
+            };
+            if too_large && watch.quality > 20 {
+                watch.quality = watch.quality.saturating_sub(15).max(20);
+                lower_to = Some((watch.width, watch.height, watch.quality));
+            } else if !too_large {
+                // A page that keeps its own size says what it is: a
+                // viewer's clicks are in that size.
+                let own = |key: &str, asked: u32| {
+                    params["metadata"][key]
+                        .as_f64()
+                        .filter(|n| watch.in_window && *n >= 1.0)
+                        .map_or(asked, |n| n as u32)
+                };
+                watch.latest = Some(Frame {
+                    seq: self.seq.fetch_add(1, Ordering::Relaxed) + 1,
+                    tab: watch.tab.clone(),
+                    width: own("deviceWidth", watch.width),
+                    height: own("deviceHeight", watch.height),
+                    data: Arc::from(data),
+                });
+            }
+        }
+        if let Some((width, height, quality)) = lower_to {
+            let _ = self
+                .cdp
+                .call(Some(session), "Page.stopScreencast", json!({}))
+                .await;
+            let _ = self.start_screencast(session, width, height, quality).await;
+        } else {
+            self.frame_ready.notify_waiters();
+        }
+    }
+
     // ─── Tabs ──────────────────────────────────────────────────────
 
-    async fn attach(&self, target: &str) -> Result<Tab> {
+    /// Take hold of a page: from here on it is read, acted on, and
+    /// listened to.
+    async fn attach(&self, id: &str, target: &str) -> Result<Attached> {
         let attached = self
             .cdp
             .call(
@@ -349,10 +678,22 @@ impl Browser {
             .as_str()
             .ok_or_else(|| anyhow!("the browser attached no session"))?
             .to_string();
+        lock(&self.sessions).insert(session.clone(), id.to_string());
         self.cdp
             .call(Some(&session), "Page.enable", json!({}))
             .await?;
-        if !self.user_agent.is_empty() {
+        if self.windows {
+            // A page nobody looks at runs, draws and takes clicks as if
+            // somebody did; the person's own app keeps the focus.
+            self.cdp
+                .call(
+                    Some(&session),
+                    "Emulation.setFocusEmulationEnabled",
+                    json!({"enabled": true}),
+                )
+                .await?;
+            self.hear(&session).await;
+        } else if !self.user_agent.is_empty() {
             let _ = self
                 .cdp
                 .call(
@@ -365,37 +706,110 @@ impl Browser {
                 )
                 .await;
         }
-        Ok(Tab {
+        Ok(Attached {
+            id: id.to_string(),
             target: target.to_string(),
             session,
             world: None,
         })
     }
 
-    /// Every page tab the browser has, attaching the ones a page opened
-    /// itself.
-    async fn sync_tabs(&self) -> Result<()> {
-        let targets = self.cdp.call(None, "Target.getTargets", json!({})).await?;
-        let pages: Vec<String> = targets["targetInfos"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|t| t["type"] == "page")
-            .filter_map(|t| t["targetId"].as_str().map(str::to_string))
-            .collect();
-        let mut tabs = self.tabs.lock().await;
-        tabs.by_id.retain(|_, tab| pages.contains(&tab.target));
-        for target in pages {
-            if tabs.by_id.values().any(|tab| tab.target == target) {
-                continue;
+    /// Listen for the person's hand in a page, or in a frame of one, and
+    /// in the frames of other sites inside it.
+    async fn hear(&self, session: &str) {
+        for (method, params) in [
+            ("Runtime.enable", json!({})),
+            (
+                "Runtime.addBinding",
+                json!({"name": turns::BINDING, "executionContextName": turns::WORLD}),
+            ),
+            ("Page.enable", json!({})),
+            (
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({
+                    "source": turns::LISTEN_JS,
+                    "worldName": turns::WORLD,
+                    "runImmediately": true,
+                }),
+            ),
+            (
+                "Target.setAutoAttach",
+                json!({
+                    "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true,
+                    "filter": [{"type": "iframe"}],
+                }),
+            ),
+        ] {
+            if let Err(e) = self.cdp.call(Some(session), method, params).await {
+                // The page or frame may be gone already.
+                tracing::debug!("listening in a page: {method}: {e:#}");
+                return;
             }
-            // A tab on its way out is still listed for a moment.
-            let Ok(tab) = self.attach(&target).await else {
+        }
+    }
+
+    /// Learn of tabs opened or closed since the last look. A hidden
+    /// browser is held whole; in one with windows only the tabs pekos use
+    /// are.
+    async fn sync_tabs(&self) -> Result<()> {
+        // Locked first: a tab being opened is then either not in the
+        // browser's list yet, or already here with its owner.
+        let mut tabs = self.tabs.lock().await;
+        let targets = self.cdp.call(None, "Target.getTargets", json!({})).await?;
+        let listed: Vec<&Value> = pages(&targets).collect();
+        tabs.by_id.retain(|_, tab| {
+            tab.target.as_ref().is_none_or(|target| {
+                self.windows || listed.iter().any(|t| t["targetId"] == target.as_str())
+            })
+        });
+        for info in listed {
+            let Some(target) = info["targetId"].as_str() else {
                 continue;
             };
-            tabs.next += 1;
-            let id = format!("t{}", tabs.next);
-            tabs.by_id.insert(id, tab);
+            let (url, title) = (text_of(info, "url"), text_of(info, "title"));
+            if let Some(id) = tabs.at(target).cloned() {
+                if let Some(tab) = tabs.by_id.get_mut(&id) {
+                    (tab.url, tab.title) = (url, title);
+                }
+                continue;
+            }
+            if url.starts_with("devtools:") {
+                continue;
+            }
+            // A page a peko's action opened is that peko's.
+            let opener = info["openerId"]
+                .as_str()
+                .and_then(|opener| tabs.at(opener).cloned());
+            let opened_by = opener.and_then(|id| {
+                let tab = tabs.by_id.get(&id)?;
+                let persons = lock(&self.hands)
+                    .get(&id)
+                    .is_some_and(Hand::person_was_last);
+                (!persons).then(|| {
+                    let used = tab.used_by.as_ref().map(|(who, _)| who.clone());
+                    used.or_else(|| tab.opened_by.clone())
+                })?
+            });
+            let id = tabs.add(Tab {
+                target: Some(target.to_string()),
+                url,
+                title,
+                opened_by,
+                ..Tab::default()
+            });
+            if !self.windows {
+                match self.attach(&id, target).await {
+                    Ok(attached) => {
+                        if let Some(tab) = tabs.by_id.get_mut(&id) {
+                            tab.attached = Some(attached);
+                        }
+                    }
+                    // A tab on its way out is still listed for a moment.
+                    Err(_) => {
+                        tabs.by_id.remove(&id);
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -403,116 +817,526 @@ impl Browser {
     /// The open tabs, oldest first.
     pub async fn tabs(&self) -> Result<Vec<TabInfo>> {
         self.sync_tabs().await?;
-        let targets = self.cdp.call(None, "Target.getTargets", json!({})).await?;
         let tabs = self.tabs.lock().await;
-        let mut listed: Vec<(u32, TabInfo)> = tabs
+        let mut listed: Vec<TabInfo> = tabs
             .by_id
             .iter()
-            .map(|(id, tab)| {
-                let info = targets["targetInfos"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|t| t["targetId"] == tab.target.as_str());
-                let text = |key: &str| {
-                    info.and_then(|t| t[key].as_str())
-                        .unwrap_or_default()
-                        .to_string()
-                };
-                (
-                    id[1..].parse().unwrap_or(0),
-                    TabInfo {
-                        tab: id.clone(),
-                        url: text("url"),
-                        title: text("title"),
-                    },
-                )
+            .map(|(id, tab)| TabInfo {
+                tab: id.clone(),
+                url: tab.url.clone(),
+                title: tab.title.clone(),
+                opened_by: tab.opened_by.clone(),
+                used_by: tab.used_by.as_ref().map(|(who, _)| who.clone()),
             })
             .collect();
-        listed.sort_by_key(|(n, _)| *n);
-        Ok(listed.into_iter().map(|(_, info)| info).collect())
+        listed.sort_by_key(|t| t.tab[1..].parse::<u32>().unwrap_or(0));
+        Ok(listed)
     }
 
-    async fn tab(&self, id: &str) -> Result<Tab> {
-        if let Some(tab) = self.tabs.lock().await.by_id.get(id) {
-            return Ok(tab.clone());
-        }
-        self.sync_tabs().await?;
-        self.tabs
-            .lock()
-            .await
-            .by_id
-            .get(id)
-            .cloned()
-            .ok_or_else(|| anyhow!("no tab `{id}`; `tabs` lists the open ones"))
-    }
-
-    async fn new_tab(&self) -> Result<String> {
-        self.sync_tabs().await?;
-        // A fresh browser starts with one empty tab: use it.
-        let blank = self
-            .tabs()
+    /// One tab as it is listed.
+    pub async fn info(&self, id: &str) -> Result<TabInfo> {
+        self.tabs()
             .await?
             .into_iter()
-            .find(|t| t.url == "about:blank" || t.url.starts_with("chrome://newtab"));
-        if let Some(blank) = blank {
-            return Ok(blank.tab);
+            .find(|tab| tab.tab == id)
+            .ok_or_else(|| no_tab(id))
+    }
+
+    /// Note that `who` works in tab `id`, unless another peko does.
+    pub async fn claim(&self, id: &str, who: &Who) -> Result<()> {
+        let mut tabs = self.tabs.lock().await;
+        let tab = tabs.by_id.get_mut(id).ok_or_else(|| no_tab(id))?;
+        if let Some((other, at)) = tab.used_by.as_ref() {
+            anyhow::ensure!(
+                other.id == who.id || at.elapsed() > STILL_WORKING,
+                "{} is working in tab `{id}`; nothing was done. Open the page in a tab of your \
+                 own, or wait until they are done",
+                other.name
+            );
         }
-        anyhow::ensure!(
-            self.tabs.lock().await.by_id.len() < MAX_TABS,
-            "{MAX_TABS} tabs are open; close one first"
-        );
-        let created = self
-            .cdp
-            .call(None, "Target.createTarget", json!({"url": "about:blank"}))
-            .await?;
+        tab.used_by = Some((who.clone(), Instant::now()));
+        Ok(())
+    }
+
+    /// The engine's hold on tab `id`, taken now if it has none, with the
+    /// page opened again if it was put away.
+    async fn tab(&self, id: &str) -> Result<Attached> {
+        let mut known = false;
+        if let Some(tab) = self.tabs.lock().await.by_id.get(id) {
+            if let Some(attached) = tab.attached.as_ref() {
+                return Ok(attached.clone());
+            }
+            known = true;
+        }
+        if !known {
+            self.sync_tabs().await?;
+        }
+        let (attached, open_again) = {
+            let mut tabs = self.tabs.lock().await;
+            let tab = tabs.by_id.get(id).cloned().ok_or_else(|| no_tab(id))?;
+            if let Some(attached) = tab.attached {
+                return Ok(attached);
+            }
+            let (target, open_again) = match tab.target {
+                Some(target) => (target, None),
+                None => {
+                    let target = self.new_target(tab.opened_by.as_ref()).await?;
+                    (target, Some(tab.url.clone()))
+                }
+            };
+            let hand = if tab.opened_by.is_some() {
+                Hand::default()
+            } else {
+                Hand::just_met(Instant::now())
+            };
+            lock(&self.hands).entry(id.to_string()).or_insert(hand);
+            let attached = self.attach(id, &target).await?;
+            let window = self.window_of(&target).await.map(|(id, _)| id);
+            if let Some(tab) = tabs.by_id.get_mut(id) {
+                tab.target = Some(target);
+                tab.attached = Some(attached.clone());
+                tab.window = window;
+            }
+            (attached, open_again)
+        };
+        if let Some(url) = open_again.filter(|url| url.contains("://")) {
+            let _ = self
+                .cdp
+                .call(
+                    Some(&attached.session),
+                    "Page.navigate",
+                    json!({"url": url}),
+                )
+                .await;
+            Box::pin(self.settle(id)).await;
+        }
+        Ok(attached)
+    }
+
+    /// Open an empty tab nobody is shown: behind the person's, or in a
+    /// minimised window when they have none.
+    async fn new_target(&self, who: Option<&Who>) -> Result<String> {
+        let address = if self.windows {
+            // Its own for a moment, so the helper can tell it apart.
+            format!("about:blank#peko-{}", uuid::Uuid::new_v4().simple())
+        } else {
+            "about:blank".to_string()
+        };
+        let mut params = json!({"url": address});
+        if self.windows {
+            params["background"] = json!(true);
+            let targets = self.cdp.call(None, "Target.getTargets", json!({})).await?;
+            if pages(&targets).next().is_none() {
+                params["newWindow"] = json!(true);
+                params["windowState"] = json!("minimized");
+            }
+        }
+        let created = self.cdp.call(None, "Target.createTarget", params).await?;
         let target = created["targetId"]
             .as_str()
-            .ok_or_else(|| anyhow!("the browser opened no tab"))?;
-        let tab = self.attach(target).await?;
+            .ok_or_else(|| anyhow!("the browser opened no tab"))?
+            .to_string();
+        if let Some(who) = who.filter(|_| self.windows && self.helper_dir.is_some()) {
+            let grouped =
+                tokio::time::timeout(Duration::from_secs(3), self.group(&address, who)).await;
+            if !matches!(grouped, Ok(Ok(()))) {
+                tracing::debug!("a peko's tab is in no named group: {grouped:?}");
+            }
+        }
+        Ok(target)
+    }
+
+    /// Put the tab at `address` in the group with the peko's name.
+    async fn group(&self, address: &str, who: &Who) -> Result<()> {
+        let script = helper::group_js(address, &who.id, &who.name);
+        let mut helper = self.helper.lock().await;
+        let mut said = Value::Null;
+        for _ in 0..20 {
+            let session = match helper.clone() {
+                Some(session) => session,
+                None => self.find_helper().await?,
+            };
+            let done = self
+                .cdp
+                .call(
+                    Some(&session),
+                    "Runtime.evaluate",
+                    json!({"expression": script, "awaitPromise": true, "returnByValue": true}),
+                )
+                .await;
+            if let Ok(done) = done {
+                *helper = Some(session);
+                if done["result"]["value"] == true {
+                    return Ok(());
+                }
+                // Just woken, it answers before it can reach the tabs.
+                said = done;
+            } else {
+                // The browser stops a helper it thinks idle, and starts it
+                // again.
+                *helper = None;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        bail!("the helper does not answer, or said {said}")
+    }
+
+    async fn find_helper(&self) -> Result<String> {
+        loop {
+            let targets = self.cdp.call(None, "Target.getTargets", json!({})).await?;
+            let worker = targets["targetInfos"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|t| {
+                    t["type"] == "service_worker"
+                        && t["url"].as_str().is_some_and(|u| {
+                            u.starts_with("chrome-extension://") && u.ends_with(helper::SCRIPT)
+                        })
+                })
+                .and_then(|t| t["targetId"].as_str().map(str::to_string));
+            if let Some(worker) = worker {
+                let attached = self
+                    .cdp
+                    .call(
+                        None,
+                        "Target.attachToTarget",
+                        json!({"targetId": worker, "flatten": true}),
+                    )
+                    .await?;
+                let session = attached["sessionId"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("the helper gave no session"))?;
+                // One that is just starting waits for this, and is ended
+                // when it does not come. One already gone is looked for
+                // again.
+                let _ = self
+                    .cdp
+                    .call(Some(session), "Runtime.runIfWaitingForDebugger", json!({}))
+                    .await;
+                return Ok(session.to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    async fn new_tab(&self, who: &Who) -> Result<String> {
+        self.sync_tabs().await?;
         let mut tabs = self.tabs.lock().await;
-        tabs.next += 1;
-        let id = format!("t{}", tabs.next);
-        tabs.by_id.insert(id.clone(), tab);
-        Ok(id)
+        let by_them = |tab: &Tab| tab.opened_by.as_ref().is_some_and(|w| w.id == who.id);
+        // A fresh hidden browser starts with one empty tab: use it.
+        let blank = tabs.by_id.iter_mut().find(|(_, tab)| {
+            !self.windows
+                && (tab.url == "about:blank"
+                    || tab.url.starts_with("chrome://newtab")
+                    || tab.url.starts_with("edge://newtab"))
+                && (tab.opened_by.is_none() || by_them(tab))
+        });
+        if let Some((id, tab)) = blank {
+            tab.opened_by = Some(who.clone());
+            return Ok(id.clone());
+        }
+        anyhow::ensure!(
+            tabs.by_id.values().filter(|tab| by_them(tab)).count() < MAX_TABS,
+            "you have {MAX_TABS} tabs open; close one first"
+        );
+        let target = self.new_target(Some(who)).await?;
+        Ok(tabs.add(Tab {
+            target: Some(target),
+            opened_by: Some(who.clone()),
+            ..Tab::default()
+        }))
     }
 
     /// Close a tab.
     pub async fn close(&self, id: &str) -> Result<()> {
-        let tab = self.tab(id).await?;
+        self.info(id).await?;
+        let target = {
+            let mut tabs = self.tabs.lock().await;
+            let tab = tabs.by_id.remove(id);
+            let pekos = tab.as_ref().is_some_and(|tab| tab.opened_by.is_some());
+            let target = tab.and_then(|tab| tab.target);
+            if let Some(target) = target.clone().filter(|_| pekos) {
+                let mut closed = lock(&self.closed);
+                if closed.len() > 1_000 {
+                    closed.clear();
+                }
+                closed.insert(target);
+            }
+            target
+        };
+        self.forget(id);
+        let Some(target) = target else { return Ok(()) };
         self.cdp
-            .call(None, "Target.closeTarget", json!({"targetId": tab.target}))
+            .call(None, "Target.closeTarget", json!({"targetId": target}))
             .await?;
-        self.tabs.lock().await.by_id.remove(id);
         // Closing finishes a moment later; wait so the tab is not listed
         // (and picked up again) meanwhile.
         for _ in 0..20 {
             let targets = self.cdp.call(None, "Target.getTargets", json!({})).await?;
-            let listed = targets["targetInfos"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|t| t["targetId"] == tab.target.as_str());
-            if !listed {
+            if !pages(&targets).any(|t| t["targetId"] == target.as_str()) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let watched = self
-            .watch
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(|w| w.tab == id);
-        if watched {
-            *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        }
         Ok(())
+    }
+
+    /// Drop what is remembered of a tab that is gone.
+    fn forget(&self, id: &str) {
+        lock(&self.hands).remove(id);
+        lock(&self.happened).remove(id);
+        lock(&self.sessions).retain(|_, tab| tab != id);
+        let mut watch = lock(&self.watch);
+        if watch.as_ref().is_some_and(|w| w.tab == id) {
+            *watch = None;
+        }
+    }
+
+    /// A tab closed. One the person closed stays closed; when they close
+    /// the window it was in, a peko's page is put away and comes back out
+    /// of sight when it is next used (ADR-163 D2).
+    async fn on_closed(self: &Arc<Self>, target: &str) {
+        let (id, window) = {
+            let mut tabs = self.tabs.lock().await;
+            let Some(id) = tabs.at(target).cloned() else {
+                return;
+            };
+            self.forget(&id);
+            let pekos = tabs.by_id.get(&id).filter(|t| t.opened_by.is_some());
+            let Some(window) = pekos.and_then(|t| t.window).filter(|_| self.windows) else {
+                tabs.by_id.remove(&id);
+                return;
+            };
+            if let Some(tab) = tabs.by_id.get_mut(&id) {
+                tab.target = None;
+                tab.attached = None;
+            }
+            (id, window)
+        };
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(WINDOW_CLOSES).await;
+            let Some(browser) = weak.upgrade() else {
+                return;
+            };
+            let open = browser.open_windows().await;
+            if open.iter().any(|(id, _)| *id == window) {
+                let mut tabs = browser.tabs.lock().await;
+                // Unless it was opened again meanwhile.
+                if tabs.by_id.get(&id).is_some_and(|tab| tab.target.is_none()) {
+                    tabs.by_id.remove(&id);
+                }
+            }
+        });
+    }
+
+    // ─── Windows ───────────────────────────────────────────────────
+
+    /// The window a tab is in, and whether it is `minimized`, `normal`…
+    async fn window_of(&self, target: &str) -> Option<(i64, String)> {
+        let found = self
+            .cdp
+            .call(
+                None,
+                "Browser.getWindowForTarget",
+                json!({"targetId": target}),
+            )
+            .await
+            .ok()?;
+        Some((
+            found["windowId"].as_i64()?,
+            text_of(&found["bounds"], "windowState"),
+        ))
+    }
+
+    /// Every window that has a tab, with its state.
+    async fn open_windows(&self) -> Vec<(i64, String)> {
+        let Ok(targets) = self.cdp.call(None, "Target.getTargets", json!({})).await else {
+            return Vec::new();
+        };
+        let mut windows: Vec<(i64, String)> = Vec::new();
+        for info in pages(&targets) {
+            if let Some(window) = self.window_of(&text_of(info, "targetId")).await {
+                if !windows.contains(&window) {
+                    windows.push(window);
+                }
+            }
+        }
+        windows
+    }
+
+    /// Whether the person uses this browser: a window is open, or a tab
+    /// of theirs is. Also learns where pekos' tabs are, which the person
+    /// may have moved.
+    pub async fn person_is_here(&self) -> bool {
+        if !self.windows || self.sync_tabs().await.is_err() {
+            return false;
+        }
+        let known: Vec<(String, String, bool)> = {
+            let tabs = self.tabs.lock().await;
+            let open = tabs.by_id.iter();
+            open.filter_map(|(id, tab)| {
+                Some((id.clone(), tab.target.clone()?, tab.opened_by.is_none()))
+            })
+            .collect()
+        };
+        let mut here = false;
+        for (id, target, persons) in known {
+            let window = self.window_of(&target).await;
+            here |= persons
+                || window
+                    .as_ref()
+                    .is_some_and(|(_, state)| state != "minimized");
+            if let Some(tab) = self.tabs.lock().await.by_id.get_mut(&id) {
+                tab.window = window.map(|(id, _)| id);
+            }
+        }
+        here
+    }
+
+    /// Bring the browser to the front: at tab `id`, or at a tab of the
+    /// person's own.
+    pub async fn show(&self, id: Option<&str>) -> Result<()> {
+        anyhow::ensure!(
+            self.windows,
+            "this browser has no window: there is no screen to show it on"
+        );
+        let target = match id {
+            Some(id) => {
+                // A phone watching it may have it laid out to its size.
+                let watched = lock(&self.watch).as_ref().is_some_and(|w| w.tab == id);
+                if watched {
+                    self.end_watch().await;
+                }
+                self.tab(id).await?.target
+            }
+            None => {
+                self.sync_tabs().await?;
+                let (theirs, empty) = {
+                    let tabs = self.tabs.lock().await;
+                    let mut theirs = tabs.by_id.values().filter(|tab| tab.opened_by.is_none());
+                    (
+                        theirs.find_map(|tab| tab.target.clone()),
+                        tabs.by_id.values().all(|tab| tab.target.is_none()),
+                    )
+                };
+                match theirs {
+                    Some(target) => target,
+                    None => {
+                        let created = self
+                            .cdp
+                            .call(
+                                None,
+                                "Target.createTarget",
+                                json!({"url": "chrome://newtab/", "newWindow": empty}),
+                            )
+                            .await?;
+                        text_of(&created, "targetId")
+                    }
+                }
+            }
+        };
+        if let Some((window, state)) = self.window_of(&target).await {
+            // Windows lets no program put a window that is open behind
+            // others in front of them, except by restoring it.
+            let behind = cfg!(windows) && matches!(state.as_str(), "normal" | "maximized");
+            let steps: &[&str] = match state.as_str() {
+                "minimized" => &["normal"],
+                _ if behind => &["minimized", "normal"],
+                _ => &[],
+            };
+            for step in steps {
+                self.cdp
+                    .call(
+                        None,
+                        "Browser.setWindowBounds",
+                        json!({"windowId": window, "bounds": {"windowState": step}}),
+                    )
+                    .await?;
+            }
+        }
+        self.cdp
+            .call(None, "Target.activateTarget", json!({"targetId": target}))
+            .await?;
+        Ok(())
+    }
+
+    // ─── Ending, and beginning again ───────────────────────────────
+
+    /// What to open again in the next browser. Also works on one that is
+    /// gone.
+    pub async fn kept(&self) -> Kept {
+        let tabs = self.tabs.lock().await;
+        let mut kept = Kept {
+            next: tabs.next,
+            ..Kept::default()
+        };
+        for (id, tab) in &tabs.by_id {
+            if tab.opened_by.is_some() {
+                let put_away = Tab {
+                    target: None,
+                    attached: None,
+                    window: None,
+                    ..tab.clone()
+                };
+                kept.pekos.push((id.clone(), put_away));
+            } else if tab.url.starts_with("http") {
+                kept.persons.push(tab.url.clone());
+            }
+        }
+        kept
+    }
+
+    /// Take over the tabs of a browser that ended. Pekos' pages keep
+    /// their names and open when they are next used; the person's open
+    /// now, in a window.
+    pub async fn take_over(&self, kept: Kept) {
+        {
+            let mut tabs = self.tabs.lock().await;
+            tabs.next = tabs.next.max(kept.next);
+            tabs.by_id.extend(kept.pekos);
+        }
+        for (n, url) in kept.persons.iter().enumerate() {
+            let params = json!({"url": url, "newWindow": n == 0, "background": n > 0});
+            if let Err(e) = self.cdp.call(None, "Target.createTarget", params).await {
+                tracing::warn!("a page did not open again: {e:#}");
+            }
+        }
+    }
+
+    /// Where the person signs in, for tab `id`: its page, or when a site
+    /// refused the sign-in, the page that led there.
+    pub async fn sign_in_address(&self, id: &str) -> Result<String> {
+        let tab = self.tab(id).await?;
+        let history = self
+            .cdp
+            .call(Some(&tab.session), "Page.getNavigationHistory", json!({}))
+            .await?;
+        let entries: Vec<&str> = history["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e["url"].as_str())
+            .collect();
+        let at = history["currentIndex"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0);
+        Ok(sign_in_from(entries.get(..=at).unwrap_or(&entries)))
+    }
+
+    /// Lay the person's page `url` down as where tab `id` is, for when it
+    /// is opened again.
+    pub async fn move_to(&self, id: &str, url: &str) {
+        if let Some(tab) = self.tabs.lock().await.by_id.get_mut(id) {
+            tab.url = url.to_string();
+        }
     }
 
     // ─── Scripts ───────────────────────────────────────────────────
 
-    async fn world(&self, id: &str, tab: &Tab) -> Result<i64> {
+    async fn world(&self, tab: &Attached) -> Result<i64> {
         if let Some(world) = tab.world {
             return Ok(world);
         }
@@ -528,21 +1352,20 @@ impl Browser {
             .call(
                 Some(&tab.session),
                 "Page.createIsolatedWorld",
-                json!({"frameId": frame, "worldName": "peko"}),
+                json!({"frameId": frame, "worldName": turns::WORLD}),
             )
             .await?;
         let world = created["executionContextId"]
             .as_i64()
             .ok_or_else(|| anyhow!("the tab gave no script context"))?;
-        if let Some(stored) = self.tabs.lock().await.by_id.get_mut(id) {
-            stored.world = Some(world);
-        }
+        self.set_world(&tab.id, Some(world)).await;
         Ok(world)
     }
 
-    async fn forget_world(&self, id: &str) {
-        if let Some(stored) = self.tabs.lock().await.by_id.get_mut(id) {
-            stored.world = None;
+    async fn set_world(&self, id: &str, world: Option<i64>) {
+        let mut tabs = self.tabs.lock().await;
+        if let Some(attached) = tabs.by_id.get_mut(id).and_then(|t| t.attached.as_mut()) {
+            attached.world = world;
         }
     }
 
@@ -552,7 +1375,11 @@ impl Browser {
         let mut last = anyhow!("the page is not ready");
         for _ in 0..2 {
             let tab = self.tab(id).await?;
-            let world = self.world(id, &tab).await?;
+            // A page that asks the person something runs no scripts.
+            if let Some(asks) = lock(&self.happened).get(id).and_then(|h| h.waiting.clone()) {
+                bail!("the page is asking your owner something, and waits for them: \"{asks}\"");
+            }
+            let world = self.world(&tab).await?;
             let answer = self
                 .cdp
                 .call(
@@ -581,7 +1408,7 @@ impl Browser {
                 }
                 // The page moved on and took the context with it.
                 Err(e) => {
-                    self.forget_world(id).await;
+                    self.set_world(id, None).await;
                     last = e;
                 }
             }
@@ -594,46 +1421,212 @@ impl Browser {
         self.eval(id, expression).await.unwrap()
     }
 
+    /// The connection itself, for a test standing in for the person: what
+    /// it sends looks to the page like a hand.
+    #[cfg(test)]
+    pub(crate) async fn call_for_tests(&self, id: &str, method: &str, params: Value) -> Value {
+        let session = if id.is_empty() {
+            None
+        } else {
+            Some(self.tab(id).await.unwrap().session)
+        };
+        self.cdp
+            .call(session.as_deref(), method, params)
+            .await
+            .unwrap()
+    }
+
+    /// Put the helper to sleep, as the browser does with an idle one.
+    #[cfg(test)]
+    pub(crate) async fn stop_helper_for_tests(&self) {
+        let page = self.tab("t1").await.unwrap().session;
+        for method in ["ServiceWorker.enable", "ServiceWorker.stopAllWorkers"] {
+            self.cdp.call(Some(&page), method, json!({})).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    /// The named groups, each with its number of tabs.
+    #[cfg(test)]
+    pub(crate) async fn groups_for_tests(&self) -> Value {
+        const GROUPS: &str = "(async () => { const all = []; \
+            for (const g of await chrome.tabGroups.query({})) \
+            all.push([g.title, (await chrome.tabs.query({ groupId: g.id })).length]); \
+            return all.sort(); })()";
+        let helper = self.helper.lock().await.clone().expect("a helper");
+        let said = self
+            .cdp
+            .call(
+                Some(&helper),
+                "Runtime.evaluate",
+                json!({"expression": GROUPS, "awaitPromise": true, "returnByValue": true}),
+            )
+            .await
+            .unwrap();
+        said["result"]["value"].clone()
+    }
+
     /// Wait for the page to finish loading (or [`LOAD_WAIT`]).
     async fn settle(&self, id: &str) {
         tokio::time::sleep(Duration::from_millis(250)).await;
         let until = Instant::now() + LOAD_WAIT;
         while Instant::now() < until {
-            if let Ok(state) = self.eval(id, "document.readyState").await {
-                if state == "complete" {
-                    return;
-                }
+            match self.eval(id, "document.readyState").await {
+                Ok(state) if state == "complete" => return,
+                _ => tokio::time::sleep(Duration::from_millis(200)).await,
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
 
     /// What a page dialog said since the last time this was asked.
-    pub async fn take_dialog(&self, id: &str) -> Option<String> {
-        let tab = self.tab(id).await.ok()?;
-        self.dialogs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&tab.session)
+    pub fn take_dialog(&self, id: &str) -> Option<String> {
+        lock(&self.happened).get_mut(id)?.dialog.take()
+    }
+
+    /// Addresses the last action would have opened in new tabs.
+    pub fn take_opened(&self, id: &str) -> Vec<String> {
+        lock(&self.happened)
+            .get_mut(id)
+            .map(|h| std::mem::take(&mut h.opened))
+            .unwrap_or_default()
+    }
+
+    /// Names of files whose download was refused since the last time.
+    pub fn take_refused(&self, id: &str) -> Vec<String> {
+        lock(&self.happened)
+            .get_mut(id)
+            .map(|h| std::mem::take(&mut h.refused))
+            .unwrap_or_default()
+    }
+
+    // ─── Whose turn it is ──────────────────────────────────────────
+
+    /// Wait until the person has been still in tab `id` (ADR-163 D5).
+    async fn turn(&self, id: &str) -> Result<()> {
+        if !self.windows {
+            return Ok(());
+        }
+        // Taking hold of the tab starts the listening.
+        self.tab(id).await?;
+        let until = Instant::now() + turns::GIVE_UP;
+        loop {
+            let now = Instant::now();
+            let wait = lock(&self.hands).get(id).and_then(|hand| hand.wait(now));
+            let Some(wait) = wait else { return Ok(()) };
+            if now >= until {
+                bail!(
+                    "your owner is using tab `{id}`; nothing was done. Work in a tab of your \
+                     own, or go on with something else and try again later"
+                );
+            }
+            tokio::time::sleep(wait.min(until - now)).await;
+        }
+    }
+
+    /// Get ready to act: keep what it opens out of the person's sight,
+    /// and remember where their cursor is. `key` puts the peko's own
+    /// cursor back first.
+    async fn begin(&self, id: &str, session: &str, key: bool) -> Option<String> {
+        if !self.windows {
+            return None;
+        }
+        // A click in a page that has not been drawn yet is lost. Once is
+        // enough: a page nobody sees is soon drawn only once a second.
+        let drawn = "globalThis.__pekoDrawn ??= Promise.race([new Promise(r => requestAnimationFrame(() => \
+                     requestAnimationFrame(r))), new Promise(r => setTimeout(r, 500))]).then(() => 1)";
+        let _ = self.eval(id, drawn).await;
+        let _ = self
+            .eval(id, &format!("({})({key})", turns::CURSOR_BEFORE_JS))
+            .await;
+        let quiet = self
+            .cdp
+            .call(
+                Some(session),
+                "Runtime.evaluate",
+                json!({"expression": quiet::BEGIN_JS}),
+            )
+            .await
+            .ok()?;
+        quiet["result"]["objectId"].as_str().map(str::to_string)
+    }
+
+    /// The input is sent: give the person their cursor back.
+    async fn give_back(&self, id: &str) {
+        if !self.windows {
+            return;
+        }
+        let used = lock(&self.hands).get(id).is_some_and(Hand::ever_used);
+        let _ = self
+            .eval(id, &format!("({})({used})", turns::CURSOR_AFTER_JS))
+            .await;
+    }
+
+    /// The page has settled: let it open things itself again, and note
+    /// what it wanted to.
+    async fn end(&self, id: &str, session: &str, quiet: Option<String>) {
+        let Some(object) = quiet else { return };
+        let ended = self
+            .cdp
+            .call(
+                Some(session),
+                "Runtime.callFunctionOn",
+                json!({
+                    "objectId": object, "returnByValue": true,
+                    "functionDeclaration": "function () { return this.end(); }",
+                }),
+            )
+            .await;
+        // The page moved on, and what stood in for its functions with it.
+        let Ok(ended) = ended else { return };
+        let list = |key: &str| -> Vec<String> {
+            let items = ended["result"]["value"][key].as_array();
+            let texts = items.into_iter().flatten().filter_map(Value::as_str);
+            texts.map(str::to_string).collect()
+        };
+        for said in list("said") {
+            self.said(id, said.chars().take(300).collect());
+        }
+        let mut happened = lock(&self.happened);
+        let opened = &mut happened.entry(id.to_string()).or_default().opened;
+        for url in list("open").into_iter().take(quiet::MAX_OPENED) {
+            if !opened.contains(&url) {
+                opened.push(url);
+            }
+        }
+    }
+
+    /// The engine is about to send `input`: it is not the person's.
+    fn expect(&self, id: &str, input: Input) {
+        if let Some(hand) = lock(&self.hands).get_mut(id) {
+            hand.expect(input, Instant::now());
+        }
     }
 
     // ─── What a peko does ──────────────────────────────────────────
 
-    /// Open `url` in tab `id`, or in a new tab. Returns the tab.
-    pub async fn open(&self, url: &str, id: Option<&str>) -> Result<String> {
+    /// Open `url` in tab `id`, or in a new tab of `who`'s. Returns the tab.
+    pub async fn open(&self, url: &str, id: Option<&str>, who: &Who) -> Result<String> {
         let parsed = url::Url::parse(url).map_err(|e| anyhow!("`{url}` is not an address: {e}"))?;
         anyhow::ensure!(
             matches!(parsed.scheme(), "http" | "https"),
             "only http and https addresses open in the browser"
         );
-        let id = match id {
-            Some(id) => {
-                self.tab(id).await?;
-                id.to_string()
-            }
-            None => self.new_tab().await?,
-        };
-        let tab = self.tab(&id).await?;
+        if let Some(id) = id {
+            self.turn(id).await?;
+            self.go_to(id, url).await?;
+            return Ok(id.to_string());
+        }
+        let id = self.new_tab(who).await?;
+        let opened = self.go_to(&id, url).await;
+        if opened.is_err() && self.windows {
+            // Leave no empty tab where the person may find it.
+            let _ = self.close(&id).await;
+        }
+        opened.map(|()| id)
+    }
+
+    async fn go_to(&self, id: &str, url: &str) -> Result<()> {
+        let tab = self.tab(id).await?;
         let navigated = self
             .cdp
             .call(Some(&tab.session), "Page.navigate", json!({"url": url}))
@@ -642,9 +1635,9 @@ impl Browser {
             // A download or a blocked request is not a page.
             bail!("{url} did not open: {error}");
         }
-        self.forget_world(&id).await;
-        self.settle(&id).await;
-        Ok(id)
+        self.set_world(id, None).await;
+        self.settle(id).await;
+        Ok(())
     }
 
     /// The page in tab `id` as text, from character `offset`, at most
@@ -685,15 +1678,23 @@ impl Browser {
 
     /// Click control `reference`.
     pub async fn click(&self, id: &str, reference: u64) -> Result<()> {
+        self.turn(id).await?;
         let at = self.locate(id, reference).await?;
+        let tab = self.tab(id).await?;
+        let quiet = self.begin(id, &tab.session, false).await;
+        let clicked = self.click_at(&tab, &at).await;
+        self.give_back(id).await;
+        self.settle(id).await;
+        self.end(id, &tab.session, quiet).await;
+        clicked
+    }
+
+    async fn click_at(&self, tab: &Attached, at: &Value) -> Result<()> {
         let (x, y) = (
             at["x"].as_f64().unwrap_or(0.0),
             at["y"].as_f64().unwrap_or(0.0),
         );
-        let tab = self.tab(id).await?;
-        self.mouse_click(&tab.session, x, y).await?;
-        self.settle(id).await;
-        Ok(())
+        self.mouse_click(tab, x, y).await
     }
 
     /// Put `text` into control `reference`, replacing what it holds; for
@@ -705,22 +1706,41 @@ impl Browser {
         text: &str,
         submit: bool,
     ) -> Result<()> {
+        self.turn(id).await?;
         let at = self.locate(id, reference).await?;
         let tab = self.tab(id).await?;
+        let quiet = self.begin(id, &tab.session, false).await;
+        let typed = self.put_text(&tab, &at, reference, text, submit).await;
+        self.give_back(id).await;
+        if submit {
+            self.settle(id).await;
+        }
+        self.end(id, &tab.session, quiet).await;
+        typed
+    }
+
+    async fn put_text(
+        &self,
+        tab: &Attached,
+        at: &Value,
+        reference: u64,
+        text: &str,
+        submit: bool,
+    ) -> Result<()> {
         if at["tag"] == "select" {
             let chosen = self
-                .eval(id, &format!("({SELECT_JS})({reference}, {})", json!(text)))
+                .eval(
+                    &tab.id,
+                    &format!("({SELECT_JS})({reference}, {})", json!(text)),
+                )
                 .await?;
             if let Some(error) = chosen["error"].as_str() {
                 bail!("{error}");
             }
         } else {
-            let (x, y) = (
-                at["x"].as_f64().unwrap_or(0.0),
-                at["y"].as_f64().unwrap_or(0.0),
-            );
-            self.mouse_click(&tab.session, x, y).await?;
-            self.eval(id, &format!("({FOCUS_JS})({reference})")).await?;
+            self.click_at(tab, at).await?;
+            self.eval(&tab.id, &format!("({FOCUS_JS})({reference})"))
+                .await?;
             self.cdp
                 .call(
                     Some(&tab.session),
@@ -730,18 +1750,21 @@ impl Browser {
                 .await?;
         }
         if submit {
-            self.key(&tab.session, "Enter").await?;
-            self.settle(id).await;
+            self.key(tab, "Enter").await?;
         }
         Ok(())
     }
 
     /// Press one key in tab `id`.
     pub async fn press(&self, id: &str, key: &str) -> Result<()> {
+        self.turn(id).await?;
         let tab = self.tab(id).await?;
-        self.key(&tab.session, key).await?;
+        let quiet = self.begin(id, &tab.session, true).await;
+        let pressed = self.key(&tab, key).await;
+        self.give_back(id).await;
         self.settle(id).await;
-        Ok(())
+        self.end(id, &tab.session, quiet).await;
+        pressed
     }
 
     /// Wait until tab `id` shows `text` (ignoring case and spacing), at
@@ -784,65 +1807,82 @@ impl Browser {
             .context("the browser returned no picture")
     }
 
-    /// The tab's address, title, and what a dialog said, after an action.
+    /// The tab's address and title.
     pub async fn after(&self, id: &str) -> Value {
         let info = self
             .eval(id, "({url: location.href, title: document.title})")
             .await
             .unwrap_or(Value::Null);
-        let mut result = json!({
+        json!({
             "tab": id,
             "url": info["url"].as_str().unwrap_or_default(),
             "title": info["title"].as_str().unwrap_or_default(),
-        });
-        if let Some(dialog) = self.take_dialog(id).await {
-            result["dialog"] = json!(dialog);
-        }
-        result
+        })
     }
 
     // ─── Input ─────────────────────────────────────────────────────
 
-    async fn mouse(&self, session: &str, kind: &str, x: f64, y: f64, extra: Value) -> Result<()> {
+    async fn mouse(
+        &self,
+        tab: &Attached,
+        kind: &str,
+        (x, y): (f64, f64),
+        extra: Value,
+    ) -> Result<()> {
         let mut params = json!({"type": kind, "x": x, "y": y});
         if let (Some(params), Some(extra)) = (params.as_object_mut(), extra.as_object()) {
             params.extend(extra.clone());
         }
+        self.expect(
+            &tab.id,
+            match kind {
+                "mousePressed" => Input::Down,
+                "mouseReleased" => Input::Up,
+                "mouseWheel" => Input::Wheel,
+                _ => Input::Move,
+            },
+        );
         self.cdp
-            .call(Some(session), "Input.dispatchMouseEvent", params)
+            .call(Some(&tab.session), "Input.dispatchMouseEvent", params)
             .await
             .map(|_| ())
     }
 
-    async fn mouse_click(&self, session: &str, x: f64, y: f64) -> Result<()> {
-        self.mouse(session, "mouseMoved", x, y, json!({})).await?;
+    async fn mouse_click(&self, tab: &Attached, x: f64, y: f64) -> Result<()> {
         let button = json!({"button": "left", "clickCount": 1});
-        self.mouse(session, "mousePressed", x, y, button.clone())
-            .await?;
-        self.mouse(session, "mouseReleased", x, y, button).await
+        // A page nobody sees answers a move only when it next draws, up to a
+        // second later; the press right behind it hurries it along.
+        let (moved, pressed) = futures::join!(
+            self.mouse(tab, "mouseMoved", (x, y), json!({})),
+            self.mouse(tab, "mousePressed", (x, y), button.clone()),
+        );
+        moved.and(pressed)?;
+        self.mouse(tab, "mouseReleased", (x, y), button).await
     }
 
-    async fn key(&self, session: &str, key: &str) -> Result<()> {
+    async fn key(&self, tab: &Attached, key: &str) -> Result<()> {
         let (code, key_code, text) = key_definition(key).ok_or_else(|| {
             anyhow!(
                 "unknown key `{key}`; use one of: {}",
                 KEYS.iter().map(|k| k.0).collect::<Vec<_>>().join(", ")
             )
         })?;
-        let mut down = json!({
+        let mut event = json!({
             "type": if text.is_some() { "keyDown" } else { "rawKeyDown" },
             "key": key, "code": code,
             "windowsVirtualKeyCode": key_code,
         });
         if let Some(text) = text {
-            down["text"] = json!(text);
+            event["text"] = json!(text);
         }
+        self.expect(&tab.id, Input::Key);
+        let session = Some(tab.session.as_str());
         self.cdp
-            .call(Some(session), "Input.dispatchKeyEvent", down)
+            .call(session, "Input.dispatchKeyEvent", event)
             .await?;
         self.cdp
             .call(
-                Some(session),
+                session,
                 "Input.dispatchKeyEvent",
                 json!({
                     "type": "keyUp", "key": key, "code": code,
@@ -858,42 +1898,44 @@ impl Browser {
     /// viewer asked the tab to be laid out to.
     pub async fn input(&self, id: &str, events: &[Value]) -> Result<()> {
         let tab = self.tab(id).await?;
-        let session = tab.session.as_str();
         for event in events {
             let number = |key: &str| event[key].as_f64().unwrap_or(0.0);
             let (x, y) = (number("x"), number("y"));
             let button = json!({"button": "left", "clickCount": 1});
             match event["t"].as_str().unwrap_or_default() {
-                "click" => self.mouse_click(session, x, y).await?,
+                "click" => self.mouse_click(&tab, x, y).await?,
                 "move" => {
                     let held = if event["held"].as_bool().unwrap_or(false) {
                         json!({"button": "left", "buttons": 1})
                     } else {
                         json!({})
                     };
-                    self.mouse(session, "mouseMoved", x, y, held).await?;
+                    self.mouse(&tab, "mouseMoved", (x, y), held).await?;
                 }
-                "down" => self.mouse(session, "mousePressed", x, y, button).await?,
-                "up" => self.mouse(session, "mouseReleased", x, y, button).await?,
+                "down" => self.mouse(&tab, "mousePressed", (x, y), button).await?,
+                "up" => self.mouse(&tab, "mouseReleased", (x, y), button).await?,
                 "wheel" => {
                     self.mouse(
-                        session,
+                        &tab,
                         "mouseWheel",
-                        x,
-                        y,
+                        (x, y),
                         json!({"deltaX": number("dx"), "deltaY": number("dy")}),
                     )
                     .await?;
                 }
                 "key" => {
-                    self.key(session, event["key"].as_str().unwrap_or_default())
+                    self.key(&tab, event["key"].as_str().unwrap_or_default())
                         .await?;
                 }
                 "text" => {
                     let text = event["text"].as_str().unwrap_or_default();
                     if !text.is_empty() {
                         self.cdp
-                            .call(Some(session), "Input.insertText", json!({"text": text}))
+                            .call(
+                                Some(&tab.session),
+                                "Input.insertText",
+                                json!({"text": text}),
+                            )
                             .await?;
                     }
                 }
@@ -902,7 +1944,7 @@ impl Browser {
                 }
                 "reload" => {
                     self.cdp
-                        .call(Some(session), "Page.reload", json!({}))
+                        .call(Some(&tab.session), "Page.reload", json!({}))
                         .await?;
                 }
                 other => bail!("unknown input `{other}`"),
@@ -951,10 +1993,21 @@ impl Browser {
     ) -> Result<Option<Frame>> {
         let width = width.clamp(240, 1920);
         let height = height.clamp(240, 1920);
+        let tab = self.tab(id).await?;
+        // A page the person can see here keeps its size; what they look
+        // at must not change because a phone watches it too (ADR-163 D8).
+        let in_window = self.windows
+            && self
+                .window_of(&tab.target)
+                .await
+                .is_some_and(|(_, state)| state != "minimized");
         let same = {
-            let mut watch = self.watch.lock().unwrap_or_else(|e| e.into_inner());
+            let mut watch = lock(&self.watch);
             match watch.as_mut() {
-                Some(w) if w.tab == id && w.width == width && w.height == height => {
+                Some(w)
+                    if w.session == tab.session
+                        && (w.width, w.height, w.in_window) == (width, height, in_window) =>
+                {
                     w.last_asked = Instant::now();
                     true
                 }
@@ -963,27 +2016,30 @@ impl Browser {
         };
         if !same {
             self.end_watch().await;
-            let tab = self.tab(id).await?;
-            let scale = pixel_ratio(width);
-            self.cdp
-                .call(
-                    Some(&tab.session),
-                    "Emulation.setDeviceMetricsOverride",
-                    json!({
-                        "width": width, "height": height,
-                        "deviceScaleFactor": scale, "mobile": width < 600,
-                    }),
-                )
-                .await?;
-            let _ = self
-                .cdp
-                .call(Some(&tab.session), "Page.bringToFront", json!({}))
-                .await;
-            *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch {
+            if !in_window {
+                self.cdp
+                    .call(
+                        Some(&tab.session),
+                        "Emulation.setDeviceMetricsOverride",
+                        json!({
+                            "width": width, "height": height,
+                            "deviceScaleFactor": pixel_ratio(width), "mobile": width < 600,
+                        }),
+                    )
+                    .await?;
+            }
+            if !self.windows {
+                let _ = self
+                    .cdp
+                    .call(Some(&tab.session), "Page.bringToFront", json!({}))
+                    .await;
+            }
+            *lock(&self.watch) = Some(Watch {
                 tab: id.to_string(),
                 session: tab.session.clone(),
                 width,
                 height,
+                in_window,
                 quality: 60,
                 latest: None,
                 last_asked: Instant::now(),
@@ -994,12 +2050,7 @@ impl Browser {
         let until = Instant::now() + wait;
         loop {
             let ready = self.frame_ready.notified();
-            let newest = self
-                .watch
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .and_then(|w| w.latest.clone());
+            let newest = lock(&self.watch).as_ref().and_then(|w| w.latest.clone());
             if let Some(frame) = newest.filter(|f| f.seq > after) {
                 return Ok(Some(frame));
             }
@@ -1012,30 +2063,29 @@ impl Browser {
 
     /// Stop sending pictures and lay the tab out at its usual size again.
     pub async fn end_watch(&self) {
-        let ended = self.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let ended = lock(&self.watch).take();
         if let Some(watch) = ended {
             let _ = self
                 .cdp
                 .call(Some(&watch.session), "Page.stopScreencast", json!({}))
                 .await;
-            let _ = self
-                .cdp
-                .call(
-                    Some(&watch.session),
-                    "Emulation.clearDeviceMetricsOverride",
-                    json!({}),
-                )
-                .await;
+            if !watch.in_window {
+                let _ = self
+                    .cdp
+                    .call(
+                        Some(&watch.session),
+                        "Emulation.clearDeviceMetricsOverride",
+                        json!({}),
+                    )
+                    .await;
+            }
         }
     }
 
     /// End the watch when no viewer asked for a picture within `idle`.
     /// Returns whether a watch is still running.
     pub async fn end_idle_watch(&self, idle: Duration) -> bool {
-        let state = self
-            .watch
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        let state = lock(&self.watch)
             .as_ref()
             .map(|w| w.last_asked.elapsed() > idle);
         match state {
@@ -1116,55 +2166,47 @@ pub fn key_names() -> Vec<&'static str> {
     KEYS.iter().map(|k| k.0).collect()
 }
 
-#[cfg(unix)]
-fn launch_on_pipe(mut command: Command) -> Result<(Arc<Cdp>, Child, KillTreeOnDrop)> {
-    use std::os::fd::AsRawFd;
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
-    let fd = theirs.as_raw_fd();
-    command.arg("--remote-debugging-pipe");
-    // SAFETY: only async-signal-safe calls (`dup2`, `fcntl`) run between
-    // fork and exec. The browser reads its commands on fd 3 and writes
-    // its answers on fd 4; both are our socket's other end.
-    unsafe {
-        command.pre_exec(move || {
-            for target in [3, 4] {
-                if fd != target && libc::dup2(fd, target) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if libc::fcntl(target, libc::F_SETFD, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-            }
-            Ok(())
-        });
-    }
-    let (child, tree) = spawn_in_own_group(&mut command).context("start the browser")?;
-    drop(theirs);
-    ours.set_nonblocking(true)?;
-    let (read, write) = tokio::net::UnixStream::from_std(ours)?.into_split();
-    Ok((cdp::over_pipe(read, write), child, tree))
+fn no_tab(id: &str) -> anyhow::Error {
+    anyhow!("no tab `{id}`; `tabs` lists the open ones, and `open` without `tab` opens a new one")
 }
 
-#[cfg(not(unix))]
-fn launch_on_pipe(_command: Command) -> Result<(Arc<Cdp>, Child, KillTreeOnDrop)> {
-    bail!("the browser's pipe is not available on this platform")
+/// Whether `url` is Google saying it will not sign anyone in here: it
+/// does that in any browser a program is connected to (ADR-163 D2a).
+#[must_use]
+pub fn refuses_sign_in(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| {
+        url.host_str() == Some("accounts.google.com") && url.path().contains("/signin/rejected")
+    })
 }
 
-/// Wait for the browser to write the port it listens on.
-async fn wait_for_port(port_file: &Path) -> Result<String> {
-    let until = Instant::now() + START_WAIT;
-    loop {
-        if let Ok(text) = std::fs::read_to_string(port_file) {
-            let mut lines = text.lines();
-            if let (Some(port), Some(path)) = (lines.next(), lines.next()) {
-                if port.parse::<u16>().is_ok() && path.starts_with('/') {
-                    return Ok(format!("ws://127.0.0.1:{port}{path}"));
-                }
-            }
-        }
-        anyhow::ensure!(Instant::now() < until, "the browser did not start in time");
-        tokio::time::sleep(Duration::from_millis(100)).await;
+/// Where to sign in, given the pages that led there, the current one
+/// last: that page, but where Google refused, the site before Google's
+/// own pages (its *Continue with Google*), or the page Google was asked
+/// to go on to.
+fn sign_in_from(pages: &[&str]) -> String {
+    let Some(last) = pages.last() else {
+        return String::new();
+    };
+    if !refuses_sign_in(last) {
+        return (*last).to_string();
     }
+    let web = |url: &&str| url.starts_with("http");
+    let site = |url: &str| url::Url::parse(url).ok()?.host_str().map(str::to_string);
+    let before = pages
+        .iter()
+        .rev()
+        .copied()
+        .filter(web)
+        .find(|url| site(url).is_some_and(|host| host != "accounts.google.com"));
+    let goes_on = || {
+        let url = url::Url::parse(last).ok()?;
+        let to = url.query_pairs().find(|(key, _)| key == "continue")?.1;
+        to.starts_with("https://").then(|| to.into_owned())
+    };
+    before
+        .map(str::to_string)
+        .or_else(goes_on)
+        .unwrap_or_else(|| "https://accounts.google.com/".to_string())
 }
 
 /// The page as text, with a numbered reference on each control. Runs in
@@ -1346,6 +2388,33 @@ mod tests {
         assert_eq!(key_definition("enter"), Some(("Enter", 13, Some("\r"))));
         assert_eq!(key_definition("PageDown"), Some(("PageDown", 34, None)));
         assert!(key_definition("F13").is_none());
+    }
+
+    #[test]
+    fn a_refused_sign_in_starts_again_from_the_site_that_asked_for_it() {
+        let refused = "https://accounts.google.com/v3/signin/rejected?continue=https%3A%2F%2Fmail.google.com%2F&rrk=46";
+        assert!(refuses_sign_in(refused));
+        assert!(!refuses_sign_in("https://evil.example/signin/rejected"));
+        assert_eq!(
+            sign_in_from(&["about:blank", "https://shop.example/login"]),
+            "https://shop.example/login"
+        );
+        assert_eq!(
+            sign_in_from(&[
+                "https://shop.example/login",
+                "https://accounts.google.com/v3/signin/identifier",
+                refused
+            ]),
+            "https://shop.example/login"
+        );
+        assert_eq!(
+            sign_in_from(&["about:blank", refused]),
+            "https://mail.google.com/"
+        );
+        assert_eq!(
+            sign_in_from(&["https://accounts.google.com/signin/rejected"]),
+            "https://accounts.google.com/"
+        );
     }
 
     #[test]

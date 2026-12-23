@@ -5,16 +5,21 @@
 //! computers through PekoHub. Whoever calls has already established
 //! that the viewer is the peko's owner.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
-use super::{BrowserDesk, ControlChange};
+use super::{BrowserDesk, ControlChange, LOCAL_VIEWER};
 use crate::principal::Principal;
 
 /// The verbs, as IPC, phones and tunnels name them.
 pub const VERBS: &[&str] = &["state", "frame", "control", "input", "open", "stop"];
+
+/// Those only the person at this computer may ask: they put a window on
+/// its screen, or change what the peko may reach.
+pub const LOCAL_VERBS: &[&str] = &["show", "sign_in", "sign_in_done", "share"];
 
 /// The longest a `frame` call waits for a newer picture.
 pub const MAX_FRAME_WAIT: Duration = Duration::from_secs(8);
@@ -28,13 +33,17 @@ const MAX_TEXT_CHARS: usize = 4_000;
 /// Carry out `verb` for `viewer` (`local`, `device:<id>`, or
 /// `computer:<runtime id>`) on `principal`'s browser.
 pub async fn handle(
-    desk: &BrowserDesk,
+    desk: &Arc<BrowserDesk>,
     principal: &Principal,
     viewer: &str,
     verb: &str,
     args: &Value,
 ) -> Result<Value> {
-    let peko = desk.peko(principal);
+    anyhow::ensure!(
+        viewer == LOCAL_VIEWER || !LOCAL_VERBS.contains(&verb),
+        "`{verb}` is done on the computer the browser is on"
+    );
+    let peko = desk.peko(principal).await;
     let text = |key: &str| args.get(key).and_then(Value::as_str);
     let number = |key: &str| args.get(key).and_then(Value::as_u64);
     match verb {
@@ -77,7 +86,7 @@ pub async fn handle(
                 .get("take")
                 .and_then(Value::as_bool)
                 .ok_or_else(|| anyhow!("`control` needs `take` (true or false)"))?;
-            let change = desk.control(&peko, viewer, take).await?;
+            let change = desk.control(&peko, viewer, take, text("tab")).await?;
             if change != ControlChange::Unchanged {
                 desk.audit_control(&peko, viewer, if take { "took" } else { "released" })
                     .await;
@@ -109,9 +118,58 @@ pub async fn handle(
             Ok(json!({ "tab": tab }))
         }
         "stop" => Ok(json!({ "stopped": desk.stop(&peko).await })),
+        "show" => {
+            let tab = text("tab").ok_or_else(|| anyhow!("`show` needs `tab`"))?;
+            desk.show_tab(&peko, tab).await?;
+            Ok(json!({ "shown": true }))
+        }
+        "sign_in" => {
+            desk.sign_in(Some(&peko), text("tab"), text("url")).await?;
+            Ok(json!({ "signing_in": true }))
+        }
+        "sign_in_done" => {
+            let was = desk.sign_in_done(Some(peko.as_ref())).await;
+            Ok(json!({ "signing_in": false, "changed": was }))
+        }
+        "share" => {
+            let shared = args
+                .get("shared")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| anyhow!("`share` needs `shared` (true or false)"))?;
+            desk.share(principal, shared).await?;
+            Ok(json!({ "shared": shared }))
+        }
         other => Err(anyhow!(
             "unknown browser verb `{other}` ({})",
-            VERBS.join(", ")
+            VERBS
+                .iter()
+                .chain(LOCAL_VERBS)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ")
         )),
     }
+}
+
+/// Carry out `verb` for the person at this computer, on the browser they
+/// and their pekos share.
+pub async fn handle_shared(desk: &Arc<BrowserDesk>, verb: &str, args: &Value) -> Result<Value> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    match verb {
+        "show" => desk.show().await?,
+        "sign_in" => desk.sign_in(None, None, text("url")).await?,
+        "sign_in_done" => {
+            desk.sign_in_done(None).await;
+        }
+        "keep_site" => {
+            let site = text("site").ok_or_else(|| anyhow!("`keep_site` needs `site`"))?;
+            let keep = args.get("keep").and_then(Value::as_bool).unwrap_or(true);
+            let site = desk.keep_site(site, keep)?;
+            let mut overview = desk.overview().await;
+            overview["site"] = json!(site);
+            return Ok(overview);
+        }
+        other => return Err(anyhow!("`{other}` needs the name of a peko")),
+    }
+    Ok(desk.overview().await)
 }

@@ -135,7 +135,19 @@
     "waiting": "Warte auf die Seite…",
     "typeHere": "Text eingeben oder einfügen, der an die Seite geht",
     "send": "Senden",
-    "hint": "Was du klickst und tippst, geht direkt an die Seite auf dem Computer, auf dem {{peko}} läuft. Es wird nicht im Chat gespeichert, und {{peko}} sieht es nie."
+    "hint": "Was du klickst und tippst, geht direkt an die Seite auf dem Computer, auf dem {{peko}} läuft. Es wird nicht im Chat gespeichert, und {{peko}} sieht es nie.",
+    "show": "Seite zeigen",
+    "signIn": "Ohne Pekos anmelden",
+    "signInTitle": "Öffnet den Browser, ohne dass ein Peko verbunden ist. Deine Pekos warten, bis du auf „Fertig“ klickst.",
+    "refused": "Diese Website lässt keine Anmeldung zu, solange ein Peko verbunden ist. Melde dich ohne Pekos an, danach können sie weitermachen.",
+    "signingIn": "Du meldest dich gerade an, ohne dass ein Peko verbunden ist",
+    "signingInHint": "Klicke auf „Fertig“, wenn du angemeldet bist. Beende den Browser nicht selbst: Eine gerade erst erfolgte Anmeldung ginge verloren.",
+    "done": "Fertig",
+    "holding": "Du hast die Seite von {{peko}}. {{peko}} wartet, bis du sie zurückgibst.",
+    "careful": "Deine Pekos können die Websites, bei denen du dich hier anmeldest, in deinem Namen benutzen, und eine Seite kann versuchen, sie zu täuschen. In den Einstellungen unter „Computernutzung“ kannst du eine Website für dich behalten.",
+    "gotIt": "Verstanden",
+    "stop": "Stoppen",
+    "stopTitle": "Schließen, was {{peko}} geöffnet hat"
   },
   "changes": {
     "title": "Letzte Dateiänderungen",

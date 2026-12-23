@@ -121,5 +121,21 @@
     "lentToMine": "Prestado a los pekos de aquí",
     "toMineLine": "{{computer}} presta {{tools}} a {{peko}}",
     "offline": "(sin conexión)"
+  },
+  "browser": {
+    "title": "El navegador que compartes con tus pekos",
+    "hint": "Una ventana de navegador propia, aparte de la que usas a diario. Donde inicies sesión, tus pekos también la tendrán iniciada. Trabajan en sus propias pestañas, sin estorbarte.",
+    "none": "Este ordenador no tiene Chrome, Edge, Brave ni Chromium. Instala uno o deja que Peko descargue el suyo.",
+    "show": "Abrir navegador",
+    "kept": "Sitios que te reservas",
+    "keptHint": "Ningún peko puede abrir, leer ni usar estos sitios, aunque hayas iniciado sesión en ellos.",
+    "add": "Añadir",
+    "remove": "Quitar",
+    "pekos": "Pekos que lo comparten",
+    "pekosHint": "Un peko que no lo comparte tiene un navegador oculto propio, sin tus sesiones.",
+    "sitePlaceholder": "mibanco.es",
+    "download": "Descargar un navegador",
+    "downloading": "Descargando: {{percent}} %",
+    "downloadHint": "Unos 190 MB, de Google. En un Mac, cualquier programa que pueda leer tus archivos puede leer las sesiones guardadas en él."
   }
 }

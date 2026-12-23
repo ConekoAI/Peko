@@ -86,6 +86,7 @@
   {"type": "channel_peko_approvals", "protocol_version": 1, "request_id": 1, "channel": "dm_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
   {"type": "channel_peko_approval_decide", "protocol_version": 1, "request_id": 1, "channel": "dm_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "id": "apr_0123456789ab", "approve": true, "always": false},
   {"type": "browser", "protocol_version": 1, "request_id": 1, "name": "mochi", "verb": "frame", "args": {"tab": "t1", "width": 1000, "height": 640, "after": 0, "wait_ms": 2500}},
+  {"type": "browser", "protocol_version": 1, "request_id": 1, "name": "", "verb": "keep_site", "args": {"site": "mybank.example", "keep": true}},
   {"type": "computer_state", "protocol_version": 1, "request_id": 1},
   {"type": "computer_resume", "protocol_version": 1, "request_id": 1},
   {"type": "computer_stop", "protocol_version": 1, "request_id": 1},

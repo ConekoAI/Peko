@@ -135,7 +135,19 @@
     "waiting": "Aguardando a página…",
     "typeHere": "Digite ou cole o texto para enviar à página",
     "send": "Enviar",
-    "hint": "O que você clica e digita vai direto para a página no computador onde {{peko}} roda. Não fica na conversa, e {{peko}} nunca vê."
+    "hint": "O que você clica e digita vai direto para a página no computador onde {{peko}} roda. Não fica na conversa, e {{peko}} nunca vê.",
+    "show": "Mostrar página",
+    "signIn": "Entrar sem pekos",
+    "signInTitle": "Abre o navegador sem nenhum peko conectado. Seus pekos esperam até você clicar em Pronto.",
+    "refused": "Este site não permite entrar enquanto um peko está conectado. Entre sem pekos e depois eles podem continuar.",
+    "signingIn": "Você está entrando, sem nenhum peko conectado",
+    "signingInHint": "Clique em Pronto quando tiver entrado. Não feche o navegador por conta própria: um login recém-feito seria perdido.",
+    "done": "Pronto",
+    "holding": "Você está com a página de {{peko}}. Ele espera até você devolver.",
+    "careful": "Seus pekos podem usar em seu nome os sites em que você entrar aqui, e uma página pode tentar enganá-los. Nas configurações, em “Uso do computador”, você pode reservar um site só para você.",
+    "gotIt": "Entendi",
+    "stop": "Parar",
+    "stopTitle": "Fechar o que {{peko}} abriu"
   },
   "changes": {
     "title": "Alterações recentes em arquivos",

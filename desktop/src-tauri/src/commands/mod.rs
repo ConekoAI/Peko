@@ -69,6 +69,7 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         principal::principal_approvals,
         principal::principal_decide_approval,
         principal::principal_browser,
+        principal::shared_browser,
         crate::computer::computer_status,
         crate::computer::computer_resume,
         crate::computer::computer_stop,

@@ -135,7 +135,19 @@
     "waiting": "En attente de la page…",
     "typeHere": "Saisissez ou collez du texte à envoyer à la page",
     "send": "Envoyer",
-    "hint": "Ce que vous cliquez et saisissez va directement à la page, sur l'ordinateur où tourne {{peko}}. Ce n'est pas conservé dans la conversation et {{peko}} ne le voit jamais."
+    "hint": "Ce que vous cliquez et saisissez va directement à la page, sur l'ordinateur où tourne {{peko}}. Ce n'est pas conservé dans la conversation et {{peko}} ne le voit jamais.",
+    "show": "Afficher la page",
+    "signIn": "Se connecter sans pekos",
+    "signInTitle": "Ouvre le navigateur sans qu'aucun peko n'y soit relié. Vos pekos attendent que vous cliquiez sur Terminé.",
+    "refused": "Ce site refuse toute connexion tant qu'un peko est relié au navigateur. Connectez-vous sans pekos, ils pourront continuer ensuite.",
+    "signingIn": "Vous vous connectez, sans aucun peko relié au navigateur",
+    "signingInHint": "Cliquez sur Terminé une fois la connexion faite. Ne quittez pas le navigateur vous-même : une connexion toute récente serait perdue.",
+    "done": "Terminé",
+    "holding": "Vous avez la page de {{peko}}. Il attend que vous la lui rendiez.",
+    "careful": "Vos pekos peuvent utiliser en votre nom les sites où vous vous connectez ici, et une page peut tenter de les tromper. Dans les réglages, sous « Utilisation de l'ordinateur », vous pouvez garder un site pour vous.",
+    "gotIt": "Compris",
+    "stop": "Arrêter",
+    "stopTitle": "Fermer ce que {{peko}} a ouvert"
   },
   "changes": {
     "title": "Modifications récentes des fichiers",

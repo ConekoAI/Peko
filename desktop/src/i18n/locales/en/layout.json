@@ -120,5 +120,21 @@
     "lentToMine": "Lent to the pekos here",
     "toMineLine": "{{computer}} lends {{peko}} {{tools}}",
     "offline": "(offline)"
+  },
+  "browser": {
+    "title": "The browser you share with your pekos",
+    "hint": "A browser window of its own, apart from the one you use every day. Where you sign in there, your pekos are signed in too. They work in tabs of their own, out of your way.",
+    "none": "This computer has no Chrome, Edge, Brave or Chromium. Install one, or have Peko download its own.",
+    "show": "Open browser",
+    "kept": "Sites you keep to yourself",
+    "keptHint": "No peko can open, read or use these sites, even where you're signed in.",
+    "add": "Add",
+    "remove": "Remove",
+    "pekos": "Pekos that share it",
+    "pekosHint": "A peko you leave out has a hidden browser of its own, without your sign-ins.",
+    "sitePlaceholder": "mybank.com",
+    "download": "Download a browser",
+    "downloading": "Downloading: {{percent}}%",
+    "downloadHint": "About 190 MB, from Google. On a Mac, any program that can read your files can read the sign-ins in it."
   }
 }
