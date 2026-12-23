@@ -2001,6 +2001,7 @@ esac"#,
         assert_eq!(waiting(&sessions).hooks.len(), 8);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     #[serial_test::serial]
     async fn denying_a_leftover_card_gives_nothing_back() {
@@ -2039,6 +2040,7 @@ esac"#,
     }
 
     /// Decided before anything read the repaired file, so the card is there.
+    #[cfg(unix)]
     #[tokio::test]
     #[serial_test::serial]
     async fn deny_puts_back_the_copy_in_force() {
@@ -2067,6 +2069,7 @@ esac"#,
         assert!(!Access::load(&ws).visitors.allows_tool("Fetch"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     #[serial_test::serial]
     async fn two_waiting_hooks_have_a_card_each() {

@@ -215,7 +215,9 @@ jobs:
       || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned: each new clippy adds lints, which would fail pull requests
+      # that touched nothing. Raise it on its own, with what it asks for.
+      - uses: dtolnay/rust-toolchain@1.96.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
